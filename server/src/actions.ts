@@ -74,6 +74,18 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Default $20.00. The owner can lower or raise it; the ladder
   // below rescales proportionally (dailyContestLadder).
   daily_contest_total_cents: "2000",
+  // One-time proof rewards (owner order 2026-11-28, Admin → Settings
+  // → Money): what a user earns when the owner Approves their proof
+  // that they followed TapOne on Facebook, or reviewed TapOne on
+  // Trustpilot. Default $0.10 each (10 cents). The amount in force at
+  // Approve time is what is credited — not the amount at submit time.
+  // POLICY WARNING: paying for a Facebook follow violates Meta's rule
+  // against incentivizing follows, and paying for a Trustpilot review
+  // violates Trustpilot's rule against incentivized reviews. The
+  // screenshot proof only stops fake claims; it does not make the
+  // reward policy-compliant. The owner runs this with eyes open.
+  facebook_proof_amount_cents: "10",
+  trustpilot_proof_amount_cents: "10",
   // Affiliate Contest (owner-approved 2026-11-28, Admin → Settings →
   // Money): the total prize pool paid out every week, in cents.
   // Default $50.00. The owner can lower or raise it; the ladder
@@ -7210,6 +7222,8 @@ export const Actions = {
         levelRewardCents: z.number(),
         dailyContestTotalCents: z.number(),
         affiliateContestTotalCents: z.number(),
+        facebookProofAmountCents: z.number(),
+        trustpilotProofAmountCents: z.number(),
         checkinGoalCents: z.number(),
         checkinRewardsCents: z.array(z.number()),
         levelCentsPerLevel: z.number(),
@@ -7299,6 +7313,8 @@ export const Actions = {
           levelRewardCents: settingInt(settings, "level_reward_cents"),
           dailyContestTotalCents: dailyContestTotalFrom(settings),
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
+          facebookProofAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
+          trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
           levelCentsPerLevel: levelConfigFrom(settings).centsPerLevel,
@@ -9294,13 +9310,15 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
       minWithdrawCents: z.number().int().nonnegative().max(100_000_000).optional(),
       dailyContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
       affiliateContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
+      facebookProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
+      trustpilotProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
       userSharePct: z.number().int().min(1).max(100).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
@@ -9365,6 +9383,10 @@ export const Actions = {
         updates.push(["daily_contest_total_cents", String(args.dailyContestTotalCents)]);
       if (args.affiliateContestTotalCents !== undefined)
         updates.push(["affiliate_contest_total_cents", String(args.affiliateContestTotalCents)]);
+      if (args.facebookProofAmountCents !== undefined)
+        updates.push(["facebook_proof_amount_cents", String(args.facebookProofAmountCents)]);
+      if (args.trustpilotProofAmountCents !== undefined)
+        updates.push(["trustpilot_proof_amount_cents", String(args.trustpilotProofAmountCents)]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
       if (args.affiliateEarningPct !== undefined)
@@ -9732,6 +9754,260 @@ export const Actions = {
       if (!rows[0]) throw new Error("Code not found.");
       await db.delete(schema.redeemCodes).where(eq(schema.redeemCodes.id, args.id));
       return { ok: true as const };
+    },
+  }),
+
+  // ------------------------------------------------- one-time proof rewards
+  //
+  // Owner order 2026-11-28 — two one-time tasks in the Redeem Code
+  // section, below the code box (the top Facebook social card and the
+  // code box are untouched): (1) follow TapOne on Facebook — the user
+  // sends their Facebook username + a screenshot; (2) review TapOne
+  // on Trustpilot — the user sends a screenshot only, no username.
+  // Each task is once per user: an Approved task disappears from that
+  // user's Redeem Code section forever; a Pending task shows as
+  // Pending and cannot be re-sent; a Rejected task shows again and
+  // the user may send a new proof. The owner Approves/Rejects from
+  // Admin → Proof Rewards; Approve credits the reward in full,
+  // reading the amount fresh from Settings at that moment.
+  // POLICY WARNING (see DEFAULT_SETTINGS): paying for a Facebook
+  // follow and paying for a Trustpilot review both break those
+  // platforms' rules. The screenshot proof only stops fake claims.
+
+  getProofRewards: defineAction({
+    description:
+      "One-time proof rewards (Redeem Code section): the signed-in user's status for each task — approved, pending, rejected or never sent — plus the reward amounts currently set in Admin → Settings.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      facebook: z.enum(["approved", "pending", "rejected", "none"]),
+      trustpilot: z.enum(["approved", "pending", "rejected", "none"]),
+      facebookAmountCents: z.number(),
+      trustpilotAmountCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      const user = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const rows = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .where(eq(schema.proofSubmissions.userId, user.id))
+        .orderBy(desc(schema.proofSubmissions.id));
+      const statusFor = (
+        kind: "facebook_follow" | "trustpilot_review",
+      ): "approved" | "pending" | "rejected" | "none" => {
+        const mine = rows.filter((r) => r.kind === kind);
+        if (mine.some((r) => r.status === "approved")) return "approved";
+        if (mine.some((r) => r.status === "pending")) return "pending";
+        if (mine.some((r) => r.status === "rejected")) return "rejected";
+        return "none";
+      };
+      return {
+        facebook: statusFor("facebook_follow"),
+        trustpilot: statusFor("trustpilot_review"),
+        facebookAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
+        trustpilotAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
+      };
+    },
+  }),
+
+  submitProofReward: defineAction({
+    description:
+      "Sends a proof for a one-time reward: Facebook follow needs the user's Facebook username + a screenshot; Trustpilot review needs a screenshot only. Fails if that task is already approved or already waiting for review. A rejected proof may be sent again.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      kind: z.enum(["facebook_follow", "trustpilot_review"]),
+      username: z.string().trim().max(120).optional(),
+      imageDataBase64: z.string().min(1).max(3_000_000),
+      imageMimeType: z.string().min(1).max(60),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const user = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      if (args.kind === "facebook_follow" && !args.username?.trim()) {
+        throw new Error("Enter your Facebook username first.");
+      }
+      if (
+        !["image/png", "image/jpeg", "image/webp"].includes(args.imageMimeType)
+      ) {
+        throw new Error("Please choose a PNG, JPG or WebP image.");
+      }
+      const bytes = Buffer.from(args.imageDataBase64, "base64");
+      if (bytes.length === 0 || bytes.length > 2_200_000) {
+        throw new Error("That image is too large — please pick one under 2 MB.");
+      }
+      const existing = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .where(
+          and(
+            eq(schema.proofSubmissions.userId, user.id),
+            eq(schema.proofSubmissions.kind, args.kind),
+          ),
+        );
+      if (existing.some((r) => r.status === "approved")) {
+        throw new Error("You have already completed this reward.");
+      }
+      if (existing.some((r) => r.status === "pending")) {
+        throw new Error("Your proof is already waiting for review.");
+      }
+      const key = `proof/user-${user.id}-${args.kind}-${Date.now()}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
+      const imageUrl = await ctx.blobs.getUrl(key);
+      await db.insert(schema.proofSubmissions).values({
+        userId: user.id,
+        kind: args.kind,
+        username:
+          args.kind === "facebook_follow" ? (args.username?.trim() ?? null) : null,
+        imageUrl,
+        status: "pending",
+      });
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  adminListProofRewards: defineAction({
+    description:
+      "Admin list of every proof-reward submission (newest first): who sent it, which task, Facebook username (Facebook only), proof screenshot, status and amount paid on Approve.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      submissions: z.array(
+        z.object({
+          id: z.number(),
+          userName: z.string(),
+          userEmail: z.string(),
+          kind: z.enum(["facebook_follow", "trustpilot_review"]),
+          username: z.string().nullable(),
+          imageUrl: z.string(),
+          status: z.enum(["pending", "approved", "rejected"]),
+          amountCents: z.number().nullable(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .orderBy(desc(schema.proofSubmissions.id))
+        .limit(100);
+      const userIds = [...new Set(rows.map((r) => r.userId))];
+      const users = userIds.length
+        ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds))
+        : [];
+      const byId = new Map(users.map((u) => [u.id, u]));
+      return {
+        submissions: rows.map((r) => ({
+          id: r.id,
+          userName: byId.get(r.userId)?.name ?? "TapOne user",
+          userEmail: byId.get(r.userId)?.email ?? "",
+          kind: r.kind,
+          username: r.username,
+          imageUrl: r.imageUrl,
+          status: r.status,
+          amountCents: r.amountCents,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  adminDecideProofReward: defineAction({
+    description:
+      "Admin decides a proof-reward submission. Approve credits the reward in full — the amount is read fresh from Admin → Settings at this moment, not at submit time — and the task disappears from that user's Redeem Code section forever. Reject credits nothing and the user may send a new proof. Only a pending submission can be decided, so an Approve can never pay twice.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      id: z.number().int().positive(),
+      decision: z.enum(["approved", "rejected"]),
+    }),
+    response: z.object({ ok: z.literal(true), amountCents: z.number() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .where(eq(schema.proofSubmissions.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Submission not found.");
+      if (row.status !== "pending") {
+        throw new Error("This submission has already been decided.");
+      }
+      const now = new Date();
+      if (args.decision === "rejected") {
+        await db
+          .update(schema.proofSubmissions)
+          .set({ status: "rejected", decidedAt: now })
+          .where(eq(schema.proofSubmissions.id, row.id));
+        ctx.invalidateQueries();
+        return { ok: true as const, amountCents: 0 };
+      }
+      // Approve: refuse if this user already has an approved row for
+      // this task (e.g. two pending proofs decided in a row) — one
+      // reward per user per task, ever.
+      const approved = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .where(
+          and(
+            eq(schema.proofSubmissions.userId, row.userId),
+            eq(schema.proofSubmissions.kind, row.kind),
+            eq(schema.proofSubmissions.status, "approved"),
+          ),
+        )
+        .limit(1);
+      if (approved.length > 0) {
+        throw new Error("This user has already received this reward.");
+      }
+      const settings = await getSettings(db);
+      const amountCents = settingInt(
+        settings,
+        row.kind === "facebook_follow"
+          ? "facebook_proof_amount_cents"
+          : "trustpilot_proof_amount_cents",
+      );
+      if (amountCents < 0) throw new Error("The reward amount is not valid.");
+      const users = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, row.userId))
+        .limit(1);
+      const target = users[0];
+      if (!target) throw new Error("That user no longer exists.");
+      const label =
+        row.kind === "facebook_follow"
+          ? "Facebook follow"
+          : "Trustpilot review";
+      const statements: BatchItem<"sqlite">[] = [
+        db
+          .update(schema.proofSubmissions)
+          .set({ status: "approved", amountCents, decidedAt: now })
+          .where(eq(schema.proofSubmissions.id, row.id)),
+        db
+          .update(schema.users)
+          .set({
+            balanceCents: target.balanceCents + amountCents,
+            totalEarnedCents: target.totalEarnedCents + amountCents,
+          })
+          .where(eq(schema.users.id, target.id)),
+        db.insert(schema.transactions).values({
+          userId: target.id,
+          kind: "proof_reward",
+          amountCents,
+          note: `Proof reward — ${label}`,
+        }),
+      ];
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      await checkLevelUps(db, target.id);
+      await syncWeeklyCheckin(db, target.id);
+      ctx.invalidateQueries();
+      return { ok: true as const, amountCents };
     },
   }),
 
