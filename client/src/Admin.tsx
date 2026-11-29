@@ -2521,6 +2521,7 @@ function LiveChatTab({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [blockDays, setBlockDays] = useState<Record<number, string>>({});
   const [busyUser, setBusyUser] = useState<number | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState<number | null>(null);
 
   const chat = useQuery({
     queryKey: ["admin-live-chat", token],
@@ -2579,6 +2580,20 @@ function LiveChatTab({ token }: { token: string }) {
     },
   });
 
+  const deleteMsg = useMutation({
+    mutationFn: async (messageId: number) =>
+      api.adminDeleteChatMessage({ adminToken: token, messageId }),
+    onSuccess: () => {
+      setDeleteBusy(null);
+      setError(null);
+      refresh();
+    },
+    onError: (e) => {
+      setDeleteBusy(null);
+      setError(e.message);
+    },
+  });
+
   const setManager = useMutation({
     mutationFn: async (args: { userId: number; isManager: boolean }) =>
       api.adminSetChatManager({
@@ -2602,8 +2617,8 @@ function LiveChatTab({ token }: { token: string }) {
       <h1 className="font-display text-2xl font-extrabold">Live Chat</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         The public chat inside Help — every message from every user, live.
-        Reply as Official TapOne, block or unblock users, and appoint chat
-        managers.
+        Reply as Official TapOne, block or unblock users, delete any
+        message, and appoint chat managers.
       </p>
 
       {chat.isPending ? (
@@ -2656,6 +2671,17 @@ function LiveChatTab({ token }: { token: string }) {
                       </span>
                     </p>
                     <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.body}</p>
+                    <button
+                      type="button"
+                      disabled={deleteBusy === m.id}
+                      onClick={() => {
+                        setDeleteBusy(m.id);
+                        deleteMsg.mutate(m.id);
+                      }}
+                      className="mt-1 rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
               ))
