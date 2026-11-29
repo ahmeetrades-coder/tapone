@@ -26,6 +26,18 @@
 //                user can redeem the same code only once, ever. The code
 //                text is stored on the row too, so the history survives
 //                even if the owner later deletes the code itself.
+// proofSubmissions — one-time proof rewards (owner order 2026-11-28):
+//                a user proves they followed TapOne on Facebook
+//                (kind facebook_follow: Facebook username + screenshot)
+//                or reviewed TapOne on Trustpilot (kind
+//                trustpilot_review: screenshot only, no username).
+//                status pending until the owner Approves or Rejects it
+//                in Admin → Proof Rewards. Approve credits the reward
+//                (amount read fresh from Admin → Settings at approve
+//                time) in full; Reject credits nothing and the user may
+//                send a new proof. One approved row per (user, kind),
+//                ever — an approved task disappears from the user's
+//                Redeem Code section and never comes back.
 // bannedCountries — countries the owner has banned; no new account may be
 //                created from a banned country (checked server-side at sign-up)
 // withdrawMethods — EXTRA withdraw payment methods the owner adds per
@@ -207,6 +219,7 @@ export const transactions = sqliteTable("transactions", {
       "affiliate_contest_prize",
       "level_reward",
       "redeem_code",
+      "proof_reward",
     ],
   }).notNull(),
   amountCents: integer("amount_cents").notNull(),
@@ -365,6 +378,36 @@ export const redeemRedemptions = sqliteTable("redeem_redemptions", {
   code: text("code").notNull(),
   userId: integer("user_id").notNull(),
   amountCents: integer("amount_cents").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// proof_submissions — see the header comment above. kind is one of
+// "facebook_follow" (username required) or "trustpilot_review"
+// (username is always null — screenshot only). imageUrl is the blob
+// URL of the proof screenshot (same blob storage as Help images).
+// amountCents is set only on Approve, from the Admin → Settings
+// amount in force at that moment. decidedAt is set on Approve or
+// Reject. A user may have several rows per kind (a Rejected proof
+// can be re-sent), but at most one "approved" row per (user, kind) —
+// enforced in the decide handler, which only ever approves a
+// "pending" row and refuses when an approved row already exists.
+export const proofSubmissions = sqliteTable("proof_submissions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  kind: text("kind", {
+    enum: ["facebook_follow", "trustpilot_review"],
+  }).notNull(),
+  username: text("username"),
+  imageUrl: text("image_url").notNull(),
+  status: text("status", {
+    enum: ["pending", "approved", "rejected"],
+  })
+    .notNull()
+    .default("pending"),
+  amountCents: integer("amount_cents"),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
