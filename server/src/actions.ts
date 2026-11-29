@@ -997,25 +997,37 @@ async function issueSession(
 // text once; users who already saw that version, or who finished
 // BOTH tasks, never get it. The amounts in the text are rendered
 // from the current Admin amounts at send time ({facebook_amount} /
-// {trustpilot_amount} → $0.10), so raising an amount never leaves
-// the sent text lying.
+// {trustpilot_amount} → $0.10, {total_amount} → $0.20 by default),
+// so raising an amount never leaves the sent text lying. Note:
+// users who already received version 1 (the old long text) do NOT
+// automatically get the short default — the short text goes to
+// users who have not received any version yet, and to everyone
+// again only if the owner edits the message in Admin (which bumps
+// the version). The once-only rule is unchanged.
 function renderProofInviteMessage(
   settings: Record<string, string>,
 ): { title: string; body: string } {
   const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  const facebookCents = settingInt(settings, "facebook_proof_amount_cents");
+  const trustpilotCents = settingInt(settings, "trustpilot_proof_amount_cents");
+  // Placeholders rendered from the current Admin amounts at send
+  // time — {total_amount} is the two rewards added together (fix
+  // round 1, 2026-11-28). Older placeholders still work in a custom
+  // Admin text.
+  const render = (text: string) =>
+    text
+      .replaceAll("{facebook_amount}", money(facebookCents))
+      .replaceAll("{trustpilot_amount}", money(trustpilotCents))
+      .replaceAll("{total_amount}", money(facebookCents + trustpilotCents));
+  // Short default (fix round 1, 2026-11-28 — owner order: the old
+  // default was too long in the announcement). With default amounts
+  // the title reads "Two quick tasks — earn $0.20". The Admin
+  // textarea stays editable; editing it bumps the version and the
+  // new text goes out once, as before.
   const template =
     settings["proof_notification_message"] ??
-    "Complete two quick tasks and earn {facebook_amount} each: follow TapOne on Facebook and review TapOne on Trustpilot. Open Redeem Code, submit your screenshot for each task, and the reward will be added to your balance once approved.";
-  const body = template
-    .replaceAll(
-      "{facebook_amount}",
-      money(settingInt(settings, "facebook_proof_amount_cents")),
-    )
-    .replaceAll(
-      "{trustpilot_amount}",
-      money(settingInt(settings, "trustpilot_proof_amount_cents")),
-    );
-  return { title: "Two quick tasks — earn rewards", body };
+    "Follow TapOne on Facebook and review us on Trustpilot. Submit your screenshot in Redeem Code.";
+  return { title: render("Two quick tasks — earn {total_amount}"), body: render(template) };
 }
 
 async function maybeSendProofInviteNotification(
@@ -5569,35 +5581,35 @@ export const Actions = {
 
   sendHelpMessage: defineAction({
     description:
-      "Sends a help message from the signed-in user to the admin inbox. Optional screenshot/photo (PNG/JPG/WebP, under 2 MB) is stored as a site blob. The appeal starts as Pending until the admin approves it, and a copy is emailed to the business inbox (info@tapone.store) when RESEND_API_KEY is set.",
+      "Sends a help message from the signed-in user to the admin inbox. A screenshot/photo (PNG/JPG/WebP, under 2 MB) is REQUIRED (owner order 2026-11-28) and stored as a site blob. The appeal starts as Pending until the admin approves it, and a copy is emailed to the business inbox (info@tapone.store) when RESEND_API_KEY is set.",
     request: z.object({
       token: z.string().min(1).max(200),
       subject: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
-      imageDataBase64: z.string().min(1).max(3_000_000).optional(),
-      imageMimeType: z.string().min(1).max(60).optional(),
+      imageDataBase64: z.string().min(1).max(3_000_000),
+      imageMimeType: z.string().min(1).max(60),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
+      // Photo is REQUIRED (owner order 2026-11-28): the request
+      // schema above already rejects a missing photo, and the
+      // client blocks sending without one — this handler is the
+      // server-side enforcement for any other caller.
       let imageUrl: string | null = null;
-      if (args.imageDataBase64) {
-        if (!args.imageMimeType)
-          throw new Error("Please attach the image again.");
-        if (
-          !["image/png", "image/jpeg", "image/webp"].includes(
-            args.imageMimeType,
-          )
+      if (
+        !["image/png", "image/jpeg", "image/webp"].includes(
+          args.imageMimeType,
         )
-          throw new Error("Please choose a PNG, JPG or WebP image.");
-        const bytes = Buffer.from(args.imageDataBase64, "base64");
-        if (bytes.length === 0 || bytes.length > 2_200_000)
-          throw new Error("That image is too large — please pick one under 2 MB.");
-        const key = `help/user-${user.id}-${Date.now()}`;
-        await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
-        imageUrl = await ctx.blobs.getUrl(key);
-      }
+      )
+        throw new Error("Please choose a PNG, JPG or WebP image.");
+      const bytes = Buffer.from(args.imageDataBase64, "base64");
+      if (bytes.length === 0 || bytes.length > 2_200_000)
+        throw new Error("That image is too large — please pick one under 2 MB.");
+      const key = `help/user-${user.id}-${Date.now()}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
+      imageUrl = await ctx.blobs.getUrl(key);
       const inserted = await db
         .insert(schema.messages)
         .values({
@@ -9943,6 +9955,33 @@ export const Actions = {
   // follow and paying for a Trustpilot review both break those
   // platforms' rules. The screenshot proof only stops fake claims.
 
+  // Fix round 1 (2026-11-28): the invite used to fire only on
+  // sign-in, so a pre-existing user who stays logged in never got
+  // it (live-verified: bell showed "No announcements yet" after a
+  // reload). The Dashboard now also calls this once on load, so
+  // every user gets the invite once — old or new — without waiting
+  // for their next sign-in. The once-only rule is unchanged: the
+  // same maybeSendProofInviteNotification runs, with its
+  // per-user-per-version send rows, so repeated loads never spam.
+  ensureProofInvite: defineAction({
+    description:
+      "One-time proof-rewards invite check for the signed-in user: sends the English invite to their bell once if they still have a proof task incomplete and have not received the current message version. Safe to call on every dashboard load — it never sends twice for the same version.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const settings = await getSettings(db);
+      try {
+        await maybeSendProofInviteNotification(db, user.id, settings);
+      } catch {
+        // Best-effort: a failure here must never break the dashboard.
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   getProofRewards: defineAction({
     description:
       "One-time proof rewards (Redeem Code section): the signed-in user's status for each task — approved, pending, rejected or never sent — plus the reward amounts currently set in Admin → Settings.",
@@ -10183,6 +10222,11 @@ export const Actions = {
           userId: target.id,
           title: "Proof reward approved",
           body: `Your ${label} task was approved — $${(amountCents / 100).toFixed(2)} was added to your balance.`,
+          // Fix round 1: target "contact" marks this as a
+          // proof-reward notification — the bell shows the small
+          // gift icon in front of its text (same as the invite),
+          // and tapping it opens Redeem Code, where the task lived.
+          target: "contact",
         }),
       ];
       const [first, ...rest] = statements;
