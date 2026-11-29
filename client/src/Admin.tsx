@@ -27,7 +27,7 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "deploy";
+type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "deploy";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -46,6 +46,7 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "settings", label: "Settings" },
   { id: "sitecontrols", label: "Site Controls" },
   { id: "redeem", label: "Redeem Codes" },
+  { id: "proof", label: "Proof Rewards" },
   { id: "deploy", label: "GitHub & Deploy" },
 ];
 
@@ -190,6 +191,7 @@ export function Admin() {
         {tab === "settings" && <SettingsTab token={token} />}
         {tab === "sitecontrols" && <SiteControlsTab token={token} />}
         {tab === "redeem" && <RedeemCodesTab token={token} />}
+        {tab === "proof" && <ProofRewardsTab token={token} />}
         {tab === "deploy" && <DeployTab token={token} />}
 
         <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
@@ -4130,6 +4132,156 @@ function PartnerCallbacksTab({ token }: { token: string }) {
 
 // ---------------------------------------------------------- redeem codes
 //
+// Admin → Proof Rewards (owner order 2026-11-28): one-time proof
+// rewards from the Redeem Code section. Every submission shows who
+// sent it, which task, the Facebook username (Facebook only), the
+// proof screenshot (click it to open it full-size), when it was sent
+// and its status. Approve credits the reward in full — the amount is
+// read fresh from Admin → Settings at that moment, so changing the
+// amounts there changes what future Approves pay. Reject credits
+// nothing and lets the user send a new proof. Only a pending
+// submission can be decided, so an Approve can never pay twice.
+function ProofRewardsTab({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const list = useQuery({
+    queryKey: ["admin-proof-rewards", token],
+    queryFn: () => api.adminListProofRewards({ adminToken: token }),
+    refetchInterval: 5000,
+  });
+  const submissions = list.data?.submissions ?? [];
+
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: ["admin-proof-rewards", token] });
+
+  const decide = useMutation({
+    mutationFn: async (args: { id: number; decision: "approved" | "rejected" }) =>
+      api.adminDecideProofReward({
+        adminToken: token,
+        id: args.id,
+        decision: args.decision,
+      }),
+    onSuccess: () => {
+      setBusyId(null);
+      setError(null);
+      refresh();
+    },
+    onError: (e) => {
+      setBusyId(null);
+      setError(e.message);
+    },
+  });
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-extrabold">Proof Rewards</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        One-time proof rewards from the Redeem Code section. Check the
+        screenshot, then Approve to pay the reward in full (the amount
+        is the one in Settings → Money right now) or Reject to let the
+        user send a new proof. An approved task never shows to that
+        user again.
+      </p>
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+      {list.isPending ? (
+        <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
+      ) : list.isError ? (
+        <p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">
+          {list.error.message}
+        </p>
+      ) : submissions.length === 0 ? (
+        <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+          No proof submissions yet.
+        </p>
+      ) : (
+        <section className="mt-5 space-y-3" aria-label="Proof submissions">
+          {submissions.map((s) => (
+            <div
+              key={s.id}
+              className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]"
+            >
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-bold">{s.userName}</span>
+                <span className="text-[var(--dim)]">{s.userEmail}</span>
+                <span
+                  className={
+                    s.status === "approved"
+                      ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                      : s.status === "rejected"
+                        ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-600 dark:text-red-400"
+                        : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-bold text-[#9a6200] dark:text-[var(--gold)]"
+                  }
+                >
+                  {s.status === "approved"
+                    ? "Approved"
+                    : s.status === "rejected"
+                      ? "Rejected"
+                      : "Pending"}
+                </span>
+                <span className="ml-auto text-xs text-[var(--dim)]">
+                  {fmtDateTime(s.createdAt)}
+                </span>
+              </p>
+              <p className="mt-1 text-sm">
+                <span className="font-semibold">
+                  {s.kind === "facebook_follow"
+                    ? "Facebook follow"
+                    : "Trustpilot review"}
+                </span>
+                {s.username && (
+                  <span className="text-[var(--dim)]"> · Facebook username: {s.username}</span>
+                )}
+                {s.amountCents !== null && (
+                  <span className="text-[var(--dim)]"> · Paid {fmt(s.amountCents)}</span>
+                )}
+              </p>
+              <a href={s.imageUrl} target="_blank" rel="noreferrer" aria-label="Open proof screenshot full-size">
+                <img
+                  src={s.imageUrl}
+                  alt="Proof screenshot"
+                  className="mt-2 max-h-56 rounded-xl object-contain ring-1 ring-[var(--border)]"
+                />
+              </a>
+              {s.status === "pending" && (
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === s.id}
+                    onClick={() => {
+                      setBusyId(s.id);
+                      decide.mutate({ id: s.id, decision: "approved" });
+                    }}
+                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === s.id}
+                    onClick={() => {
+                      setBusyId(s.id);
+                      decide.mutate({ id: s.id, decision: "rejected" });
+                    }}
+                    className="rounded-full bg-red-500/10 px-5 py-2 text-sm font-bold text-red-600 ring-1 ring-red-500/30 transition hover:bg-red-500/20 disabled:opacity-60 dark:text-red-400"
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
 // Admin → Redeem Codes (owner order 2026-11-27): the owner creates a
 // code — the code text is typed by the owner (TAPONE10, EID2026, any
 // text), plus the dollar amount and the max number of uses. A code
@@ -4398,6 +4550,11 @@ function SettingsTab({ token }: { token: string }) {
   const [minWithdraw, setMinWithdraw] = useState("");
   const [dailyContestTotal, setDailyContestTotal] = useState("");
   const [affiliateContestTotal, setAffiliateContestTotal] = useState("");
+  // One-time proof rewards (owner order 2026-11-28): what Approve pays
+  // for a Facebook follow proof and for a Trustpilot review proof.
+  // Default $0.10 each; 0 = Approve pays nothing.
+  const [facebookProofAmount, setFacebookProofAmount] = useState("");
+  const [trustpilotProofAmount, setTrustpilotProofAmount] = useState("");
   const [userSharePct, setUserSharePct] = useState("");
   // Affiliate commission rates (owner order 2026-11-28): the first
   // rate is the inviter's % of an invitee's FIRST approved
@@ -4439,6 +4596,8 @@ function SettingsTab({ token }: { token: string }) {
       setMinWithdraw((s.minWithdrawCents / 100).toFixed(2));
       setDailyContestTotal((s.dailyContestTotalCents / 100).toFixed(2));
       setAffiliateContestTotal((s.affiliateContestTotalCents / 100).toFixed(2));
+      setFacebookProofAmount((s.facebookProofAmountCents / 100).toFixed(2));
+      setTrustpilotProofAmount((s.trustpilotProofAmountCents / 100).toFixed(2));
       setUserSharePct(String(s.userSharePct));
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
       setAffiliateLifetimePct(String(s.affiliateSpendingPct));
@@ -4473,6 +4632,13 @@ function SettingsTab({ token }: { token: string }) {
       const affiliateContestTotalCents = toCents(affiliateContestTotal);
       if (affiliateContestTotalCents === null)
         throw new Error("Affiliate Contest total must be a valid dollar amount (0 = no contest prizes).");
+      // One-time proof rewards: what Approve pays for each task.
+      const facebookProofAmountCents = toCents(facebookProofAmount);
+      if (facebookProofAmountCents === null)
+        throw new Error("Facebook follow reward must be a valid dollar amount (0 = no reward).");
+      const trustpilotProofAmountCents = toCents(trustpilotProofAmount);
+      if (trustpilotProofAmountCents === null)
+        throw new Error("Trustpilot review reward must be a valid dollar amount (0 = no reward).");
       const pct = (raw: string, label: string) => {
         const n = Number.parseInt(raw, 10);
         if (!Number.isFinite(n) || n < 0 || n > 100)
@@ -4545,6 +4711,8 @@ function SettingsTab({ token }: { token: string }) {
         minWithdrawCents,
         dailyContestTotalCents,
         affiliateContestTotalCents,
+        facebookProofAmountCents,
+        trustpilotProofAmountCents,
         userSharePct: pct(userSharePct, "User share"),
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
         affiliateSpendingPct: pct(affiliateLifetimePct, "Lifetime withdrawal commission"),
@@ -4801,6 +4969,20 @@ function SettingsTab({ token }: { token: string }) {
                   const ladder = affiliateContestLadderPreview(total);
                   return ` Top 3 win ${fmt(ladder[0] ?? 0)} / ${fmt(ladder[1] ?? 0)} / ${fmt(ladder[2] ?? 0)}.`;
                 })()}
+              </p>
+            </div>
+            <div>
+              <label htmlFor="set-fb-proof" className="text-sm font-semibold">Facebook follow reward ($)</label>
+              <input id="set-fb-proof" value={facebookProofAmount} onChange={(e) => setFacebookProofAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                Paid in full when you Approve a Facebook follow proof. Applies to future Approves.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="set-tp-proof" className="text-sm font-semibold">Trustpilot review reward ($)</label>
+              <input id="set-tp-proof" value={trustpilotProofAmount} onChange={(e) => setTrustpilotProofAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                Paid in full when you Approve a Trustpilot review proof. Applies to future Approves.
               </p>
             </div>
             <div>
