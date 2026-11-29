@@ -169,6 +169,25 @@ export function Dashboard({
 
   const user = me.data?.user;
 
+  // Fix round 1 (2026-11-28): the proof invite used to fire only
+  // on sign-in, so a user who stays logged in never got it. Check
+  // once per dashboard load too — the server sends it at most once
+  // per message version, so repeated loads never spam. Then refresh
+  // the bell so a fresh invite shows its badge right away.
+  const inviteCheckedRef = useRef(false);
+  useEffect(() => {
+    if (inviteCheckedRef.current) return;
+    inviteCheckedRef.current = true;
+    void api
+      .ensureProofInvite({ token })
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ["announcements", token] });
+      })
+      .catch(() => {
+        // Best-effort: the bell simply gets the invite on a later load.
+      });
+  }, [token, queryClient]);
+
   // The dark/light choice saved on the account wins over the device copy.
   const savedTheme = user?.theme;
   useEffect(() => {
@@ -1300,7 +1319,12 @@ function GameCard({
             <img
               src={item.imageUrl}
               alt={item.title}
-              className="relative h-full w-full object-contain"
+              // Fix round 1 (2026-11-28): the sharp picture sits
+              // INSET (p-2) inside its box instead of edge to edge,
+              // so artwork that bleeds to the source file's own
+              // edges (e.g. Snake Slide) also fits fully inside —
+              // no crop, no zoom, blurred backdrop unchanged behind.
+              className="relative h-full w-full object-contain p-2"
               loading="lazy"
               onError={() => setImgOk(false)}
             />
@@ -1367,7 +1391,11 @@ function FeedGameCard({
             <img
               src={art}
               alt={title}
-              className="relative h-full w-full object-contain"
+              // Fix round 1 (2026-11-28): same inset as GameCard —
+              // the sharp picture sits inside its box with a small
+              // margin on all sides, for every game on every
+              // IP/country, Android and iOS.
+              className="relative h-full w-full object-contain p-2"
               loading="lazy"
               onError={() => setImgOk(false)}
             />
@@ -2953,6 +2981,51 @@ function SocialLogo({ imageUrl, label }: { imageUrl: string; label: string }) {
   );
 }
 
+// Small brand mark for the one-time reward task cards (fix round 1,
+// 2026-11-28): the Facebook card reuses the owner's own Facebook
+// logo image from the social link (the same picture as the top
+// card), the Trustpilot card uses a small green star (Trustpilot's
+// mark). Both are SMALL icons next to the title — never a second
+// big Facebook logo card/button (owner order).
+function TaskBrandIcon({
+  kind,
+  imageUrl,
+}: {
+  kind: "facebook" | "trustpilot";
+  imageUrl?: string;
+}) {
+  if (kind === "facebook") {
+    if (imageUrl) {
+      return (
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          className="h-6 w-6 shrink-0 rounded-full bg-white object-contain p-0.5 ring-1 ring-[var(--border)]"
+        />
+      );
+    }
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1877f2] font-display text-sm font-extrabold text-white"
+      >
+        f
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#00b67a]"
+    >
+      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-white">
+        <path d="M12 2.5l2.95 6.3 6.9.8-5.1 4.7 1.35 6.8L12 17.9l-6.1 3.2 1.35-6.8-5.1-4.7 6.9-.8L12 2.5z" />
+      </svg>
+    </span>
+  );
+}
+
 function RedeemTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const home = useQuery({
@@ -2991,13 +3064,16 @@ function RedeemTab({ token }: { token: string }) {
   // cannot be re-sent; a Rejected task shows again and may be sent
   // again. The top Facebook social card and the code box above are
   // NOT part of this: they stay exactly as-is, always visible.
-  // The cards here are plain text rows on purpose — the owner said a
-  // second big Facebook logo card would look bad.
+  // Each task title carries ONE small brand icon (fix round 1) — a
+  // second big Facebook logo card would still look bad, so there
+  // is none.
   const proofs = useQuery({
     queryKey: ["proof-rewards", token],
     queryFn: () => api.getProofRewards({ token }),
   });
   const facebookUrl = links.find((l) => l.platform === "facebook")?.url ?? "";
+  const facebookImageUrl =
+    links.find((l) => l.platform === "facebook")?.imageUrl ?? "";
   const [fbUsername, setFbUsername] = useState("");
   const [fbImage, setFbImage] = useState<{
     fileName: string;
@@ -3160,13 +3236,13 @@ function RedeemTab({ token }: { token: string }) {
         )}
       </section>
 
-      {/* One-time rewards — below the code box, plain text rows only.
-          No second Facebook logo card here (owner order: a second
-          Facebook would look bad). The top Facebook social card and
-          the code box above stay untouched. A task whose proof was
-          Approved never renders again for that user; a Pending task
-          renders as Pending with no form; a Rejected task renders
-          again so the user can send a new proof. */}
+      {/* One-time rewards — below the code box. One SMALL brand
+          icon per task title (fix round 1) — no second big
+          Facebook logo card (owner order). The top Facebook social
+          card and the code box above stay untouched. A task whose
+          proof was Approved never renders again for that user; a
+          Pending task renders as Pending with no form; a Rejected
+          task renders again so the user can send a new proof. */}
       {proofs.data &&
         (proofs.data.facebook !== "approved" ||
           proofs.data.trustpilot !== "approved") && (
@@ -3183,8 +3259,11 @@ function RedeemTab({ token }: { token: string }) {
 
             {proofs.data.facebook !== "approved" && (
               <div className="mt-4 border-t border-[var(--border)] pt-4">
-                <p className="font-display text-base font-bold">
-                  Follow us on Facebook — Get {fmt(proofs.data.facebookAmountCents)}
+                <p className="flex items-center gap-2 font-display text-base font-bold">
+                  <TaskBrandIcon kind="facebook" imageUrl={facebookImageUrl} />
+                  <span>
+                    Follow us on Facebook — Get {fmt(proofs.data.facebookAmountCents)}
+                  </span>
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                   {facebookUrl ? (
@@ -3262,8 +3341,11 @@ function RedeemTab({ token }: { token: string }) {
 
             {proofs.data.trustpilot !== "approved" && (
               <div className="mt-4 border-t border-[var(--border)] pt-4">
-                <p className="font-display text-base font-bold">
-                  Review us on Trustpilot — Get {fmt(proofs.data.trustpilotAmountCents)}
+                <p className="flex items-center gap-2 font-display text-base font-bold">
+                  <TaskBrandIcon kind="trustpilot" />
+                  <span>
+                    Review us on Trustpilot — Get {fmt(proofs.data.trustpilotAmountCents)}
+                  </span>
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                   <a
@@ -3346,8 +3428,19 @@ function RedeemTab({ token }: { token: string }) {
 //
 // Owner broadcasts (announcements + events) land here for every user:
 // the bell sits next to Balance, shows the unread count, and opens the
-// list. Opening an item (or "Mark all as read") marks it read and the
-// badge drops.
+// list. Read rules (owner order 2026-11-28, verified in code, fix
+// round 1 only finished the missing parts — see below):
+// - Every notification STAYS in the list until marked read; nothing
+//   disappears when it is read, it just loses the NEW badge and the
+//   highlight. Read state lives in announcement_reads (one row per
+//   user per announcement, written onConflictDoNothing), so a read
+//   notification never comes back as unread on reload.
+// - "Mark all as read" is ALWAYS visible in the panel (disabled
+//   when nothing is unread) and marks every listed item read at
+//   once; the badge clears but the items stay listed.
+// - Opening one item marks that one read. One announcement row is
+//   one list entry — the list is deduped by id here as well, so a
+//   notification can never appear twice.
 
 function NotificationBell({
   token,
@@ -3368,6 +3461,16 @@ function NotificationBell({
     queryFn: () => api.getAnnouncements({ token }),
   });
   const unread = list.data?.unreadCount ?? 0;
+
+  // One row, one entry: the server returns one row per announcement
+  // id, but the list is deduped here too, so a notification can
+  // never appear twice in the bell (owner order 2026-11-28).
+  const seenIds = new Set<number>();
+  const items = (list.data?.announcements ?? []).filter((a) => {
+    if (seenIds.has(a.id)) return false;
+    seenIds.add(a.id);
+    return true;
+  });
 
   const mark = useMutation({
     mutationFn: async (announcementId?: number) =>
@@ -3405,22 +3508,24 @@ function NotificationBell({
           <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <span className="font-display text-sm font-bold">Notifications</span>
-              {unread > 0 && (
-                <button
-                  type="button"
-                  disabled={mark.isPending}
-                  onClick={() => mark.mutate(undefined)}
-                  className="text-xs font-bold text-[var(--brand-deep)] disabled:opacity-60"
-                >
-                  Mark all as read
-                </button>
-              )}
+              {/* Always visible (fix round 1): it used to render only
+                  while unread > 0. Disabled when nothing is unread —
+                  tapping it marks every listed item read at once, the
+                  badge clears, and the items STAY in the list. */}
+              <button
+                type="button"
+                disabled={mark.isPending || unread === 0}
+                onClick={() => mark.mutate(undefined)}
+                className="text-xs font-bold text-[var(--brand-deep)] disabled:opacity-40"
+              >
+                Mark all as read
+              </button>
             </span>
             <span className="block max-h-96 overflow-y-auto">
               {list.isPending ? (
                 <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">Loading…</span>
-              ) : list.data && list.data.announcements.length > 0 ? (
-                list.data.announcements.map((a) => (
+              ) : items.length > 0 ? (
+                items.map((a) => (
                   <button
                     key={a.id}
                     type="button"
@@ -3466,7 +3571,24 @@ function NotificationBell({
                         {fmtDate(a.createdAt)}
                       </span>
                     </span>
-                    <span className="mt-1 block text-sm font-bold">{a.title}</span>
+                    <span className="mt-1 flex items-start gap-1.5 text-sm font-bold">
+                      {/* Gift icon, fix round 1 (owner order): reward
+                          notifications — the proof invite and the
+                          proof approval notice, both carrying target
+                          "contact" — show the same small gift icon
+                          the Redeem Code menu uses, in front of the
+                          message text. Withdrawal notices and
+                          broadcasts keep their current look. */}
+                      {a.target === "contact" && (
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                        >
+                          {Icons.gift("h-4 w-4")}
+                        </span>
+                      )}
+                      <span>{a.title}</span>
+                    </span>
                     <span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
                       {a.body}
                     </span>
@@ -3518,18 +3640,19 @@ function HelpTab({ token }: { token: string }) {
   };
 
   const send = useMutation({
-    mutationFn: async () =>
-      api.sendHelpMessage({
+    // The photo is REQUIRED (fix round 1): onSubmit already blocks
+    // without one, and this guard keeps the types honest — the
+    // server schema now requires both photo fields.
+    mutationFn: async () => {
+      if (!imageData) throw new Error("Please add a photo.");
+      return api.sendHelpMessage({
         token,
         subject: subject.trim(),
         body: body.trim(),
-        ...(imageData
-          ? {
-              imageDataBase64: imageData.dataBase64,
-              imageMimeType: imageData.mimeType,
-            }
-          : {}),
-      }),
+        imageDataBase64: imageData.dataBase64,
+        imageMimeType: imageData.mimeType,
+      });
+    },
     onSuccess: () => {
       setSubject("");
       setBody("");
@@ -3563,6 +3686,13 @@ function HelpTab({ token }: { token: string }) {
           }
           if (!body.trim()) {
             setFormError("Please write your message first.");
+            return;
+          }
+          // Fix round 1 (2026-11-28, owner order): a photo is
+          // REQUIRED — a Help message cannot be sent without one.
+          // The server enforces this too.
+          if (!imageData) {
+            setFormError("Please add a photo.");
             return;
           }
           send.mutate();
@@ -3607,7 +3737,7 @@ function HelpTab({ token }: { token: string }) {
         </div>
         <div className="mt-3">
           <label htmlFor="help-image" className="text-sm font-semibold">
-            Photo <span className="font-normal text-[var(--dim)]">(optional — a screenshot of the problem)</span>
+            Photo <span className="font-normal text-[var(--dim)]">(required — a screenshot of the problem)</span>
           </label>
           <input
             id="help-image"
