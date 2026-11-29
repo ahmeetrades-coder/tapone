@@ -272,7 +272,7 @@ export function Dashboard({
                 Balance {fmt(user.balanceCents)}
               </span>
             )}
-            {user && <NotificationBell token={token} />}
+            {user && <NotificationBell token={token} onOpenTab={pick} />}
             {user && (
               <span className="relative">
                 <button
@@ -3349,7 +3349,18 @@ function RedeemTab({ token }: { token: string }) {
 // list. Opening an item (or "Mark all as read") marks it read and the
 // badge drops.
 
-function NotificationBell({ token }: { token: string }) {
+function NotificationBell({
+  token,
+  onOpenTab,
+}: {
+  token: string;
+  // Deep-link: when a notification carries a target tab, tapping it
+  // opens that section directly (owner order 2026-11-28) — the proof
+  // invite opens Redeem Code ("contact"), a withdraw approve/reject
+  // opens Withdraw ("withdraw"). The Dashboard passes `pick`, which
+  // also respects Site Controls (a hidden section cannot be opened).
+  onOpenTab?: (tab: DashboardTab) => void;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const list = useQuery({
@@ -3415,6 +3426,16 @@ function NotificationBell({ token }: { token: string }) {
                     type="button"
                     onClick={() => {
                       if (!a.read) mark.mutate(a.id);
+                      // Deep-link: a notification with a target opens
+                      // that section directly and closes the bell; one
+                      // without a target only marks itself read, as
+                      // before. The target is validated against the
+                      // known tabs, so a stale value can never open
+                      // anything strange.
+                      if (a.target && onOpenTab && TABS.some((t) => t.id === a.target)) {
+                        setOpen(false);
+                        onOpenTab(a.target as DashboardTab);
+                      }
                     }}
                     className={`block w-full border-b border-[var(--border)] px-4 py-3 text-left last:border-b-0 ${
                       a.read ? "" : "bg-[var(--pill)]"
