@@ -5438,7 +5438,7 @@ export const Actions = {
       "Sends a help message from the signed-in user to the admin inbox. Optional screenshot/photo (PNG/JPG/WebP, under 2 MB) is stored as a site blob. The appeal starts as Pending until the admin approves it, and a copy is emailed to the business inbox (info@tapone.store) when RESEND_API_KEY is set.",
     request: z.object({
       token: z.string().min(1).max(200),
-      subject: z.string().trim().max(120).default(""),
+      subject: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
       imageDataBase64: z.string().min(1).max(3_000_000).optional(),
       imageMimeType: z.string().min(1).max(60).optional(),
@@ -5609,6 +5609,38 @@ export const Actions = {
       await db
         .delete(schema.chatBlocks)
         .where(eq(schema.chatBlocks.userId, args.userId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  managerDeleteChatMessage: defineAction({
+    description:
+      "A chat manager deletes one Live Chat message so no user sees it any more. A manager cannot delete Official TapOne messages or their own messages; the owner deletes those from the Admin panel.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      messageId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const manager = await requireUser(ctx, args.token);
+      if (manager.isChatManager !== 1)
+        throw new Error("Only a chat manager can do this.");
+      const rows = await db
+        .select()
+        .from(schema.chatMessages)
+        .where(eq(schema.chatMessages.id, args.messageId))
+        .limit(1);
+      const target = rows[0];
+      if (!target) throw new Error("That message no longer exists.");
+      if (target.role === "owner")
+        throw new Error("Official TapOne messages cannot be deleted by a manager.");
+      if (target.userId === manager.id)
+        throw new Error("You cannot delete your own message.");
+      await db
+        .delete(schema.chatMessages)
+        .where(eq(schema.chatMessages.id, args.messageId));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -8401,6 +8433,25 @@ export const Actions = {
       await db
         .delete(schema.chatBlocks)
         .where(eq(schema.chatBlocks.userId, args.userId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminDeleteChatMessage: defineAction({
+    description:
+      "The owner deletes one Live Chat message from the Admin panel. The message is removed for every user — nobody sees it afterwards.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      messageId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.chatMessages)
+        .where(eq(schema.chatMessages.id, args.messageId));
       ctx.invalidateQueries();
       return { ok: true };
     },
