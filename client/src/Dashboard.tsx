@@ -3539,7 +3539,7 @@ function NotificationBell({
                     <span className="flex items-center gap-2">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
-                          a.kind === "event"
+                          a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
                             : a.kind === "withdrawal"
                               ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
@@ -3550,7 +3550,9 @@ function NotificationBell({
                           ? "Event"
                           : a.kind === "withdrawal"
                             ? "Withdrawal"
-                            : "Announcement"}
+                            : a.kind === "contest"
+                              ? "Contest"
+                              : "Announcement"}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -3567,9 +3569,12 @@ function NotificationBell({
                           proof approval notice, both carrying target
                           "contact" — show the same small gift icon
                           the Redeem Code menu uses, in front of the
-                          message text. Withdrawal notices and
-                          broadcasts keep their current look. */}
-                      {a.target === "contact" && (
+                          message text. Contest prize notices (kind
+                          "contest", auto-settle 2026-11-29) are
+                          rewards too, so they get the same icon.
+                          Withdrawal notices and broadcasts keep their
+                          current look. */}
+                      {(a.target === "contact" || a.kind === "contest") && (
                         <span
                           aria-hidden="true"
                           className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"

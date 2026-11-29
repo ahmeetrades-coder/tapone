@@ -426,23 +426,9 @@ function Overview({
 // ------------------------------------------------------- daily contest
 
 function DailyContestOverview({ token }: { token: string }) {
-  const queryClient = useQueryClient();
   const contest = useQuery({
     queryKey: ["admin-daily-contest", token],
     queryFn: () => api.adminGetDailyContest({ adminToken: token }),
-  });
-  const [settleMsg, setSettleMsg] = useState<string | null>(null);
-  const settle = useMutation({
-    mutationFn: () => api.adminSettleDailyContest({ adminToken: token }),
-    onSuccess: (r) => {
-      setSettleMsg(
-        r.settledDays.length > 0
-          ? `Settled and paid: ${r.settledDays.join(", ")}`
-          : "Nothing to settle — every finished day is already paid.",
-      );
-      void queryClient.invalidateQueries({ queryKey: ["admin-daily-contest", token] });
-    },
-    onError: (e) => setSettleMsg(e.message),
   });
   const d = contest.data;
   return (
@@ -451,6 +437,10 @@ function DailyContestOverview({ token }: { token: string }) {
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Top 30 by each day&apos;s offer, survey and game earnings. Prizes are paid in full to the winners&apos;
         balances when the day ends at midnight UTC. The pool total is set in Settings → Money.
+      </p>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+        Settlement is automatic — every finished day settles by itself at 00:00 UTC, even if no one opens
+        Admin. There is no settle button any more.
       </p>
       {contest.isPending ? (
         <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
@@ -489,18 +479,6 @@ function DailyContestOverview({ token }: { token: string }) {
               </ul>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettleMsg(null);
-              settle.mutate();
-            }}
-            disabled={settle.isPending}
-            className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition disabled:opacity-50"
-          >
-            {settle.isPending ? "Settling…" : "Settle finished days now"}
-          </button>
-          {settleMsg && <p className="mt-2 text-sm text-[var(--dim)]">{settleMsg}</p>}
         </>
       )}
     </section>
@@ -508,24 +486,10 @@ function DailyContestOverview({ token }: { token: string }) {
 }
 
 function AffiliateContestOverview({ token }: { token: string }) {
-  const queryClient = useQueryClient();
-  const [settleMsg, setSettleMsg] = useState<string | null>(null);
   const contest = useQuery({
     queryKey: ["admin-affiliate-contest", token],
     queryFn: () => api.adminGetAffiliateContest({ adminToken: token }),
     retry: false,
-  });
-  const settle = useMutation({
-    mutationFn: () => api.adminSettleAffiliateContest({ adminToken: token }),
-    onSuccess: (r) => {
-      setSettleMsg(
-        r.settledWeeks.length > 0
-          ? `Settled and paid: ${r.settledWeeks.join(", ")}`
-          : "Nothing to settle — every finished week is already paid.",
-      );
-      void queryClient.invalidateQueries({ queryKey: ["admin-affiliate-contest", token] });
-    },
-    onError: (e) => setSettleMsg(e.message),
   });
   const d = contest.data;
   return (
@@ -535,6 +499,10 @@ function AffiliateContestOverview({ token }: { token: string }) {
         Top 30 by valid invites each week — an invite counts only when the invited user&apos;s first withdrawal is
         approved that week. Prizes are paid in full to the winners&apos; balances when the week ends on Monday 00:00
         UTC. The pool total is set in Settings → Money.
+      </p>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+        Settlement is automatic — every finished week settles by itself on Monday 00:00 UTC, even if no one
+        opens Admin. There is no settle button any more.
       </p>
       {contest.isPending ? (
         <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
@@ -575,18 +543,6 @@ function AffiliateContestOverview({ token }: { token: string }) {
               </ul>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettleMsg(null);
-              settle.mutate();
-            }}
-            disabled={settle.isPending}
-            className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition disabled:opacity-50"
-          >
-            {settle.isPending ? "Settling…" : "Settle finished weeks now"}
-          </button>
-          {settleMsg && <p className="mt-2 text-sm text-[var(--dim)]">{settleMsg}</p>}
         </>
       )}
     </section>
