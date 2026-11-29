@@ -61,6 +61,7 @@ const KIND_LABELS: Record<string, string> = {
   affiliate_contest_prize: "Affiliate Contest prize",
   level_reward: "Level reward",
   redeem_code: "Redeem code reward",
+  proof_reward: "Proof reward",
 };
 
 function StatusChip({ status }: { status: "pending" | "approved" | "rejected" }) {
@@ -2924,6 +2925,13 @@ const REDEEM_BLURBS: Record<string, string> = {
   telegram: "Announcements and updates",
 };
 
+// Trustpilot review page for TapOne — owner-verified 2026-11-29 by
+// opening the link: "Tapone Reviews | Be the first to review
+// tapone.store", 0 reviews yet. Clean link on purpose: the link the
+// owner sent carried long _gl/_ga tracking parameters, which are
+// stripped here. The Trustpilot task below opens this page.
+const TRUSTPILOT_REVIEW_URL = "https://www.trustpilot.com/review/tapone.store";
+
 // A link's logo image, with a first-letter fallback when the image
 // link is empty or fails to load — a card never shows a broken image.
 function SocialLogo({ imageUrl, label }: { imageUrl: string; label: string }) {
@@ -2974,6 +2982,96 @@ function RedeemTab({ token }: { token: string }) {
     onError: (e) => {
       setRedeemed(null);
       setError(e.message);
+    },
+  });
+
+  // One-time proof rewards (owner order 2026-11-28) — two tasks below
+  // the code box. Each is once per user: an Approved task disappears
+  // from this section forever; a Pending task shows as Pending and
+  // cannot be re-sent; a Rejected task shows again and may be sent
+  // again. The top Facebook social card and the code box above are
+  // NOT part of this: they stay exactly as-is, always visible.
+  // The cards here are plain text rows on purpose — the owner said a
+  // second big Facebook logo card would look bad.
+  const proofs = useQuery({
+    queryKey: ["proof-rewards", token],
+    queryFn: () => api.getProofRewards({ token }),
+  });
+  const facebookUrl = links.find((l) => l.platform === "facebook")?.url ?? "";
+  const [fbUsername, setFbUsername] = useState("");
+  const [fbImage, setFbImage] = useState<{
+    fileName: string;
+    preview: string;
+    dataBase64: string;
+    mimeType: string;
+  } | null>(null);
+  const [tpImage, setTpImage] = useState<{
+    fileName: string;
+    preview: string;
+    dataBase64: string;
+    mimeType: string;
+  } | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [proofSent, setProofSent] = useState<string | null>(null);
+
+  const pickProofImage = async (
+    kind: "facebook_follow" | "trustpilot_review",
+    file: File | undefined,
+  ) => {
+    setProofError(null);
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setProofError("Please choose a PNG, JPG or WebP image.");
+      return;
+    }
+    if (file.size > 2_200_000) {
+      setProofError("That image is too large — please pick one under 2 MB.");
+      return;
+    }
+    const { dataBase64, mimeType } = await fileToBase64(file);
+    const shot = {
+      fileName: file.name,
+      preview: URL.createObjectURL(file),
+      dataBase64,
+      mimeType,
+    };
+    if (kind === "facebook_follow") setFbImage(shot);
+    else setTpImage(shot);
+  };
+
+  const submitProof = useMutation({
+    mutationFn: async (kind: "facebook_follow" | "trustpilot_review") => {
+      const image = kind === "facebook_follow" ? fbImage : tpImage;
+      if (!image) throw new Error("Attach a screenshot first.");
+      if (kind === "facebook_follow" && !fbUsername.trim()) {
+        throw new Error("Enter your Facebook username first.");
+      }
+      return api.submitProofReward({
+        token,
+        kind,
+        ...(kind === "facebook_follow" ? { username: fbUsername.trim() } : {}),
+        imageDataBase64: image.dataBase64,
+        imageMimeType: image.mimeType,
+      });
+    },
+    onSuccess: (_r, kind) => {
+      if (kind === "facebook_follow") {
+        setFbUsername("");
+        setFbImage(null);
+      } else {
+        setTpImage(null);
+      }
+      setProofError(null);
+      setProofSent(
+        kind === "facebook_follow"
+          ? "Facebook proof sent — waiting for review."
+          : "Trustpilot proof sent — waiting for review.",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["proof-rewards", token] });
+    },
+    onError: (e) => {
+      setProofSent(null);
+      setProofError(e.message);
     },
   });
 
@@ -3061,6 +3159,185 @@ function RedeemTab({ token }: { token: string }) {
           </p>
         )}
       </section>
+
+      {/* One-time rewards — below the code box, plain text rows only.
+          No second Facebook logo card here (owner order: a second
+          Facebook would look bad). The top Facebook social card and
+          the code box above stay untouched. A task whose proof was
+          Approved never renders again for that user; a Pending task
+          renders as Pending with no form; a Rejected task renders
+          again so the user can send a new proof. */}
+      {proofs.data &&
+        (proofs.data.facebook !== "approved" ||
+          proofs.data.trustpilot !== "approved") && (
+          <section
+            className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
+            aria-label="One-time rewards"
+          >
+            <h2 className="font-display text-lg font-bold">One-time rewards</h2>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+              Complete a task once and get its reward in your balance after
+              the owner checks your screenshot. Each task pays only once
+              per user, and it disappears here once it is approved.
+            </p>
+
+            {proofs.data.facebook !== "approved" && (
+              <div className="mt-4 border-t border-[var(--border)] pt-4">
+                <p className="font-display text-base font-bold">
+                  Follow us on Facebook — Get {fmt(proofs.data.facebookAmountCents)}
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                  {facebookUrl ? (
+                    <>
+                      <a
+                        href={facebookUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
+                      >
+                        Open our Facebook Page
+                      </a>{" "}
+                      and follow it, then send your Facebook username and a
+                      screenshot as proof.
+                    </>
+                  ) : (
+                    "Follow our Facebook Page, then send your Facebook username and a screenshot as proof."
+                  )}
+                </p>
+                {proofs.data.facebook === "pending" ? (
+                  <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                    Pending review — your proof is waiting for the owner.
+                  </p>
+                ) : (
+                  <form
+                    className="mt-3 space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setProofError(null);
+                      setProofSent(null);
+                      submitProof.mutate("facebook_follow");
+                    }}
+                  >
+                    {proofs.data.facebook === "rejected" && (
+                      <p className="text-sm text-[var(--dim)]">
+                        Your last proof was not accepted — you can send a new one.
+                      </p>
+                    )}
+                    <input
+                      value={fbUsername}
+                      onChange={(e) => setFbUsername(e.target.value)}
+                      placeholder="Your Facebook username"
+                      maxLength={120}
+                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+                    />
+                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                      {fbImage ? fbImage.fileName : "Choose screenshot"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="sr-only"
+                        onChange={(e) => void pickProofImage("facebook_follow", e.target.files?.[0])}
+                      />
+                    </label>
+                    {fbImage && (
+                      <img
+                        src={fbImage.preview}
+                        alt="Facebook follow proof"
+                        className="mt-1 max-h-40 rounded-xl object-contain ring-1 ring-[var(--border)]"
+                      />
+                    )}
+                    <div>
+                      <button
+                        type="submit"
+                        disabled={submitProof.isPending}
+                        className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                      >
+                        {submitProof.isPending ? "Sending…" : "Send proof"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {proofs.data.trustpilot !== "approved" && (
+              <div className="mt-4 border-t border-[var(--border)] pt-4">
+                <p className="font-display text-base font-bold">
+                  Review us on Trustpilot — Get {fmt(proofs.data.trustpilotAmountCents)}
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                  <a
+                    href={TRUSTPILOT_REVIEW_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
+                  >
+                    Open our Trustpilot page
+                  </a>{" "}
+                  and write a review, then send a screenshot of it as proof.
+                  No username needed — just the screenshot.
+                </p>
+                {proofs.data.trustpilot === "pending" ? (
+                  <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                    Pending review — your proof is waiting for the owner.
+                  </p>
+                ) : (
+                  <form
+                    className="mt-3 space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setProofError(null);
+                      setProofSent(null);
+                      submitProof.mutate("trustpilot_review");
+                    }}
+                  >
+                    {proofs.data.trustpilot === "rejected" && (
+                      <p className="text-sm text-[var(--dim)]">
+                        Your last proof was not accepted — you can send a new one.
+                      </p>
+                    )}
+                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                      {tpImage ? tpImage.fileName : "Choose screenshot"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="sr-only"
+                        onChange={(e) => void pickProofImage("trustpilot_review", e.target.files?.[0])}
+                      />
+                    </label>
+                    {tpImage && (
+                      <img
+                        src={tpImage.preview}
+                        alt="Trustpilot review proof"
+                        className="mt-1 max-h-40 rounded-xl object-contain ring-1 ring-[var(--border)]"
+                      />
+                    )}
+                    <div>
+                      <button
+                        type="submit"
+                        disabled={submitProof.isPending}
+                        className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                      >
+                        {submitProof.isPending ? "Sending…" : "Send proof"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {proofError && (
+              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+                {proofError}
+              </p>
+            )}
+            {proofSent && (
+              <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                {proofSent}
+              </p>
+            )}
+          </section>
+        )}
     </div>
   );
 }
