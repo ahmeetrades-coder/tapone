@@ -147,6 +147,13 @@ export function Dashboard({
     ({ 1: "grid-cols-2", 2: "grid-cols-3", 3: "grid-cols-4", 4: "grid-cols-5" })[
       bottomTabs.length
     ] ?? "grid-cols-5";
+  // Mobile "More" sheet: only the sections NOT already in the bottom
+  // bar — Dashboard, Offers, Playtime and Withdraw sit in the bar, so
+  // listing them again in More showed each of them twice on mobile.
+  // (Desktop sidebar lists every section once; it is untouched.)
+  const moreTabs = visibleTabs.filter(
+    (t) => !bottomTabs.some((b) => b.id === t.id),
+  );
 
   // Sign out ONLY when the session itself is dead (signed out /
   // account gone / blocked). A network error keeps the session and
@@ -473,7 +480,7 @@ export function Dashboard({
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {visibleTabs.map((t) => (
+                {moreTabs.map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -1292,7 +1299,7 @@ function GameCard({
             <img
               src={item.imageUrl}
               alt={item.title}
-              className="relative h-full w-full rounded-[22%] object-cover"
+              className="relative h-full w-full object-contain"
               loading="lazy"
               onError={() => setImgOk(false)}
             />
@@ -1359,7 +1366,7 @@ function FeedGameCard({
             <img
               src={art}
               alt={title}
-              className="relative h-full w-full rounded-[22%] object-cover"
+              className="relative h-full w-full object-contain"
               loading="lazy"
               onError={() => setImgOk(false)}
             />
@@ -3252,6 +3259,10 @@ function HelpTab({ token }: { token: string }) {
           e.preventDefault();
           setFormError(null);
           setSent(false);
+          if (!subject.trim()) {
+            setFormError("Please choose a subject.");
+            return;
+          }
           if (!body.trim()) {
             setFormError("Please write your message first.");
             return;
@@ -3262,16 +3273,25 @@ function HelpTab({ token }: { token: string }) {
         <p className="font-display text-base font-bold">✉️ Help — send a message</p>
         <div className="mt-3">
           <label htmlFor="help-subject" className="text-sm font-semibold">
-            Subject <span className="font-normal text-[var(--dim)]">(optional)</span>
+            Subject
           </label>
-          <input
+          <select
             id="help-subject"
-            {...FIELDS.sendHelpMessage.subject}
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            placeholder="e.g. Withdrawal question"
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
-          />
+          >
+            <option value="">Choose a subject…</option>
+            <option value="Withdrawal not received">Withdrawal not received</option>
+            <option value="Withdrawal issue">Withdrawal issue</option>
+            <option value="Withdrawal method">Withdrawal method</option>
+            <option value="Reward not received">Reward not received</option>
+            <option value="Offer or survey not credited">Offer or survey not credited</option>
+            <option value="Account or login issue">Account or login issue</option>
+            <option value="Game not working">Game not working</option>
+            <option value="Offerwall not working">Offerwall not working</option>
+            <option value="Other question">Other question</option>
+          </select>
         </div>
         <div className="mt-3">
           <label htmlFor="help-body" className="text-sm font-semibold">
@@ -3381,6 +3401,8 @@ function LiveChatPanel({ token }: { token: string }) {
   const [blockDays, setBlockDays] = useState<Record<number, string>>({});
   const [blockBusy, setBlockBusy] = useState<number | null>(null);
   const [blockError, setBlockError] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState<number | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const chat = useQuery({
@@ -3439,6 +3461,20 @@ function LiveChatPanel({ token }: { token: string }) {
     onError: (e) => {
       setBlockBusy(null);
       setBlockError(e.message);
+    },
+  });
+
+  const deleteMsg = useMutation({
+    mutationFn: async (messageId: number) =>
+      api.managerDeleteChatMessage({ token, messageId }),
+    onSuccess: () => {
+      setDeleteBusy(null);
+      setDeleteError(null);
+      void queryClient.invalidateQueries({ queryKey: ["live-chat", token] });
+    },
+    onError: (e) => {
+      setDeleteBusy(null);
+      setDeleteError(e.message);
     },
   });
 
@@ -3569,6 +3605,17 @@ function LiveChatPanel({ token }: { token: string }) {
                                   </button>
                                 </>
                               )}
+                              <button
+                                type="button"
+                                disabled={deleteBusy === m.id}
+                                onClick={() => {
+                                  setDeleteBusy(m.id);
+                                  deleteMsg.mutate(m.id);
+                                }}
+                                className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                              >
+                                Delete
+                              </button>
                             </span>
                           )}
                         </div>
@@ -3580,6 +3627,11 @@ function LiveChatPanel({ token }: { token: string }) {
               {blockError && (
                 <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
                   {blockError}
+                </p>
+              )}
+              {deleteError && (
+                <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
+                  {deleteError}
                 </p>
               )}
               {chat.data && !chat.data.canSend ? (
