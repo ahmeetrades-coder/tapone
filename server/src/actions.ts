@@ -1728,31 +1728,52 @@ function shiftDayKey(dayKey: string, delta: number): string {
 
 
 // ------------------------------------------------------- weekly check-in
-// WEEKLY CHECK-IN (owner spec 2026-11-19 ~23:30 PST; reward rule
-// corrected by owner order 2026-11-19 ~23:44 PST): a Monday–Sunday
-// week of 7 days (shown M T W T F S S). There is NO claim button: a
-// day completes automatically the moment the user has earned $1 that
-// day — from ANY earning source: offers/surveys/games (offer_credit)
-// and invite-friend withdrawal commissions (affiliate_earning — 8%
-// of an invitee's first approved withdrawal, 5% of every later one;
-// the old affiliate_spending kind is retired and never credited any
-// more, but stays listed below so old rows keep parsing). The day's bonus is credited to the balance in
-// the same moment (the postback handler calls syncWeeklyCheckin right
-// after crediting, and getCheckin settles any missed day lazily).
+// WEEKLY CHECK-IN — STREAK RULE (owner order 2026-11-29, replaces the
+// calendar-day rule that was in force 2026-11-19 – 2026-11-29): 7 days
+// in a row, in order, or the streak restarts at Day 1.
 //
-// REWARD RULE — each CALENDAR day pays its own ladder amount, always:
-// Monday $0.20, Tuesday $0.25, Wednesday $0.30, Thursday $0.40,
-// Friday $0.50, Saturday $0.65, Sunday $0.70 = exactly $3.00 for a
-// full week. The amount follows the weekday, NOT a streak: missing a
-// day loses only that day's bonus — the next day still pays its own
-// full calendar amount (Friday pays $0.50 even if Thursday was
-// missed). The earlier streak-position rule ("miss a day and the
-// reward restarts at Day 1") is REMOVED at the owner's order — it
-// made a Friday completion show and pay $0.20 instead of $0.50.
-// The ladder amounts above and the daily earnings goal are the
-// DEFAULTS — the owner can change every one of them in Admin →
-// Settings → Money (settings keys checkin_rewards_cents /
-// checkin_goal_cents); the helpers below read the live values.
+//   * Every user — new or old — starts at Day 1. Day 1 completes only
+//     when the user earns the daily goal that day. There is NO claim
+//     button: a day completes automatically the moment the user has
+//     earned the goal that day — from ANY earning source:
+//     offers/surveys/games (offer_credit) and invite-friend
+//     withdrawal commissions (affiliate_earning — 8% of an invitee's
+//     first approved withdrawal, 5% of every later one; the old
+//     affiliate_spending kind is retired and never credited any more,
+//     but stays listed below so old rows keep parsing). The day's
+//     bonus is credited to the balance in the same moment (the
+//     postback handler calls syncWeeklyCheckin right after crediting,
+//     and getCheckin settles any missed day lazily).
+//   * Day N opens ONLY after Days 1..N-1 are complete, in order.
+//     Day 2 opens only after Day 1 is complete, Day 3 only after
+//     Day 2, and so on.
+//   * If ANY day is missed (the user did not earn the goal that day),
+//     the streak resets to Day 1. The next day is Day 1 again — even
+//     if the user had reached Day 5 or anywhere else. A user signing
+//     up mid-week does NOT get a calendar Monday–Sunday week: his
+//     Day 1 starts on his first day, Day 2 the next calendar day
+//     only if Day 1 completed, and so on.
+//   * Rewards follow the STREAK POSITION, not the calendar weekday:
+//     position 1 pays the 1st amount in settings, position 2 the
+//     2nd, … position 7 the 7th. After 7 consecutive days the next
+//     cycle starts again at Day 1. So the Day 7 reward pays ONLY if
+//     the previous 6 days were completed consecutively — earning the
+//     goal on a Sunday alone pays Day 1 only, never the Day 7 amount.
+//   * AMOUNTS ARE NEVER HARDCODED HERE: the 7 amounts and the daily
+//     goal are the owner's live settings (Admin → Settings → Money,
+//     keys checkin_rewards_cents / checkin_goal_cents) and are read
+//     fresh on every sync and read. The owner set the live total to
+//     $15.00 in Admin (2026-11-29); this patch does not set or change
+//     any amount. The ladder below is ONLY the fallback used if no
+//     setting is saved. If the owner changes the amounts in Admin
+//     later, the streak follows the new amounts automatically, with
+//     no code change.
+//   * A day pays at most once, via its checkins row (UNIQUE
+//     (user_id, day_key) in the DB). No already-paid bonus is ever
+//     clawed back or rewritten — how rows paid under the old calendar
+//     rule are handled is documented in
+//     ~/workspace/tapone-checkin-streak/PATCH.md ("Existing paid
+//     rows").
 const DEFAULT_CHECKIN_REWARDS_CENTS = [20, 25, 30, 40, 50, 65, 70];
 const DEFAULT_CHECKIN_GOAL_CENTS = 100;
 
@@ -1780,62 +1801,64 @@ const CHECKIN_EARNING_KINDS = [
   "affiliate_earning",
   "affiliate_spending",
 ] as const;
-const WEEKDAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
+/** How far back the streak is traced, in days. The streak is computed
+ *  from earnings transactions, so the walk-back needs the earnings of
+ *  every day of the current run. 400 days bounds the scan; the site is
+ *  10 days old, so no real run can approach it. A run longer than this
+ *  would miscompute its position by the pre-window remainder only. */
+const CHECKIN_LOOKBACK_DAYS = 400;
+/** How far back sync pays unpaid qualified days. Days older than this
+ *  that are somehow unpaid are left alone — in practice sync runs on
+ *  every credit and every check-in read, so an unpaid day is at most
+ *  a day or two old. */
+const CHECKIN_PAY_WINDOW_DAYS = 14;
 
-/** Monday (as a dayKey) of the week containing the given dayKey. */
-function mondayKeyOf(dayKey: string): string {
-  const [y = 1970, m = 1, d = 1] = dayKey.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  const dow = dt.getDay(); // 0 = Sunday … 6 = Saturday
-  const sinceMonday = (dow + 6) % 7;
-  return shiftDayKey(dayKey, -sinceMonday);
-}
-
-interface WeekCheckinState {
-  weekStartKey: string;
+interface StreakCheckinState {
   todayKey: string;
-  /** Earnings (counted kinds) per dayKey of this week. */
+  /** Earnings (counted kinds) per dayKey, for the lookback window. */
   earnedByDay: Map<string, number>;
-  /** Paid check-in rows of this week, by dayKey. */
+  /** Paid check-in rows, by dayKey (all history, not just this cycle). */
   paidByDay: Map<string, number>;
-  /** Consecutive qualified days ending at the given day (within this week). */
+  /** Streak position of TODAY (1..7). */
+  todayPosition: number;
+  /** Whether today already earned the daily goal. */
+  todayQualified: boolean;
+  /** Consecutive completed days in the current cycle (0..7). */
+  completedInCycle: number;
+  /** First dayKey of the cycle today belongs to. */
+  cycleStartKey: string;
+  /** Streak position (1..7) of a qualified dayKey, from its run. */
+  positionOf: (dayKey: string) => number;
+  /** Consecutive qualified days ending at the given dayKey. */
   runLengthAt: (dayKey: string) => number;
-  /** The streak position that applies TODAY if it completes (0 = not yet). */
-  todayRun: number;
-  currentStreak: number;
 }
 
-async function loadWeekCheckinState(
+async function loadStreakCheckinState(
   db: DB,
   userId: number,
   goalCents: number = DEFAULT_CHECKIN_GOAL_CENTS,
-): Promise<WeekCheckinState> {
+): Promise<StreakCheckinState> {
   const todayKey = dayKeyOf(new Date());
-  const weekStartKey = mondayKeyOf(todayKey);
-  const weekKeys = Array.from({ length: 7 }, (_, i) =>
-    shiftDayKey(weekStartKey, i),
-  );
-  const [wy = 1970, wm = 1, wd = 1] = weekStartKey.split("-").map(Number);
-  const weekStart = new Date(wy, wm - 1, wd);
+  const windowStart = shiftDayKey(todayKey, -CHECKIN_LOOKBACK_DAYS);
+  const [wy = 1970, wm = 1, wd = 1] = windowStart.split("-").map(Number);
+  const windowStartDate = new Date(wy, wm - 1, wd);
   const txns = await db
     .select()
     .from(schema.transactions)
     .where(
       and(
         eq(schema.transactions.userId, userId),
-        gte(schema.transactions.createdAt, weekStart),
+        gte(schema.transactions.createdAt, windowStartDate),
       ),
     )
     .limit(10000);
   const earnedByDay = new Map<string, number>();
-  for (const key of weekKeys) earnedByDay.set(key, 0);
   for (const t of txns) {
     if (!(CHECKIN_EARNING_KINDS as readonly string[]).includes(t.kind))
       continue;
     if (t.amountCents <= 0) continue;
     const key = dayKeyOf(t.createdAt);
-    if (earnedByDay.has(key))
-      earnedByDay.set(key, (earnedByDay.get(key) ?? 0) + t.amountCents);
+    earnedByDay.set(key, (earnedByDay.get(key) ?? 0) + t.amountCents);
   }
   const paidRows = await db
     .select()
@@ -1843,53 +1866,71 @@ async function loadWeekCheckinState(
     .where(eq(schema.checkins.userId, userId))
     .limit(1000);
   const paidByDay = new Map<string, number>();
-  for (const r of paidRows) {
-    if (earnedByDay.has(r.dayKey)) paidByDay.set(r.dayKey, r.amountCents);
-  }
+  for (const r of paidRows) paidByDay.set(r.dayKey, r.amountCents);
   const qualified = (key: string) =>
     (earnedByDay.get(key) ?? 0) >= goalCents;
   const runLengthAt = (dayKey: string): number => {
     let run = 0;
     let cursor = dayKey;
-    while (weekKeys.includes(cursor) && qualified(cursor)) {
+    // A run can in theory be longer than the lookback window; the
+    // walk stops at the window edge, so run is capped at
+    // CHECKIN_LOOKBACK_DAYS + 1 — see the note on the constant.
+    while (qualified(cursor) && run <= CHECKIN_LOOKBACK_DAYS) {
       run += 1;
       cursor = shiftDayKey(cursor, -1);
     }
     return run;
   };
-  // Current streak = run ending at the most recent day (today if it is
-  // qualified, else yesterday's run if that day qualified, else 0).
-  let currentStreak = 0;
-  if (qualified(todayKey)) currentStreak = runLengthAt(todayKey);
-  else {
-    const yesterday = shiftDayKey(todayKey, -1);
-    if (weekKeys.includes(yesterday) && qualified(yesterday))
-      currentStreak = runLengthAt(yesterday);
-  }
+  const positionOf = (dayKey: string): number =>
+    ((runLengthAt(dayKey) - 1) % 7) + 1;
+  const todayQualified = qualified(todayKey);
+  // Run ending at the most recent completed day (today if qualified,
+  // else yesterday's run, else 0).
+  const lastCompletedKey = todayQualified
+    ? todayKey
+    : shiftDayKey(todayKey, -1);
+  const run = runLengthAt(lastCompletedKey);
+  // Position of today: if today is complete it holds its position;
+  // otherwise today is the next position after the run, wrapping to
+  // Day 1 when a full 7-day cycle just completed.
+  const todayPosition = todayQualified
+    ? ((run - 1) % 7) + 1
+    : (run % 7) + 1;
+  const completedInCycle = todayQualified
+    ? todayPosition
+    : todayPosition - 1;
+  // First day of the cycle today belongs to: today minus the
+  // positions before it in this cycle.
+  const cycleStartKey = shiftDayKey(todayKey, -(todayPosition - 1));
   return {
-    weekStartKey,
     todayKey,
     earnedByDay,
     paidByDay,
+    todayPosition,
+    todayQualified,
+    completedInCycle,
+    cycleStartKey,
+    positionOf,
     runLengthAt,
-    todayRun: runLengthAt(todayKey),
-    currentStreak,
   };
 }
 
 /**
- * Pays this week's completed-but-unpaid check-in days into the balance.
- * Called right after every credit in the postback handler (so the bonus
- * lands the moment the $1 goal is crossed) and at the start of
+ * Pays completed-but-unpaid check-in days into the balance. Called
+ * right after every credit in the postback handler (so the bonus
+ * lands the moment the goal is crossed) and at the start of
  * getCheckin (lazy settle for any other path). Idempotent: a day pays
- * at most once, via its checkins row.
+ * at most once, via its checkins row (UNIQUE (user_id, day_key)).
+ * Each day pays the reward of ITS streak position — Day 1 pays the
+ * 1st settings amount, Day 2 the 2nd, and so on — so a day after a
+ * missed day pays Day 1 again, never the next calendar amount.
  */
 async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   // Goal + ladder are the owner's live settings (Admin → Settings).
   const settings = await getSettings(db);
   const goalCents = checkinGoalFrom(settings);
   const rewardsCents = checkinRewardsFrom(settings);
-  const state = await loadWeekCheckinState(db, userId, goalCents);
+  const state = await loadStreakCheckinState(db, userId, goalCents);
   const userRows = await db
     .select()
     .from(schema.users)
@@ -1900,15 +1941,14 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   let balance = user.balanceCents;
   let totalEarned = user.totalEarnedCents;
   const statements: BatchItem<"sqlite">[] = [];
-  for (let i = 0; i < 7; i++) {
-    const key = shiftDayKey(state.weekStartKey, i);
-    if (key > state.todayKey) break; // future days cannot be complete
+  // Pay every qualified, unpaid day in the recent window, oldest
+  // first, at its own streak position. Future days cannot be complete.
+  for (let back = CHECKIN_PAY_WINDOW_DAYS - 1; back >= 0; back--) {
+    const key = shiftDayKey(state.todayKey, -back);
     if (state.paidByDay.has(key)) continue;
-    if ((state.earnedByDay.get(key) ?? 0) < goalCents)
-      continue;
-    // The reward is the day's own CALENDAR ladder amount (Mon index 0
-    // → Sun index 6) — never a streak position.
-    const reward = rewardsCents[i] ?? 0;
+    if ((state.earnedByDay.get(key) ?? 0) < goalCents) continue;
+    const position = state.positionOf(key);
+    const reward = rewardsCents[position - 1] ?? 0;
     if (reward <= 0) continue;
     statements.push(
       db.insert(schema.checkins).values({
@@ -1922,7 +1962,7 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
         userId,
         kind: "checkin_bonus",
         amountCents: reward,
-        note: `Weekly check-in — ${"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday".split("|")[i] ?? "Day"} (earned $${(goalCents / 100).toFixed(2)} that day)`,
+        note: `Weekly check-in — Day ${position} of 7 (earned $${(goalCents / 100).toFixed(2)} that day)`,
       }),
     );
     balance += reward;
@@ -5851,13 +5891,14 @@ export const Actions = {
 
   getCheckin: defineAction({
     description:
-      "Weekly check-in state (Monday–Sunday, M T W T F S S): settles any completed day first, then returns each day's earnings toward the daily goal, completion, that calendar day's own ladder reward, the current streak and the week's schedule. The goal and the 7 day amounts are the owner's settings (Admin → Settings → Money; defaults $1 goal, Mon $0.20 … Sun $0.70). There is no claim action — a day completes automatically when the user earns the goal amount that day from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the calendar weekday, never a streak position.",
+      "Weekly check-in streak state: settles any completed day first, then returns the user's current 7-day streak — Day 1 to Day 7, in order — with each day's earnings toward the daily goal, completion, its streak-position reward, the current streak and today's position. Day N opens only after Days 1..N-1 are complete; a missed day restarts the streak at Day 1. The goal and the 7 amounts are the owner's settings (Admin → Settings → Money; the 7 amounts are the streak positions in order, whatever they sum to — the owner set the live total to $15.00). There is no claim action — a day completes automatically when the user earns the goal amount that day from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the streak position, never the calendar weekday.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       goalCents: z.number(),
       scheduleCents: z.array(z.number()),
       weekTotalCents: z.number(),
       currentStreak: z.number(),
+      todayPosition: z.number(),
       todayEarnedCents: z.number(),
       todayCompleted: z.boolean(),
       todayRewardCents: z.number(),
@@ -5885,55 +5926,50 @@ export const Actions = {
       const rewardsCents = checkinRewardsFrom(settings);
       // Settle first: any day that crossed the goal gets its bonus now.
       await syncWeeklyCheckin(db, user.id);
-      const state = await loadWeekCheckinState(db, user.id, goalCents);
+      const state = await loadStreakCheckinState(db, user.id, goalCents);
       const allRows = await db
         .select()
         .from(schema.checkins)
         .where(eq(schema.checkins.userId, user.id))
         .limit(1000);
+      // The 7 boxes are the STREAK positions of the current cycle,
+      // Day 1..Day 7 — not calendar weekdays. Position p's day is the
+      // cycle's p-th day; positions before today's are complete, today
+      // is pending or complete, later positions are still to come. A
+      // missed day never appears as a box: the streak already restarted
+      // at Day 1, so the old cycle is history (its paid rows stay in
+      // totalCheckinCents and are never paid again).
       const days = Array.from({ length: 7 }, (_, i) => {
-        const key = shiftDayKey(state.weekStartKey, i);
+        const position = i + 1;
+        const key = shiftDayKey(state.cycleStartKey, i);
         const earned = state.earnedByDay.get(key) ?? 0;
         const paid = state.paidByDay.get(key) ?? null;
-        const isToday = key === state.todayKey;
-        const isPast = key < state.todayKey;
-        // Display reward: what was paid, else that calendar day's own
-        // ladder amount (index i = Mon 0 … Sun 6). Never a streak
-        // position — Friday shows $0.50 even after a missed day.
+        const isToday = position === state.todayPosition;
+        const isPast = position < state.todayPosition;
         return {
           dayKey: key,
-          label: WEEKDAY_LABELS[i] ?? "M",
+          label: `Day ${position}`,
           isToday,
           isPast,
           earnedCents: earned,
-          completed: paid != null,
-          missed: isPast && paid == null,
+          completed: earned >= goalCents,
+          missed: false,
           rewardCents: paid ?? (rewardsCents[i] ?? 0),
           paidCents: paid,
         };
       });
       const todayPaid = state.paidByDay.get(state.todayKey) ?? null;
-      const todayIndex = Math.max(
-        0,
-        Math.round(
-          (new Date(`${state.todayKey}T00:00:00`).getTime() -
-            new Date(`${state.weekStartKey}T00:00:00`).getTime()) /
-            86400000,
-        ),
-      );
       return {
         goalCents,
         scheduleCents: [...rewardsCents],
         weekTotalCents: rewardsCents.reduce((s, r) => s + r, 0),
-        currentStreak: state.currentStreak,
+        currentStreak: state.completedInCycle,
+        todayPosition: state.todayPosition,
         todayEarnedCents: state.earnedByDay.get(state.todayKey) ?? 0,
         todayCompleted: todayPaid != null,
         todayRewardCents:
-          todayPaid ?? (rewardsCents[todayIndex] ?? 0),
-        weekBonusCents: [...state.paidByDay.values()].reduce(
-          (s, v) => s + v,
-          0,
-        ),
+          todayPaid ?? (rewardsCents[state.todayPosition - 1] ?? 0),
+        weekBonusCents: days.reduce((s, d) => s + (d.paidCents ?? 0), 0),
         totalCheckinCents: allRows.reduce((s, r) => s + r.amountCents, 0),
         days,
       };
