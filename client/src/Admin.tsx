@@ -842,6 +842,10 @@ function UsersTab({ token }: { token: string }) {
   const [adjustFor, setAdjustFor] = useState<number | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustNote, setAdjustNote] = useState("");
+  const [manualFor, setManualFor] = useState<number | null>(null);
+  const [adjustCountsIn, setAdjustCountsIn] = useState<
+    "none" | "checkin" | "daily" | "affiliate"
+  >("none");
   const [countryFor, setCountryFor] = useState<number | null>(null);
   const [countryPick, setCountryPick] = useState("");
   const [rowError, setRowError] = useState<string | null>(null);
@@ -874,13 +878,25 @@ function UsersTab({ token }: { token: string }) {
         userId,
         amountCents: Math.round(dollars * 100),
         note: adjustNote.trim() || "Admin adjustment",
+        countsIn: adjustCountsIn,
       });
     },
     onSuccess: () => {
-      setRowOk("Balance updated — it is already in the user's history.");
+      const section =
+        adjustCountsIn === "checkin"
+          ? " — it also counts toward their Weekly Check-in progress."
+          : adjustCountsIn === "daily"
+            ? " — it also counts toward today's Daily Contest."
+            : adjustCountsIn === "affiliate"
+              ? " — it also counts toward their Affiliate earnings."
+              : "";
+      setRowOk(
+        `Balance updated — it is already in the user's history.${section}`,
+      );
       setAdjustFor(null);
       setAdjustAmount("");
       setAdjustNote("");
+      setAdjustCountsIn("none");
       refresh();
     },
     onError: (e) => setRowError(e.message),
@@ -1014,6 +1030,13 @@ function UsersTab({ token }: { token: string }) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setManualFor(manualFor === u.id ? null : u.id)}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                >
+                  {Icons.trophy("h-4 w-4")} Check-in & contests
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setCountryFor(countryFor === u.id ? null : u.id);
                     setCountryPick(u.countryCode ?? "");
@@ -1064,7 +1087,7 @@ function UsersTab({ token }: { token: string }) {
               )}
               {adjustFor === u.id && (
                 <form
-                  className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3 sm:flex-row"
+                  className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3"
                   onSubmit={(e) => {
                     e.preventDefault();
                     setRowError(null);
@@ -1072,34 +1095,429 @@ function UsersTab({ token }: { token: string }) {
                     adjust.mutate(u.id);
                   }}
                 >
-                  <input
-                    aria-label="Adjustment amount in dollars"
-                    value={adjustAmount}
-                    onChange={(e) => setAdjustAmount(e.target.value)}
-                    inputMode="decimal"
-                    placeholder="Amount $ (e.g. 5 or -2.50)"
-                    className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
-                  />
-                  <input
-                    aria-label="Adjustment note"
-                    {...FIELDS.adminAdjustBalance.note}
-                    value={adjustNote}
-                    onChange={(e) => setAdjustNote(e.target.value)}
-                    placeholder="Note (shows in user history)"
-                    className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={adjust.isPending}
-                    className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-                  >
-                    Apply
-                  </button>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      aria-label="Adjustment amount in dollars"
+                      value={adjustAmount}
+                      onChange={(e) => setAdjustAmount(e.target.value)}
+                      inputMode="decimal"
+                      placeholder="Amount $ (e.g. 5 or -2.50)"
+                      className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
+                    />
+                    <input
+                      aria-label="Adjustment note"
+                      {...FIELDS.adminAdjustBalance.note}
+                      value={adjustNote}
+                      onChange={(e) => setAdjustNote(e.target.value)}
+                      placeholder="Note (shows in user history)"
+                      className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={adjust.isPending}
+                      className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
+                    When ADDING balance, where else does it count? (Balance only = nowhere else. A section counts only on an add — pick Balance only when reducing.)
+                    <select
+                      aria-label="Where the added balance counts"
+                      value={adjustCountsIn}
+                      onChange={(e) =>
+                        setAdjustCountsIn(
+                          e.target.value as
+                            | "none"
+                            | "checkin"
+                            | "daily"
+                            | "affiliate",
+                        )
+                      }
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal text-[var(--text)] outline-none focus:border-[var(--brand)]"
+                    >
+                      <option value="none">Balance only</option>
+                      <option value="checkin">Weekly Check-in progress</option>
+                      <option value="daily">Daily Contest (today)</option>
+                      <option value="affiliate">Affiliate earnings</option>
+                    </select>
+                  </label>
                 </form>
+              )}
+              {manualFor === u.id && (
+                <ManualAdjustPanel token={token} userId={u.id} userName={u.name} />
               )}
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------- manual adjust panel (users)
+// Admin → Users → "Check-in & contests": add / reduce / zero one user's
+// Weekly Check-in progress (their currently open 24h window only),
+// today's Daily Contest earnings, and this week's Affiliate Contest
+// valid invites. Shows the live values first (real vs manual), so the
+// owner adjusts with eyes open, then the last few adjustments as the
+// audit trail. No balance change happens here — balance adds live in
+// "Adjust balance" above (with its own "counts in" choice).
+const ADJUST_KIND_LABELS: Record<string, string> = {
+  checkin_cents: "Check-in",
+  daily_cents: "Daily Contest",
+  affiliate_cents: "Affiliate earnings",
+  affiliate_invites: "Affiliate invites",
+};
+
+function ManualAdjustPanel({
+  token,
+  userId,
+  userName,
+}: {
+  token: string;
+  userId: number;
+  userName: string;
+}) {
+  const queryClient = useQueryClient();
+  const [checkinAmount, setCheckinAmount] = useState("");
+  const [dailyAmount, setDailyAmount] = useState("");
+  const [inviteCount, setInviteCount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+
+  const state = useQuery({
+    queryKey: ["admin-adjust-state", token, userId],
+    queryFn: () => api.adminGetUserAdjustState({ adminToken: token, userId }),
+  });
+  const history = useQuery({
+    queryKey: ["admin-adjustments", token, userId],
+    queryFn: () =>
+      api.adminListAdjustments({ adminToken: token, userId, limit: 5 }),
+  });
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["admin-adjust-state", token, userId],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["admin-adjustments", token, userId],
+    });
+    void queryClient.invalidateQueries({ queryKey: ["admin-users", token] });
+  };
+  const done = (msg: string) => {
+    setOk(msg);
+    setError(null);
+    refresh();
+  };
+  const fail = (e: Error) => {
+    setError(e.message);
+    setOk(null);
+  };
+  const parseDollars = (raw: string): number | null => {
+    const n = Number.parseFloat(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.round(n * 100);
+  };
+
+  const checkin = useMutation({
+    mutationFn: async (mode: "add" | "reduce" | "zero") => {
+      const cents = mode === "zero" ? 0 : parseDollars(checkinAmount);
+      if (cents === null || (mode !== "zero" && cents <= 0))
+        throw new Error("Enter an amount above $0.00.");
+      return api.adminAdjustCheckin({
+        adminToken: token,
+        userId,
+        mode,
+        amountCents: cents,
+        note: "Admin adjustment",
+      });
+    },
+    onSuccess: (d) => {
+      setCheckinAmount("");
+      done(
+        d.waiting
+          ? `Check-in Day ${d.completedPosition ?? d.position} complete — its bonus is paid.`
+          : `Check-in progress is now ${fmt(d.earnedCents)} of ${fmt(d.goalCents)} (Day ${d.position}).`,
+      );
+    },
+    onError: fail,
+  });
+
+  const daily = useMutation({
+    mutationFn: async (mode: "add" | "reduce" | "zero") => {
+      const cents = mode === "zero" ? 0 : parseDollars(dailyAmount);
+      if (cents === null || (mode !== "zero" && cents <= 0))
+        throw new Error("Enter an amount above $0.00.");
+      return api.adminAdjustDailyContest({
+        adminToken: token,
+        userId,
+        mode,
+        amountCents: cents,
+        note: "Admin adjustment",
+      });
+    },
+    onSuccess: (d) => {
+      setDailyAmount("");
+      done(
+        `Daily Contest earnings today are now ${fmt(d.earnedCents)} (real ${fmt(d.realCents)} + manual ${fmt(d.manualCents)}).`,
+      );
+    },
+    onError: fail,
+  });
+
+  const invites = useMutation({
+    mutationFn: async (mode: "add" | "reduce" | "zero") => {
+      const n = mode === "zero" ? 0 : Number.parseInt(inviteCount, 10);
+      if (!Number.isInteger(n) || (mode !== "zero" && n < 1))
+        throw new Error("Enter a whole number of invites (at least 1).");
+      return api.adminAdjustAffiliateInvites({
+        adminToken: token,
+        userId,
+        mode,
+        count: n,
+        note: "Admin adjustment",
+      });
+    },
+    onSuccess: (d) => {
+      setInviteCount("");
+      done(
+        `Affiliate Contest invites this week are now ${d.validInvites} (real ${d.realInvites} + manual ${d.manualInvites}).`,
+      );
+    },
+    onError: fail,
+  });
+
+  const s = state.data;
+  const busy = checkin.isPending || daily.isPending || invites.isPending;
+  const pill =
+    "rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold disabled:opacity-60";
+  const pillDanger =
+    "rounded-full bg-red-500/10 px-3 py-2 text-sm font-bold text-red-600 disabled:opacity-60 dark:text-red-400";
+
+  return (
+    <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 sm:p-4">
+      <p className="font-display text-sm font-bold">
+        Check-in &amp; contests — {userName}
+      </p>
+      <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+        Add, reduce, or set to zero. Nothing here changes the balance —
+        that is “Adjust balance” above. A completed check-in day can
+        never be changed (its bonus is already paid).
+      </p>
+      {error && (
+        <p
+          role="alert"
+          className="mt-2 text-sm font-medium text-red-600 dark:text-red-400"
+        >
+          {error}
+        </p>
+      )}
+      {ok && (
+        <p
+          role="status"
+          className="mt-2 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]"
+        >
+          {ok}
+        </p>
+      )}
+      {state.isPending ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+      ) : s ? (
+        <div className="mt-3 space-y-4">
+          <section>
+            <p className="text-sm font-bold">Weekly Check-in</p>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              {s.checkin.waiting
+                ? `Day complete — bonus paid. Next 24-hour window opens ${s.checkin.nextDayStartsAt ? fmtDateTime(s.checkin.nextDayStartsAt) : "soon"}.`
+                : `Day ${s.checkin.position}: ${fmt(s.checkin.earnedCents)} of ${fmt(s.checkin.goalCents)} earned in this 24-hour window.`}
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                aria-label="Check-in amount in dollars"
+                value={checkinAmount}
+                onChange={(e) => setCheckinAmount(e.target.value)}
+                inputMode="decimal"
+                placeholder="Amount $ (e.g. 1 or 0.50)"
+                disabled={s.checkin.waiting || busy}
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)] disabled:opacity-60"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={s.checkin.waiting || checkin.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    checkin.mutate("add");
+                  }}
+                  className={pill}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  disabled={s.checkin.waiting || checkin.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    checkin.mutate("reduce");
+                  }}
+                  className={pill}
+                >
+                  Reduce
+                </button>
+                <button
+                  type="button"
+                  disabled={s.checkin.waiting || checkin.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    checkin.mutate("zero");
+                  }}
+                  className={pillDanger}
+                >
+                  Set to zero
+                </button>
+              </div>
+            </div>
+          </section>
+          <section>
+            <p className="text-sm font-bold">Daily Contest — today</p>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              {`Today (${s.daily.dayKey}): ${fmt(s.daily.earnedCents)} in the Daily Contest (real ${fmt(s.daily.realCents)} + manual ${fmt(s.daily.manualCents)}).`}
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                aria-label="Daily Contest amount in dollars"
+                value={dailyAmount}
+                onChange={(e) => setDailyAmount(e.target.value)}
+                inputMode="decimal"
+                placeholder="Amount $ (e.g. 2 or 0.50)"
+                disabled={busy}
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)] disabled:opacity-60"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={daily.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    daily.mutate("add");
+                  }}
+                  className={pill}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  disabled={daily.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    daily.mutate("reduce");
+                  }}
+                  className={pill}
+                >
+                  Reduce
+                </button>
+                <button
+                  type="button"
+                  disabled={daily.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    daily.mutate("zero");
+                  }}
+                  className={pillDanger}
+                >
+                  Set to zero
+                </button>
+              </div>
+            </div>
+          </section>
+          <section>
+            <p className="text-sm font-bold">
+              Affiliate Contest — this week
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              {`Week of ${s.affiliate.weekKey}: ${s.affiliate.validInvites} valid invites (real ${s.affiliate.realInvites} + manual ${s.affiliate.manualInvites}). No fake accounts are created — the manual count lives only here.`}
+            </p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                aria-label="Affiliate Contest invites to add or remove"
+                value={inviteCount}
+                onChange={(e) => setInviteCount(e.target.value)}
+                inputMode="numeric"
+                placeholder="Invites (e.g. 5)"
+                disabled={busy}
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)] disabled:opacity-60"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={invites.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    invites.mutate("add");
+                  }}
+                  className={pill}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  disabled={invites.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    invites.mutate("reduce");
+                  }}
+                  className={pill}
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  disabled={invites.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    invites.mutate("zero");
+                  }}
+                  className={pillDanger}
+                >
+                  Set to zero
+                </button>
+              </div>
+            </div>
+          </section>
+          {history.data && history.data.adjustments.length > 0 && (
+            <section>
+              <p className="text-sm font-bold">Recent adjustments</p>
+              <ul className="mt-1 space-y-1 text-xs text-[var(--dim)]">
+                {history.data.adjustments.map((a) => (
+                  <li key={a.id}>
+                    {ADJUST_KIND_LABELS[a.kind] ?? a.kind} ·{" "}
+                    {a.kind === "affiliate_invites"
+                      ? `${a.deltaCount > 0 ? "+" : ""}${a.deltaCount} invite${Math.abs(a.deltaCount) === 1 ? "" : "s"}`
+                      : `${a.deltaCents >= 0 ? "+" : "-"}${fmt(Math.abs(a.deltaCents))}`}{" "}
+                    · {a.periodKey || "—"} · {fmtDateTime(a.createdAt)}
+                    {a.note && a.note !== "Admin adjustment"
+                      ? ` · ${a.note}`
+                      : ""}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-red-600 dark:text-red-400">
+          Could not load this user’s values.
+        </p>
       )}
     </div>
   );
