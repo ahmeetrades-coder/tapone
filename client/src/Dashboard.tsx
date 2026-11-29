@@ -1309,26 +1309,24 @@ function GameCard({
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
-          <>
-            <img
-              src={item.imageUrl}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 h-full w-full scale-125 object-cover blur-md"
-            />
-            <img
-              src={item.imageUrl}
-              alt={item.title}
-              // Fix round 1 (2026-11-28): the sharp picture sits
-              // INSET (p-2) inside its box instead of edge to edge,
-              // so artwork that bleeds to the source file's own
-              // edges (e.g. Snake Slide) also fits fully inside —
-              // no crop, no zoom, blurred backdrop unchanged behind.
-              className="relative h-full w-full object-contain p-2"
-              loading="lazy"
-              onError={() => setImgOk(false)}
-            />
-          </>
+          <img
+            src={item.imageUrl}
+            alt={item.title}
+            // Fix round 2 (2026-11-29, owner order — final): the
+            // whole picture sits INSIDE its box — object-contain
+            // with a small uniform padding (p-2), no blurred
+            // backdrop, no rounding on the img, plain card
+            // background. The picture fills ~95% of the box, so it
+            // still looks full, but art already cut inside the
+            // supplier's own file (e.g. Snake Slide) now sits
+            // inside the box instead of touching its border.
+            // Round 1's mistake was keeping the blurry enlarged
+            // backdrop behind the inset picture — the halo read as
+            // every game spilling outside. The backdrop is gone.
+            className="h-full w-full object-contain p-2"
+            loading="lazy"
+            onError={() => setImgOk(false)}
+          />
         ) : (
           <span className="flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.game("h-12 w-12")}
@@ -1381,25 +1379,17 @@ function FeedGameCard({
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {art && imgOk ? (
-          <>
-            <img
-              src={art}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 h-full w-full scale-125 object-cover blur-md"
-            />
-            <img
-              src={art}
-              alt={title}
-              // Fix round 1 (2026-11-28): same inset as GameCard —
-              // the sharp picture sits inside its box with a small
-              // margin on all sides, for every game on every
-              // IP/country, Android and iOS.
-              className="relative h-full w-full object-contain p-2"
-              loading="lazy"
-              onError={() => setImgOk(false)}
-            />
-          </>
+          <img
+            src={art}
+            alt={title}
+            // Fix round 2 (2026-11-29): same as GameCard — the
+            // whole picture sits INSIDE its box, object-contain
+            // with a small p-2 padding, no blurred backdrop, no
+            // rounding on the img, plain card background.
+            className="h-full w-full object-contain p-2"
+            loading="lazy"
+            onError={() => setImgOk(false)}
+          />
         ) : (
           <span className="flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.game("h-12 w-12")}
@@ -3589,9 +3579,14 @@ function NotificationBell({
                       )}
                       <span>{a.title}</span>
                     </span>
-                    <span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
-                      {a.body}
-                    </span>
+                    {/* Title-only notifications (fix round 2): when
+                        the body is empty there is no description line
+                        at all — no stray blank line. */}
+                    {a.body ? (
+                      <span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
+                        {a.body}
+                      </span>
+                    ) : null}
                   </button>
                 ))
               ) : (
