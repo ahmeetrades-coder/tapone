@@ -4555,6 +4555,12 @@ function SettingsTab({ token }: { token: string }) {
   // Default $0.10 each; 0 = Approve pays nothing.
   const [facebookProofAmount, setFacebookProofAmount] = useState("");
   const [trustpilotProofAmount, setTrustpilotProofAmount] = useState("");
+  // One-time proof rewards INVITE message (owner order 2026-11-28):
+  // the English text every user sees once in their notification bell
+  // when they sign up / log in and still have a proof task to
+  // complete. {facebook_amount} / {trustpilot_amount} in the text are
+  // replaced with the rewards above when the message is sent.
+  const [proofNotificationMessage, setProofNotificationMessage] = useState("");
   const [userSharePct, setUserSharePct] = useState("");
   // Affiliate commission rates (owner order 2026-11-28): the first
   // rate is the inviter's % of an invitee's FIRST approved
@@ -4598,6 +4604,7 @@ function SettingsTab({ token }: { token: string }) {
       setAffiliateContestTotal((s.affiliateContestTotalCents / 100).toFixed(2));
       setFacebookProofAmount((s.facebookProofAmountCents / 100).toFixed(2));
       setTrustpilotProofAmount((s.trustpilotProofAmountCents / 100).toFixed(2));
+      setProofNotificationMessage(s.proofNotificationMessage);
       setUserSharePct(String(s.userSharePct));
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
       setAffiliateLifetimePct(String(s.affiliateSpendingPct));
@@ -4639,6 +4646,10 @@ function SettingsTab({ token }: { token: string }) {
       const trustpilotProofAmountCents = toCents(trustpilotProofAmount);
       if (trustpilotProofAmountCents === null)
         throw new Error("Trustpilot review reward must be a valid dollar amount (0 = no reward).");
+      // Proof tasks invite message: the English text sent once to
+      // every user in their notification bell. It cannot be empty.
+      if (proofNotificationMessage.trim() === "")
+        throw new Error("Write the proof tasks invite message first — it cannot be empty.");
       const pct = (raw: string, label: string) => {
         const n = Number.parseInt(raw, 10);
         if (!Number.isFinite(n) || n < 0 || n > 100)
@@ -4713,6 +4724,7 @@ function SettingsTab({ token }: { token: string }) {
         affiliateContestTotalCents,
         facebookProofAmountCents,
         trustpilotProofAmountCents,
+        proofNotificationMessage: proofNotificationMessage.trim(),
         userSharePct: pct(userSharePct, "User share"),
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
         affiliateSpendingPct: pct(affiliateLifetimePct, "Lifetime withdrawal commission"),
@@ -4983,6 +4995,23 @@ function SettingsTab({ token }: { token: string }) {
               <input id="set-tp-proof" value={trustpilotProofAmount} onChange={(e) => setTrustpilotProofAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Paid in full when you Approve a Trustpilot review proof. Applies to future Approves.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="set-proof-msg" className="text-sm font-semibold">Proof tasks invite message (English)</label>
+              <textarea
+                id="set-proof-msg"
+                value={proofNotificationMessage}
+                onChange={(e) => setProofNotificationMessage(e.target.value)}
+                rows={4}
+                className={fieldCls}
+              />
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                Sent once to every user in their notification bell when they sign up or log in and still have a
+                proof task to complete. Write {"{facebook_amount}"} and {"{trustpilot_amount}"} in the text —
+                they are replaced with the rewards above, so the message stays true when you change an amount.
+                Editing this sends the new message once to users who still have a task left; users who already
+                saw this version, or finished both tasks, do not get it again.
               </p>
             </div>
             <div>
