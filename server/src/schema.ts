@@ -695,3 +695,61 @@ export const affiliateWithdrawalCommissions = sqliteTable(
       .$defaultFn(() => new Date()),
   },
 );
+
+// admin_adjustments — durable manual adjustments the owner makes from
+// Admin → Users (owner order 2026-11-29, "Admin adjust" patch). ONE
+// row per admin action — never edited, never deleted, so the full
+// history of what the owner added / reduced / zeroed for a user is
+// always auditable from Admin. A row is a DELTA against the section
+// total, not a new total: positive = added, negative = reduced; a
+// "set to zero" is recorded as minus the whole current total at that
+// moment. Each consumer reads ONLY its own kind, so an adjustment
+// counts in exactly one section and never leaks into the others:
+//   - "checkin_cents": cents added to / removed from the user's
+//     CURRENT open 24h check-in window progress. Read by the
+//     check-in replay (loadRollingCheckinState) as a timestamped
+//     earning event at created_at — inside the window it counts
+//     toward the $1 goal exactly like an offer credit, outside it
+//     (the 24h wait) it is ignored exactly like an offer credit.
+//     period_key is the UTC day the admin made it (audit only; the
+//     replay keys on created_at, not on period_key).
+//   - "daily_cents": cents added to / removed from the user's Daily
+//     Contest earnings for the UTC day in period_key ("YYYY-MM-DD").
+//     Read by dailyContestStandings (merged with real offer_credit
+//     for that day, clamped at $0.00). Nothing else reads it.
+//   - "affiliate_cents": cents added to the user's affiliate
+//     earnings total (adminAdjustBalance with "Affiliate earnings"
+//     chosen). Read only by the affiliate-earnings totals in
+//     getDashboard / getAffiliate — never by the check-in replay
+//     (it is NOT an affiliate_earning transaction) and never by
+//     either contest. period_key is the UTC week Monday (audit only).
+//   - "affiliate_invites": valid invites added to / removed from the
+//     user's Affiliate Contest count for the UTC week in period_key
+//     (Monday "YYYY-MM-DD"). Read by affiliateContestStandings
+//     (merged with real valid invites for that week, clamped at 0).
+//     NO fake invitee account and NO fake withdrawal is ever
+//     created — the count lives only here.
+// A negative delta may offset real earnings / real invites (that is
+// how "reduce" and "set to zero" work on a user who already earned
+// or invited), but every consumer clamps the merged total at zero,
+// so an adjustment can never show a negative progress, negative
+// daily earnings, or negative invite count.
+export const adminAdjustments = sqliteTable("admin_adjustments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  kind: text("kind", {
+    enum: [
+      "checkin_cents",
+      "daily_cents",
+      "affiliate_cents",
+      "affiliate_invites",
+    ],
+  }).notNull(),
+  periodKey: text("period_key").notNull().default(""),
+  deltaCents: integer("delta_cents").notNull().default(0),
+  deltaCount: integer("delta_count").notNull().default(0),
+  note: text("note").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
