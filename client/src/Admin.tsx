@@ -4646,10 +4646,11 @@ function SettingsTab({ token }: { token: string }) {
       const trustpilotProofAmountCents = toCents(trustpilotProofAmount);
       if (trustpilotProofAmountCents === null)
         throw new Error("Trustpilot review reward must be a valid dollar amount (0 = no reward).");
-      // Proof tasks invite message: the English text sent once to
-      // every user in their notification bell. It cannot be empty.
-      if (proofNotificationMessage.trim() === "")
-        throw new Error("Write the proof tasks invite message first — it cannot be empty.");
+      // Proof tasks invite message: the English description line sent
+      // once to every user in their notification bell. It MAY be
+      // empty (fix round 2, 2026-11-29): empty means the notification
+      // is the title alone ("Two quick tasks — earn $0.20") with no
+      // description line, which is what the owner wants.
       const pct = (raw: string, label: string) => {
         const n = Number.parseInt(raw, 10);
         if (!Number.isFinite(n) || n < 0 || n > 100)
@@ -5007,11 +5008,13 @@ function SettingsTab({ token }: { token: string }) {
                 className={fieldCls}
               />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                Sent once to every user in their notification bell when they sign up or log in and still have a
-                proof task to complete. Write {"{facebook_amount}"} and {"{trustpilot_amount}"} in the text —
-                they are replaced with the rewards above, so the message stays true when you change an amount.
-                Editing this sends the new message once to users who still have a task left; users who already
-                saw this version, or finished both tasks, do not get it again.
+                The description line under the title "Two quick tasks — earn $0.20". Leave it empty to send
+                only the title, with no description line. Sent once to every user in their notification bell
+                when they sign up or log in and still have a proof task to complete. Write
+                {"{facebook_amount}"}, {"{trustpilot_amount}"} or {"{total_amount}"} in the text — they are
+                replaced with the rewards above, so the message stays true when you change an amount. Editing
+                this sends the new message once to users who still have a task left; users who already saw this
+                version, or finished both tasks, do not get it again.
               </p>
             </div>
             <div>
