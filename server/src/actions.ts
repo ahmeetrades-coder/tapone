@@ -87,19 +87,24 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   facebook_proof_amount_cents: "10",
   trustpilot_proof_amount_cents: "10",
   // One-time proof rewards INVITE notification (owner order
-  // 2026-11-28): the English message every user sees ONCE in their
-  // notification bell when they sign up / log in and still have a
-  // proof task incomplete. {facebook_amount} and {trustpilot_amount}
-  // are replaced with the current Admin amounts when the message is
-  // sent, so raising an amount never leaves the text lying.
+  // 2026-11-28, title-only since fix round 2, 2026-11-29): the
+  // notification is ONLY the title "Two quick tasks — earn $0.20"
+  // (rendered in renderProofInviteMessage) — the message below is
+  // the DESCRIPTION line, and it is EMPTY by default, so no
+  // description goes out at all. {facebook_amount},
+  // {trustpilot_amount} and {total_amount} are replaced with the
+  // current Admin amounts when a custom message is sent, so raising
+  // an amount never leaves the text lying. The owner can write a
+  // description in Admin → Settings if he ever wants one.
   // proof_notification_version bumps by 1 every time the owner edits
   // this text in Admin → Settings — a new version is sent once to
   // users who still have an incomplete task; the old version is never
   // re-sent. (Delivery record: proof_notification_sends, one row per
-  // user per version.)
-  proof_notification_message:
-    "Complete two quick tasks and earn {facebook_amount} each: follow TapOne on Facebook and review TapOne on Trustpilot. Open Redeem Code, submit your screenshot for each task, and the reward will be added to your balance once approved.",
-  proof_notification_version: "1",
+  // user per version.) Version 2 is the title-only notification:
+  // every user with a task left gets it once, even if they already
+  // saw the long v1 text.
+  proof_notification_message: "",
+  proof_notification_version: "2",
   // Affiliate Contest (owner-approved 2026-11-28, Admin → Settings →
   // Money): the total prize pool paid out every week, in cents.
   // Default $50.00. The owner can lower or raise it; the ladder
@@ -998,12 +1003,36 @@ async function issueSession(
 // BOTH tasks, never get it. The amounts in the text are rendered
 // from the current Admin amounts at send time ({facebook_amount} /
 // {trustpilot_amount} → $0.10, {total_amount} → $0.20 by default),
-// so raising an amount never leaves the sent text lying. Note:
-// users who already received version 1 (the old long text) do NOT
-// automatically get the short default — the short text goes to
-// users who have not received any version yet, and to everyone
-// again only if the owner edits the message in Admin (which bumps
-// the version). The once-only rule is unchanged.
+// so raising an amount never leaves the sent text lying. Fix round
+// 2 (2026-11-29): the notification is version 2 and title-only —
+// every user with a task left gets it once, even if they already
+// saw the long v1 text. The once-only rule is unchanged.
+// The exact v1 invite text (the built-in default before fix round 2,
+// 2026-11-29). If the stored setting still holds it, the owner never
+// set a custom message — treat it as empty, so the outcome never
+// depends on stale DB state.
+const LEGACY_PROOF_INVITE_MESSAGE =
+  "Complete two quick tasks and earn {facebook_amount} each: follow TapOne on Facebook and review TapOne on Trustpilot. Open Redeem Code, submit your screenshot for each task, and the reward will be added to your balance once approved.";
+
+// Effective invite description: "" means the notification is the
+// title alone ("Two quick tasks — earn $0.20") with no description
+// line (owner order 2026-11-29).
+function effectiveProofInviteMessage(settings: Record<string, string>): string {
+  const stored = settings["proof_notification_message"];
+  if (stored === undefined || stored === LEGACY_PROOF_INVITE_MESSAGE) return "";
+  return stored;
+}
+
+// Effective invite version: the title-only notification is version
+// 2. While the message is still the legacy v1 text (or empty /
+// unset), never report below 2, so every user with a task left gets
+// it once even if they already saw the long v1.
+function effectiveProofInviteVersion(settings: Record<string, string>): number {
+  const stored = settings["proof_notification_message"];
+  const v = settingInt(settings, "proof_notification_version");
+  if (stored === undefined || stored === LEGACY_PROOF_INVITE_MESSAGE || stored === "") return Math.max(v, 2);
+  return v;
+}
 function renderProofInviteMessage(
   settings: Record<string, string>,
 ): { title: string; body: string } {
@@ -1019,14 +1048,13 @@ function renderProofInviteMessage(
       .replaceAll("{facebook_amount}", money(facebookCents))
       .replaceAll("{trustpilot_amount}", money(trustpilotCents))
       .replaceAll("{total_amount}", money(facebookCents + trustpilotCents));
-  // Short default (fix round 1, 2026-11-28 — owner order: the old
-  // default was too long in the announcement). With default amounts
-  // the title reads "Two quick tasks — earn $0.20". The Admin
-  // textarea stays editable; editing it bumps the version and the
-  // new text goes out once, as before.
-  const template =
-    settings["proof_notification_message"] ??
-    "Follow TapOne on Facebook and review us on Trustpilot. Submit your screenshot in Redeem Code.";
+  // Title-only default (fix round 2, 2026-11-29 — owner order: no
+  // description line in the notification at all). With default
+  // amounts the title reads "Two quick tasks — earn $0.20". The
+  // description comes only from the Admin textarea, if the owner
+  // ever writes one; editing it bumps the version and the new text
+  // goes out once, as before.
+  const template = effectiveProofInviteMessage(settings);
   return { title: render("Two quick tasks — earn {total_amount}"), body: render(template) };
 }
 
@@ -1043,7 +1071,7 @@ async function maybeSendProofInviteNotification(
   const done = (kind: "facebook_follow" | "trustpilot_review") =>
     mine.some((r) => r.kind === kind && r.status === "approved");
   if (done("facebook_follow") && done("trustpilot_review")) return;
-  const version = settingInt(settings, "proof_notification_version");
+  const version = effectiveProofInviteVersion(settings);
   const { title, body } = renderProofInviteMessage(settings);
   // The send row IS the lock: both rows land in one batch, and the
   // UNIQUE index on (user_id, version) fails the batch when this
@@ -7454,7 +7482,7 @@ export const Actions = {
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
           facebookProofAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
           trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
-          proofNotificationMessage: settings["proof_notification_message"] ?? "",
+          proofNotificationMessage: effectiveProofInviteMessage(settings),
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
           levelCentsPerLevel: levelConfigFrom(settings).centsPerLevel,
@@ -9538,21 +9566,19 @@ export const Actions = {
         // bumps proof_notification_version by 1, so users who still
         // have a proof task left get the new text once in their bell;
         // saving the same text leaves the version alone, so nobody
-        // gets a repeat. An empty message is refused — an empty bell
-        // notification helps no one, and the form always sends the
-        // current text back.
+        // gets a repeat. An EMPTY message is allowed (fix round 2,
+        // 2026-11-29): it means the notification is the title alone
+        // ("Two quick tasks — earn $0.20") with no description line.
+        // The comparison uses the EFFECTIVE message and version, so
+        // a stored v1 long text counts as empty — clearing it in
+        // Admin does not bump the version for no reason.
         const message = args.proofNotificationMessage.trim();
-        if (!message) {
-          throw new Error(
-            "Write the proof tasks invite message first — it cannot be empty.",
-          );
-        }
         const current = await getSettings(db);
         updates.push(["proof_notification_message", message]);
-        if (message !== (current["proof_notification_message"] ?? "")) {
+        if (message !== effectiveProofInviteMessage(current)) {
           updates.push([
             "proof_notification_version",
-            String(settingInt(current, "proof_notification_version") + 1),
+            String(effectiveProofInviteVersion(current) + 1),
           ]);
         }
       }
