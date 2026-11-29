@@ -314,6 +314,14 @@ export const announcements = sqliteTable("announcements", {
   userId: integer("user_id"),
   title: text("title").notNull(),
   body: text("body").notNull(),
+  // Deep-link target (owner order 2026-11-28): the dashboard tab the
+  // bell opens when the user taps this notification — a DashboardTab
+  // id ("contact" = Redeem Code, "withdraw" = Withdraw). NULL =
+  // no destination: tapping only marks it read, as before. Set
+  // server-side when the notification is created (proof invite →
+  // "contact"; withdraw approve/reject → "withdraw"). Broadcasts
+  // and older rows have NULL.
+  target: text("target"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -412,6 +420,28 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+// proof_notification_sends — once-only delivery record for the
+// one-time-rewards invite notification (owner order 2026-11-28): one
+// row per (user, message version). A user gets the invite bell
+// notification once per version of the admin-edited message; editing
+// the message bumps the version, so users who still have an
+// incomplete task get the new text once, and nobody gets the same
+// version twice. The UNIQUE index on (user_id, version) makes the
+// send itself the lock — the invite insert and this row land in one
+// batch, so a repeat login (or two logins at the same instant) can
+// never create a second copy.
+export const proofNotificationSends = sqliteTable(
+  "proof_notification_sends",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull(),
+    version: integer("version").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+);
 
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
