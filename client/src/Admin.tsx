@@ -435,8 +435,9 @@ function DailyContestOverview({ token }: { token: string }) {
     <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Daily Contest">
       <h2 className="font-display text-lg font-bold">Daily Contest</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        Top 30 by each day&apos;s offer, survey and game earnings. Prizes are paid in full to the winners&apos;
-        balances when the day ends at midnight UTC. The pool total is set in Settings → Money.
+        Top 30 by everything each user earns that day — offers, surveys, games, invites, check-in, levels,
+        redeem codes and proof rewards. Prizes are paid in full to the winners&apos; balances when the day ends
+        at midnight UTC. The pool total is set in Settings → Money.
       </p>
       <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
         Settlement is automatic — every finished day settles by itself at 00:00 UTC, even if no one opens
@@ -882,17 +883,39 @@ function UsersTab({ token }: { token: string }) {
       });
     },
     onSuccess: () => {
-      const section =
-        adjustCountsIn === "checkin"
-          ? " — it also counts toward their Weekly Check-in progress."
-          : adjustCountsIn === "daily"
-            ? " — it also counts toward today's Daily Contest."
-            : adjustCountsIn === "affiliate"
-              ? " — it also counts toward their Affiliate earnings."
-              : "";
-      setRowOk(
-        `Balance updated — it is already in the user's history.${section}`,
-      );
+      const dollars = Number.parseFloat(adjustAmount);
+      const isDebit = Number.isFinite(dollars) && dollars < 0;
+      if (isDebit && adjustCountsIn !== "none") {
+        // A debit with a section chosen reduces ONLY that section —
+        // the balance is untouched (owner order 2026-11-29).
+        const sectionName =
+          adjustCountsIn === "checkin"
+            ? "their Weekly Check-in progress"
+            : adjustCountsIn === "daily"
+              ? "today's Daily Contest"
+              : "their Affiliate earnings";
+        setRowOk(
+          `Balance unchanged — only ${sectionName} was reduced (capped at what it holds).`,
+        );
+      } else if (isDebit) {
+        // A Balance-only debit also reduces today's Daily Contest
+        // and the open check-in progress (owner order 2026-11-29).
+        setRowOk(
+          `Balance updated — it is already in the user's history. It also reduces today's Daily Contest and open check-in progress (each capped at what it holds).`,
+        );
+      } else {
+        const section =
+          adjustCountsIn === "checkin"
+            ? " — it also counts toward their Weekly Check-in progress."
+            : adjustCountsIn === "daily"
+              ? " — it also counts toward today's Daily Contest."
+              : adjustCountsIn === "affiliate"
+                ? " — it also counts toward their Affiliate earnings."
+                : "";
+        setRowOk(
+          `Balance updated — it is already in the user's history.${section}`,
+        );
+      }
       setAdjustFor(null);
       setAdjustAmount("");
       setAdjustNote("");
@@ -1121,7 +1144,7 @@ function UsersTab({ token }: { token: string }) {
                     </button>
                   </div>
                   <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
-                    When ADDING balance, where else does it count? (Balance only = nowhere else. A section counts only on an add — pick Balance only when reducing.)
+                    Where else does it count? (Every add also counts toward today's Daily Contest. A debit with a section reduces only that section — the balance is not touched. A Balance-only debit also reduces today's Daily Contest and open check-in progress.)
                     <select
                       aria-label="Where the added balance counts"
                       value={adjustCountsIn}
@@ -1233,12 +1256,16 @@ function ManualAdjustPanel({
         note: "Admin adjustment",
       });
     },
-    onSuccess: (d) => {
+    onSuccess: (d, mode) => {
+      const cents = mode === "add" ? parseDollars(checkinAmount) : null;
       setCheckinAmount("");
       done(
-        d.waiting
+        (d.waiting
           ? `Check-in Day ${d.completedPosition ?? d.position} complete — its bonus is paid.`
-          : `Check-in progress is now ${fmt(d.earnedCents)} of ${fmt(d.goalCents)} (Day ${d.position}).`,
+          : `Check-in progress is now ${fmt(d.earnedCents)} of ${fmt(d.goalCents)} (Day ${d.position}).`) +
+          (mode === "add" && cents !== null
+            ? ` ${fmt(cents)} also added to their balance.`
+            : ""),
       );
     },
     onError: fail,
@@ -1257,10 +1284,14 @@ function ManualAdjustPanel({
         note: "Admin adjustment",
       });
     },
-    onSuccess: (d) => {
+    onSuccess: (d, mode) => {
+      const cents = mode === "add" ? parseDollars(dailyAmount) : null;
       setDailyAmount("");
       done(
-        `Daily Contest earnings today are now ${fmt(d.earnedCents)} (real ${fmt(d.realCents)} + manual ${fmt(d.manualCents)}).`,
+        `Daily Contest earnings today are now ${fmt(d.earnedCents)} (real ${fmt(d.realCents)} + manual ${fmt(d.manualCents)}).` +
+          (mode === "add" && cents !== null
+            ? ` ${fmt(cents)} also added to their balance.`
+            : ""),
       );
     },
     onError: fail,
@@ -1301,9 +1332,12 @@ function ManualAdjustPanel({
         Check-in &amp; contests — {userName}
       </p>
       <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
-        Add, reduce, or set to zero. Nothing here changes the balance —
-        that is “Adjust balance” above. A completed check-in day can
-        never be changed (its bonus is already paid).
+        Add, reduce, or set to zero. Adding money here also adds the
+        same amount to the user’s balance (like a real earning) —
+        invites are counts, not money, so they never touch the
+        balance. Reducing takes progress away only — it never takes
+        balance away. A completed check-in day can never be changed
+        (its bonus is already paid).
       </p>
       {error && (
         <p
@@ -1332,6 +1366,11 @@ function ManualAdjustPanel({
                 ? `Day complete — bonus paid. Next 24-hour window opens ${s.checkin.nextDayStartsAt ? fmtDateTime(s.checkin.nextDayStartsAt) : "soon"}.`
                 : `Day ${s.checkin.position}: ${fmt(s.checkin.earnedCents)} of ${fmt(s.checkin.goalCents)} earned in this 24-hour window.`}
             </p>
+            {!s.checkin.waiting && s.checkin.earnedCents <= 0 && (
+              <p className="mt-0.5 text-xs text-[var(--dim)]">
+                Progress is already $0.00 — nothing to reduce.
+              </p>
+            )}
             <div className="mt-2 flex flex-col gap-2 sm:flex-row">
               <input
                 aria-label="Check-in amount in dollars"
@@ -1357,7 +1396,11 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={s.checkin.waiting || checkin.isPending}
+                  disabled={
+                    s.checkin.waiting ||
+                    s.checkin.earnedCents <= 0 ||
+                    checkin.isPending
+                  }
                   onClick={() => {
                     setError(null);
                     setOk(null);
@@ -1369,7 +1412,11 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={s.checkin.waiting || checkin.isPending}
+                  disabled={
+                    s.checkin.waiting ||
+                    s.checkin.earnedCents <= 0 ||
+                    checkin.isPending
+                  }
                   onClick={() => {
                     setError(null);
                     setOk(null);
@@ -1387,6 +1434,11 @@ function ManualAdjustPanel({
             <p className="mt-0.5 text-xs text-[var(--dim)]">
               {`Today (${s.daily.dayKey}): ${fmt(s.daily.earnedCents)} in the Daily Contest (real ${fmt(s.daily.realCents)} + manual ${fmt(s.daily.manualCents)}).`}
             </p>
+            {s.daily.earnedCents <= 0 && (
+              <p className="mt-0.5 text-xs text-[var(--dim)]">
+                Today’s earnings are already $0.00 — nothing to reduce.
+              </p>
+            )}
             <div className="mt-2 flex flex-col gap-2 sm:flex-row">
               <input
                 aria-label="Daily Contest amount in dollars"
@@ -1412,7 +1464,7 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={daily.isPending}
+                  disabled={s.daily.earnedCents <= 0 || daily.isPending}
                   onClick={() => {
                     setError(null);
                     setOk(null);
@@ -1424,7 +1476,7 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={daily.isPending}
+                  disabled={s.daily.earnedCents <= 0 || daily.isPending}
                   onClick={() => {
                     setError(null);
                     setOk(null);
@@ -1444,6 +1496,11 @@ function ManualAdjustPanel({
             <p className="mt-0.5 text-xs text-[var(--dim)]">
               {`Week of ${s.affiliate.weekKey}: ${s.affiliate.validInvites} valid invites (real ${s.affiliate.realInvites} + manual ${s.affiliate.manualInvites}). No fake accounts are created — the manual count lives only here.`}
             </p>
+            {s.affiliate.validInvites <= 0 && (
+              <p className="mt-0.5 text-xs text-[var(--dim)]">
+                No valid invites this week — nothing to remove.
+              </p>
+            )}
             <div className="mt-2 flex flex-col gap-2 sm:flex-row">
               <input
                 aria-label="Affiliate Contest invites to add or remove"
@@ -1469,7 +1526,9 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={invites.isPending}
+                  disabled={
+                    s.affiliate.validInvites <= 0 || invites.isPending
+                  }
                   onClick={() => {
                     setError(null);
                     setOk(null);
@@ -1481,7 +1540,9 @@ function ManualAdjustPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={invites.isPending}
+                  disabled={
+                    s.affiliate.validInvites <= 0 || invites.isPending
+                  }
                   onClick={() => {
                     setError(null);
                     setOk(null);
