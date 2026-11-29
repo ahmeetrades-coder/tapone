@@ -522,3 +522,65 @@ const server = Bun.serve({
 console.log(
   `[tapone] listening on http://${HOST}:${server.port} — db: ${DB_PATH}, client: ${CLIENT_DIR}`,
 );
+
+// ------------------------------------------- contest auto-settle timer
+// CONTEST AUTO-SETTLE (owner order 2026-11-29): the Daily Contest
+// (midnight UTC) and the Affiliate Contest (Monday 00:00 UTC) settle
+// AUTOMATICALLY — no admin click, and no dashboard visit, is needed.
+// If the owner is 1–2 minutes late, or offline, winners still get
+// their reward on time and the next period still starts.
+//
+// How: the server wakes at the next UTC midnight, dispatches the
+// internal settleDueContests action (see actions.ts), then arms the
+// next midnight. One midnight timer covers BOTH contests, because an
+// Affiliate week always ends on a Monday 00:00 UTC — which is itself
+// a UTC midnight. A startup catch-up run 10s after boot settles any
+// period that ended while the server was down (redeploy, crash,
+// offline). Backup: every dashboard / contest read still settles due
+// periods lazily, so even if this timer ever missed, the next page
+// load pays the winners. The settle itself is idempotent (UNIQUE
+// day_key / week_key marker inserted first), so a timer run and a
+// dashboard load racing each other can never pay a winner twice.
+// A failure here never crashes the server — the next midnight (and
+// the next dashboard load) retries.
+async function runContestSettle(reason: string): Promise<void> {
+  try {
+    const r = (await dispatch("settleDueContests", {})) as {
+      settledDays?: string[];
+      settledWeeks?: string[];
+    };
+    const days = r?.settledDays ?? [];
+    const weeks = r?.settledWeeks ?? [];
+    console.log(
+      `[tapone] contest auto-settle (${reason}) done — days: ${days.join(", ") || "none"}, weeks: ${weeks.join(", ") || "none"}`,
+    );
+  } catch (err) {
+    console.error("[tapone] contest auto-settle failed:", err);
+  }
+}
+
+/** Milliseconds from now until the next 00:00 UTC. */
+function msUntilNextUtcMidnight(now = new Date()): number {
+  const next = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + 1,
+  );
+  return next - now.getTime();
+}
+
+function scheduleContestSettle(): void {
+  const ms = msUntilNextUtcMidnight();
+  console.log(
+    `[tapone] next contest auto-settle in ${Math.round(ms / 60000)} min`,
+  );
+  setTimeout(async () => {
+    await runContestSettle("midnight UTC");
+    scheduleContestSettle();
+  }, ms);
+}
+
+// Settle anything that ended while the server was down, then arm the
+// midnight timer.
+setTimeout(() => void runContestSettle("startup catch-up"), 10_000);
+scheduleContestSettle();

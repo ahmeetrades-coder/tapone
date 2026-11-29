@@ -1963,12 +1963,15 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
 //    $20.00 split; any other total rescales it proportionally.
 //  - Settlement: when a UTC day ends, the top-30 prizes are credited
 //    IN FULL to the winners' balances (no 70/30 split — the prize is
-//    not an offerwall payout). Settlement is lazy: it runs on the
-//    first dashboard / contest read after midnight (getDashboard,
-//    getDailyContest) and on the admin's Settle button, because this
-//    server has no cron. It is idempotent per day (see
+//    not an offerwall payout). Settlement is AUTOMATIC (owner order
+//    2026-11-29): the server's in-process timer fires at every UTC
+//    midnight and once at startup, and every dashboard / contest read
+//    also settles due days as a backup — no admin click, and no
+//    dashboard visit, is ever needed. It is idempotent per day (see
 //    settleDailyContestDay): a redeploy or a repeated call can never
-//    double-pay.
+//    double-pay. Each winner also gets a per-user bell notification
+//    (kind "contest", target "contest") in the same batch as the
+//    credit, so the prize and its notice can never part ways.
 //  - A prize is a transactions row of kind "contest_prize", so it
 //    shows in the winner's History as "Daily contest prize". It does
 //    NOT touch totalEarnedCents and never calls checkLevelUps —
@@ -2154,6 +2157,17 @@ async function settleDailyContestDay(
           amountCents: w.prizeCents,
           note: `Daily Contest prize — Rank #${w.rank} — ${dayKey}`,
         }),
+        // Winner bell notice, in the same batch as the credit — so a
+        // prize is never paid without its notice, and a failed settle
+        // never leaves a notice behind. target "contest" opens the
+        // Daily Contest tab when the winner taps it.
+        db.insert(schema.announcements).values({
+          userId: w.userId,
+          kind: "contest",
+          title: `Daily Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
+          body: `You finished Rank #${w.rank} in the Daily Contest for ${dayKey} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
+          target: "contest",
+        }),
       );
     }
     const [first, ...rest] = statements;
@@ -2226,11 +2240,15 @@ async function settleDueDailyContestsBestEffort(db: DB): Promise<void> {
 //    $50.00 split; any other total rescales it proportionally.
 //  - Settlement: when a UTC week ends, the top-30 prizes are credited
 //    IN FULL to the winners' balances (no 70/30 split). Settlement is
-//    lazy: it runs on the first dashboard / contest read after Monday
-//    (getDashboard, getAffiliateContest) and on the admin's Settle
-//    button, because this server has no cron. It is idempotent per
-//    week (see settleAffiliateContestWeek): a redeploy or a repeated
-//    call can never double-pay.
+//    AUTOMATIC (owner order 2026-11-29): the server's in-process
+//    timer fires at every UTC midnight — an Affiliate week always ends
+//    on a Monday 00:00 UTC — and once at startup, and every
+//    dashboard / contest read also settles due weeks as a backup — no
+//    admin click, and no dashboard visit, is ever needed. It is
+//    idempotent per week (see settleAffiliateContestWeek): a redeploy
+//    or a repeated call can never double-pay. Each winner also gets a
+//    per-user bell notification (kind "contest", target
+//    "affiliate-contest") in the same batch as the credit.
 //  - A prize is a transactions row of kind "affiliate_contest_prize",
 //    so it shows in the winner's History as "Affiliate Contest
 //    prize". It does NOT touch totalEarnedCents and never calls
@@ -2441,6 +2459,17 @@ async function settleAffiliateContestWeek(
           kind: "affiliate_contest_prize",
           amountCents: w.prizeCents,
           note: `Affiliate Contest prize — Rank #${w.rank} — week of ${weekKey}`,
+        }),
+        // Winner bell notice, in the same batch as the credit — so a
+        // prize is never paid without its notice, and a failed settle
+        // never leaves a notice behind. target "affiliate-contest"
+        // opens the Affiliate Contest tab when the winner taps it.
+        db.insert(schema.announcements).values({
+          userId: w.userId,
+          kind: "contest",
+          title: `Affiliate Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
+          body: `You finished Rank #${w.rank} in the Affiliate Contest for the week of ${weekKey} with ${w.validInvites} valid invite${w.validInvites === 1 ? "" : "s"} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
+          target: "affiliate-contest",
         }),
       );
     }
@@ -6081,17 +6110,36 @@ export const Actions = {
     },
   }),
 
-  adminSettleDailyContest: defineAction({
+  // CONTEST AUTO-SETTLE (owner order 2026-11-29) — the only entry point
+  // the server's in-process midnight timer uses. It settles every
+  // finished Daily Contest day AND every finished Affiliate Contest
+  // week that is not settled yet, then returns what it settled.
+  //   - Unauthenticated on purpose: the timer in server.ts dispatches
+  //     it with no user token, and it needs none — it cannot do
+  //     anything a dashboard load does not already do. Both
+  //     settleDue* functions only ever settle periods that already
+  //     ended, and each period is claimed first by inserting its
+  //     UNIQUE day_key / week_key settlement row
+  //     (onConflictDoNothing), so a double run — timer + dashboard
+  //     load, two servers, a redeploy mid-settle — can never pay a
+  //     winner twice.
+  //   - The old admin actions adminSettleDailyContest /
+  //     adminSettleAffiliateContest were REMOVED with the manual
+  //     settle buttons (owner order 2026-11-29); this replaces them.
+  settleDueContests: defineAction({
     description:
-      "Admin button: settle every finished Daily Contest day that is not settled yet. Idempotent — a day that already settled pays nothing again. Returns the days settled by this call.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
-    response: z.object({ settledDays: z.array(z.string()) }),
-    async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      "Internal auto-settle: settle every finished Daily Contest day and every finished Affiliate Contest week that is not settled yet. Idempotent — a period that already settled pays nothing again. Returns the days and weeks settled by this call.",
+    request: z.object({}),
+    response: z.object({
+      settledDays: z.array(z.string()),
+      settledWeeks: z.array(z.string()),
+    }),
+    async handler(ctx) {
       const db = ctx.db<typeof schema>();
-      const r = await settleDueDailyContests(db);
+      const d = await settleDueDailyContests(db);
+      const a = await settleDueAffiliateContests(db);
       ctx.invalidateQueries();
-      return { settledDays: r.settledDays };
+      return { settledDays: d.settledDays, settledWeeks: a.settledWeeks };
     },
   }),
 
@@ -6265,19 +6313,10 @@ export const Actions = {
     },
   }),
 
-  adminSettleAffiliateContest: defineAction({
-    description:
-      "Admin button: settle every finished Affiliate Contest week that is not settled yet. Idempotent — a week that already settled pays nothing again. Returns the weeks settled by this call.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
-    response: z.object({ settledWeeks: z.array(z.string()) }),
-    async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
-      const db = ctx.db<typeof schema>();
-      const r = await settleDueAffiliateContests(db);
-      ctx.invalidateQueries();
-      return { settledWeeks: r.settledWeeks };
-    },
-  }),
+  // (adminSettleAffiliateContest REMOVED — owner order 2026-11-29:
+  // the Affiliate Contest now settles automatically; see
+  // settleDueContests above. The manual "Settle finished weeks now"
+  // button was removed from Admin.tsx with it.)
 
   getMyStats: defineAction({
     description:
@@ -9278,7 +9317,11 @@ export const Actions = {
       announcements: z.array(
         z.object({
           id: z.number(),
-          kind: z.enum(["announcement", "event", "withdrawal"]),
+          // "contest" added for auto-settle winner notices (kind
+          // "contest", target "contest" / "affiliate-contest") — the
+          // bell would otherwise fail response validation on a
+          // contest prize row and show nothing at all.
+          kind: z.enum(["announcement", "event", "withdrawal", "contest"]),
           title: z.string(),
           body: z.string(),
           // Deep-link target: the dashboard tab id the bell opens on
@@ -9369,7 +9412,10 @@ export const Actions = {
       announcements: z.array(
         z.object({
           id: z.number(),
-          kind: z.enum(["announcement", "event", "withdrawal"]),
+          // "contest" added — per-user contest winner notices are
+          // stored in the same table, so the Admin list must accept
+          // the kind even though Admin never creates it.
+          kind: z.enum(["announcement", "event", "withdrawal", "contest"]),
           title: z.string(),
           body: z.string(),
           createdAt: z.string(),
