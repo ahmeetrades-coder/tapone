@@ -12,7 +12,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, desc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, lt, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
@@ -2147,6 +2147,13 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
 // valid invites for this week (adminAdjustAffiliateInvites). A balance
 // add also takes a "counts in" choice (adminAdjustBalance's countsIn):
 // Weekly Check-in / Daily Contest / Affiliate earnings / balance only.
+// A panel ADD (check-in / Daily Contest) ALSO credits the user's
+// balance by the same amount, like a real earning (owner order
+// 2026-11-29); a panel REDUCE / ZERO never touches the balance.
+// Affiliate Contest invites are counts, not money, so they can
+// never credit a balance — affiliate EARNINGS (money) are adjusted
+// only through "Adjust balance" → "Affiliate earnings", which
+// already credits the balance.
 // Full semantics, per kind, in ~/workspace/tapone-admin-adjust/PATCH.md
 // and in the adminAdjustments table comment in server/src/schema.ts.
 // The rules that hold for every kind:
@@ -2158,9 +2165,13 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
 //     (real + manual) at that moment, so later real earnings still
 //     add up from $0.00 / 0 invites.
 //   * Each consumer reads ONLY its own kind, so an adjustment counts
-//     in exactly one section and never leaks into the others. In
-//     particular, admin_adjust still counts in NONE of the sections
-//     unless the admin explicitly chose one on a balance add.
+//     in exactly one section and never leaks into the others. The
+//     ONE exception is the Daily Contest (owner order 2026-11-29):
+//     EVERY positive admin_adjust balance credit also counts in
+//     that day's Daily Contest total, whatever countsIn was —
+//     except a "daily" add, which counts exactly once through its
+//     daily_cents row (see dailyContestTotals). The other sections
+//     still read only their own kind.
 //   * A paid check-in bonus is NEVER clawed back and a completed day
 //     is NEVER re-opened: check-in adjustments only touch the
 //     currently OPEN window, and are refused while the user waits for
@@ -2238,6 +2249,34 @@ async function manualAffiliateEarnedCents(
   return rows[0]?.total ?? 0;
 }
 
+/**
+ * One user's total Affiliate earnings (money), all time: real
+ * affiliate_earning transactions plus manual "affiliate_cents"
+ * adjustments. Used ONLY as the cap when a balance DEBIT with
+ * countsIn "affiliate" reduces the section — the reduction can
+ * never take the total below $0.00. (Same total the dashboard
+ * shows as affiliateEarnedCents.)
+ */
+async function affiliateEarnedTotalCents(
+  db: DB,
+  userId: number,
+): Promise<number> {
+  const rows = await db
+    .select({
+      total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.userId, userId),
+        eq(schema.transactions.kind, "affiliate_earning"),
+      ),
+    );
+  const real = rows[0]?.total ?? 0;
+  const manual = await manualAffiliateEarnedCents(db, userId);
+  return Math.max(0, real + manual);
+}
+
 // ------------------------------------------------------- daily contest
 // DAILY CONTEST (owner-approved 2026-11-26, "haan bana do"). A NEW
 // feature — NOT the old Leaderboard with its Daily $100 / Affiliate
@@ -2250,12 +2289,31 @@ async function manualAffiliateEarnedCents(
 //  - One contest per UTC calendar day (dayKey "YYYY-MM-DD", 00:00 UTC
 //    to 24:00 UTC). The dashboard shows a live countdown to the next
 //    UTC midnight; at midnight the contest refreshes.
-//  - Ranking: each user's earnings during that UTC day, top 30 only.
-//    ONLY offerwall / survey / game earnings count — transactions of
-//    kind "offer_credit" (every postback credit lands there). Affiliate
-//    commissions, check-in bonuses, level rewards and earlier contest
-//    prizes never count, so a contest prize can never feed the next
-//    day's ranking (no feedback loop). $0 earners never appear.
+//  - Ranking: each user's TOTAL earnings during that UTC day, top 30
+//    only. EVERY positive earning counts (owner order 2026-11-29 —
+//    users were confused that only offer earnings showed):
+//    transactions of kinds offer_credit (offers/surveys/games),
+//    affiliate_earning (invite-friend withdrawal commissions),
+//    checkin_bonus (daily check-in rewards), level_reward, redeem_code
+//    and proof_reward (see DAILY_CONTEST_EARNING_KINDS below) —
+//    PLUS every positive admin_adjust balance credit from Admin
+//    (owner order 2026-11-29; see dailyContestTotals for the
+//    exactly-once rule on "daily" adds).
+//    Deliberately NOT counted, so the totals stay honest:
+//      * contest_prize / affiliate_contest_prize — a prize is itself
+//        a credit; counting it would let a winner start the next day
+//        already ranked (a self-reinforcing loop).
+//      * withdrawal / withdrawal_hold / withdrawal_refund — not
+//        earnings at all (a refund is money back, not money earned).
+//      * any negative row (chargebacks, admin deductions) — a
+//        deduction never reduces the day's earned total, so only
+//        rows with amountCents > 0 are summed.
+//    affiliate_spending is NOT in the list either: it is a retired
+//    kind (see the check-in comment above CHECKIN_EARNING_KINDS) —
+//    the old 5%-of-spending commission was display-only and no
+//    transaction row of that kind was ever credited, so there is
+//    nothing real to count.
+//    $0 earners never appear.
 //  - Prize pool: the owner's setting daily_contest_total_cents
 //    (default $20.00 = 2000 cents). The ladder below is the approved
 //    $20.00 split; any other total rescales it proportionally.
@@ -2348,12 +2406,39 @@ function dailyContestLadder(totalCents: number): number[] {
 }
 
 /**
- * Every user's Daily Contest total for one UTC day: real offer_credit
- * earnings in [day 00:00 UTC, next day 00:00 UTC) PLUS the admin's
- * manual adjustments for that day (kind "daily_cents" — see the ADMIN
- * ADJUST block above). The merged total is clamped at $0.00 when read,
- * so a reduce / set-to-zero can never show negative earnings. Users
- * with no real earnings and no adjustments are absent (not $0).
+ * Transaction kinds that count toward the Daily Contest (owner order
+ * 2026-11-29): EVERY positive earning a user makes in the UTC day —
+ * offers/surveys/games (offer_credit), invite-friend withdrawal
+ * commissions (affiliate_earning), daily check-in rewards
+ * (checkin_bonus), level rewards (level_reward), redeem codes
+ * (redeem_code) and proof rewards (proof_reward). Positive
+ * admin_adjust balance credits count too (owner order 2026-11-29),
+ * but they are summed separately in the two functions below — not
+ * in this list — because a "daily" add must be excluded there (it is
+ * already counted once through its daily_cents row). What is left out
+ * and why is documented in the DAILY CONTEST comment block above.
+ */
+const DAILY_CONTEST_EARNING_KINDS = [
+  "offer_credit",
+  "affiliate_earning",
+  "checkin_bonus",
+  "level_reward",
+  "redeem_code",
+  "proof_reward",
+] as const;
+
+/**
+ * Every user's Daily Contest total for one UTC day: real earnings
+ * from EVERY source (DAILY_CONTEST_EARNING_KINDS, only rows with
+ * amountCents > 0 — so a chargeback or admin deduction never reduces
+ * the day's total) in [day 00:00 UTC, next day 00:00 UTC), PLUS
+ * every positive admin_adjust balance credit from Admin that day
+ * (owner order 2026-11-29 — see the exactly-once rule below), PLUS
+ * the admin's manual adjustments for that day (kind "daily_cents" —
+ * see the ADMIN ADJUST block above). The merged total is clamped at
+ * $0.00 when read, so a reduce / set-to-zero can never show negative
+ * earnings. Users with no real earnings and no adjustments are absent
+ * (not $0).
  * NOTE: no top-30 cut here — the cut belongs to the standings below,
  * because a manual boost can lift a user who is 31st on real earnings
  * alone into the top 30.
@@ -2373,7 +2458,8 @@ async function dailyContestTotals(
     .from(schema.transactions)
     .where(
       and(
-        eq(schema.transactions.kind, "offer_credit"),
+        inArray(schema.transactions.kind, [...DAILY_CONTEST_EARNING_KINDS]),
+        gt(schema.transactions.amountCents, 0),
         gte(schema.transactions.createdAt, start),
         lt(schema.transactions.createdAt, end),
       ),
@@ -2381,6 +2467,42 @@ async function dailyContestTotals(
     .groupBy(schema.transactions.userId);
   const totals = new Map<number, number>();
   for (const r of rows) totals.set(r.userId, r.earnedCents);
+  // Admin balance adds ALSO count (owner order 2026-11-29): every
+  // positive admin_adjust row is a real balance credit, so it counts
+  // in the Daily Contest of the day it was made, whatever countsIn
+  // was chosen — EXCEPT an add made with countsIn "daily": its
+  // transaction note ends with " — counts toward Daily Contest"
+  // (appended by adminAdjustBalance in the same batch), and that add
+  // is already counted once through its daily_cents row below — so
+  // counting the transaction too would double it. The note column is
+  // NOT NULL (schema), so NOT LIKE is exact here; the only hole is
+  // an admin typing that exact server suffix into a plain add's
+  // note, which would be wrongly excluded. Adds with countsIn
+  // "checkin" / "affiliate" have no daily_cents row, so their
+  // transaction is their only Daily Contest record and counts once
+  // (they count in their own section AND in the Daily Contest).
+  const adminAdds = await db
+    .select({
+      userId: schema.transactions.userId,
+      earnedCents:
+        sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.kind, "admin_adjust"),
+        gt(schema.transactions.amountCents, 0),
+        notLike(
+          schema.transactions.note,
+          "% — counts toward Daily Contest",
+        ),
+        gte(schema.transactions.createdAt, start),
+        lt(schema.transactions.createdAt, end),
+      ),
+    )
+    .groupBy(schema.transactions.userId);
+  for (const r of adminAdds)
+    totals.set(r.userId, (totals.get(r.userId) ?? 0) + r.earnedCents);
   const manual = await adminAdjustmentSums(db, "daily_cents", dayKey);
   for (const [userId, delta] of manual) {
     totals.set(userId, (totals.get(userId) ?? 0) + delta);
@@ -2389,12 +2511,13 @@ async function dailyContestTotals(
 }
 
 /**
- * Top-30 standings for one UTC day: userId + offer_credit earnings
- * in [day 00:00 UTC, next day 00:00 UTC) PLUS manual adjustments for
- * that day, highest first. Only users with earnings > $0 appear (the
- * site-wide rule: $0 never shows) — so a user the admin zeroed drops
- * off the board. Settlement settles from this same function, so a
- * manual boost counts toward prizes too.
+ * Top-30 standings for one UTC day: userId + total earnings from
+ * every source in [day 00:00 UTC, next day 00:00 UTC) PLUS manual
+ * adjustments for that day, highest first. Only users with earnings
+ * > $0 appear (the site-wide rule: $0 never shows) — so a user the
+ * admin zeroed drops off the board. Settlement settles from this same
+ * function, so the new totals settle too, and a manual boost counts
+ * toward prizes too.
  */
 async function dailyContestStandings(
   db: DB,
@@ -2413,8 +2536,15 @@ async function dailyContestStandings(
 
 /**
  * One user's Daily Contest earnings for one UTC day, split into real
- * offer_credit and manual adjustments, for the Admin panel (so the
- * owner sees what is real and what he added before adjusting again).
+ * earnings (every counted kind — same list as dailyContestTotals —
+ * PLUS positive admin_adjust balance credits, except a "daily" add,
+ * which is counted once through its daily_cents row) and manual
+ * adjustments, for the Admin panel (so the owner sees what is real
+ * and what he added before adjusting again). Admin adds land in
+ * realCents — they ARE real balance credits — while daily_cents
+ * stays in manualCents. The response shape is unchanged: realCents
+ * is the sum of all counted kinds, manualCents the admin's
+ * daily_cents adjustments, totalCents the sum clamped at $0.00.
  */
 async function dailyContestEarnedFor(
   db: DB,
@@ -2432,12 +2562,37 @@ async function dailyContestEarnedFor(
     .where(
       and(
         eq(schema.transactions.userId, userId),
-        eq(schema.transactions.kind, "offer_credit"),
+        inArray(schema.transactions.kind, [...DAILY_CONTEST_EARNING_KINDS]),
+        gt(schema.transactions.amountCents, 0),
         gte(schema.transactions.createdAt, start),
         lt(schema.transactions.createdAt, end),
       ),
     );
-  const realCents = rows[0]?.earnedCents ?? 0;
+  // Same admin-add rule as dailyContestTotals: positive admin_adjust
+  // credits count here too, except a "daily" add (already counted
+  // once through its daily_cents row below). They land in realCents
+  // — they ARE real balance credits.
+  const adminAddRows = await db
+    .select({
+      earnedCents:
+        sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.userId, userId),
+        eq(schema.transactions.kind, "admin_adjust"),
+        gt(schema.transactions.amountCents, 0),
+        notLike(
+          schema.transactions.note,
+          "% — counts toward Daily Contest",
+        ),
+        gte(schema.transactions.createdAt, start),
+        lt(schema.transactions.createdAt, end),
+      ),
+    );
+  const realCents =
+    (rows[0]?.earnedCents ?? 0) + (adminAddRows[0]?.earnedCents ?? 0);
   const manualCents =
     (await adminAdjustmentSums(db, "daily_cents", dayKey)).get(userId) ?? 0;
   return {
@@ -6433,7 +6588,7 @@ export const Actions = {
 
   getDailyContest: defineAction({
     description:
-      "The signed-in user's Daily Contest: today's UTC-day standings (top 30 by today's offer/survey/game earnings, $0 earners never shown), the prize ladder for the owner's current pool total, the live countdown target (next UTC midnight), the user's own rank/earnings/prize, and the most recent settled day. Settles any finished day first (lazy, idempotent — a day pays at most once).",
+      "The signed-in user's Daily Contest: today's UTC-day standings (top 30 by today's total earnings from every source — offers, surveys, games, invite commissions, check-in bonuses, level rewards, redeem codes and proof rewards; $0 earners never shown), the prize ladder for the owner's current pool total, the live countdown target (next UTC midnight), the user's own rank/earnings/prize, and the most recent settled day. Settles any finished day first (lazy, idempotent — a day pays at most once).",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       dayKey: z.string(),
@@ -8171,17 +8326,37 @@ export const Actions = {
   //     user's total affiliate earnings (dashboard + Invite Friends)
   //     and nowhere else — it is NOT an affiliate_earning transaction,
   //     so it never counts toward the check-in goal or any contest.
-  //   - "none": no adjustments row at all — exactly the old
-  //     behaviour. admin_adjust still counts in NONE of the sections.
-  // A section choice is only allowed on an ADD: a debit with a
-  // section chosen is rejected (reducing a balance must not also
-  // reduce a section — use adminAdjustCheckin / adminAdjustDailyContest
-  // / adminAdjustAffiliateInvites for that). The admin_adjust
-  // transaction in the user's History names the chosen section, so the
-  // user can see where the money counted. Positive adds still move
-  // totalEarnedCents / levels exactly as before (unchanged behaviour).
+  //   - "none": on an ADD, no adjustments row at all. The balance
+  //     credit itself still counts in today's Daily Contest (owner
+  //     order 2026-11-29 — every positive admin_adjust counts
+  //     there). On a DEBIT, the cascade below writes negative rows
+  //     for today's Daily Contest and the open check-in window
+  //     instead (a Balance-only debit is the one case that touches
+  //     more than one section).
+  // On a DEBIT with a section chosen, that section ALONE is reduced
+  // (owner order 2026-11-29, correcting the earlier idea of reducing
+  // both — his example: removing from Daily Check-in comes out of
+  // check-in only, NEVER out of the user's own balance): the
+  // reduction is capped at what the section currently holds, so the
+  // section never goes below $0.00, and the main balance is NOT
+  // touched at all — no balance update and no admin_adjust
+  // transaction in the user's History (the balance did not move —
+  // exactly like the panel Reduce buttons). A section already at $0
+  // errors clearly ("nothing to reduce") instead of silently doing
+  // nothing.
+  // On a BALANCE-ONLY DEBIT (countsIn "none") the removal CASCADES
+  // (owner order 2026-11-29 — "agar main balance remove karun kisi
+  // ka itna, agar usne usmein participate kiya ho itne balance
+  // mein, to udhar se bhi wo remove ho jaye"): today's Daily Contest
+  // total and the current OPEN check-in window's progress each fall
+  // by the debit too, capped at what that section holds. A completed
+  // check-in day is skipped entirely (bonus paid, never clawed
+  // back); Affiliate is never touched. A debit with "Balance only"
+  // reduces the main balance only (never below $0.00) PLUS this
+  // cascade. Positive adds still move totalEarnedCents / levels
+  // exactly as before (unchanged behaviour).
   adminAdjustBalance: defineAction({
-    description: "Manually credits or debits a user's dollar balance with a note (recorded in their history). $0 is rejected and a debit can never take the balance below $0.00. On an ADD, countsIn picks where the amount also counts — Weekly Check-in (checkin), Daily Contest today (daily), Affiliate earnings (affiliate) — or balance only (none). The amount counts in exactly that one section and in no other.",
+    description: "Manually credits or debits a user's dollar balance with a note (recorded in their history). $0 is rejected and a debit can never take the balance below $0.00. On an ADD, countsIn picks where the amount also counts — Weekly Check-in (checkin), Daily Contest today (daily), Affiliate earnings (affiliate) — or balance only (none). Every add also counts toward today's Daily Contest standings, whatever countsIn is; a 'daily' add counts exactly once, through its daily adjustment rather than the balance row. On a DEBIT with a section chosen, that section ALONE is reduced (capped at what it holds, never below $0.00) and the balance is NOT touched. A 'Balance only' DEBIT also reduces today's Daily Contest total and the current open check-in progress by the same amount (each capped at what it holds; a completed check-in day is never touched; affiliate is never affected).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
@@ -8202,76 +8377,205 @@ export const Actions = {
         .limit(1);
       const user = rows[0];
       if (!user) throw new Error("User not found.");
-      const newBalance = user.balanceCents + args.amountCents;
+      // A debit with a section chosen touches that section ONLY —
+      // the main balance is not moved at all (owner order
+      // 2026-11-29: removing from a section comes out of that
+      // section, never out of the user's own balance). Every other
+      // case moves the balance by the full amount. The below-$0
+      // guard therefore only bites when the balance actually moves.
+      const balanceDelta =
+        args.amountCents < 0 && args.countsIn !== "none"
+          ? 0
+          : args.amountCents;
+      const newBalance = user.balanceCents + balanceDelta;
       if (newBalance < 0)
         throw new Error("That would take the balance below $0.00.");
-      // Section choice: only on an add, and for check-in only while a
-      // window is open (a completed day is paid and can never be
-      // re-opened — the add would silently do nothing, so it errors).
-      let adjustmentKind: AdminAdjustmentKind | null = null;
-      let adjustmentPeriodKey = "";
+      // Section choice: on an ADD the amount counts in the chosen
+      // section (check-in only while a window is open — a completed
+      // day is paid and can never be re-opened, so an add then would
+      // silently do nothing and errors instead). On a DEBIT the
+      // section ALONE is reduced by the same amount (owner order
+      // 2026-11-29 — a debit with a section used to be rejected
+      // outright): the reduction is capped at what the section
+      // currently holds, so the section never goes below $0.00, and
+      // the balance is NOT touched — no balance update, no
+      // admin_adjust transaction. A section already at $0 errors
+      // clearly instead of silently doing nothing.
+      // One durable row per section touched. A normal add or a
+      // section-only debit touches exactly one section; a
+      // Balance-only debit can touch TWO (today's Daily Contest +
+      // the open check-in window — the cascade, owner order
+      // 2026-11-29). A section already at $0 simply gets no row.
+      const adjustmentRows: Array<{
+        kind: AdminAdjustmentKind;
+        periodKey: string;
+        deltaCents: number;
+      }> = [];
+      const pushRow = (
+        kind: AdminAdjustmentKind,
+        periodKey: string,
+        deltaCents: number,
+      ) => {
+        adjustmentRows.push({ kind, periodKey, deltaCents });
+      };
       let sectionSuffix = "";
       if (args.countsIn !== "none") {
-        if (args.amountCents <= 0)
-          throw new Error(
-            "A section counts only on an ADD — pick 'Balance only' when reducing a balance.",
-          );
         const now = new Date();
-        if (args.countsIn === "checkin") {
-          const settings = await getSettings(db);
-          const state = await loadRollingCheckinState(
-            db,
-            user.id,
-            checkinGoalFrom(settings),
-            now,
-            user.createdAt.getTime(),
-          );
-          if (state.waiting)
-            throw new Error(
-              `This user's check-in day is already complete — the bonus is paid. The next 24-hour window opens ${state.windowOpenAt ? state.windowOpenAt.toISOString() : "soon"}; add then.`,
+        if (args.amountCents > 0) {
+          if (args.countsIn === "checkin") {
+            const settings = await getSettings(db);
+            const state = await loadRollingCheckinState(
+              db,
+              user.id,
+              checkinGoalFrom(settings),
+              now,
+              user.createdAt.getTime(),
             );
-          adjustmentKind = "checkin_cents";
-          adjustmentPeriodKey = utcDayKeyOf(now);
-          sectionSuffix = " — counts toward Weekly Check-in";
-        } else if (args.countsIn === "daily") {
-          adjustmentKind = "daily_cents";
-          adjustmentPeriodKey = utcDayKeyOf(now);
-          sectionSuffix = " — counts toward Daily Contest";
+            if (state.waiting)
+              throw new Error(
+                `This user's check-in day is already complete — the bonus is paid. The next 24-hour window opens ${state.windowOpenAt ? state.windowOpenAt.toISOString() : "soon"}; add then.`,
+              );
+            pushRow("checkin_cents", utcDayKeyOf(now), args.amountCents);
+            sectionSuffix = " — counts toward Weekly Check-in";
+          } else if (args.countsIn === "daily") {
+            pushRow("daily_cents", utcDayKeyOf(now), args.amountCents);
+            sectionSuffix = " — counts toward Daily Contest";
+          } else {
+            pushRow("affiliate_cents", utcWeekKeyOf(now), args.amountCents);
+            sectionSuffix = " — counts toward Affiliate earnings";
+          }
         } else {
-          adjustmentKind = "affiliate_cents";
-          adjustmentPeriodKey = utcWeekKeyOf(now);
-          sectionSuffix = " — counts toward Affiliate earnings";
+          // DEBIT: reduce ONLY the chosen section, capped at what it
+          // holds now — the balance is NOT touched (owner order
+          // 2026-11-29). While the check-in day is complete (waiting)
+          // its progress reads $0.00 — nothing to reduce. A section
+          // already at $0 errors clearly, so the owner never taps a
+          // button that silently does nothing. No admin_adjust
+          // transaction is written: the balance did not move, so
+          // there is nothing to show in the user's History — exactly
+          // like the panel Reduce buttons.
+          const debitCents = -args.amountCents;
+          if (args.countsIn === "checkin") {
+            const settings = await getSettings(db);
+            const state = await loadRollingCheckinState(
+              db,
+              user.id,
+              checkinGoalFrom(settings),
+              now,
+              user.createdAt.getTime(),
+            );
+            const reduction = state.waiting
+              ? 0
+              : Math.min(debitCents, state.windowEarnedCents);
+            if (reduction <= 0)
+              throw new Error(
+                state.waiting
+                  ? "This user's check-in day is already complete — the bonus is paid and can never be taken back."
+                  : "Check-in progress is already $0.00 — nothing to reduce.",
+              );
+            pushRow("checkin_cents", utcDayKeyOf(now), -reduction);
+          } else if (args.countsIn === "daily") {
+            const before = await dailyContestEarnedFor(
+              db,
+              user.id,
+              utcDayKeyOf(now),
+            );
+            const reduction = Math.min(debitCents, before.totalCents);
+            if (reduction <= 0)
+              throw new Error(
+                "Today's Daily Contest earnings are already $0.00 — nothing to reduce.",
+              );
+            pushRow("daily_cents", utcDayKeyOf(now), -reduction);
+          } else {
+            const total = await affiliateEarnedTotalCents(db, user.id);
+            const reduction = Math.min(debitCents, total);
+            if (reduction <= 0)
+              throw new Error(
+                "Affiliate earnings are already $0.00 — nothing to reduce.",
+              );
+            pushRow("affiliate_cents", utcWeekKeyOf(now), -reduction);
+          }
         }
+      } else if (args.amountCents < 0) {
+        // BALANCE-ONLY DEBIT — CASCADE (owner order 2026-11-29):
+        // removing balance from a user who PARTICIPATED in Daily
+        // Contest or Weekly Check-in with that balance must ALSO
+        // come out of those sections — today's Daily Contest total
+        // and the current OPEN check-in window's progress each fall
+        // by the debit, capped at what that section currently holds
+        // (never below $0.00). A completed check-in day is SKIPPED
+        // entirely — its bonus is paid and can never be clawed back.
+        // Affiliate is NOT touched ("affiliate ka to alag scene
+        // hai"). The cascade writes negative daily_cents /
+        // checkin_cents rows — the ONLY record of each reduction:
+        // the negative admin_adjust transaction below is excluded
+        // from the Daily Contest totals (they sum only positive
+        // admin_adjust rows) and is never read by the check-in
+        // replay, so each section is reduced exactly once. If a
+        // section is already $0, no row is written for it and the
+        // balance debit still goes through.
+        const now = new Date();
+        const debitCents = -args.amountCents;
+        const dailyBefore = await dailyContestEarnedFor(
+          db,
+          user.id,
+          utcDayKeyOf(now),
+        );
+        const dailyReduction = Math.min(debitCents, dailyBefore.totalCents);
+        if (dailyReduction > 0)
+          pushRow("daily_cents", utcDayKeyOf(now), -dailyReduction);
+        const settings = await getSettings(db);
+        const state = await loadRollingCheckinState(
+          db,
+          user.id,
+          checkinGoalFrom(settings),
+          now,
+          user.createdAt.getTime(),
+        );
+        const checkinReduction = state.waiting
+          ? 0
+          : Math.min(debitCents, state.windowEarnedCents);
+        if (checkinReduction > 0)
+          pushRow("checkin_cents", utcDayKeyOf(now), -checkinReduction);
       }
       const txnNote = `${args.note || "Admin adjustment"}${sectionSuffix}`;
-      const statements: BatchItem<"sqlite">[] = [
-        db
-          .update(schema.users)
-          .set({
-            balanceCents: newBalance,
-            totalEarnedCents:
-              args.amountCents > 0
-                ? user.totalEarnedCents + args.amountCents
-                : user.totalEarnedCents,
-          })
-          .where(eq(schema.users.id, user.id)),
-        db.insert(schema.transactions).values({
-          userId: user.id,
-          kind: "admin_adjust",
-          amountCents: args.amountCents,
-          note: txnNote,
-        }),
-      ];
-      if (adjustmentKind) {
+      // The balance moves only for adds (any section) and for a
+      // "Balance only" debit. A debit with a section chosen writes
+      // ONLY the section's adjustment row — no balance update, no
+      // History transaction (the balance did not move).
+      const statements: BatchItem<"sqlite">[] = [];
+      if (balanceDelta !== 0) {
         statements.push(
-          db.insert(schema.adminAdjustments).values({
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: newBalance,
+              totalEarnedCents:
+                args.amountCents > 0
+                  ? user.totalEarnedCents + args.amountCents
+                  : user.totalEarnedCents,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
             userId: user.id,
-            kind: adjustmentKind,
-            periodKey: adjustmentPeriodKey,
-            deltaCents: args.amountCents,
-            note: args.note || "Admin adjustment",
+            kind: "admin_adjust",
+            amountCents: args.amountCents,
+            note: txnNote,
           }),
         );
+      }
+      if (adjustmentRows.length > 0) {
+        for (const row of adjustmentRows) {
+          statements.push(
+            db.insert(schema.adminAdjustments).values({
+              userId: user.id,
+              kind: row.kind,
+              periodKey: row.periodKey,
+              deltaCents: row.deltaCents,
+              note: args.note || "Admin adjustment",
+            }),
+          );
+        }
       }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
@@ -8292,9 +8596,16 @@ export const Actions = {
   //     real earning crossing the goal). Any excess over the goal is
   //     ignored — exactly like a real earning over the goal: it does
   //     NOT carry into the next day, and the next window still opens
-  //     24h after the completion moment.
+  //     24h after the completion moment. An ADD also credits the
+  //     balance (owner order 2026-11-29): balanceCents and
+  //     totalEarnedCents rise by the amount and an admin_adjust
+  //     transaction records it — exactly like a real earning, so it
+  //     also counts in today's Daily Contest. The balance credit is
+  //     NOT a check-in event (the replay reads only checkin_cents
+  //     rows), so the day cannot complete twice.
   //   - "reduce": progress falls by the amount, but never below
-  //     $0.00 (a reduce larger than the progress zeroes it).
+  //     $0.00 (a reduce larger than the progress zeroes it). A reduce
+  //     only takes progress away — it never takes balance away.
   //   - "zero": progress becomes $0.00 in this window. Later real
   //     earnings in the SAME window still count from $0.00 — the
   //     window itself is not closed or broken, and the streak
@@ -8309,7 +8620,7 @@ export const Actions = {
   //     timestamped event, so it is honoured by every later read and
   //     sync exactly like a real earning at that moment.
   adminAdjustCheckin: defineAction({
-    description: "Admin: add to, reduce, or zero one user's Weekly Check-in progress in their currently open 24-hour window. An add that crosses the goal completes the day and pays its bonus at once; excess over the goal is ignored like a real earning. Never touches the streak, never re-pays or claws back a paid bonus — while the user waits for the next window (day already complete) the action is refused.",
+    description: "Admin: add to, reduce, or zero one user's Weekly Check-in progress in their currently open 24-hour window. An ADD also credits the same amount to the user's balance and history, like a real earning; a reduce or zero only takes progress away and never touches the balance. An add that crosses the goal completes the day and pays its bonus at once; excess over the goal is ignored like a real earning. Never touches the streak, never re-pays or claws back a paid bonus — while the user waits for the next window (day already complete) the action is refused.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
@@ -8365,15 +8676,47 @@ export const Actions = {
           throw new Error("Check-in progress is already $0.00.");
         delta = -progress;
       }
-      await db.insert(schema.adminAdjustments).values({
-        userId: user.id,
-        kind: "checkin_cents",
-        periodKey: utcDayKeyOf(new Date()),
-        deltaCents: delta,
-        note: args.note || "Admin adjustment",
-      });
+      // An ADD also credits the user's balance, exactly like a real
+      // earning (owner order 2026-11-29): balanceCents and
+      // totalEarnedCents rise by the amount, an admin_adjust
+      // transaction records it in the user's History, and
+      // checkLevelUps runs. The balance credit is NOT a check-in
+      // event — the replay reads only checkin_cents rows, so the
+      // day cannot complete twice. The credit also counts in
+      // today's Daily Contest (every positive admin_adjust does).
+      // A REDUCE / ZERO only takes progress away — it never takes
+      // balance away.
+      const statements: BatchItem<"sqlite">[] = [
+        db.insert(schema.adminAdjustments).values({
+          userId: user.id,
+          kind: "checkin_cents",
+          periodKey: utcDayKeyOf(new Date()),
+          deltaCents: delta,
+          note: args.note || "Admin adjustment",
+        }),
+      ];
+      if (args.mode === "add") {
+        statements.push(
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: user.balanceCents + delta,
+              totalEarnedCents: user.totalEarnedCents + delta,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "admin_adjust",
+            amountCents: delta,
+            note: `${args.note || "Admin adjustment"} — counts toward Weekly Check-in`,
+          }),
+        );
+      }
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
       // Pays the bonus at once if the add completed the day.
       await syncWeeklyCheckin(db, user.id);
+      if (args.mode === "add") await checkLevelUps(db, user.id);
       const after = await loadRollingCheckinState(
         db,
         user.id,
@@ -8398,18 +8741,22 @@ export const Actions = {
   // ADMIN ADJUST — DAILY CONTEST EARNINGS FOR TODAY (owner order
   // 2026-11-29). Adds to, reduces, or zeroes ONE user's Daily Contest
   // earnings for TODAY (the current UTC day). The total adjusted is
-  // real offer_credit for today PLUS manual adjustments so far — so
-  // "zero" takes the user's whole shown daily earnings to $0.00, and
-  // a later real earning today still adds up from there. The user's
-  // real transactions, balance, level and history are untouched: only
-  // the contest standings change (the standings function merges the
-  // adjustment in), and because settlement settles from the same
-  // standings, a boost counts toward today's prizes. An adjustment
-  // cannot change a day that already settled. One durable
-  // admin_adjustments row (kind "daily_cents", period_key = today's
-  // UTC day) per action.
+  // real earnings from every source for today PLUS manual adjustments
+  // so far — so "zero" takes the user's whole shown daily earnings
+  // to $0.00, and a later real earning today still adds up from
+  // there. An ADD also credits the balance (owner order 2026-11-29):
+  // the same amount lands in the user's balance and history as an
+  // admin_adjust transaction, like a real earning — and it counts in
+  // today's standings exactly once, through the daily_cents row (the
+  // transaction carries the " — counts toward Daily Contest" note,
+  // so the standings function excludes it). A REDUCE / ZERO only
+  // takes standings away — never the balance. Because settlement
+  // settles from the same standings, a boost counts toward today's
+  // prizes. An adjustment cannot change a day that already settled.
+  // One durable admin_adjustments row (kind "daily_cents",
+  // period_key = today's UTC day) per action.
   adminAdjustDailyContest: defineAction({
-    description: "Admin: add to, reduce, or zero one user's Daily Contest earnings for TODAY (current UTC day). The total adjusted is today's real offer earnings plus manual adjustments so far; later real earnings today still add up from the new total. Touches the contest standings only — not the user's balance, level, or history — and counts toward today's automatic settlement.",
+    description: "Admin: add to, reduce, or zero one user's Daily Contest earnings for TODAY (current UTC day). The total adjusted is today's real earnings from every source plus manual adjustments so far; later real earnings today still add up from the new total. An ADD also credits the same amount to the user's balance and history, like a real earning; reducing/zeroing touches the contest standings only — not the user's balance. Counts toward today's automatic settlement.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
@@ -8452,13 +8799,43 @@ export const Actions = {
           throw new Error("Daily earnings are already $0.00.");
         delta = -before.totalCents;
       }
-      await db.insert(schema.adminAdjustments).values({
-        userId: user.id,
-        kind: "daily_cents",
-        periodKey: dayKey,
-        deltaCents: delta,
-        note: args.note || "Admin adjustment",
-      });
+      // An ADD also credits the user's balance, exactly like a real
+      // earning (owner order 2026-11-29): balanceCents and
+      // totalEarnedCents rise by the amount and an admin_adjust
+      // transaction records it in the user's History. The transaction
+      // carries the " — counts toward Daily Contest" note, so the
+      // standings function excludes it and the add counts exactly
+      // once, through the daily_cents row below. A REDUCE / ZERO
+      // only takes standings away — never the balance.
+      const statements: BatchItem<"sqlite">[] = [
+        db.insert(schema.adminAdjustments).values({
+          userId: user.id,
+          kind: "daily_cents",
+          periodKey: dayKey,
+          deltaCents: delta,
+          note: args.note || "Admin adjustment",
+        }),
+      ];
+      if (args.mode === "add") {
+        statements.push(
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: user.balanceCents + delta,
+              totalEarnedCents: user.totalEarnedCents + delta,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "admin_adjust",
+            amountCents: delta,
+            note: `${args.note || "Admin adjustment"} — counts toward Daily Contest`,
+          }),
+        );
+      }
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      if (args.mode === "add") await checkLevelUps(db, user.id);
       const after = await dailyContestEarnedFor(db, user.id, dayKey);
       ctx.invalidateQueries();
       return {
