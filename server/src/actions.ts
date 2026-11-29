@@ -1719,46 +1719,51 @@ function dayKeyOf(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function shiftDayKey(dayKey: string, delta: number): string {
-  const [y = 1970, m = 1, d = 1] = dayKey.split("-").map(Number);
-  const dt = new Date(y, m - 1, d + delta);
-  return dayKeyOf(dt);
-}
+// NOTE (v2 check-in patch): shiftDayKey was removed with the calendar-day
+// streak — its only caller was the old check-in code. dayKeyOf is still
+// used (completion dates become checkins day_keys).
 
 
 
 // ------------------------------------------------------- weekly check-in
-// WEEKLY CHECK-IN — STREAK RULE (owner order 2026-11-29, replaces the
-// calendar-day rule that was in force 2026-11-19 – 2026-11-29): 7 days
-// in a row, in order, or the streak restarts at Day 1.
+// WEEKLY CHECK-IN — ROLLING 24-HOUR STREAK (owner order 2026-11-29, v2;
+// replaces the calendar-day streak that was live for a few hours on
+// 2026-11-29): every user has their OWN 24-hour clock — there is no
+// midnight, no calendar week, no Monday.
 //
-//   * Every user — new or old — starts at Day 1. Day 1 completes only
-//     when the user earns the daily goal that day. There is NO claim
-//     button: a day completes automatically the moment the user has
-//     earned the goal that day — from ANY earning source:
-//     offers/surveys/games (offer_credit) and invite-friend
-//     withdrawal commissions (affiliate_earning — 8% of an invitee's
-//     first approved withdrawal, 5% of every later one; the old
-//     affiliate_spending kind is retired and never credited any more,
-//     but stays listed below so old rows keep parsing). The day's
-//     bonus is credited to the balance in the same moment (the
-//     postback handler calls syncWeeklyCheckin right after crediting,
-//     and getCheckin settles any missed day lazily).
-//   * Day N opens ONLY after Days 1..N-1 are complete, in order.
-//     Day 2 opens only after Day 1 is complete, Day 3 only after
-//     Day 2, and so on.
-//   * If ANY day is missed (the user did not earn the goal that day),
-//     the streak resets to Day 1. The next day is Day 1 again — even
-//     if the user had reached Day 5 or anywhere else. A user signing
-//     up mid-week does NOT get a calendar Monday–Sunday week: his
-//     Day 1 starts on his first day, Day 2 the next calendar day
-//     only if Day 1 completed, and so on.
+//   * Every user — new or old — starts at Day 1. Day 1's window opens
+//     immediately: for a brand-new user at signup, and after a broken
+//     streak at the moment the missed window expired. The day
+//     completes only when the user earns the daily goal INSIDE that
+//     day's 24-hour window [windowOpen, windowOpen + 24h) — from ANY
+//     earning source: offers/surveys/games (offer_credit) and
+//     invite-friend withdrawal commissions (affiliate_earning — 8%
+//     of an invitee's first approved withdrawal, 5% of every later
+//     one; the old affiliate_spending kind is retired and never
+//     credited any more, but stays listed below so old rows keep
+//     parsing). There is NO claim button: a day completes
+//     automatically the moment the goal is crossed inside its window,
+//     and the day's bonus is credited to the balance in that same
+//     moment (the postback handler calls syncWeeklyCheckin right
+//     after crediting, and getCheckin settles any missed day lazily).
+//   * The NEXT day's window opens exactly 24 hours after the
+//     previous day's completion moment (completion + 24h) — NOT at
+//     midnight, NOT at the next calendar day. Day 2 opens only after
+//     Day 1 is complete, Day 3 only after Day 2, and so on.
+//   * If a 24h window expires without the goal being earned, the
+//     streak breaks: Day 1 opens IMMEDIATELY (no waiting, no timer).
+//     The next day is Day 1 again — even if the user had reached Day
+//     5 or anywhere else.
+//   * Earnings made OUTSIDE an open window do NOT count: earnings
+//     after completing a day but before the next window opens (the
+//     24h wait) are ignored for check-in, as are earnings from
+//     before the current window opened. Only earnings inside the open
+//     window count toward that day's goal.
 //   * Rewards follow the STREAK POSITION, not the calendar weekday:
 //     position 1 pays the 1st amount in settings, position 2 the
 //     2nd, … position 7 the 7th. After 7 consecutive days the next
-//     cycle starts again at Day 1. So the Day 7 reward pays ONLY if
-//     the previous 6 days were completed consecutively — earning the
-//     goal on a Sunday alone pays Day 1 only, never the Day 7 amount.
+//     cycle's Day 1 opens exactly 24h after the Day 7 completion
+//     moment, and the countdown timer shows during that wait.
 //   * AMOUNTS ARE NEVER HARDCODED HERE: the 7 amounts and the daily
 //     goal are the owner's live settings (Admin → Settings → Money,
 //     keys checkin_rewards_cents / checkin_goal_cents) and are read
@@ -1769,15 +1774,23 @@ function shiftDayKey(dayKey: string, delta: number): string {
 //     later, the streak follows the new amounts automatically, with
 //     no code change.
 //   * A day pays at most once, via its checkins row (UNIQUE
-//     (user_id, day_key) in the DB). No already-paid bonus is ever
-//     clawed back or rewritten — how rows paid under the old calendar
-//     rule are handled is documented in
-//     ~/workspace/tapone-checkin-streak/PATCH.md ("Existing paid
-//     rows").
+//     (user_id, day_key) in the DB). The row's day_key is the
+//     calendar date of the completion moment; completions are at
+//     least 24h apart, so no two completions of one user share a
+//     day_key. No already-paid bonus is ever clawed back or
+//     rewritten — how rows paid under the old calendar rules are
+//     handled is documented in
+//     ~/workspace/tapone-checkin-24h/PATCH.md ("Existing paid rows").
+//   * COUNTDOWN TIMER (owner order 2026-11-29): after any day
+//     completes, getCheckin returns the next window's open time
+//     (nextDayStartsAt) and the client shows a live countdown
+//     ("Day N+1 starts in Xh Ym") until it opens. When the user is
+//     on Day 1 because the streak broke, the window is open
+//     immediately, so there is NO timer (nextDayStartsAt is null).
 const DEFAULT_CHECKIN_REWARDS_CENTS = [20, 25, 30, 40, 50, 65, 70];
 const DEFAULT_CHECKIN_GOAL_CENTS = 100;
 
-/** The 7 calendar-day check-in rewards (Mon..Sun) from settings. */
+/** The 7 streak-position check-in rewards from settings. */
 function checkinRewardsFrom(settings: Record<string, string>): number[] {
   const parts = (settings["checkin_rewards_cents"] ?? "")
     .split(",")
@@ -1801,65 +1814,140 @@ const CHECKIN_EARNING_KINDS = [
   "affiliate_earning",
   "affiliate_spending",
 ] as const;
+/** One check-in "day": a rolling 24-hour window. */
+const CHECKIN_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** How far back the streak is traced, in days. The streak is computed
- *  from earnings transactions, so the walk-back needs the earnings of
+ *  from earnings transactions, so the replay needs the earnings of
  *  every day of the current run. 400 days bounds the scan; the site is
- *  10 days old, so no real run can approach it. A run longer than this
- *  would miscompute its position by the pre-window remainder only. */
+ *  10 days old, so no real run can approach it. */
 const CHECKIN_LOOKBACK_DAYS = 400;
-/** How far back sync pays unpaid qualified days. Days older than this
- *  that are somehow unpaid are left alone — in practice sync runs on
- *  every credit and every check-in read, so an unpaid day is at most
- *  a day or two old. */
+/** How far back sync pays unpaid completed days. Completions older
+ *  than this that are somehow unpaid are left alone — in practice
+ *  sync runs on every credit and every check-in read, so a completion
+ *  is paid within a day of happening. */
 const CHECKIN_PAY_WINDOW_DAYS = 14;
 
-interface StreakCheckinState {
-  todayKey: string;
-  /** Earnings (counted kinds) per dayKey, for the lookback window. */
-  earnedByDay: Map<string, number>;
-  /** Paid check-in rows, by dayKey (all history, not just this cycle). */
-  paidByDay: Map<string, number>;
-  /** Streak position of TODAY (1..7). */
-  todayPosition: number;
-  /** Whether today already earned the daily goal. */
-  todayQualified: boolean;
-  /** Consecutive completed days in the current cycle (0..7). */
-  completedInCycle: number;
-  /** First dayKey of the cycle today belongs to. */
-  cycleStartKey: string;
-  /** Streak position (1..7) of a qualified dayKey, from its run. */
-  positionOf: (dayKey: string) => number;
-  /** Consecutive qualified days ending at the given dayKey. */
-  runLengthAt: (dayKey: string) => number;
+/** One completed streak day, found by replaying the user's earnings. */
+interface RollingCompletion {
+  /** Streak position of the completed day (1..7). */
+  position: number;
+  /** When this day's 24h window opened. */
+  windowOpenAt: Date;
+  /** When the goal was crossed inside the window (= the completion moment). */
+  completedAt: Date;
+  /** Earnings inside the window at the moment the goal was crossed. */
+  earnedCents: number;
 }
 
-async function loadStreakCheckinState(
+interface RollingCheckinState {
+  /** Every completion found by the replay, oldest first. */
+  completions: RollingCompletion[];
+  /** Paid check-in rows, by dayKey (all history). */
+  paidByDay: Map<string, number>;
+  /** Streak position of the day in progress or next up (1..7). */
+  position: number;
+  /** True while the next window has not opened yet (a day was completed). */
+  waiting: boolean;
+  /** When the current/next window opens (null = open now). */
+  windowOpenAt: Date | null;
+  /** Earnings inside the currently open window (0 while waiting). */
+  windowEarnedCents: number;
+  /** Positions completed in the cycle shown in the 7 boxes. */
+  cycleCompletedPositions: number[];
+  /** Earned cents per completed position in the shown cycle. */
+  cycleEarnedByPosition: Map<number, number>;
+  /** Completion per position in the shown cycle. */
+  cycleCompletionByPosition: Map<number, RollingCompletion>;
+  /** Window-open time per position in the shown cycle (projected for future ones). */
+  cycleWindowOpenByPosition: Map<number, Date>;
+  /** Latest completion in the shown cycle (null if none yet). */
+  lastCompleted: RollingCompletion | null;
+}
+
+/**
+ * Replays the user's earnings into rolling 24h windows and returns the
+ * live streak state at `now`. The replay is deterministic from the
+ * transactions alone: Day 1's first window opens at signup
+ * (`anchorMs`, the account's createdAt), each next window opens
+ * exactly 24h after the previous day's completion moment, and a
+ * window that ends without the goal breaks the streak (Day 1 reopens
+ * at the expiry moment). Earnings before a window opens — the 24h
+ * wait after a completion — never count. `now` is a parameter so
+ * tests can pin it; production callers pass the real current time.
+ */
+async function loadRollingCheckinState(
   db: DB,
   userId: number,
   goalCents: number = DEFAULT_CHECKIN_GOAL_CENTS,
-): Promise<StreakCheckinState> {
-  const todayKey = dayKeyOf(new Date());
-  const windowStart = shiftDayKey(todayKey, -CHECKIN_LOOKBACK_DAYS);
-  const [wy = 1970, wm = 1, wd = 1] = windowStart.split("-").map(Number);
-  const windowStartDate = new Date(wy, wm - 1, wd);
+  now: Date = new Date(),
+  anchorMs?: number,
+): Promise<RollingCheckinState> {
+  const nowMs = now.getTime();
   const txns = await db
     .select()
     .from(schema.transactions)
     .where(
       and(
         eq(schema.transactions.userId, userId),
-        gte(schema.transactions.createdAt, windowStartDate),
+        gte(
+          schema.transactions.createdAt,
+          new Date(nowMs - CHECKIN_LOOKBACK_DAYS * CHECKIN_WINDOW_MS),
+        ),
       ),
     )
     .limit(10000);
-  const earnedByDay = new Map<string, number>();
+  // One replay event per earning: real earnings (offer_credit /
+  // affiliate_earning / affiliate_spending, amount > 0) plus the
+  // admin's manual check-in adjustments (kind "checkin_cents" in
+  // admin_adjustments — see the ADMIN ADJUST comment block above
+  // adminAdjustBalance). An adjustment is a timestamped event at its
+  // created_at, exactly like an earning at that moment: inside an
+  // open window it moves that day's progress (up on an add, down on
+  // a reduce / set-to-zero), during the 24h wait after a completion
+  // it is skipped exactly like an earning there, and after a window
+  // expires it belongs to the fresh Day 1 window. `adjust` marks the
+  // manual events: they may be NEGATIVE (a reduce / zero), so unlike
+  // real earnings they are never dropped for being <= 0 — the replay
+  // loop clamps the window total at $0.00 instead. `seq` orders
+  // events that share a millisecond (real transactions first, then
+  // adjustments, each in id order).
+  const earned: { t: number; cents: number; seq: number; adjust: boolean }[] =
+    [];
   for (const t of txns) {
     if (!(CHECKIN_EARNING_KINDS as readonly string[]).includes(t.kind))
       continue;
     if (t.amountCents <= 0) continue;
-    const key = dayKeyOf(t.createdAt);
-    earnedByDay.set(key, (earnedByDay.get(key) ?? 0) + t.amountCents);
+    earned.push({
+      t: t.createdAt.getTime(),
+      cents: t.amountCents,
+      seq: t.id,
+      adjust: false,
+    });
   }
+  const checkinAdjustments = await db
+    .select()
+    .from(schema.adminAdjustments)
+    .where(
+      and(
+        eq(schema.adminAdjustments.userId, userId),
+        eq(schema.adminAdjustments.kind, "checkin_cents"),
+        gte(
+          schema.adminAdjustments.createdAt,
+          new Date(nowMs - CHECKIN_LOOKBACK_DAYS * CHECKIN_WINDOW_MS),
+        ),
+      ),
+    )
+    .limit(10000);
+  for (const a of checkinAdjustments) {
+    if (a.deltaCents === 0) continue;
+    earned.push({
+      t: a.createdAt.getTime(),
+      cents: a.deltaCents,
+      seq: 1_000_000_000 + a.id,
+      adjust: true,
+    });
+  }
+  earned.sort((a, b) => a.t - b.t || a.seq - b.seq);
   const paidRows = await db
     .select()
     .from(schema.checkins)
@@ -1867,70 +1955,133 @@ async function loadStreakCheckinState(
     .limit(1000);
   const paidByDay = new Map<string, number>();
   for (const r of paidRows) paidByDay.set(r.dayKey, r.amountCents);
-  const qualified = (key: string) =>
-    (earnedByDay.get(key) ?? 0) >= goalCents;
-  const runLengthAt = (dayKey: string): number => {
-    let run = 0;
-    let cursor = dayKey;
-    // A run can in theory be longer than the lookback window; the
-    // walk stops at the window edge, so run is capped at
-    // CHECKIN_LOOKBACK_DAYS + 1 — see the note on the constant.
-    while (qualified(cursor) && run <= CHECKIN_LOOKBACK_DAYS) {
-      run += 1;
-      cursor = shiftDayKey(cursor, -1);
+
+  // Day 1's first window opens at signup; if the account predates every
+  // earning (or the anchor is unknown), open it at the first earning.
+  // Clamped to `now` so a future-dated anchor can never hide earnings.
+  let anchor = anchorMs ?? nowMs;
+  if (earned.length > 0) anchor = Math.min(anchor, earned[0]!.t);
+  anchor = Math.min(anchor, nowMs);
+
+  const completions: RollingCompletion[] = [];
+  let position = 1;
+  let windowOpen = anchor;
+  let windowEarned = 0;
+  for (const e of earned) {
+    // Every window that ended before this earning expired uncompleted:
+    // the streak breaks and Day 1 reopens at the expiry moment.
+    while (e.t >= windowOpen + CHECKIN_WINDOW_MS) {
+      position = 1;
+      windowEarned = 0;
+      windowOpen += CHECKIN_WINDOW_MS;
     }
-    return run;
-  };
-  const positionOf = (dayKey: string): number =>
-    ((runLengthAt(dayKey) - 1) % 7) + 1;
-  const todayQualified = qualified(todayKey);
-  // Run ending at the most recent completed day (today if qualified,
-  // else yesterday's run, else 0).
-  const lastCompletedKey = todayQualified
-    ? todayKey
-    : shiftDayKey(todayKey, -1);
-  const run = runLengthAt(lastCompletedKey);
-  // Position of today: if today is complete it holds its position;
-  // otherwise today is the next position after the run, wrapping to
-  // Day 1 when a full 7-day cycle just completed.
-  const todayPosition = todayQualified
-    ? ((run - 1) % 7) + 1
-    : (run % 7) + 1;
-  const completedInCycle = todayQualified
-    ? todayPosition
-    : todayPosition - 1;
-  // First day of the cycle today belongs to: today minus the
-  // positions before it in this cycle.
-  const cycleStartKey = shiftDayKey(todayKey, -(todayPosition - 1));
+    // Earnings before the window opens (the 24h wait after a
+    // completion) do not count toward any day.
+    if (e.t < windowOpen) continue;
+    windowEarned += e.cents;
+    // A manual reduce / zero can only take the day's progress down
+    // to $0.00 — never below it (and a negative adjustment can never
+    // complete a day: the goal check below only fires on a total that
+    // reached the goal from below).
+    if (windowEarned < 0) windowEarned = 0;
+    if (windowEarned >= goalCents) {
+      completions.push({
+        position,
+        windowOpenAt: new Date(windowOpen),
+        completedAt: new Date(e.t),
+        earnedCents: windowEarned,
+      });
+      windowOpen = e.t + CHECKIN_WINDOW_MS;
+      windowEarned = 0;
+      position = position === 7 ? 1 : position + 1;
+    }
+  }
+
+  // Settle the present moment: a window that already ended without the
+  // goal breaks the streak now (Day 1 reopens at the expiry moment).
+  while (nowMs >= windowOpen + CHECKIN_WINDOW_MS) {
+    position = 1;
+    windowEarned = 0;
+    windowOpen += CHECKIN_WINDOW_MS;
+  }
+  const waiting = nowMs < windowOpen;
+
+  // The cycle shown in the 7 boxes: the cycle in progress — except
+  // during the wait after Day 7, when the just-finished cycle (all 7
+  // ticked) stays on screen until the new Day 1 window opens.
+  const lastCompletion =
+    completions.length > 0 ? completions[completions.length - 1]! : null;
+  const postSevenWait =
+    waiting &&
+    position === 1 &&
+    lastCompletion !== null &&
+    lastCompletion.position === 7;
+  const displayCount = postSevenWait ? 7 : position - 1;
+  const displayCompletions =
+    displayCount === 0 ? [] : completions.slice(-displayCount);
+  const cycleCompletedPositions: number[] = [];
+  const cycleEarnedByPosition = new Map<number, number>();
+  const cycleCompletionByPosition = new Map<number, RollingCompletion>();
+  for (const c of displayCompletions) {
+    cycleCompletedPositions.push(c.position);
+    cycleEarnedByPosition.set(c.position, c.earnedCents);
+    cycleCompletionByPosition.set(c.position, c);
+  }
+  const cycleWindowOpenByPosition = new Map<number, Date>();
+  for (let p = 1; p <= 7; p++) {
+    const done = cycleCompletionByPosition.get(p);
+    if (done) {
+      cycleWindowOpenByPosition.set(p, done.windowOpenAt);
+    } else if (p === position) {
+      cycleWindowOpenByPosition.set(p, new Date(windowOpen));
+    } else if (p > position) {
+      // Projected: each later day opens 24h after the previous one
+      // would — the real open time depends on future completion times.
+      cycleWindowOpenByPosition.set(
+        p,
+        new Date(windowOpen + (p - position) * CHECKIN_WINDOW_MS),
+      );
+    } else {
+      // Unreachable in practice (positions before the current one are
+      // always complete in this cycle); fall back to the live window.
+      cycleWindowOpenByPosition.set(p, new Date(windowOpen));
+    }
+  }
+  const lastCompleted =
+    displayCompletions.length > 0
+      ? displayCompletions[displayCompletions.length - 1]!
+      : null;
   return {
-    todayKey,
-    earnedByDay,
+    completions,
     paidByDay,
-    todayPosition,
-    todayQualified,
-    completedInCycle,
-    cycleStartKey,
-    positionOf,
-    runLengthAt,
+    position,
+    waiting,
+    windowOpenAt: waiting ? new Date(windowOpen) : null,
+    windowEarnedCents: waiting ? 0 : windowEarned,
+    cycleCompletedPositions,
+    cycleEarnedByPosition,
+    cycleCompletionByPosition,
+    cycleWindowOpenByPosition,
+    lastCompleted,
   };
 }
 
 /**
  * Pays completed-but-unpaid check-in days into the balance. Called
  * right after every credit in the postback handler (so the bonus
- * lands the moment the goal is crossed) and at the start of
- * getCheckin (lazy settle for any other path). Idempotent: a day pays
- * at most once, via its checkins row (UNIQUE (user_id, day_key)).
- * Each day pays the reward of ITS streak position — Day 1 pays the
- * 1st settings amount, Day 2 the 2nd, and so on — so a day after a
- * missed day pays Day 1 again, never the next calendar amount.
+ * lands the moment the goal is crossed inside its window) and at the
+ * start of getCheckin (lazy settle for any other path). Idempotent: a
+ * completion pays at most once, via its checkins row (UNIQUE
+ * (user_id, day_key)) — the row's day_key is the calendar date of the
+ * completion moment. Each completion pays the reward of ITS streak
+ * position — Day 1 pays the 1st settings amount, Day 2 the 2nd, and
+ * so on — so a day after a missed window pays Day 1 again.
  */
 async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   // Goal + ladder are the owner's live settings (Admin → Settings).
   const settings = await getSettings(db);
   const goalCents = checkinGoalFrom(settings);
   const rewardsCents = checkinRewardsFrom(settings);
-  const state = await loadStreakCheckinState(db, userId, goalCents);
   const userRows = await db
     .select()
     .from(schema.users)
@@ -1938,17 +2089,24 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
     .limit(1);
   const user = userRows[0];
   if (!user) return;
+  const state = await loadRollingCheckinState(
+    db,
+    userId,
+    goalCents,
+    new Date(),
+    user.createdAt.getTime(),
+  );
   let balance = user.balanceCents;
   let totalEarned = user.totalEarnedCents;
   const statements: BatchItem<"sqlite">[] = [];
-  // Pay every qualified, unpaid day in the recent window, oldest
-  // first, at its own streak position. Future days cannot be complete.
-  for (let back = CHECKIN_PAY_WINDOW_DAYS - 1; back >= 0; back--) {
-    const key = shiftDayKey(state.todayKey, -back);
+  const cutoffMs = Date.now() - CHECKIN_PAY_WINDOW_DAYS * CHECKIN_WINDOW_MS;
+  // Pay every completed, unpaid day in the recent window, oldest
+  // first, at its own streak position.
+  for (const c of state.completions) {
+    if (c.completedAt.getTime() < cutoffMs) continue;
+    const key = dayKeyOf(c.completedAt);
     if (state.paidByDay.has(key)) continue;
-    if ((state.earnedByDay.get(key) ?? 0) < goalCents) continue;
-    const position = state.positionOf(key);
-    const reward = rewardsCents[position - 1] ?? 0;
+    const reward = rewardsCents[c.position - 1] ?? 0;
     if (reward <= 0) continue;
     statements.push(
       db.insert(schema.checkins).values({
@@ -1962,7 +2120,7 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
         userId,
         kind: "checkin_bonus",
         amountCents: reward,
-        note: `Weekly check-in — Day ${position} of 7 (earned $${(goalCents / 100).toFixed(2)} that day)`,
+        note: `Weekly check-in — Day ${c.position} of 7 (earned $${(goalCents / 100).toFixed(2)} within 24 hours)`,
       }),
     );
     balance += reward;
@@ -1978,6 +2136,106 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   const [first, ...rest] = statements;
   if (first) await db.batch([first, ...rest]);
   await checkLevelUps(db, userId);
+}
+
+// ------------------------------------------------------- admin adjustments
+// ADMIN ADJUST (owner order 2026-11-29) — from Admin → Users the owner
+// can change ONE chosen user's numbers in EITHER direction (add,
+// reduce, set to zero) in four places: balance (adminAdjustBalance),
+// Weekly Check-in progress (adminAdjustCheckin), Daily Contest
+// earnings for today (adminAdjustDailyContest), and Affiliate Contest
+// valid invites for this week (adminAdjustAffiliateInvites). A balance
+// add also takes a "counts in" choice (adminAdjustBalance's countsIn):
+// Weekly Check-in / Daily Contest / Affiliate earnings / balance only.
+// Full semantics, per kind, in ~/workspace/tapone-admin-adjust/PATCH.md
+// and in the adminAdjustments table comment in server/src/schema.ts.
+// The rules that hold for every kind:
+//   * Every adjustment is ONE durable row in admin_adjustments — a
+//     delta against the section total, never a rewritten total, never
+//     a fake account / fake withdrawal / fake earning row. No row is
+//     ever edited or deleted, so the history is always auditable.
+//   * A "set to zero" is recorded as minus the whole current total
+//     (real + manual) at that moment, so later real earnings still
+//     add up from $0.00 / 0 invites.
+//   * Each consumer reads ONLY its own kind, so an adjustment counts
+//     in exactly one section and never leaks into the others. In
+//     particular, admin_adjust still counts in NONE of the sections
+//     unless the admin explicitly chose one on a balance add.
+//   * A paid check-in bonus is NEVER clawed back and a completed day
+//     is NEVER re-opened: check-in adjustments only touch the
+//     currently OPEN window, and are refused while the user waits for
+//     the next window (that day is already complete and paid).
+//   * Contest adjustments count in the standings AND therefore in the
+//     automatic settlement (which settles from the same standings
+//     function) — a manually boosted user can win a prize. An
+//     adjustment made after a day/week already settled cannot change
+//     that settlement (settlements are idempotent and final).
+//   * Nothing here changes any amount, setting, or contest rule.
+
+type AdminAdjustmentKind =
+  | "checkin_cents"
+  | "daily_cents"
+  | "affiliate_cents"
+  | "affiliate_invites";
+
+/**
+ * Sums of one kind of manual adjustment for one period, per user.
+ * The value is delta_cents, except for "affiliate_invites" where it
+ * is delta_count. A user with no rows is absent from the map (not 0).
+ */
+async function adminAdjustmentSums(
+  db: DB,
+  kind: AdminAdjustmentKind,
+  periodKey: string,
+): Promise<Map<number, number>> {
+  const rows = await db
+    .select({
+      userId: schema.adminAdjustments.userId,
+      deltaCents: schema.adminAdjustments.deltaCents,
+      deltaCount: schema.adminAdjustments.deltaCount,
+    })
+    .from(schema.adminAdjustments)
+    .where(
+      and(
+        eq(schema.adminAdjustments.kind, kind),
+        eq(schema.adminAdjustments.periodKey, periodKey),
+      ),
+    )
+    .limit(10000);
+  const out = new Map<number, number>();
+  for (const r of rows) {
+    const d = kind === "affiliate_invites" ? r.deltaCount : r.deltaCents;
+    out.set(r.userId, (out.get(r.userId) ?? 0) + d);
+  }
+  return out;
+}
+
+/**
+ * Manual "Affiliate earnings" balance adds for one user, all time
+ * (adminAdjustBalance with countsIn "affiliate"). This is the ONLY
+ * place the affiliate-earnings totals read adjustments: the amount
+ * shows in the user's total affiliate earnings (dashboard +
+ * Invite Friends) and nowhere else — it is not an affiliate_earning
+ * transaction, so it never counts toward the Weekly Check-in goal,
+ * never counts toward the Daily Contest, and is never attributed to
+ * one single referral (there is no invitee behind it).
+ */
+async function manualAffiliateEarnedCents(
+  db: DB,
+  userId: number,
+): Promise<number> {
+  const rows = await db
+    .select({
+      total: sql<number>`coalesce(sum(${schema.adminAdjustments.deltaCents}), 0)`,
+    })
+    .from(schema.adminAdjustments)
+    .where(
+      and(
+        eq(schema.adminAdjustments.userId, userId),
+        eq(schema.adminAdjustments.kind, "affiliate_cents"),
+      ),
+    );
+  return rows[0]?.total ?? 0;
 }
 
 // ------------------------------------------------------- daily contest
@@ -2090,14 +2348,20 @@ function dailyContestLadder(totalCents: number): number[] {
 }
 
 /**
- * Top-30 standings for one UTC day: userId + offer_credit earnings
- * in [day 00:00 UTC, next day 00:00 UTC), highest first. Only users
- * with earnings > $0 appear (the site-wide rule: $0 never shows).
+ * Every user's Daily Contest total for one UTC day: real offer_credit
+ * earnings in [day 00:00 UTC, next day 00:00 UTC) PLUS the admin's
+ * manual adjustments for that day (kind "daily_cents" — see the ADMIN
+ * ADJUST block above). The merged total is clamped at $0.00 when read,
+ * so a reduce / set-to-zero can never show negative earnings. Users
+ * with no real earnings and no adjustments are absent (not $0).
+ * NOTE: no top-30 cut here — the cut belongs to the standings below,
+ * because a manual boost can lift a user who is 31st on real earnings
+ * alone into the top 30.
  */
-async function dailyContestStandings(
+async function dailyContestTotals(
   db: DB,
   dayKey: string,
-): Promise<{ userId: number; earnedCents: number }[]> {
+): Promise<Map<number, number>> {
   const start = new Date(utcDayStartMs(dayKey));
   const end = new Date(utcDayStartMs(dayKey) + 86400000);
   const rows = await db
@@ -2114,12 +2378,73 @@ async function dailyContestStandings(
         lt(schema.transactions.createdAt, end),
       ),
     )
-    .groupBy(schema.transactions.userId)
-    .orderBy(desc(sql`sum(${schema.transactions.amountCents})`))
-    .limit(DAILY_CONTEST_MAX_RANK);
-  return rows
-    .map((r) => ({ userId: r.userId, earnedCents: r.earnedCents }))
-    .filter((r) => r.earnedCents > 0);
+    .groupBy(schema.transactions.userId);
+  const totals = new Map<number, number>();
+  for (const r of rows) totals.set(r.userId, r.earnedCents);
+  const manual = await adminAdjustmentSums(db, "daily_cents", dayKey);
+  for (const [userId, delta] of manual) {
+    totals.set(userId, (totals.get(userId) ?? 0) + delta);
+  }
+  return totals;
+}
+
+/**
+ * Top-30 standings for one UTC day: userId + offer_credit earnings
+ * in [day 00:00 UTC, next day 00:00 UTC) PLUS manual adjustments for
+ * that day, highest first. Only users with earnings > $0 appear (the
+ * site-wide rule: $0 never shows) — so a user the admin zeroed drops
+ * off the board. Settlement settles from this same function, so a
+ * manual boost counts toward prizes too.
+ */
+async function dailyContestStandings(
+  db: DB,
+  dayKey: string,
+): Promise<{ userId: number; earnedCents: number }[]> {
+  const totals = await dailyContestTotals(db, dayKey);
+  return [...totals.entries()]
+    .map(([userId, earnedCents]) => ({
+      userId,
+      earnedCents: Math.max(0, earnedCents),
+    }))
+    .filter((r) => r.earnedCents > 0)
+    .sort((a, b) => b.earnedCents - a.earnedCents)
+    .slice(0, DAILY_CONTEST_MAX_RANK);
+}
+
+/**
+ * One user's Daily Contest earnings for one UTC day, split into real
+ * offer_credit and manual adjustments, for the Admin panel (so the
+ * owner sees what is real and what he added before adjusting again).
+ */
+async function dailyContestEarnedFor(
+  db: DB,
+  userId: number,
+  dayKey: string,
+): Promise<{ realCents: number; manualCents: number; totalCents: number }> {
+  const start = new Date(utcDayStartMs(dayKey));
+  const end = new Date(utcDayStartMs(dayKey) + 86400000);
+  const rows = await db
+    .select({
+      earnedCents:
+        sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.userId, userId),
+        eq(schema.transactions.kind, "offer_credit"),
+        gte(schema.transactions.createdAt, start),
+        lt(schema.transactions.createdAt, end),
+      ),
+    );
+  const realCents = rows[0]?.earnedCents ?? 0;
+  const manualCents =
+    (await adminAdjustmentSums(db, "daily_cents", dayKey)).get(userId) ?? 0;
+  return {
+    realCents,
+    manualCents,
+    totalCents: Math.max(0, realCents + manualCents),
+  };
 }
 
 /**
@@ -2363,16 +2688,16 @@ function affiliateContestLadder(totalCents: number): number[] {
 }
 
 /**
- * Top-30 standings for one UTC week: userId + VALID invites in
- * [week Monday 00:00 UTC, next Monday 00:00 UTC), highest first.
- * Valid = an invited user whose FIRST approved withdrawal was
- * decided inside that week. Only users with at least one valid
- * invite appear.
+ * Every user's REAL valid invites for one UTC week: an invited user
+ * whose FIRST approved withdrawal was decided inside [week Monday
+ * 00:00 UTC, next Monday 00:00 UTC). No manual adjustments here —
+ * this is the real count only, so the Admin panel can show real vs
+ * manual side by side.
  */
-async function affiliateContestStandings(
+async function affiliateContestRealTotals(
   db: DB,
   weekKey: string,
-): Promise<{ userId: number; validInvites: number }[]> {
+): Promise<Map<number, number>> {
   const start = new Date(utcDayStartMs(weekKey));
   const end = new Date(utcDayStartMs(weekKey) + 7 * 86400000);
   // Every user who was invited by someone (old and new signups —
@@ -2383,7 +2708,8 @@ async function affiliateContestStandings(
   const invitees = allUsers.filter(
     (u): u is { id: number; referredById: number } => u.referredById != null,
   );
-  if (invitees.length === 0) return [];
+  const counts = new Map<number, number>();
+  if (invitees.length === 0) return counts;
   const referrerByInvitee = new Map(
     invitees.map((u) => [u.id, u.referredById]),
   );
@@ -2412,17 +2738,84 @@ async function affiliateContestStandings(
     const prev = firstAt.get(w.userId);
     if (!prev || at < prev) firstAt.set(w.userId, at);
   }
-  const counts = new Map<number, number>();
   for (const [inviteeId, at] of firstAt) {
     if (at >= start && at < end) {
       const ref = referrerByInvitee.get(inviteeId);
       if (ref != null) counts.set(ref, (counts.get(ref) ?? 0) + 1);
     }
   }
-  return [...counts.entries()]
-    .map(([userId, validInvites]) => ({ userId, validInvites }))
+  return counts;
+}
+
+/**
+ * Every user's Affiliate Contest total for one UTC week: real valid
+ * invites PLUS the admin's manual adjustments for that week (kind
+ * "affiliate_invites" — see the ADMIN ADJUST block above). No fake
+ * invitee account and no fake withdrawal is ever created — the manual
+ * part lives only in admin_adjustments. The merged total is clamped
+ * at 0 when read, so a reduce / set-to-zero can never show negative
+ * invites. NOTE: no top-30 cut here — a manual boost can lift a user
+ * with zero real invites into the top 30.
+ */
+async function affiliateContestTotals(
+  db: DB,
+  weekKey: string,
+): Promise<Map<number, number>> {
+  const totals = await affiliateContestRealTotals(db, weekKey);
+  const manual = await adminAdjustmentSums(db, "affiliate_invites", weekKey);
+  for (const [userId, delta] of manual) {
+    totals.set(userId, (totals.get(userId) ?? 0) + delta);
+  }
+  return totals;
+}
+
+/**
+ * Top-30 standings for one UTC week: userId + VALID invites in
+ * [week Monday 00:00 UTC, next Monday 00:00 UTC), highest first.
+ * Valid = an invited user whose FIRST approved withdrawal was
+ * decided inside that week, PLUS the admin's manual invites for
+ * that week. Only users with at least one valid invite appear — so
+ * a user the admin zeroed drops off the board. Settlement settles
+ * from this same function, so a manual boost counts toward prizes
+ * too.
+ */
+async function affiliateContestStandings(
+  db: DB,
+  weekKey: string,
+): Promise<{ userId: number; validInvites: number }[]> {
+  const totals = await affiliateContestTotals(db, weekKey);
+  return [...totals.entries()]
+    .map(([userId, validInvites]) => ({
+      userId,
+      validInvites: Math.max(0, validInvites),
+    }))
+    .filter((r) => r.validInvites > 0)
     .sort((a, b) => b.validInvites - a.validInvites)
     .slice(0, AFFILIATE_CONTEST_MAX_RANK);
+}
+
+/**
+ * One user's Affiliate Contest invites for one UTC week, split into
+ * real valid invites and manual adjustments, for the Admin panel (so
+ * the owner sees what is real and what he added before adjusting
+ * again).
+ */
+async function affiliateContestInvitesFor(
+  db: DB,
+  userId: number,
+  weekKey: string,
+): Promise<{ realInvites: number; manualInvites: number; validInvites: number }> {
+  const realInvites =
+    (await affiliateContestRealTotals(db, weekKey)).get(userId) ?? 0;
+  const manualInvites =
+    (await adminAdjustmentSums(db, "affiliate_invites", weekKey)).get(
+      userId,
+    ) ?? 0;
+  return {
+    realInvites,
+    manualInvites,
+    validInvites: Math.max(0, realInvites + manualInvites),
+  };
 }
 
 /**
@@ -5431,14 +5824,20 @@ export const Actions = {
             eq(schema.transactions.kind, "affiliate_earning"),
           ),
         );
+      // Manual "Affiliate earnings" balance adds (adminAdjustBalance
+      // with countsIn "affiliate") count in this total only — see
+      // manualAffiliateEarnedCents. They are not affiliate_earning
+      // transactions, so they never count toward the Weekly Check-in
+      // goal or either contest.
+      const manualAffiliate = await manualAffiliateEarnedCents(db, user.id);
       const dashSettings = await getSettings(db);
       return {
         user: publicUser(user, levelConfigFrom(dashSettings).titles),
         pendingWithdrawals: pending.length,
         referralCount: referrals.length,
         affiliateEarnedCents:
-          allAffiliate.reduce((sum, t) => sum + t.amountCents, 0) ||
-          affiliateEarned,
+          (allAffiliate.reduce((sum, t) => sum + t.amountCents, 0) ||
+            affiliateEarned) + manualAffiliate,
         recent: txns.map((t) => ({
           id: t.id,
           kind: t.kind,
@@ -5657,14 +6056,19 @@ export const Actions = {
           .limit(10000);
         for (const w of approved) withdrawn.add(w.userId);
       }
+      // Manual "Affiliate earnings" balance adds (adminAdjustBalance
+      // with countsIn "affiliate") count in the TOTAL below only —
+      // never against one single referral (there is no invitee behind
+      // them) and never toward the Weekly Check-in goal or contests.
+      // See manualAffiliateEarnedCents.
+      const manualAffiliate = await manualAffiliateEarnedCents(db, user.id);
       return {
         referralCode: user.referralCode,
         firstWithdrawalPct: settingInt(settings, "affiliate_earning_pct"),
         lifetimePct: settingInt(settings, "affiliate_spending_pct"),
-        totalCommissionCents: commissions.reduce(
-          (sum, t) => sum + t.amountCents,
-          0,
-        ),
+        totalCommissionCents:
+          commissions.reduce((sum, t) => sum + t.amountCents, 0) +
+          manualAffiliate,
         referrals: refs.map((r) => ({
           name: r.name,
           joinedAt: r.createdAt.toISOString(),
@@ -5891,7 +6295,7 @@ export const Actions = {
 
   getCheckin: defineAction({
     description:
-      "Weekly check-in streak state: settles any completed day first, then returns the user's current 7-day streak — Day 1 to Day 7, in order — with each day's earnings toward the daily goal, completion, its streak-position reward, the current streak and today's position. Day N opens only after Days 1..N-1 are complete; a missed day restarts the streak at Day 1. The goal and the 7 amounts are the owner's settings (Admin → Settings → Money; the 7 amounts are the streak positions in order, whatever they sum to — the owner set the live total to $15.00). There is no claim action — a day completes automatically when the user earns the goal amount that day from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the streak position, never the calendar weekday.",
+      "Weekly check-in streak state on rolling 24-hour windows: settles any completed day first, then returns the user's current 7-day streak — Day 1 to Day 7, in order — with each day's earnings toward the daily goal, completion, its streak-position reward, the current streak and today's position, plus the countdown timer fields. Every user has their own 24-hour clock: Day N opens only after Days 1..N-1 are complete, exactly 24 hours after the previous day's completion moment (never midnight, never the next calendar day); a missed 24h window restarts the streak at Day 1 immediately. After any day completes, nextDayStartsAt is the next window's open time (ISO) and the client shows a live countdown to it; when the user is on Day 1 after a broken streak the window is open at once, so nextDayStartsAt is null and no timer shows. The goal and the 7 amounts are the owner's settings (Admin → Settings → Money; the 7 amounts are the streak positions in order, whatever they sum to — the owner set the live total to $15.00). There is no claim action — a day completes automatically when the user earns the goal amount inside its 24h window from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the streak position, never the calendar weekday. Earnings outside an open window never count.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       goalCents: z.number(),
@@ -5904,6 +6308,16 @@ export const Actions = {
       todayRewardCents: z.number(),
       weekBonusCents: z.number(),
       totalCheckinCents: z.number(),
+      // Countdown timer: true while the next window has not opened yet
+      // (a day was just completed); nextDayStartsAt is the next
+      // window's open time (ISO), nextDayPosition its streak position.
+      // Both are null when a window is open now (no timer) — including
+      // on Day 1 after a broken streak, when the window opens at once.
+      waitingForNext: z.boolean(),
+      nextDayStartsAt: z.string().nullable(),
+      nextDayPosition: z.number().nullable(),
+      lastCompletedPosition: z.number().nullable(),
+      lastCompletedRewardCents: z.number().nullable(),
       days: z.array(
         z.object({
           dayKey: z.string(),
@@ -5915,6 +6329,10 @@ export const Actions = {
           missed: z.boolean(),
           rewardCents: z.number(),
           paidCents: z.number().nullable(),
+          // When this position's 24h window opens (ISO). For future
+          // positions this is a projection (24h steps from the live
+          // window); the real open time depends on completion times.
+          windowOpensAt: z.string(),
         }),
       ),
     }),
@@ -5926,51 +6344,88 @@ export const Actions = {
       const rewardsCents = checkinRewardsFrom(settings);
       // Settle first: any day that crossed the goal gets its bonus now.
       await syncWeeklyCheckin(db, user.id);
-      const state = await loadStreakCheckinState(db, user.id, goalCents);
+      const state = await loadRollingCheckinState(
+        db,
+        user.id,
+        goalCents,
+        new Date(),
+        user.createdAt.getTime(),
+      );
       const allRows = await db
         .select()
         .from(schema.checkins)
         .where(eq(schema.checkins.userId, user.id))
         .limit(1000);
-      // The 7 boxes are the STREAK positions of the current cycle,
-      // Day 1..Day 7 — not calendar weekdays. Position p's day is the
-      // cycle's p-th day; positions before today's are complete, today
-      // is pending or complete, later positions are still to come. A
-      // missed day never appears as a box: the streak already restarted
-      // at Day 1, so the old cycle is history (its paid rows stay in
-      // totalCheckinCents and are never paid again).
+      // The 7 boxes are the STREAK positions of the cycle on screen,
+      // Day 1..Day 7 — not calendar weekdays. Positions before the
+      // current one are complete, the current one is in progress or
+      // next up, later positions are still to come. A missed window
+      // never appears as a box: the streak already restarted at Day 1,
+      // so the old cycle is history (its paid rows stay in
+      // totalCheckinCents and are never paid again). During the wait
+      // after Day 7 the just-finished cycle stays on screen, all 7
+      // ticked, until the new Day 1 window opens.
       const days = Array.from({ length: 7 }, (_, i) => {
         const position = i + 1;
-        const key = shiftDayKey(state.cycleStartKey, i);
-        const earned = state.earnedByDay.get(key) ?? 0;
+        const comp = state.cycleCompletionByPosition.get(position);
+        const winOpen =
+          state.cycleWindowOpenByPosition.get(position) ?? new Date();
+        // A completed position keys on its completion date; any other
+        // position keys on its window-open date (projected for future
+        // ones). Completions are >= 24h apart, so keys never collide.
+        const key = dayKeyOf(comp ? comp.completedAt : winOpen);
         const paid = state.paidByDay.get(key) ?? null;
-        const isToday = position === state.todayPosition;
-        const isPast = position < state.todayPosition;
+        const isToday = position === state.position;
+        const isPast = position < state.position;
         return {
           dayKey: key,
           label: `Day ${position}`,
           isToday,
           isPast,
-          earnedCents: earned,
-          completed: earned >= goalCents,
+          earnedCents: comp
+            ? comp.earnedCents
+            : position === state.position
+              ? state.windowEarnedCents
+              : 0,
+          completed: comp !== undefined,
           missed: false,
           rewardCents: paid ?? (rewardsCents[i] ?? 0),
           paidCents: paid,
+          windowOpensAt: winOpen.toISOString(),
         };
       });
-      const todayPaid = state.paidByDay.get(state.todayKey) ?? null;
+      const last = state.lastCompleted;
+      const lastPaid = last
+        ? (state.paidByDay.get(dayKeyOf(last.completedAt)) ?? null)
+        : null;
+      const lastReward = last
+        ? (lastPaid ?? (rewardsCents[last.position - 1] ?? 0))
+        : null;
       return {
         goalCents,
         scheduleCents: [...rewardsCents],
         weekTotalCents: rewardsCents.reduce((s, r) => s + r, 0),
-        currentStreak: state.completedInCycle,
-        todayPosition: state.todayPosition,
-        todayEarnedCents: state.earnedByDay.get(state.todayKey) ?? 0,
-        todayCompleted: todayPaid != null,
+        currentStreak: state.cycleCompletedPositions.length,
+        todayPosition: state.position,
+        todayEarnedCents: state.windowEarnedCents,
+        // In the 24h model a day completes the moment its goal is
+        // crossed, which immediately starts the wait for the next
+        // window — so "today is complete" is exactly the waiting
+        // state, and its reward is the just-completed day's reward.
+        todayCompleted: state.waiting,
         todayRewardCents:
-          todayPaid ?? (rewardsCents[state.todayPosition - 1] ?? 0),
+          state.waiting && last
+            ? (lastReward ?? 0)
+            : (rewardsCents[state.position - 1] ?? 0),
         weekBonusCents: days.reduce((s, d) => s + (d.paidCents ?? 0), 0),
         totalCheckinCents: allRows.reduce((s, r) => s + r.amountCents, 0),
+        waitingForNext: state.waiting,
+        nextDayStartsAt: state.windowOpenAt
+          ? state.windowOpenAt.toISOString()
+          : null,
+        nextDayPosition: state.waiting ? state.position : null,
+        lastCompletedPosition: last ? last.position : null,
+        lastCompletedRewardCents: lastReward,
         days,
       };
     },
@@ -7691,13 +8146,48 @@ export const Actions = {
     },
   }),
 
+  // ADMIN ADJUST — BALANCE + SECTION CHOICE (owner order 2026-11-29).
+  // The balance guards are unchanged from before this patch: $0 is
+  // rejected, and a debit can never take the balance below $0.00.
+  // NEW: `countsIn` — when the admin ADDS balance he picks WHERE it
+  // counts: "checkin" (Weekly Check-in), "daily" (Daily Contest),
+  // "affiliate" (Affiliate earnings), or "none" (balance only, the
+  // old behaviour). The added amount then counts in exactly that ONE
+  // section and in NO other — each section reads only its own kind
+  // of admin_adjustments row (see the ADMIN ADJUST block above, and
+  // server/src/schema.ts):
+  //   - "checkin": a "checkin_cents" row. The check-in replay reads
+  //     it as an earning at this moment inside the user's currently
+  //     OPEN 24h window — so the add can complete the day, and the
+  //     day's bonus is then paid at once by syncWeeklyCheckin below.
+  //     Refused while the user waits for the next window (that day is
+  //     already complete and paid — the add would silently do
+  //     nothing, so it errors instead). The replay keys on the row's
+  //     created_at; period_key is the UTC day, audit only.
+  //   - "daily": a "daily_cents" row for TODAY's UTC day. It counts
+  //     in today's Daily Contest standings (and therefore in the
+  //     automatic settlement) and nowhere else.
+  //   - "affiliate": an "affiliate_cents" row. It counts in the
+  //     user's total affiliate earnings (dashboard + Invite Friends)
+  //     and nowhere else — it is NOT an affiliate_earning transaction,
+  //     so it never counts toward the check-in goal or any contest.
+  //   - "none": no adjustments row at all — exactly the old
+  //     behaviour. admin_adjust still counts in NONE of the sections.
+  // A section choice is only allowed on an ADD: a debit with a
+  // section chosen is rejected (reducing a balance must not also
+  // reduce a section — use adminAdjustCheckin / adminAdjustDailyContest
+  // / adminAdjustAffiliateInvites for that). The admin_adjust
+  // transaction in the user's History names the chosen section, so the
+  // user can see where the money counted. Positive adds still move
+  // totalEarnedCents / levels exactly as before (unchanged behaviour).
   adminAdjustBalance: defineAction({
-    description: "Manually credits or debits a user's dollar balance with a note (recorded in their history).",
+    description: "Manually credits or debits a user's dollar balance with a note (recorded in their history). $0 is rejected and a debit can never take the balance below $0.00. On an ADD, countsIn picks where the amount also counts — Weekly Check-in (checkin), Daily Contest today (daily), Affiliate earnings (affiliate) — or balance only (none). The amount counts in exactly that one section and in no other.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
       amountCents: z.number().int().min(-100_000_000).max(100_000_000),
       note: z.string().trim().max(200).default("Admin adjustment"),
+      countsIn: z.enum(["none", "checkin", "daily", "affiliate"]).default("none"),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
@@ -7715,6 +8205,45 @@ export const Actions = {
       const newBalance = user.balanceCents + args.amountCents;
       if (newBalance < 0)
         throw new Error("That would take the balance below $0.00.");
+      // Section choice: only on an add, and for check-in only while a
+      // window is open (a completed day is paid and can never be
+      // re-opened — the add would silently do nothing, so it errors).
+      let adjustmentKind: AdminAdjustmentKind | null = null;
+      let adjustmentPeriodKey = "";
+      let sectionSuffix = "";
+      if (args.countsIn !== "none") {
+        if (args.amountCents <= 0)
+          throw new Error(
+            "A section counts only on an ADD — pick 'Balance only' when reducing a balance.",
+          );
+        const now = new Date();
+        if (args.countsIn === "checkin") {
+          const settings = await getSettings(db);
+          const state = await loadRollingCheckinState(
+            db,
+            user.id,
+            checkinGoalFrom(settings),
+            now,
+            user.createdAt.getTime(),
+          );
+          if (state.waiting)
+            throw new Error(
+              `This user's check-in day is already complete — the bonus is paid. The next 24-hour window opens ${state.windowOpenAt ? state.windowOpenAt.toISOString() : "soon"}; add then.`,
+            );
+          adjustmentKind = "checkin_cents";
+          adjustmentPeriodKey = utcDayKeyOf(now);
+          sectionSuffix = " — counts toward Weekly Check-in";
+        } else if (args.countsIn === "daily") {
+          adjustmentKind = "daily_cents";
+          adjustmentPeriodKey = utcDayKeyOf(now);
+          sectionSuffix = " — counts toward Daily Contest";
+        } else {
+          adjustmentKind = "affiliate_cents";
+          adjustmentPeriodKey = utcWeekKeyOf(now);
+          sectionSuffix = " — counts toward Affiliate earnings";
+        }
+      }
+      const txnNote = `${args.note || "Admin adjustment"}${sectionSuffix}`;
       const statements: BatchItem<"sqlite">[] = [
         db
           .update(schema.users)
@@ -7730,14 +8259,427 @@ export const Actions = {
           userId: user.id,
           kind: "admin_adjust",
           amountCents: args.amountCents,
-          note: args.note || "Admin adjustment",
+          note: txnNote,
         }),
       ];
+      if (adjustmentKind) {
+        statements.push(
+          db.insert(schema.adminAdjustments).values({
+            userId: user.id,
+            kind: adjustmentKind,
+            periodKey: adjustmentPeriodKey,
+            deltaCents: args.amountCents,
+            note: args.note || "Admin adjustment",
+          }),
+        );
+      }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
       if (args.amountCents > 0) await checkLevelUps(db, user.id);
+      // A check-in add may have completed the day — pay its bonus now.
+      if (args.countsIn === "checkin")
+        await syncWeeklyCheckin(db, user.id);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  // ADMIN ADJUST — WEEKLY CHECK-IN PROGRESS (owner order 2026-11-29).
+  // Adds to, reduces, or zeroes ONE user's progress toward the daily
+  // goal in their CURRENTLY OPEN 24h check-in window. Exact semantics:
+  //   - "add": progress grows by the amount. If it crosses the goal
+  //     the day completes and its bonus is paid at once (same as a
+  //     real earning crossing the goal). Any excess over the goal is
+  //     ignored — exactly like a real earning over the goal: it does
+  //     NOT carry into the next day, and the next window still opens
+  //     24h after the completion moment.
+  //   - "reduce": progress falls by the amount, but never below
+  //     $0.00 (a reduce larger than the progress zeroes it).
+  //   - "zero": progress becomes $0.00 in this window. Later real
+  //     earnings in the SAME window still count from $0.00 — the
+  //     window itself is not closed or broken, and the streak
+  //     position does not change.
+  //   - The streak NEVER changes here: position, completed days and
+  //     the 24h clock are untouched. An adjustment can never re-pay
+  //     or claw back an already-paid bonus — a completed day is out
+  //     of reach: while the user waits for the next window (day
+  //     complete, bonus paid) every mode is refused with an error.
+  //   - The adjustment is one durable admin_adjustments row
+  //     (kind "checkin_cents", delta +/-); the replay reads it as a
+  //     timestamped event, so it is honoured by every later read and
+  //     sync exactly like a real earning at that moment.
+  adminAdjustCheckin: defineAction({
+    description: "Admin: add to, reduce, or zero one user's Weekly Check-in progress in their currently open 24-hour window. An add that crosses the goal completes the day and pays its bonus at once; excess over the goal is ignored like a real earning. Never touches the streak, never re-pays or claws back a paid bonus — while the user waits for the next window (day already complete) the action is refused.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      mode: z.enum(["add", "reduce", "zero"]),
+      amountCents: z.number().int().min(0).max(100_000_000).default(0),
+      note: z.string().trim().max(200).default("Admin adjustment"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      position: z.number(),
+      goalCents: z.number(),
+      earnedCents: z.number(),
+      waiting: z.boolean(),
+      completedPosition: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      const settings = await getSettings(db);
+      const goalCents = checkinGoalFrom(settings);
+      const state = await loadRollingCheckinState(
+        db,
+        user.id,
+        goalCents,
+        new Date(),
+        user.createdAt.getTime(),
+      );
+      if (state.waiting)
+        throw new Error(
+          `This user's check-in day is already complete — the bonus is paid and can never be taken back. The next 24-hour window opens ${state.windowOpenAt ? state.windowOpenAt.toISOString() : "soon"}; adjust then.`,
+        );
+      const progress = state.windowEarnedCents;
+      let delta = 0;
+      if (args.mode === "add") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to add.");
+        delta = args.amountCents;
+      } else if (args.mode === "reduce") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to reduce.");
+        if (progress <= 0)
+          throw new Error("Check-in progress is already $0.00 — nothing to reduce.");
+        delta = -Math.min(args.amountCents, progress);
+      } else {
+        if (progress <= 0)
+          throw new Error("Check-in progress is already $0.00.");
+        delta = -progress;
+      }
+      await db.insert(schema.adminAdjustments).values({
+        userId: user.id,
+        kind: "checkin_cents",
+        periodKey: utcDayKeyOf(new Date()),
+        deltaCents: delta,
+        note: args.note || "Admin adjustment",
+      });
+      // Pays the bonus at once if the add completed the day.
+      await syncWeeklyCheckin(db, user.id);
+      const after = await loadRollingCheckinState(
+        db,
+        user.id,
+        goalCents,
+        new Date(),
+        user.createdAt.getTime(),
+      );
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        position: after.position,
+        goalCents,
+        earnedCents: after.windowEarnedCents,
+        waiting: after.waiting,
+        completedPosition: after.waiting
+          ? (after.lastCompleted?.position ?? null)
+          : null,
+      };
+    },
+  }),
+
+  // ADMIN ADJUST — DAILY CONTEST EARNINGS FOR TODAY (owner order
+  // 2026-11-29). Adds to, reduces, or zeroes ONE user's Daily Contest
+  // earnings for TODAY (the current UTC day). The total adjusted is
+  // real offer_credit for today PLUS manual adjustments so far — so
+  // "zero" takes the user's whole shown daily earnings to $0.00, and
+  // a later real earning today still adds up from there. The user's
+  // real transactions, balance, level and history are untouched: only
+  // the contest standings change (the standings function merges the
+  // adjustment in), and because settlement settles from the same
+  // standings, a boost counts toward today's prizes. An adjustment
+  // cannot change a day that already settled. One durable
+  // admin_adjustments row (kind "daily_cents", period_key = today's
+  // UTC day) per action.
+  adminAdjustDailyContest: defineAction({
+    description: "Admin: add to, reduce, or zero one user's Daily Contest earnings for TODAY (current UTC day). The total adjusted is today's real offer earnings plus manual adjustments so far; later real earnings today still add up from the new total. Touches the contest standings only — not the user's balance, level, or history — and counts toward today's automatic settlement.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      mode: z.enum(["add", "reduce", "zero"]),
+      amountCents: z.number().int().min(0).max(100_000_000).default(0),
+      note: z.string().trim().max(200).default("Admin adjustment"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      dayKey: z.string(),
+      realCents: z.number(),
+      manualCents: z.number(),
+      earnedCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      const dayKey = utcDayKeyOf(new Date());
+      const before = await dailyContestEarnedFor(db, user.id, dayKey);
+      let delta = 0;
+      if (args.mode === "add") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to add.");
+        delta = args.amountCents;
+      } else if (args.mode === "reduce") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to reduce.");
+        if (before.totalCents <= 0)
+          throw new Error("Daily earnings are already $0.00 — nothing to reduce.");
+        delta = -Math.min(args.amountCents, before.totalCents);
+      } else {
+        if (before.totalCents <= 0)
+          throw new Error("Daily earnings are already $0.00.");
+        delta = -before.totalCents;
+      }
+      await db.insert(schema.adminAdjustments).values({
+        userId: user.id,
+        kind: "daily_cents",
+        periodKey: dayKey,
+        deltaCents: delta,
+        note: args.note || "Admin adjustment",
+      });
+      const after = await dailyContestEarnedFor(db, user.id, dayKey);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        dayKey,
+        realCents: after.realCents,
+        manualCents: after.manualCents,
+        earnedCents: after.totalCents,
+      };
+    },
+  }),
+
+  // ADMIN ADJUST — AFFILIATE CONTEST VALID INVITES, CURRENT WEEK
+  // (owner order 2026-11-29). Adds, removes, or zeroes the valid
+  // invites counted for ONE user in the CURRENT Affiliate Contest
+  // week (Monday 00:00 UTC – Sunday 23:59 UTC). The total adjusted
+  // is real valid invites this week PLUS manual adjustments so far —
+  // so "zero" takes the user's shown count to 0 even if they have
+  // real valid invites, and a real valid invite later this week
+  // still adds up from there. NO fake invitee account and NO fake
+  // withdrawal is ever created: the manual count lives only in
+  // admin_adjustments (kind "affiliate_invites", period_key = this
+  // week's Monday). The standings merge it in, so the manual count
+  // shows on the leaderboard — and because settlement settles from
+  // the same standings, a boost counts toward this week's prizes. An
+  // adjustment cannot change a week that already settled.
+  adminAdjustAffiliateInvites: defineAction({
+    description: "Admin: add, remove, or zero the valid invites counted for one user in the CURRENT Affiliate Contest week. The total adjusted is this week's real valid invites plus manual adjustments so far. No fake invitee account or fake withdrawal is ever created — the manual count lives only in the adjustments table — and it shows in the week's standings and counts toward the automatic settlement.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      mode: z.enum(["add", "reduce", "zero"]),
+      count: z.number().int().min(0).max(100_000).default(0),
+      note: z.string().trim().max(200).default("Admin adjustment"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      weekKey: z.string(),
+      realInvites: z.number(),
+      manualInvites: z.number(),
+      validInvites: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      const weekKey = utcWeekKeyOf(new Date());
+      const before = await affiliateContestInvitesFor(db, user.id, weekKey);
+      let delta = 0;
+      if (args.mode === "add") {
+        if (args.count < 1)
+          throw new Error("Enter at least 1 invite to add.");
+        delta = args.count;
+      } else if (args.mode === "reduce") {
+        if (args.count < 1)
+          throw new Error("Enter at least 1 invite to remove.");
+        if (before.validInvites <= 0)
+          throw new Error("Valid invites are already 0 — nothing to remove.");
+        delta = -Math.min(args.count, before.validInvites);
+      } else {
+        if (before.validInvites <= 0)
+          throw new Error("Valid invites are already 0.");
+        delta = -before.validInvites;
+      }
+      await db.insert(schema.adminAdjustments).values({
+        userId: user.id,
+        kind: "affiliate_invites",
+        periodKey: weekKey,
+        deltaCount: delta,
+        note: args.note || "Admin adjustment",
+      });
+      const after = await affiliateContestInvitesFor(db, user.id, weekKey);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        weekKey,
+        realInvites: after.realInvites,
+        manualInvites: after.manualInvites,
+        validInvites: after.validInvites,
+      };
+    },
+  }),
+
+  // ADMIN ADJUST — CURRENT VALUES FOR ONE USER (owner order
+  // 2026-11-29). The read behind the Admin → Users manual-adjustment
+  // panel: the user's balance plus the live value of each adjustable
+  // section — check-in position / goal / open-window progress /
+  // waiting state, today's Daily Contest earnings split real vs
+  // manual, and this week's Affiliate Contest invites split real vs
+  // manual — so the owner sees what is real and what he already
+  // added before adjusting again.
+  adminGetUserAdjustState: defineAction({
+    description: "Admin: the live adjustable values for one user — balance, Weekly Check-in position/goal/open-window progress/waiting state, today's Daily Contest earnings (real vs manual), and this week's Affiliate Contest valid invites (real vs manual).",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+    }),
+    response: z.object({
+      userName: z.string(),
+      balanceCents: z.number(),
+      checkin: z.object({
+        position: z.number(),
+        goalCents: z.number(),
+        earnedCents: z.number(),
+        waiting: z.boolean(),
+        nextDayStartsAt: z.string().nullable(),
+      }),
+      daily: z.object({
+        dayKey: z.string(),
+        realCents: z.number(),
+        manualCents: z.number(),
+        earnedCents: z.number(),
+      }),
+      affiliate: z.object({
+        weekKey: z.string(),
+        realInvites: z.number(),
+        manualInvites: z.number(),
+        validInvites: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      const settings = await getSettings(db);
+      const goalCents = checkinGoalFrom(settings);
+      const state = await loadRollingCheckinState(
+        db,
+        user.id,
+        goalCents,
+        new Date(),
+        user.createdAt.getTime(),
+      );
+      const dayKey = utcDayKeyOf(new Date());
+      const daily = await dailyContestEarnedFor(db, user.id, dayKey);
+      const weekKey = utcWeekKeyOf(new Date());
+      const affiliate = await affiliateContestInvitesFor(db, user.id, weekKey);
+      return {
+        userName: user.name,
+        balanceCents: user.balanceCents,
+        checkin: {
+          position: state.position,
+          goalCents,
+          earnedCents: state.windowEarnedCents,
+          waiting: state.waiting,
+          nextDayStartsAt: state.windowOpenAt
+            ? state.windowOpenAt.toISOString()
+            : null,
+        },
+        daily: {
+          dayKey,
+          realCents: daily.realCents,
+          manualCents: daily.manualCents,
+          earnedCents: daily.totalCents,
+        },
+        affiliate: {
+          weekKey,
+          realInvites: affiliate.realInvites,
+          manualInvites: affiliate.manualInvites,
+          validInvites: affiliate.validInvites,
+        },
+      };
+    },
+  }),
+
+  // ADMIN ADJUST — AUDIT TRAIL FOR ONE USER (owner order 2026-11-29).
+  // The admin_adjustments rows for one user, newest first: what the
+  // owner added / reduced / zeroed, in which section, for which day
+  // or week, and when. Rows are never edited or deleted.
+  adminListAdjustments: defineAction({
+    description: "Admin: the manual-adjustment history for one user, newest first — section, day/week, delta, note, and time. Rows are never edited or deleted.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      limit: z.number().int().positive().max(100).default(20),
+    }),
+    response: z.object({
+      adjustments: z.array(
+        z.object({
+          id: z.number(),
+          kind: z.string(),
+          periodKey: z.string(),
+          deltaCents: z.number(),
+          deltaCount: z.number(),
+          note: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.adminAdjustments)
+        .where(eq(schema.adminAdjustments.userId, args.userId))
+        .orderBy(desc(schema.adminAdjustments.id))
+        .limit(args.limit);
+      return {
+        adjustments: rows.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          periodKey: r.periodKey,
+          deltaCents: r.deltaCents,
+          deltaCount: r.deltaCount,
+          note: r.note,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
     },
   }),
 
