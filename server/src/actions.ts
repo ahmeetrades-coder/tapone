@@ -86,6 +86,20 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // reward policy-compliant. The owner runs this with eyes open.
   facebook_proof_amount_cents: "10",
   trustpilot_proof_amount_cents: "10",
+  // One-time proof rewards INVITE notification (owner order
+  // 2026-11-28): the English message every user sees ONCE in their
+  // notification bell when they sign up / log in and still have a
+  // proof task incomplete. {facebook_amount} and {trustpilot_amount}
+  // are replaced with the current Admin amounts when the message is
+  // sent, so raising an amount never leaves the text lying.
+  // proof_notification_version bumps by 1 every time the owner edits
+  // this text in Admin → Settings — a new version is sent once to
+  // users who still have an incomplete task; the old version is never
+  // re-sent. (Delivery record: proof_notification_sends, one row per
+  // user per version.)
+  proof_notification_message:
+    "Complete two quick tasks and earn {facebook_amount} each: follow TapOne on Facebook and review TapOne on Trustpilot. Open Redeem Code, submit your screenshot for each task, and the reward will be added to your balance once approved.",
+  proof_notification_version: "1",
   // Affiliate Contest (owner-approved 2026-11-28, Admin → Settings →
   // Money): the total prize pool paid out every week, in cents.
   // Default $50.00. The owner can lower or raise it; the ladder
@@ -938,6 +952,18 @@ async function issueSession(
 ): Promise<SignInResult> {
   const token = newToken("sess");
   await db.insert(schema.sessions).values({ token, userId: user.id });
+  // One-time proof-rewards invite (owner order 2026-11-28): a user
+  // who still has a proof task incomplete gets the invite in their
+  // notification bell once per message version — this covers both
+  // email sign-up (via verifyEmailCode) and email sign-in, since both
+  // come through here. A failure here must never break sign-in, so it
+  // is swallowed: the user simply gets the invite on their next
+  // sign-in instead.
+  try {
+    await maybeSendProofInviteNotification(db, user.id, settings);
+  } catch {
+    // Invite is best-effort; the sign-in above already succeeded.
+  }
   ctx.invalidateQueries();
   return {
     status: "ok",
@@ -945,6 +971,93 @@ async function issueSession(
     user: publicUser(user, levelConfigFrom(settings).titles),
   };
 }
+
+// ------------------------------------------------- proof invite notice
+//
+// One-time proof-rewards invite notification (owner order
+// 2026-11-28): when a user signs up or logs in and still has a
+// proof task incomplete (Facebook follow / Trustpilot review not
+// yet approved), they get ONE message in their notification bell
+// about the two tasks and the reward. It uses the EXISTING bell —
+// the announcements table already has per-user rows (userId set)
+// and getAnnouncements already shows them with the unread badge,
+// so no new bell, no new client code and no new table for the
+// message itself was needed. Only the once-only record is new
+// (proof_notification_sends, one row per user per message version).
+//
+// Once-only rule: the message text lives in Admin → Settings
+// (proof_notification_message) with a version number
+// (proof_notification_version) that bumps by 1 whenever the owner
+// edits the text. A user gets a version once, ever: the send row
+// and the bell row are written in ONE batch, and the UNIQUE index
+// on (user_id, version) makes that batch fail if the row already
+// exists — so a repeat login, or two logins at the same instant,
+// can never create a second copy. Editing the message creates a
+// new version, so users who still have a task left get the new
+// text once; users who already saw that version, or who finished
+// BOTH tasks, never get it. The amounts in the text are rendered
+// from the current Admin amounts at send time ({facebook_amount} /
+// {trustpilot_amount} → $0.10), so raising an amount never leaves
+// the sent text lying.
+function renderProofInviteMessage(
+  settings: Record<string, string>,
+): { title: string; body: string } {
+  const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  const template =
+    settings["proof_notification_message"] ??
+    "Complete two quick tasks and earn {facebook_amount} each: follow TapOne on Facebook and review TapOne on Trustpilot. Open Redeem Code, submit your screenshot for each task, and the reward will be added to your balance once approved.";
+  const body = template
+    .replaceAll(
+      "{facebook_amount}",
+      money(settingInt(settings, "facebook_proof_amount_cents")),
+    )
+    .replaceAll(
+      "{trustpilot_amount}",
+      money(settingInt(settings, "trustpilot_proof_amount_cents")),
+    );
+  return { title: "Two quick tasks — earn rewards", body };
+}
+
+async function maybeSendProofInviteNotification(
+  db: DB,
+  userId: number,
+  settings: Record<string, string>,
+): Promise<void> {
+  // Finished both tasks? Never invited again.
+  const mine = await db
+    .select()
+    .from(schema.proofSubmissions)
+    .where(eq(schema.proofSubmissions.userId, userId));
+  const done = (kind: "facebook_follow" | "trustpilot_review") =>
+    mine.some((r) => r.kind === kind && r.status === "approved");
+  if (done("facebook_follow") && done("trustpilot_review")) return;
+  const version = settingInt(settings, "proof_notification_version");
+  const { title, body } = renderProofInviteMessage(settings);
+  // The send row IS the lock: both rows land in one batch, and the
+  // UNIQUE index on (user_id, version) fails the batch when this
+  // user already got this version — that failure means "already
+  // sent", not an error, so it is swallowed here.
+  try {
+    const [first, ...rest] = [
+      db
+        .insert(schema.proofNotificationSends)
+        .values({ userId, version }),
+      db.insert(schema.announcements).values({
+        kind: "announcement",
+        userId,
+        title,
+        body,
+        // Tap → Redeem Code ("contact"), where the two task cards
+        // live (owner order 2026-11-28).
+        target: "contact",
+      }),
+    ] as BatchItem<"sqlite">[];
+    if (first) await db.batch([first, ...rest]);
+  } catch {
+    // Already sent this version (unique index) — nothing to do.
+  }
+}
+
 
 // ------------------------------------------------------- network detection
 
@@ -4203,6 +4316,15 @@ export const Actions = {
 
       const token = newToken("sess");
       await db.insert(schema.sessions).values({ token, userId: user.id });
+      // One-time proof-rewards invite (owner order 2026-11-28) — same
+      // rule as email sign-in (see issueSession): a user who still has
+      // a proof task incomplete gets the invite in their bell once per
+      // message version. Never allowed to break sign-in.
+      try {
+        await maybeSendProofInviteNotification(db, user.id, settings);
+      } catch {
+        // Invite is best-effort; the sign-in above already succeeded.
+      }
       ctx.invalidateQueries();
       return {
         status: "ok",
@@ -7224,6 +7346,11 @@ export const Actions = {
         affiliateContestTotalCents: z.number(),
         facebookProofAmountCents: z.number(),
         trustpilotProofAmountCents: z.number(),
+        // The English invite message for the one-time proof rewards
+        // (Admin → Settings → Money): sent once per user in their
+        // notification bell. {facebook_amount} / {trustpilot_amount}
+        // in the text are replaced with the amounts above when sent.
+        proofNotificationMessage: z.string(),
         checkinGoalCents: z.number(),
         checkinRewardsCents: z.array(z.number()),
         levelCentsPerLevel: z.number(),
@@ -7315,6 +7442,7 @@ export const Actions = {
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
           facebookProofAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
           trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
+          proofNotificationMessage: settings["proof_notification_message"] ?? "",
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
           levelCentsPerLevel: levelConfigFrom(settings).centsPerLevel,
@@ -7600,6 +7728,10 @@ export const Actions = {
             args.decision === "approved"
               ? `Your withdrawal of ${amount} via ${methodLabel} was approved.${noteSuffix}`
               : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`,
+          // Tap → Withdraw ("withdraw"), where "My requests" shows
+          // this entry with its Approved / Rejected chip (owner
+          // order 2026-11-28).
+          target: "withdraw",
         }),
       ];
       if (args.decision === "rejected") {
@@ -9109,6 +9241,10 @@ export const Actions = {
           kind: z.enum(["announcement", "event", "withdrawal"]),
           title: z.string(),
           body: z.string(),
+          // Deep-link target: the dashboard tab id the bell opens on
+          // tap ("contact" = Redeem Code, "withdraw" = Withdraw), or
+          // null when the notification has no destination.
+          target: z.string().nullable(),
           createdAt: z.string(),
           read: z.boolean(),
         }),
@@ -9142,6 +9278,7 @@ export const Actions = {
           kind: a.kind,
           title: a.title,
           body: a.body,
+          target: a.target ?? null,
           createdAt: a.createdAt.toISOString(),
           read: readIds.has(a.id),
         })),
@@ -9310,7 +9447,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -9319,6 +9456,15 @@ export const Actions = {
       affiliateContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
       facebookProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
       trustpilotProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
+      // The English invite message for the one-time proof rewards
+      // (sent once per user in their notification bell). Use
+      // {facebook_amount} and {trustpilot_amount} in the text — they
+      // are replaced with the current rewards when the message is
+      // sent. Saving a CHANGED message bumps
+      // proof_notification_version by 1, so users who still have a
+      // task left get the new text once; saving the same text does
+      // not bump it, so nobody gets a repeat.
+      proofNotificationMessage: z.string().trim().max(2000).optional(),
       userSharePct: z.number().int().min(1).max(100).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
@@ -9375,6 +9521,29 @@ export const Actions = {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const updates: [string, string][] = [];
+      if (args.proofNotificationMessage !== undefined) {
+        // The proof-rewards invite message: saving a CHANGED message
+        // bumps proof_notification_version by 1, so users who still
+        // have a proof task left get the new text once in their bell;
+        // saving the same text leaves the version alone, so nobody
+        // gets a repeat. An empty message is refused — an empty bell
+        // notification helps no one, and the form always sends the
+        // current text back.
+        const message = args.proofNotificationMessage.trim();
+        if (!message) {
+          throw new Error(
+            "Write the proof tasks invite message first — it cannot be empty.",
+          );
+        }
+        const current = await getSettings(db);
+        updates.push(["proof_notification_message", message]);
+        if (message !== (current["proof_notification_message"] ?? "")) {
+          updates.push([
+            "proof_notification_version",
+            String(settingInt(current, "proof_notification_version") + 1),
+          ]);
+        }
+      }
       if (args.googleClientId !== undefined)
         updates.push(["google_client_id", args.googleClientId]);
       if (args.minWithdrawCents !== undefined)
@@ -10000,6 +10169,20 @@ export const Actions = {
           kind: "proof_reward",
           amountCents,
           note: `Proof reward — ${label}`,
+        }),
+        // Bell notification for THAT user only (owner order
+        // 2026-11-28): their task is approved and the reward is in
+        // their balance. Same per-user announcements row the
+        // withdraw approve/reject notice uses — it lands in the same
+        // batch as the credit, so the user is never credited without
+        // being told. No notification is sent on Reject (not asked
+        // for — the user just sees the task open again in Redeem
+        // Code and can re-send a corrected proof).
+        db.insert(schema.announcements).values({
+          kind: "announcement",
+          userId: target.id,
+          title: "Proof reward approved",
+          body: `Your ${label} task was approved — $${(amountCents / 100).toFixed(2)} was added to your balance.`,
         }),
       ];
       const [first, ...rest] = statements;
