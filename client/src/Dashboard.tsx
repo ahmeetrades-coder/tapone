@@ -669,21 +669,22 @@ function CheckinBonus({ token }: { token: string }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-extrabold">
-            📅 Weekly Check-in{d ? ` — earn up to ${fmt(d.weekTotalCents)} every week` : ""}
+            📅 Weekly Check-in{d ? ` — earn up to ${fmt(d.weekTotalCents)} per 7-day streak` : ""}
           </h2>
           <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
             Earn {d ? fmt(d.goalCents) : "$1.00"} in a day — from offers,
             surveys, games or friends you invited — and that day's check-in
             completes by itself. The bonus lands in your balance right
-            away; there is no button to press. Every day pays its own
-            amount — Monday {d ? fmt(d.scheduleCents[0] ?? 20) : "$0.20"} up
-            to Sunday {d ? fmt(d.scheduleCents[6] ?? 70) : "$0.70"} — and
-            missing a day never lowers the next day's amount. A new week
-            starts every Monday.
+            away; there is no button to press. Complete 7 days in a row
+            to earn all 7 rewards
+            {d
+              ? ` — Day 1 ${fmt(d.scheduleCents[0] ?? 0)} up to Day 7 ${fmt(d.scheduleCents[6] ?? 0)} —`
+              : ""}{" "}
+            and miss a day and the streak restarts at Day 1.
           </p>
         </div>
         <span className="rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)]">
-          📅 Day {d ? Math.max(1, d.days.findIndex((x) => x.isToday) + 1) : 1} of 7
+          📅 Day {d ? d.todayPosition : 1} of 7
         </span>
       </div>
 
@@ -694,7 +695,7 @@ function CheckinBonus({ token }: { token: string }) {
           its content width, and the smaller mobile sizes keep "$0.65" /
           "Missed" inside the box down to a 320px screen. Laptop
           (sm: and up) is unchanged. */}
-      <div className="mt-4 flex gap-1 sm:gap-2" aria-label="This week, Monday to Sunday">
+      <div className="mt-4 flex gap-1 sm:gap-2" aria-label="Your check-in streak, Day 1 to Day 7">
         {(d?.days ?? []).map((day) => (
           <span
             key={day.dayKey}
@@ -720,7 +721,7 @@ function CheckinBonus({ token }: { token: string }) {
       </div>
 
       {checkin.isPending ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">Loading your week…</p>
+        <p className="mt-4 text-sm text-[var(--dim)]">Loading your streak…</p>
       ) : d ? (
         <div className="mt-5 border-t border-[var(--border)] pt-4">
           {d.todayCompleted ? (
@@ -753,7 +754,7 @@ function CheckinBonus({ token }: { token: string }) {
             </>
           )}
           <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
-            Check-in bonuses earned this week: {fmt(d.weekBonusCents)}
+            Check-in bonuses earned in this streak: {fmt(d.weekBonusCents)}
             {d.totalCheckinCents > 0
               ? ` · All time: ${fmt(d.totalCheckinCents)}`
               : ""}
