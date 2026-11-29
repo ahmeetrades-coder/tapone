@@ -21,7 +21,8 @@ type NetworkInfo,
 } from "./lib";
 import { Dashboard, type DashboardTab } from "./Dashboard";
 import { Admin } from "./Admin";
-import squirrelMascot from "./assets/squirrel-mascot.png";
+import squirrelMascotHero from "./assets/squirrel-mascot-hero.webp";
+import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
 
 
 type HomeData = ApiResponse<typeof api, "getPublicHome">;
@@ -832,8 +833,13 @@ export function Wordmark({ light }: { light?: boolean }) {
   return (
     <span className="flex items-center gap-2">
       <img
-        src={squirrelMascot}
+        src={squirrelLogoSmall}
         alt="TapOne logo"
+        width={36}
+        height={36}
+        fetchPriority="high"
+        loading="eager"
+        decoding="async"
         className="h-9 w-9 rounded-xl object-cover shadow-md"
       />
       <span
@@ -1315,8 +1321,13 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         </div>
         <div className="lg:col-start-1 lg:row-start-1 lg:row-span-2">
           <img
-            src={squirrelMascot}
+            src={squirrelMascotHero}
             alt="TapOne squirrel mascot waving, with gold coins floating around it"
+            width={448}
+            height={448}
+            fetchPriority="high"
+            loading="eager"
+            decoding="async"
             className="mx-auto w-full max-w-sm rounded-3xl lg:max-w-md"
           />
         </div>
