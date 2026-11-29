@@ -655,6 +655,15 @@ function DashboardHome({
 
 // ---------------------------------------------------------- check-in bonus
 
+/** Live countdown text for the check-in timer ("23h 14m 32s" / "14m 32s"). */
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`;
+}
+
 function CheckinBonus({ token }: { token: string }) {
   const checkin = useQuery({
     queryKey: ["checkin", token],
@@ -664,6 +673,36 @@ function CheckinBonus({ token }: { token: string }) {
   const todayPct = d
     ? Math.min(100, Math.round((d.todayEarnedCents / d.goalCents) * 100))
     : 0;
+  // Live countdown to the next 24h window. Ticks every second while a
+  // wait is running; when it hits zero the check-in state is refetched
+  // once so the newly opened window shows immediately.
+  const nextStartsAt =
+    d?.waitingForNext && d.nextDayStartsAt
+      ? Date.parse(d.nextDayStartsAt)
+      : null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (nextStartsAt === null) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [nextStartsAt]);
+  const remainingMs = nextStartsAt === null ? 0 : Math.max(0, nextStartsAt - nowMs);
+  const refetchRef = useRef(checkin.refetch);
+  refetchRef.current = checkin.refetch;
+  const refetchedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      d?.waitingForNext &&
+      d.nextDayStartsAt !== null &&
+      d.nextDayStartsAt !== undefined &&
+      nextStartsAt !== null &&
+      remainingMs <= 0 &&
+      refetchedForRef.current !== d.nextDayStartsAt
+    ) {
+      refetchedForRef.current = d.nextDayStartsAt;
+      void refetchRef.current();
+    }
+  }, [d?.waitingForNext, d?.nextDayStartsAt, nextStartsAt, remainingMs]);
   return (
     <section className="mb-6 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-6" aria-label="Weekly check-in">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -672,11 +711,13 @@ function CheckinBonus({ token }: { token: string }) {
             📅 Weekly Check-in{d ? ` — earn up to ${fmt(d.weekTotalCents)} per 7-day streak` : ""}
           </h2>
           <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            Earn {d ? fmt(d.goalCents) : "$1.00"} in a day — from offers,
-            surveys, games or friends you invited — and that day's check-in
-            completes by itself. The bonus lands in your balance right
-            away; there is no button to press. Complete 7 days in a row
-            to earn all 7 rewards
+            Earn {d ? fmt(d.goalCents) : "$1.00"} within 24 hours — from
+            offers, surveys, games or friends you invited — and that
+            day's check-in completes by itself. The bonus lands in your
+            balance right away; there is no button to press. Each next
+            day starts exactly 24 hours after the previous day
+            completes, and the timer below counts down to it. Complete
+            7 days in a row to earn all 7 rewards
             {d
               ? ` — Day 1 ${fmt(d.scheduleCents[0] ?? 0)} up to Day 7 ${fmt(d.scheduleCents[6] ?? 0)} —`
               : ""}{" "}
@@ -714,7 +755,15 @@ function CheckinBonus({ token }: { token: string }) {
               {fmt(day.rewardCents)}
             </span>
             <span className="max-w-full truncate text-[9px] font-bold leading-none sm:text-[10px]" aria-hidden="true">
-              {day.completed ? "✓ Done" : day.missed ? "Missed" : day.isToday ? "Today" : ""}
+              {day.completed
+                ? "✓ Done"
+                : day.missed
+                  ? "Missed"
+                  : day.isToday
+                    ? d?.waitingForNext
+                      ? "Next"
+                      : "Today"
+                    : ""}
             </span>
           </span>
         ))}
@@ -725,16 +774,31 @@ function CheckinBonus({ token }: { token: string }) {
       ) : d ? (
         <div className="mt-5 border-t border-[var(--border)] pt-4">
           {d.todayCompleted ? (
-            <p role="status" className="text-sm font-semibold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-              ✓ Today's check-in is complete — {fmt(d.todayRewardCents)} was
-              added to your balance. Come back tomorrow and earn{" "}
-              {fmt(d.goalCents)} again for tomorrow's bonus.
-            </p>
+            <>
+              <p role="status" className="text-sm font-semibold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                ✓ Day {d.lastCompletedPosition ?? d.todayPosition} check-in is
+                complete — {fmt(d.todayRewardCents)} was added to your
+                balance.
+              </p>
+              {d.waitingForNext && d.nextDayPosition !== null && nextStartsAt !== null ? (
+                <>
+                  <p className="mt-2 font-display text-base font-extrabold text-[var(--text)]">
+                    ⏳ Day {d.nextDayPosition} starts in{" "}
+                    {formatCountdown(remainingMs)}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                    Earnings until then don&apos;t count toward the next
+                    day — the next 24-hour window opens when the timer ends.
+                  </p>
+                </>
+              ) : null}
+            </>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-display text-sm font-bold">
-                  Today: {fmt(d.todayEarnedCents)} of {fmt(d.goalCents)} earned
+                  Day {d.todayPosition}: {fmt(d.todayEarnedCents)} of{" "}
+                  {fmt(d.goalCents)} earned
                 </p>
                 <span className="text-xs font-bold text-[var(--dim)]">
                   {fmt(Math.max(0, d.goalCents - d.todayEarnedCents))} to go —
@@ -748,8 +812,8 @@ function CheckinBonus({ token }: { token: string }) {
                 />
               </div>
               <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
-                Every dollar you earn today counts — offers, surveys, games
-                and invite commissions all add up.
+                Every dollar you earn in this 24-hour window counts —
+                offers, surveys, games and invite commissions all add up.
               </p>
             </>
           )}
