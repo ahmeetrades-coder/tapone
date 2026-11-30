@@ -674,6 +674,38 @@ export const affiliateContestSettlements = sqliteTable(
   },
 );
 
+// backfillRuns — one row per one-time backfill job that has run
+// (owner order 2026-11-30, contest prize backfill). key is the job
+// name (e.g. "contest_prize_lifetime_v1"); the row is the once-only
+// marker — a second boot sees it and runs nothing — and the audit
+// summary (how many users, how many cents, per-user detail_json).
+// ran_at is the run's cutoff: only prize rows created at or before
+// it are backfilled, so a prize paid by the new forward-fix code
+// after the run can never be counted twice.
+export const backfillRuns = sqliteTable("backfill_runs", {
+  key: text("key").primaryKey(),
+  ranAt: integer("ran_at", { mode: "timestamp_ms" }).notNull(),
+  totalCents: integer("total_cents").notNull().default(0),
+  userCount: integer("user_count").notNull().default(0),
+  detailJson: text("detail_json").notNull().default("[]"),
+});
+
+// contestPrizeBackfill — one audit row per user the contest-prize
+// backfill moved. Written in the SAME batch as that user's
+// totalEarnedCents update, so the two can never drift apart — and
+// so a re-run after an interrupted first run can skip users who
+// are already done instead of adding their prize twice. amountCents
+// is the user's total old prizes (Daily + Affiliate contests).
+// Balance is never touched here: the prizes were already paid in
+// full when they were won; only the lifetime total was missing.
+export const contestPrizeBackfill = sqliteTable("contest_prize_backfill", {
+  userId: integer("user_id").primaryKey(),
+  amountCents: integer("amount_cents").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // affiliateWithdrawalCommissions — one row per referral commission
 // paid on an approved withdrawal (owner-approved 2026-11-28: the
 // inviter earns 8% of an invitee's FIRST approved withdrawal and 5%
