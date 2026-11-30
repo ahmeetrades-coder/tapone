@@ -982,8 +982,8 @@ function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) 
   );
   // Screenshot look (owner order 2026-11-30): white rounded card, soft
   // pastel wash from the top, logo centred, name dark bold at the
-  // bottom. Card is 7:8, the ratio measured off the reference picture.
-  const cls = `relative flex aspect-[7/8] flex-col rounded-3xl bg-linear-to-b from-[var(--surface)] ${wash} ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]`;
+  // bottom. Card is 3:4, the ratio measured off the reference picture (254x340 in the owner's screenshot).
+  const cls = `relative flex aspect-[3/4] flex-col rounded-3xl bg-linear-to-b from-[var(--surface)] ${wash} ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]`;
   return item.url ? (
     <a
       href={item.url}
@@ -1428,8 +1428,9 @@ function cleanedGameImageUrl(
  * description, no rating. The card itself is the button.
  *
  * Size is measured from the owner's reference picture (2026-11-30,
- * "Aqua Sort" card, 248px wide in the screenshot): card w-48 mobile
- * / sm:w-60, art ~90% of the card width, name ~10.5% of the card
+ * "Aqua Sort" card, 248px wide in the screenshot): card w-36 mobile
+ * / sm:w-44 (owner order 2026-11-30 — the w-48 size did not fit the
+ * phone screen), art ~90% of the card width, name ~10.5% of the card
  * width, price ~13.5% of the card width, art corner radius 10px.
  * Same card, same size for every game — any country, any IP,
  * Android and iOS. The games LIST is still per-country / per-IP
@@ -1454,7 +1455,7 @@ function GameCard({
       role="listitem"
       onClick={onOpen}
       aria-label={`${item.title} — earn up to ${fmt(total)}`}
-      className="w-48 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-60"
+      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
@@ -1487,11 +1488,11 @@ function GameCard({
           </span>
         )}
       </span>
-      <span className="block px-3 pb-5 pt-5">
-        <span className="block truncate font-display text-[20px] font-bold leading-tight text-[var(--text)] sm:text-[25px]">
+      <span className="block px-3 pb-3 pt-3">
+        <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
           {item.title}
         </span>
-        <span className="mt-5 block font-display text-[26px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[33px]">
+        <span className="mt-2 block font-display text-[19px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[24px]">
           {fmtCardPrice(total)}
         </span>
       </span>
@@ -1526,7 +1527,7 @@ function FeedGameCard({
       onClick={onOpen}
       role="listitem"
       aria-label={`${title} — earn ${fmt(game.payoutCents)}`}
-      className="w-48 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-60"
+      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {art && imgOk ? (
@@ -1551,11 +1552,11 @@ function FeedGameCard({
           </span>
         )}
       </span>
-      <span className="block px-3 pb-5 pt-5">
-        <span className="block truncate font-display text-[20px] font-bold leading-tight text-[var(--text)] sm:text-[25px]">
+      <span className="block px-3 pb-3 pt-3">
+        <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
           {title}
         </span>
-        <span className="mt-5 block font-display text-[26px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[33px]">
+        <span className="mt-2 block font-display text-[19px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[24px]">
           {fmtCardPrice(game.payoutCents)}
         </span>
       </span>
@@ -2339,12 +2340,14 @@ function PrizeTicket({ rank, prizeCents }: { rank: number; prizeCents: number })
   );
 }
 
-// Cream banner with the pool in big orange type and the period word
+// White banner with the pool in big orange type and the period word
+// (owner order 2026-11-30 — the cream fill read as a solid yellow block;
+// the reference banner is white, #ffffff sampled from his screenshot).
 // under it — the heading of both contest boards.
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
   return (
     <div
-      className="bg-[#fdf6e3] px-6 py-6 text-center dark:bg-[#2b2118]"
+      className="bg-white px-6 py-4 text-center dark:bg-[#2b2118]"
       style={{ clipPath: "polygon(4% 0, 96% 0, 100% 100%, 0 100%)" }}
     >
       <p className="font-display text-4xl font-extrabold tabular-nums text-[var(--brand-deep)] sm:text-5xl">
@@ -2381,14 +2384,14 @@ function ContestBoardRow({
   const t = useT();
   return (
     <li
-      className={`flex items-center gap-3 px-3 py-3 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
+      className={`flex items-center gap-3 px-3 py-2 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
     >
       <span className="w-8 shrink-0 text-center font-display text-base font-bold tabular-nums text-[var(--dim)]">
         {String(rank).padStart(2, "0")}
       </span>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
         <span className="relative">
-          <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-lg font-extrabold text-white">
+          <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-base font-extrabold text-white">
             {pictureUrl ? (
               <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
             ) : (
@@ -2718,7 +2721,7 @@ const TITLE_THEME_FALLBACK: TitleTheme = {
 // Hexagon badge with a gem, drawn as inline SVG (original drawing).
 // Flat-top hexagon: lighter outer ring, darker inner hexagon, gem in
 // the middle; a white facet highlight gives the bevelled look.
-function TitleBadge({ name, size = 110 }: { name: string; size?: number }) {
+function TitleBadge({ name, size = 68 }: { name: string; size?: number }) {
   const t = TITLE_THEMES[name] ?? TITLE_THEME_FALLBACK;
   const gem =
     name === "Bronze" ? (
@@ -2897,17 +2900,21 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   {fmt(shown.rewardCents)}
                 </span>
               </div>
-              <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
-                <div className="h-full rounded-full" style={{ width: `${shownPct}%`, background: theme.accent }} />
-              </div>
-              <p className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-[var(--dim)]">
-                <span>
-                  {shown.reached
-                    ? `Level ${shown.level.toLocaleString()} reached`
-                    : `Lv.${d.level} of Lv.${shown.level.toLocaleString()}`}
-                </span>
-                <span>{shownPct}%</span>
-              </p>
+              {(shown.current || shown.reached) && (
+                <>
+                  <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                    <div className="h-full rounded-full" style={{ width: `${shownPct}%`, background: theme.accent }} />
+                  </div>
+                  <p className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-[var(--dim)]">
+                    <span>
+                      {shown.reached
+                        ? `Level ${shown.level.toLocaleString()} reached`
+                        : `Lv.${d.level}`}
+                    </span>
+                    <span>{shownPct}%</span>
+                  </p>
+                </>
+              )}
               {shown.current ? (
                 <p className="mt-3 inline-block rounded-full bg-[var(--pill)] px-3 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
                   {t("Your title")}
