@@ -3311,7 +3311,7 @@ function RedeemTab({ token }: { token: string }) {
             <h2 className="font-display text-lg font-bold">One-time rewards</h2>
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
               Complete a task once and get its reward in your balance after
-              the owner checks your screenshot. Each task pays only once
+              the TapOne team checks your screenshot. Each task pays only once
               per user, and it disappears here once it is approved.
             </p>
 
