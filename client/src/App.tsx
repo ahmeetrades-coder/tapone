@@ -963,7 +963,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
         body: [
           "To run your account, match offers and payment methods to your country, credit your earnings, and review and pay your withdrawals.",
           "To prevent fraud: VPN and proxy connections are not allowed, and accounts using fake details, emulators or location-spoofing can be blocked.",
-          "To reply to the messages you send us through Help, and to tell the admin when a new user registers.",
+          "To reply to the messages you send us through Help, and to tell the TapOne team when a new user registers.",
           "To improve TapOne and to meet our payment and record-keeping duties.",
         ],
       },
@@ -1005,7 +1005,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
       {
         heading: "8. Data safety",
         body: [
-          "Your data is stored on TapOne's server and is used only to run the site. Only the site owner (admin) can see users' full details, including IP address and country, so that payments and fraud can be checked.",
+          "Your data is stored on TapOne's server and is used only to run the site. Only the TapOne team can see users' full details, including IP address and country, so that payments and fraud can be checked.",
           "We take reasonable steps to protect your data, but no website can guarantee complete security. If you think your account has been misused, contact us through Help inside your account.",
         ],
       },
@@ -1032,7 +1032,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
       {
         heading: "11. Your choices and withdrawing consent",
         body: [
-          "You can change your profile picture from your Profile, and you can change your username up to 3 times in your lifetime. Your country, flag and IP address are detected automatically from your sign-in connection and cannot be changed by you — they are visible only to the admin.",
+          "You can change your profile picture from your Profile, and you can change your username up to 3 times in your lifetime. Your country, flag and IP address are detected automatically from your sign-in connection and cannot be changed by you — they are visible only to the TapOne team.",
           "You can sign out at any time. If you want your account and data reviewed or deleted, contact us through Help inside your account or at info@tapone.store.",
           "You can withdraw your consent at any time by asking us to close your account. TapOne needs the data in section 2 to run your account, credit earnings and pay withdrawals, so closing your account ends the service.",
         ],
@@ -1056,7 +1056,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
     title: "Terms of Service",
     body: [
       "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real dollars for every completed task. All amounts are in US dollars (USD) only — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "You keep 70% of every offer, survey and game payout, in dollars. TapOne keeps 30%.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
-      { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the admin.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Easypaisa and JazzCash in Pakistan, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the admin, and unpaid earnings on a blocked account are not paid out.", "The admin can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
+      { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Easypaisa and JazzCash in Pakistan, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
       { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
        
     ],
@@ -1425,24 +1425,42 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
               </a>
             </section>
 
-            {/* recent payouts */}
+            {/* live cashout — pre-login, screenshot design: avatar +
+                masked name + amount only. No flag, no time, no method.
+                "All" is plain text, not a link — there is nowhere to
+                go from the sign-in page. */}
             {home.data && home.data.recentPayouts.length > 0 && (
-              <section className="pb-12" aria-label="Recent payouts">
-                <h2 className="font-display text-2xl font-extrabold">Recent payouts</h2>
-                <ul className="mt-4 divide-y divide-[var(--border)] rounded-3xl bg-[var(--surface)] px-5 ring-1 ring-[var(--border)]">
+              <section className="pb-12" aria-label="Live cashout">
+                <div className="flex items-center justify-between">
+                  <h2 className="flex items-center gap-2.5 font-display text-2xl font-extrabold">
+                    <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full bg-[var(--brand)]" />
+                    Live cashout
+                  </h2>
+                  <span className="text-base font-medium text-[var(--dim)]">All</span>
+                </div>
+                <ul className="mt-4 space-y-3">
                   {home.data.recentPayouts.map((p, i) => (
-                    <li key={i} className="flex items-center justify-between py-3.5">
-                      <span className="text-sm font-semibold">
-                        {p.name} <span className="font-normal text-[var(--dim)]">via {p.methodLabel}</span>
-                      </span>
-                      <span className="font-display text-base font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                    <li key={i} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+                      {p.pictureUrl ? (
+                        <img
+                          src={p.pictureUrl}
+                          alt={p.name}
+                          className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
+                        />
+                      ) : (
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] font-display text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                          {(p.name || "?").slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-base font-semibold">{p.name}</span>
+                      <span className="shrink-0 border-l border-[var(--border)] pl-4 font-display text-lg font-bold">
                         {fmt(p.amountCents)}
                       </span>
                     </li>
                   ))}
                 </ul>
               </section>
-           )}
+            )}
           </>
         )}
       </main>
