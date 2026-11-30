@@ -71,9 +71,10 @@ export function flagEmojiFor(countryCode: string): string {
 
 // Small country-flag badge that overlaps the bottom-right edge of a
 // circular avatar, exactly like the owner's reference picture (flag ≈
-// 1/3 of the avatar width, rounded corners). Renders nothing when
-// flagEmoji is null — no placeholder, no empty space. The parent avatar
-// must sit inside a `relative` wrapper (this badge is absolute).
+// 1/3 of the avatar width). The flag shows DIRECTLY — no box, no ring,
+// no shadow around it (owner correction 2026-11-30). Renders nothing
+// when flagEmoji is null — no placeholder, no empty space. The parent
+// avatar must sit inside a `relative` wrapper (this badge is absolute).
 export function FlagBadge({
   flagEmoji,
   size,
@@ -91,7 +92,7 @@ export function FlagBadge({
   return (
     <span
       aria-hidden="true"
-      className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center overflow-hidden rounded-[3px] leading-none shadow-sm ring-1 ring-white dark:ring-black/50 ${cls}`}
+      className={`absolute -bottom-0.5 -right-0.5 leading-none ${cls}`}
     >
       {flagEmoji}
     </span>
