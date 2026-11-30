@@ -69,6 +69,35 @@ export function flagEmojiFor(countryCode: string): string {
   );
 }
 
+// Small country-flag badge that overlaps the bottom-right edge of a
+// circular avatar, exactly like the owner's reference picture (flag ≈
+// 1/3 of the avatar width, rounded corners). Renders nothing when
+// flagEmoji is null — no placeholder, no empty space. The parent avatar
+// must sit inside a `relative` wrapper (this badge is absolute).
+export function FlagBadge({
+  flagEmoji,
+  size,
+}: {
+  flagEmoji: string | null | undefined;
+  size: "sm" | "md" | "lg";
+}) {
+  if (!flagEmoji) return null;
+  const cls =
+    size === "lg"
+      ? "h-[13px] w-[18px] text-[11px]"
+      : size === "md"
+        ? "h-[12px] w-[16px] text-[10px]"
+        : "h-[11px] w-[15px] text-[10px]";
+  return (
+    <span
+      aria-hidden="true"
+      className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center overflow-hidden rounded-[3px] leading-none shadow-sm ring-1 ring-white dark:ring-black/50 ${cls}`}
+    >
+      {flagEmoji}
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------- session
 
 const SESSION_KEY = "tapone3.session";
@@ -495,6 +524,12 @@ export const Icons = {
       <path d="M12 7v5l3 3" />
     </Icon>
   ),
+  calendar: (c?: string) => (
+    <Icon className={c}>
+      <rect x="3" y="4" width="18" height="17" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </Icon>
+  ),
   chevronRight: (c?: string) => (
     <Icon className={c}>
       <path d="m9 6 6 6-6 6" />
@@ -505,11 +540,34 @@ export const Icons = {
       <path d="m15 6-6 6 6 6" />
     </Icon>
   ),
+  // Language dropdown pill (owner order 2026-11-30): the chevron in
+  // the pill, same feather outline style as chevronRight/Left.
+  chevronDown: (c?: string) => (
+    <Icon className={c}>
+      <path d="m6 9 6 6 6-6" />
+    </Icon>
+  ),
   wallet: (c?: string) => (
     <Icon className={c}>
       <path d="M20 7H4a2 2 0 0 1 0-4h14v4" />
       <path d="M4 7v12a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1" />
       <circle cx="16.5" cy="14" r="1" fill="currentColor" />
+    </Icon>
+  ),
+  piggy: (c?: string) => (
+    <Icon className={c}>
+      <ellipse cx="12" cy="13.5" rx="8" ry="5" />
+      <path d="M8 9.2 9 6.5l2.2 1.4" />
+      <path d="M20 12.5h1a1.5 1.5 0 0 1 0 3H20" />
+      <path d="M4 12.5c-1.2 0-1.8.8-1 1.8" />
+      <path d="M8 18.2v1.8M15.5 18.2v1.8" />
+      <path d="M10.5 8.6h3" />
+      <circle cx="17" cy="12" r="0.4" fill="currentColor" stroke="none" />
+    </Icon>
+  ),
+  arrowUpRight: (c?: string) => (
+    <Icon className={c}>
+      <path d="M7 17 17 7M8 7h9v9" />
     </Icon>
   ),
   history: (c?: string) => (

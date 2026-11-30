@@ -15,6 +15,12 @@ type Ctx,
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
+import {
+  allowedLanguagesForCountry,
+  languageOptionsForUser,
+  normalizeLanguage,
+  type LanguageCode,
+} from "./languages";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
@@ -430,17 +436,31 @@ function publicUser(u: UserRow, titles: readonly TitleDef[] = DEFAULT_TITLES) {
     email: u.email,
     pictureUrl: u.pictureUrl ?? null,
     loginMethod: u.loginMethod,
-    // NOTE: no `ip` and no country fields here on purpose — a user's IP
-    // and country are visible ONLY to the admin (adminListUsers adds
-    // them back for admins). They are never sent to the user's own
-    // client, so no country or IP can show anywhere in the user's site.
-    // The country still lives on the user row and still drives withdraw
-    // methods, content visibility and country rules server-side.
+    // Country name + flag are sent to the user's own client so Profile
+    // can show them (owner order 2026-11-30, display only).
+    countryName: u.countryName ?? null,
+    flagEmoji: u.flagEmoji ?? null,
+    // NOTE: no `ip` and no `countryCode` here on purpose — a user's IP
+    // and country code are visible ONLY to the admin (adminListUsers
+    // adds them back for admins). They are never sent to the user's own
+    // client. The country still lives on the user row and still drives
+    // withdraw methods, content visibility and country rules server-side.
     balanceCents: u.balanceCents,
     totalEarnedCents: u.totalEarnedCents,
     level: u.level,
     title: titleForLevel(u.level, titles)?.name ?? null,
     theme: u.theme === "dark" ? "dark" : "light",
+    // App language (owner order 2026-11-30): "en" unless the user
+    // picked their country's main language from Profile. Anything
+    // stored that has no dictionary reads back as "en".
+    // languageOptions is the dropdown for this user: English always,
+    // plus the country's main language when it has a dictionary.
+    // Each option carries its country's flag — English → US flag,
+    // the second language → the user's stored flagEmoji (the SAME
+    // value the Profile Country row shows), so the flags always
+    // match. Computed server-side from the locked signup-IP country.
+    language: normalizeLanguage(u.language),
+    languageOptions: languageOptionsForUser(u.countryCode, u.flagEmoji),
     referralCode: u.referralCode,
     blocked: u.blocked === 1,
     createdAt: u.createdAt.toISOString(),
@@ -3466,15 +3486,28 @@ const userShape = z.object({
   email: z.string(),
   pictureUrl: z.string().nullable(),
   loginMethod: z.string(),
-  // No `ip` and no country fields in the user-facing shape: IP and
-  // country are admin-only (adminListUsers extends this shape with
-  // them for the owner). The country still drives methods, content
-  // and rules server-side from the user row.
+  // Country name + flag are shown on the user's own Profile (owner
+  // order 2026-11-30, display only — the user cannot change them).
+  // No `ip` and no `countryCode` in the user-facing shape: IP and the
+  // country code stay admin-only (adminListUsers extends this shape
+  // with them for the owner). The country still drives methods,
+  // content and rules server-side from the user row.
+  countryName: z.string().nullable(),
+  flagEmoji: z.string().nullable(),
   balanceCents: z.number(),
   totalEarnedCents: z.number(),
   level: z.number(),
   title: z.string().nullable(),
   theme: z.string(),
+  // App language ("en" unless the user picked their country's main
+  // language from Profile) + the dropdown options for this user.
+  // Each option is { code, flag }: English → US flag, the second
+  // language → the user's stored country flag (same value as the
+  // Profile Country row). See server/src/languages.ts.
+  language: z.string(),
+  languageOptions: z.array(
+    z.object({ code: z.string(), flag: z.string() }),
+  ),
   referralCode: z.string(),
   blocked: z.boolean(),
   createdAt: z.string(),
@@ -3483,6 +3516,9 @@ const userShape = z.object({
 const contentShape = z.object({
   id: z.number(),
   kind: z.enum(["offerwall", "survey", "game"]),
+  // Where this wall's card shows (owner order 2026-11-30): picked
+  // per wall in Admin → Content.
+  showIn: z.enum(["offerwalls", "partners", "both", "games"]),
   title: z.string(),
   provider: z.string(),
   description: z.string(),
@@ -3551,10 +3587,22 @@ function partnerKeyOf(provider: string, title: string): string {
   );
 }
 
+/** Where a wall's card shows when no explicit choice is stored: from its kind. */
+function defaultShowIn(
+  kind: string,
+): "offerwalls" | "partners" | "both" | "games" {
+  return kind === "offerwall"
+    ? "offerwalls"
+    : kind === "survey"
+      ? "partners"
+      : "games";
+}
+
 function publicContent(row: typeof schema.contentItems.$inferSelect) {
   return {
     id: row.id,
     kind: row.kind,
+    showIn: row.showIn ?? defaultShowIn(row.kind),
     title: row.title,
     provider: row.provider,
     description: row.description,
@@ -4403,7 +4451,7 @@ function surveyFeedForPartner(
   // No dedicated adapter: the generic feed still lists this
   // partner's individual surveys when the admin saved a Feed URL
   // for it; otherwise it contributes nothing here (its wall card
-  // still lives in the Offerwalls tab).
+  // shows where its Admin "Show in" choice puts it).
   return genericFeedItems(item, user, ctx.sharePct);
 }
 
@@ -4910,7 +4958,7 @@ function maskPayoutName(name: string): string {
 export const Actions = {
   getPublicHome: defineAction({
     description:
-      "Public landing data: Google client id, featured games, priced items for all three sections (offerwalls, surveys, games), section counts, recent approved payouts (names masked, profile pictures; no method, no time).",
+      "Public landing data: Google client id, featured games, priced items for all three sections (offerwalls, surveys, games), section counts, recent approved payouts (names masked, profile pictures, country flags; no method, no time).",
     request: z.object({}),
     response: z.object({
       googleClientId: z.string(),
@@ -4942,13 +4990,14 @@ export const Actions = {
       // are visible, and users see that anyway.
       siteControls: siteControlsShape,
       // Live cashout (pre-login): masked name + amount + the user's
-      // current profile picture. No method, no time, no flag — the
-      // client shows nothing else.
+      // current profile picture, plus the user's country flag badge on
+      // the avatar. No method, no time — the client shows nothing else.
       recentPayouts: z.array(
         z.object({
           name: z.string(),
           amountCents: z.number(),
           pictureUrl: z.string().nullable(),
+          flagEmoji: z.string().nullable(),
         }),
       ),
     }),
@@ -4964,6 +5013,8 @@ export const Actions = {
           amountCents: schema.withdrawals.amountCents,
           name: schema.users.name,
           pictureUrl: schema.users.pictureUrl,
+          flagEmoji: schema.users.flagEmoji,
+          countryCode: schema.users.countryCode,
         })
         .from(schema.withdrawals)
         .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
@@ -5003,12 +5054,13 @@ export const Actions = {
           name: maskPayoutName(p.name.split(" ")[0] ?? p.name),
           amountCents: p.amountCents,
           pictureUrl: p.pictureUrl ?? null,
+          flagEmoji: p.flagEmoji ?? flagFromCountryCode(p.countryCode),
         })),
       };
     },
   }),
 
-    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names and profile pictures are returned — never email, IP, country or account IDs.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country or account IDs are ever returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
+    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
     description:
       "Detects the caller's IP, country, flag, VPN suspicion and whether new signups from that country are banned (no account needed).",
     request: z.object({ ip: z.string().max(64).optional() }),
@@ -5648,10 +5700,11 @@ export const Actions = {
 
   listContent: defineAction({
     description:
-      "Lists active offerwalls, surveys or games visible in the signed-in user's country (all active items when signed out). For a signed-in user, partner URLs are personalised: {user_id} is replaced with the user's Offer Token and {transaction_id} with a fresh unique ID.",
+      "Lists active offerwalls, surveys or games visible in the signed-in user's country (all active items when signed out). With `section` (\"offerwalls\" | \"partners\") it lists the walls whose Admin \"Show in\" choice puts them in that section; with `kind` it lists that kind only. For a signed-in user, partner URLs are personalised: {user_id} is replaced with the user's Offer Token and {transaction_id} with a fresh unique ID.",
     request: z.object({
       token: z.string().max(200).optional(),
-      kind: z.enum(["offerwall", "survey", "game"]),
+      kind: z.enum(["offerwall", "survey", "game"]).optional(),
+      section: z.enum(["offerwalls", "partners"]).optional(),
     }),
     response: z.object({ items: z.array(contentShape) }),
     async handler(ctx, args) {
@@ -5667,33 +5720,70 @@ export const Actions = {
           viewer = null;
         }
       }
-      const rows = await db
-        .select()
-        .from(schema.contentItems)
-        .where(
-          and(
-            eq(schema.contentItems.kind, args.kind),
-            eq(schema.contentItems.active, 1),
-          ),
+      if (!args.kind && !args.section)
+        throw new Error("listContent needs a kind or a section.");
+      // Section mode (owner order 2026-11-30): one tab, one section —
+      // the Offerwalls and Survey Partners tabs each ask for their own
+      // section, and the server returns the walls whose Admin "Show
+      // in" choice puts them there. Kind mode is unchanged for the
+      // Games tab and every other caller.
+      const section = args.section;
+      const kind = args.kind;
+      const rows = section
+        ? await db
+            .select()
+            .from(schema.contentItems)
+            .where(
+              and(
+                inArray(schema.contentItems.kind, ["offerwall", "survey"]),
+                eq(schema.contentItems.active, 1),
+              ),
+            )
+            .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id))
+        : await db
+            .select()
+            .from(schema.contentItems)
+            .where(
+              and(
+                eq(schema.contentItems.kind, kind as "offerwall" | "survey" | "game"),
+                eq(schema.contentItems.active, 1),
+              ),
+            )
+            .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
+      const visible = rows.filter((r) => {
+        if (!visibleInCountry(r.countries, countryCode)) return false;
+        // Feed-marker rows are NOT cards: a survey or game row with
+        // an Items feed URL exists only so listSurveyFeed /
+        // listGameFeed knows which partner feed to pull — its own
+        // items arrive through the feed. Showing the row itself
+        // renders a phantom card (OfferwallCard with no Offer URL —
+        // a dead logo tile), so drop it here, server-side, where its
+        // feedUrl is visible. publicContent does not expose feedUrl,
+        // so the client cannot tell a marker row from a real wall —
+        // that is why this is done here and not in ContentSection.
+        // Game rows were already dropped this way; survey rows follow
+        // the same rule from 2026-11-30, when the Offerwall.GG survey
+        // feed row's dead card in Survey Partners was removed.
+        // Admin-added walls (no feed URL) are unaffected, and
+        // listSurveyFeed / listGameFeed still read the marker rows
+        // directly from the DB.
+        if (
+          (r.feedUrl ?? "").trim() !== "" &&
+          (r.kind === "survey" || r.kind === "game")
         )
-        .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
-      const visible = rows.filter(
-        (r) =>
-          visibleInCountry(r.countries, countryCode) &&
-          // Feed-marker game rows are NOT games: a kind:"game" row
-          // with an Items feed URL exists only so listGameFeed
-          // knows which partner feed to pull — its own items arrive
-          // through the feed. Showing the row itself renders a
-          // phantom "$0.00 / This game is not open for play yet"
-          // card (no Offer URL, no milestones, no reward), so drop
-          // it here, server-side, where its feedUrl is visible.
-          // publicContent does not expose feedUrl, so the client
-          // cannot tell a marker row from a real game — that is why
-          // this is done here and not in GamesSection. Admin-added
-          // games (no feed URL) are unaffected, and listGameFeed
-          // still reads the marker rows directly from the DB.
-          !(args.kind === "game" && (r.feedUrl ?? "").trim()),
-      );
+          return false;
+        // Section mode: only the walls whose Admin "Show in" choice
+        // puts them in this section ("both" shows in both).
+        if (section === "offerwalls") {
+          const s = r.showIn ?? defaultShowIn(r.kind);
+          return s === "offerwalls" || s === "both";
+        }
+        if (section === "partners") {
+          const s = r.showIn ?? defaultShowIn(r.kind);
+          return s === "partners" || s === "both";
+        }
+        return true;
+      });
       // Wall-link signing salts, keyed by partner name: when the
       // admin saved a salt for a partner (Admin → Partner
       // Callbacks), the personalised wall link below is signed with
@@ -6844,6 +6934,7 @@ export const Actions = {
           rank: z.number(),
           name: z.string(),
           pictureUrl: z.string().nullable(),
+          flagEmoji: z.string().nullable(),
           earnedCents: z.number(),
           prizeCents: z.number(),
           isMe: z.boolean(),
@@ -6884,6 +6975,7 @@ export const Actions = {
           rank: i + 1,
           name: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
           pictureUrl: u?.pictureUrl ?? null,
+          flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null,
           earnedCents: s.earnedCents,
           prizeCents: ladder[i] ?? 0,
           isMe: s.userId === user.id,
@@ -7047,6 +7139,7 @@ export const Actions = {
           rank: z.number(),
           name: z.string(),
           pictureUrl: z.string().nullable(),
+          flagEmoji: z.string().nullable(),
           validInvites: z.number(),
           prizeCents: z.number(),
           isMe: z.boolean(),
@@ -7087,6 +7180,7 @@ export const Actions = {
           rank: i + 1,
           name: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
           pictureUrl: u?.pictureUrl ?? null,
+          flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null,
           validInvites: s.validInvites,
           prizeCents: ladder[i] ?? 0,
           isMe: s.userId === user.id,
@@ -7549,6 +7643,45 @@ export const Actions = {
         .where(eq(schema.users.id, user.id));
       ctx.invalidateQueries();
       return { ok: true, mode: args.mode };
+    },
+  }),
+
+  // App language (owner order 2026-11-30): the website always opens
+  // in English; the user picks their country's main language from
+  // Profile → Language. English is always allowed. The second
+  // language is allowed ONLY when it is the main language of the
+  // user's locked signup-IP country AND has a client dictionary —
+  // anything else (a language from another country, or a language
+  // with no dictionary) is rejected, so a user can never switch
+  // the site into a language their country does not offer. The
+  // choice is saved on the account and persists across devices and
+  // sessions; the client re-reads it from getMe.
+  setLanguage: defineAction({
+    description: "Saves the signed-in user's app language on their account so it persists across devices and reloads. English is always allowed; the second language only when it is the main language of the user's country.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn"]),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn"]),
+    }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<{ ok: true; language: LanguageCode }> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const allowed = allowedLanguagesForCountry(user.countryCode);
+      if (!allowed.includes(args.language)) {
+        throw new Error("That language is not available for your country.");
+      }
+      await db
+        .update(schema.users)
+        .set({ language: args.language })
+        .where(eq(schema.users.id, user.id));
+      ctx.invalidateQueries();
+      return { ok: true, language: args.language };
     },
   }),
 
@@ -8442,9 +8575,11 @@ export const Actions = {
     response: z.object({
       users: z.array(
         userShape.extend({
-          // Admin-only fields: the user's IP, ISP and country are
-          // visible ONLY in this admin response — never anywhere in
-          // the user's own site (not Profile, not the dashboard).
+          // Admin-only fields: the user's IP, ISP and country code
+          // are visible ONLY in this admin response. (Country name +
+          // flag are in the base shape too — they show on the user's
+          // own Profile; the re-declaration here keeps the admin
+          // response identical.)
           ip: z.string().nullable(),
           isp: z.string().nullable(),
           countryCode: z.string().nullable(),
@@ -9987,11 +10122,15 @@ export const Actions = {
 
   adminUpsertContent: defineAction({
     description:
-      "Adds or edits an offerwall, survey or game. Saved rows are served to every user immediately.",
+      "Adds or edits an offerwall, survey or game. Saved rows are served to every user immediately. The wall's card shows where its Show in choice puts it (Offerwalls, Survey Partners, or both).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       id: z.number().int().positive().optional(),
       kind: z.enum(["offerwall", "survey", "game"]),
+      // Where this wall's card shows (owner order 2026-11-30). Unset
+      // = the kind's default (offerwall → Offerwalls, survey →
+      // Survey Partners); game rows always show in Games.
+      showIn: z.enum(["offerwalls", "partners", "both", "games"]).optional(),
       title: z.string().trim().min(1).max(160),
       provider: z.string().trim().max(120).default(""),
       description: z.string().trim().max(600).default(""),
@@ -10039,6 +10178,10 @@ export const Actions = {
       }
       const values = {
         kind: args.kind,
+        showIn:
+          args.kind === "game"
+            ? "games"
+            : (args.showIn ?? defaultShowIn(args.kind)),
         title: args.title,
         provider: args.provider,
         description: args.description,

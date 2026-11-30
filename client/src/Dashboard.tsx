@@ -3,12 +3,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, getThemeMode, isAuthError } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, getThemeMode, isAuthError } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import {
+  LANGUAGE_META,
+  LangContext,
+  normalizeLang,
+  t as translate,
+  useT,
+  useTf,
+  type Lang,
+} from "./i18n";
 import { CONTEST_UNLOCK_CENTS, contestUnlockProgress, isContestUnlocked } from "./contestGate";
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import { FooterThemePill, Wordmark } from "./App";
 import gemBlockPuzzleClean from "./assets/gem-block-puzzle-clean.webp";
+import affiliateContestIcon from "./assets/affiliate-contest-icon.png";
+import surveysPartnersIcon from "./assets/surveys-partners-icon.png";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -34,11 +45,11 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "offers", label: "Offers", icon: Icons.grid },
   { id: "surveys", label: "Surveys", icon: Icons.survey },
   { id: "playtime", label: "Playtime", icon: Icons.game },
-  { id: "partners", label: "Surveys partners", icon: Icons.users },
+  { id: "partners", label: "Surveys partners", icon: (c?: string) => <img src={surveysPartnersIcon} alt="" className={`${c ?? ""} object-contain`} /> },
   { id: "level", label: "Level & Privileges", icon: Icons.chart },
   { id: "cashout", label: "Live Cashout", icon: Icons.clock },
   { id: "contest", label: "Daily Contest", icon: Icons.trophy },
-  { id: "affiliate-contest", label: "Affiliate Contest", icon: Icons.trophy },
+  { id: "affiliate-contest", label: "Affiliate Contest", icon: (c?: string) => <img src={affiliateContestIcon} alt="" className={`${c ?? ""} object-contain`} /> },
   { id: "withdraw", label: "Withdraw", icon: Icons.wallet },
   { id: "invite", label: "Invite Friends", icon: Icons.users },
   { id: "history", label: "History", icon: Icons.history },
@@ -66,6 +77,7 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 function StatusChip({ status }: { status: "pending" | "approved" | "rejected" }) {
+  const t = useT();
   const styles = {
     pending: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
     approved: "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]",
@@ -74,7 +86,7 @@ function StatusChip({ status }: { status: "pending" | "approved" | "rejected" })
   const labels = { pending: "Pending", approved: "Approved", rejected: "Rejected" } as const;
   return (
     <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${styles[status]}`}>
-      {labels[status]}
+      {t(labels[status])}
     </span>
   );
 }
@@ -125,7 +137,10 @@ export function Dashboard({
     () => normalizeSiteControls(home.data?.siteControls),
     [home.data?.siteControls],
   );
-  const displayTabs = TABS.map((t) => ({ ...t, label: tabLabel(controls, t.id, t.label) }));
+  const displayTabs = TABS.map((tab) => {
+    const label = tabLabel(controls, tab.id, tab.label);
+    return { ...tab, label: label === tab.label ? translate(lang, label) : label };
+  });
   const visibleTabs = displayTabs.filter((t) => tabVisible(controls, t.id));
   // If the section the user is on was just hidden from Admin, fall
   // back to the Dashboard instead of showing a blank page.
@@ -169,6 +184,14 @@ export function Dashboard({
   }, [me.isError, me.error, onSignOut]);
 
   const user = me.data?.user;
+
+  // App language (owner order 2026-11-30): the user's saved
+  // language from getMe — "en" until they pick their country's
+  // main language in Profile → Language. The whole signed-in
+  // dashboard below renders inside LangContext, so every section
+  // translates; the pre-login homepage has no provider and stays
+  // English.
+  const lang = normalizeLang(user?.language);
 
   // Fix round 1 (2026-11-28): the proof invite used to fire only
   // on sign-in, so a user who stays logged in never got it. Check
@@ -230,6 +253,7 @@ export function Dashboard({
   );
 
   return (
+    <LangContext.Provider value={lang}>
     <div className="min-h-screen bg-[var(--dash-bg)] text-[var(--text)] lg:flex">
       {/* desktop sidebar — light grey, orange active pill */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[var(--surface-2)] p-4 lg:flex">
@@ -273,7 +297,7 @@ export function Dashboard({
           onClick={onSignOut}
           className="flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
         >
-          {Icons.logout("h-5 w-5")} Sign out
+          {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
         </button>
       </aside>
 
@@ -284,12 +308,12 @@ export function Dashboard({
             <Wordmark />
           </span>
           <span className="hidden font-display text-base font-bold lg:block">
-            {displayTabs.find((t) => t.id === effectiveTab)?.label ?? "Dashboard"}
+            {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
           </span>
           <span className="flex items-center gap-2.5">
             {user && (
               <span className="rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)]">
-                Balance {fmt(user.balanceCents)}
+                {translate(lang, "Balance")} {fmt(user.balanceCents)}
               </span>
             )}
             {user && <NotificationBell token={token} onOpenTab={pick} />}
@@ -331,7 +355,7 @@ export function Dashboard({
                         onClick={() => { setAvatarOpen(false); pick("profile"); }}
                         className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)]"
                       >
-                        {Icons.user("h-5 w-5")} Account
+                        {Icons.user("h-5 w-5")} {translate(lang, "Account")}
                       </button>
                       <button
                         type="button"
@@ -339,17 +363,14 @@ export function Dashboard({
                         onClick={() => { setAvatarOpen(false); pick("history"); }}
                         className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)]"
                       >
-                        {Icons.history("h-5 w-5")} History
+                        {Icons.history("h-5 w-5")} {translate(lang, "History")}
                       </button>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-                        <span className="text-sm font-semibold">Currency</span>
+                        <span className="text-sm font-semibold">{translate(lang, "Currency")}</span>
                         <span className="font-display text-sm font-bold">$ USD</span>
                       </span>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-                        <span className="flex items-center gap-2 text-sm font-semibold">
-                          Interface
-                          <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ink)]">NEW</span>
-                        </span>
+                        <span className="text-sm font-semibold">{translate(lang, "Theme")}</span>
                         <span className="flex overflow-hidden rounded-full ring-1 ring-[var(--border)]">
                           {(["light", "dark"] as const).map((m) => (
                             <button
@@ -374,7 +395,7 @@ export function Dashboard({
                         onClick={() => { setAvatarOpen(false); onSignOut(); }}
                         className="flex w-full items-center gap-3 border-t border-[var(--border)] px-4 py-3 text-sm font-semibold text-red-600 hover:bg-[var(--surface-2)] dark:text-red-400"
                       >
-                        {Icons.logout("h-5 w-5")} Logout
+                        {Icons.logout("h-5 w-5")} {translate(lang, "Logout")}
                       </button>
                     </span>
                   </>
@@ -388,11 +409,10 @@ export function Dashboard({
           {me.isError && !isAuthError(me.error) ? (
             <div className="py-16 text-center">
               <p className="font-display text-lg font-bold text-[var(--text)]">
-                Couldn't load your dashboard
+                {translate(lang, "Couldn't load your dashboard")}
               </p>
               <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--dim)]">
-                The connection hiccuped while loading your account. Your
-                sign-in is still saved — try again.
+                {translate(lang, "The connection hiccuped while loading your account. Your sign-in is still saved — try again.")}
               </p>
               <button
                 type="button"
@@ -400,23 +420,23 @@ export function Dashboard({
                 disabled={me.isFetching}
                 className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
               >
-                {me.isFetching ? "Trying again…" : "Try again"}
+                {me.isFetching ? translate(lang, "Trying again…") : translate(lang, "Try again")}
               </button>
             </div>
           ) : me.isPending || !user ? (
-            <p className="py-16 text-center text-sm text-[var(--dim)]">Loading your account…</p>
+            <p className="py-16 text-center text-sm text-[var(--dim)]">{translate(lang, "Loading your account…")}</p>
           ) : (
             <>
               {effectiveTab === "dashboard" && (
                 <DashboardHome token={token} user={user} go={pick} controls={controls} />
               )}
-              {effectiveTab === "offers" && <ContentSection token={token} kind="offerwall" includeSurveyWalls controls={controls} />}
+              {effectiveTab === "offers" && <ContentSection token={token} section="offerwalls" controls={controls} />}
               {effectiveTab === "surveys" && <SurveysSection token={token} controls={controls} />}
               {effectiveTab === "playtime" && <GamesSection token={token} />}
-              {effectiveTab === "partners" && <ContentSection token={token} kind="survey" heading="Surveys partners" controls={controls} />}
+              {effectiveTab === "partners" && <ContentSection token={token} section="partners" heading="Surveys partners" controls={controls} />}
               {effectiveTab === "cashout" && <LiveCashoutTab onWithdraw={() => pick("withdraw")} />}
-              {effectiveTab === "contest" && <DailyContestTab token={token} />}
-              {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} />}
+              {effectiveTab === "contest" && <DailyContestTab token={token} user={user} />}
+              {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} user={user} />}
               {effectiveTab === "withdraw" && <WithdrawTab token={token} />}
               {effectiveTab === "history" && <HistoryTab token={token} />}
               {effectiveTab === "level" && <LevelTab token={token} go={pick} />}
@@ -434,7 +454,7 @@ export function Dashboard({
               lives ONLY in the pre-login homepage footer; inside a
               signed-in account nothing may open the admin panel. */}
           <div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label="Follow us">
-            <span className="font-display text-sm font-bold text-white">Follow us</span>
+            <span className="font-display text-sm font-bold text-white">{translate(lang, "Follow us")}</span>
             {socialLinks.map((s) => (
               <a
                 key={s.platform}
@@ -480,7 +500,7 @@ export function Dashboard({
               className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold text-[var(--dim)]"
             >
               {Icons.grid("h-6 w-6")}
-              More
+              {translate(lang, "More")}
             </button>
           </div>
         </nav>
@@ -490,7 +510,7 @@ export function Dashboard({
           <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" role="dialog" aria-label="All sections">
             <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-[var(--surface)] p-5 pb-safe">
               <div className="mb-4 flex items-center justify-between">
-                <p className="font-display text-lg font-bold">All sections</p>
+                <p className="font-display text-lg font-bold">{translate(lang, "All sections")}</p>
                 <button
                   type="button"
                   aria-label="Close menu"
@@ -538,13 +558,14 @@ export function Dashboard({
                 onClick={onSignOut}
                 className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/10 px-4 py-3 text-sm font-bold text-red-600 dark:text-red-400"
               >
-                {Icons.logout("h-5 w-5")} Sign out
+                {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
               </button>
             </div>
           </div>
         )}
       </div>
     </div>
+    </LangContext.Provider>
   );
 }
 
@@ -561,6 +582,8 @@ function DashboardHome({
   go: (t: DashboardTab) => void;
   controls: SiteControls;
 }) {
+  const t = useT();
+  const tf = useTf();
   const dash = useQuery({
     queryKey: ["dashboard", token],
     queryFn: () => api.getDashboard({ token }),
@@ -571,23 +594,28 @@ function DashboardHome({
     { tab: "offers" as DashboardTab, icon: Icons.grid("h-6 w-6"), label: "Offers" },
     { tab: "surveys" as DashboardTab, icon: Icons.survey("h-6 w-6"), label: "Surveys" },
     { tab: "playtime" as DashboardTab, icon: Icons.game("h-6 w-6"), label: "Playtime" },
-  ].filter((s) => tabVisible(controls, s.tab));
+  ]
+    .filter((s) => tabVisible(controls, s.tab))
+    .map((s) => {
+      const lbl = tabLabel(controls, s.tab, s.label);
+      return { ...s, label: lbl === s.label ? t(lbl) : lbl };
+    });
   return (
     <div>
-      <p className="text-sm font-semibold text-[var(--dim)]">Welcome</p>
+      <p className="text-sm font-semibold text-[var(--dim)]">{t("Welcome")}</p>
       <h1 className="mt-0.5 font-display text-2xl font-extrabold sm:text-3xl">
-        Hi, {user.name.split(" ")[0]}
+        {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
       </h1>
 
       {/* balance hero */}
       {homeVisible(controls, "balance") && (
       <section className="mt-5 overflow-hidden rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)] sm:p-7" aria-label="Balance">
-        <p className="text-sm font-semibold text-[var(--dim)]">Available balance</p>
+        <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
         <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">
           {fmt(user.balanceCents)}
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
-          Total earned: <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
+          {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
           <button
@@ -595,14 +623,14 @@ function DashboardHome({
             onClick={() => go("withdraw")}
             className="rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
-            Withdraw
+            {t("Withdraw")}
           </button>
           <button
             type="button"
             onClick={() => go("offers")}
             className="rounded-full bg-[var(--surface)] px-6 py-3 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
-            Earn more
+            {t("Earn more")}
           </button>
         </div>
       </section>
@@ -616,17 +644,17 @@ function DashboardHome({
       <section className="mt-4 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Quick stats">
         <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           <p className="font-display text-xl font-extrabold">{dash.data?.pendingWithdrawals ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Pending withdrawals</p>
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Pending withdrawals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           <p className="font-display text-xl font-extrabold">{dash.data?.referralCount ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Referrals</p>
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           <p className="font-display text-xl font-extrabold">
             {dash.data ? fmt(dash.data.affiliateEarnedCents) : "–"}
           </p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Affiliate earned</p>
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Affiliate earned")}</p>
         </div>
       </section>
       )}
@@ -644,7 +672,7 @@ function DashboardHome({
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--pill)] text-[var(--brand)]">
               {s.icon}
             </span>
-            <span className="text-sm font-bold">{tabLabel(controls, s.tab, s.label)}</span>
+            <span className="text-sm font-bold">{s.label}</span>
           </button>
         ))}
       </section>
@@ -666,6 +694,8 @@ function formatCountdown(ms: number): string {
 }
 
 function CheckinBonus({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const checkin = useQuery({
     queryKey: ["checkin", token],
     queryFn: () => api.getCheckin({ token }),
@@ -709,24 +739,15 @@ function CheckinBonus({ token }: { token: string }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-extrabold">
-            📅 Weekly Check-in{d ? ` — earn up to ${fmt(d.weekTotalCents)} per 7-day streak` : ""}
+            📅 {t("Weekly Check-in")}{d ? ` — ${tf("earn up to {0} per 7-day streak", fmt(d.weekTotalCents))}` : ""}
           </h2>
           <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            Earn {d ? fmt(d.goalCents) : "$1.00"} within 24 hours — from
-            offers, surveys, games or friends you invited — and that
-            day's check-in completes by itself. The bonus lands in your
-            balance right away; there is no button to press. Each next
-            day starts exactly 24 hours after the previous day
-            completes, and the timer below counts down to it. Complete
-            7 days in a row to earn all 7 rewards
-            {d
-              ? ` — Day 1 ${fmt(d.scheduleCents[0] ?? 0)} up to Day 7 ${fmt(d.scheduleCents[6] ?? 0)} —`
-              : ""}{" "}
-            and miss a day and the streak restarts at Day 1.
+            Earn {d ? fmt(d.goalCents) : "$1.00"} in 24 hours to complete
+            today.
           </p>
         </div>
         <span className="rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)]">
-          📅 Day {d ? d.todayPosition : 1} of 7
+          📅 {tf("Day {0} of 7", d ? d.todayPosition : 1)}
         </span>
       </div>
 
@@ -757,13 +778,13 @@ function CheckinBonus({ token }: { token: string }) {
             </span>
             <span className="max-w-full truncate text-[9px] font-bold leading-none sm:text-[10px]" aria-hidden="true">
               {day.completed
-                ? "✓ Done"
+                ? t("✓ Done")
                 : day.missed
-                  ? "Missed"
+                  ? t("Missed")
                   : day.isToday
                     ? d?.waitingForNext
-                      ? "Next"
-                      : "Today"
+                      ? t("Next")
+                      : t("Today")
                     : ""}
             </span>
           </span>
@@ -771,25 +792,21 @@ function CheckinBonus({ token }: { token: string }) {
       </div>
 
       {checkin.isPending ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">Loading your streak…</p>
+        <p className="mt-4 text-sm text-[var(--dim)]">{t("Loading your streak…")}</p>
       ) : d ? (
         <div className="mt-5 border-t border-[var(--border)] pt-4">
           {d.todayCompleted ? (
             <>
               <p role="status" className="text-sm font-semibold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                ✓ Day {d.lastCompletedPosition ?? d.todayPosition} check-in is
-                complete — {fmt(d.todayRewardCents)} was added to your
-                balance.
+                ✓ {tf("Day {0} check-in is complete — {1} was added to your balance.", d.lastCompletedPosition ?? d.todayPosition, fmt(d.todayRewardCents))}
               </p>
               {d.waitingForNext && d.nextDayPosition !== null && nextStartsAt !== null ? (
                 <>
                   <p className="mt-2 font-display text-base font-extrabold text-[var(--text)]">
-                    ⏳ Day {d.nextDayPosition} starts in{" "}
-                    {formatCountdown(remainingMs)}
+                    ⏳ {tf("Day {0} starts in", d.nextDayPosition)} {formatCountdown(remainingMs)}
                   </p>
                   <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                    Earnings until then don&apos;t count toward the next
-                    day — the next 24-hour window opens when the timer ends.
+                    {t("Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.")}
                   </p>
                 </>
               ) : null}
@@ -798,12 +815,10 @@ function CheckinBonus({ token }: { token: string }) {
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-display text-sm font-bold">
-                  Day {d.todayPosition}: {fmt(d.todayEarnedCents)} of{" "}
-                  {fmt(d.goalCents)} earned
+                  {tf("Day {0}: {1} of {2} earned", d.todayPosition, fmt(d.todayEarnedCents), fmt(d.goalCents))}
                 </p>
                 <span className="text-xs font-bold text-[var(--dim)]">
-                  {fmt(Math.max(0, d.goalCents - d.todayEarnedCents))} to go —
-                  completes for {fmt(d.todayRewardCents)}
+                  {tf("{0} to go — completes for {1}", fmt(Math.max(0, d.goalCents - d.todayEarnedCents)), fmt(d.todayRewardCents))}
                 </span>
               </div>
               <div className="mt-2.5 h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
@@ -813,15 +828,14 @@ function CheckinBonus({ token }: { token: string }) {
                 />
               </div>
               <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
-                Every dollar you earn in this 24-hour window counts —
-                offers, surveys, games and invite commissions all add up.
+                {t("Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.")}
               </p>
             </>
           )}
           <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
-            Check-in bonuses earned in this streak: {fmt(d.weekBonusCents)}
+            {tf("Check-in bonuses earned in this streak: {0}", fmt(d.weekBonusCents))}
             {d.totalCheckinCents > 0
-              ? ` · All time: ${fmt(d.totalCheckinCents)}`
+              ? tf(" · All time: {0}", fmt(d.totalCheckinCents))
               : ""}
           </p>
         </div>
@@ -833,6 +847,7 @@ function CheckinBonus({ token }: { token: string }) {
 // ------------------------------------------------------------ section stats
 
 function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "survey" | "game" }) {
+  const t = useT();
   const stats = useQuery({
     queryKey: ["my-stats", token],
     queryFn: () => api.getMyStats({ token }),
@@ -861,7 +876,7 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
       {cells.map(([label, value]) => (
         <div key={label} className="rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
           <p className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">{value}</p>
-          <p className="mt-0.5 text-[11px] font-semibold text-[var(--dim)] sm:text-xs">{label}</p>
+          <p className="mt-0.5 text-[11px] font-semibold text-[var(--dim)] sm:text-xs">{t(label)}</p>
         </div>
       ))}
     </section>
@@ -896,6 +911,28 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
   return kept;
 }
 
+// Offerwall / survey-partner card tints (owner order 2026-11-30):
+// soft pastel wash, surface at the top fading to the tint at the
+// bottom, exactly like the reference picture (green, teal, purple…).
+// The tint cycles by CARD INDEX — never by wall name — so any wall the
+// owner adds later from Admin gets the same look automatically.
+const WALL_TINTS = [
+  "to-emerald-50 dark:to-emerald-950/60",
+  "to-teal-50 dark:to-teal-950/60",
+  "to-violet-50 dark:to-violet-950/60",
+  "to-orange-50 dark:to-orange-950/60",
+  "to-pink-50 dark:to-pink-950/60",
+  "to-sky-50 dark:to-sky-950/60",
+];
+
+// Chunk into pages of 3 (owner order 2026-11-30): exactly 3 wall cards
+// per swipe page on every screen; one swipe = the next 3 walls.
+function chunk3<T>(items: T[]): T[][] {
+  const pages: T[][] = [];
+  for (let i = 0; i < items.length; i += 3) pages.push(items.slice(i, i + 3));
+  return pages;
+}
+
 /**
  * Offerwalls card (owner order 2026-11-21, TimeBucks model): ONLY the
  * partner's logo centred on a white card with its name below — no
@@ -906,9 +943,10 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
  * with its own offers, TapOne only links to it. Individual surveys
  * and games live on their own tabs, never as wall cards.
  */
-function OfferwallCard({ item }: { item: ContentListItem }) {
+function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) {
   const [imgOk, setImgOk] = useState(true);
   const name = item.provider || item.title;
+  const wash = WALL_TINTS[((tint % WALL_TINTS.length) + WALL_TINTS.length) % WALL_TINTS.length];
   const inner = (
     <>
       {item.badge && (
@@ -916,12 +954,12 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
           {item.badge}
         </span>
       )}
-      <span className="flex h-16 items-center justify-center sm:h-20">
+      <span className="flex flex-1 items-center justify-center px-4">
         {item.imageUrl && imgOk ? (
           <img
             src={item.imageUrl}
             alt={name}
-            className="max-h-16 max-w-[75%] object-contain sm:max-h-20"
+            className="max-h-20 max-w-[80%] object-contain sm:max-h-24"
             loading="lazy"
             onError={() => setImgOk(false)}
           />
@@ -934,13 +972,15 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
           </span>
         )}
       </span>
-      <span className="mt-3 block truncate text-center font-display text-sm font-bold text-[var(--text)] sm:text-base">
+      <span className="block truncate px-2 pb-5 pt-1 text-center font-display text-sm font-bold text-[var(--text)] sm:text-base">
         {name}
       </span>
     </>
   );
-  const cls =
-    "relative block rounded-2xl bg-[var(--surface)] px-4 py-6 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]";
+  // Screenshot look (owner order 2026-11-30): white rounded card, soft
+  // pastel wash from the top, logo centred, name dark bold at the
+  // bottom. Card is 7:8, the ratio measured off the reference picture.
+  const cls = `relative flex aspect-[7/8] flex-col rounded-3xl bg-linear-to-b from-[var(--surface)] ${wash} ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]`;
   return item.url ? (
     <a
       href={item.url}
@@ -960,32 +1000,30 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
 
 function ContentSection({
   token,
-  kind,
+  section,
   heading,
-  includeSurveyWalls,
   controls,
 }: {
   token: string;
-  kind: "offerwall" | "survey" | "game";
-  heading?: string;
   /**
-   * Offerwalls tab only (owner order 2026-11-21): survey partner
-   * WALLS — TheoremReach, CPX and the like — are offerwalls and their
-   * cards belong here, next to the offerwall rows. Individual surveys
-   * never appear as cards anywhere: the Surveys tab lists them from
-   * the partners' own feeds.
+   * One tab, one section (owner order 2026-11-30, reversing the
+   * 2026-11-21 order): each partner wall's card shows where its
+   * Admin "Show in" choice puts it — Offerwalls, Survey Partners,
+   * or both. A survey wall never leaks into the other tab. Feed
+   * marker rows (a survey/game row with an Items feed URL) are not
+   * cards at all — listContent drops them server-side — and the
+   * Surveys tab lists individual surveys from the partners' own
+   * feeds.
    */
-  includeSurveyWalls?: boolean;
+  section: "offerwalls" | "partners";
+  heading?: string;
   controls: SiteControls;
 }) {
+  // SectionStats and the section meta below still think in kinds.
+  const kind = section === "partners" ? ("survey" as const) : ("offerwall" as const);
   const query = useQuery({
-    queryKey: ["content", kind, token],
-    queryFn: () => api.listContent({ token, kind }),
-  });
-  const wallsQuery = useQuery({
-    queryKey: ["content", "survey", token],
-    queryFn: () => api.listContent({ token, kind: "survey" }),
-    enabled: includeSurveyWalls === true,
+    queryKey: ["content", section, token],
+    queryFn: () => api.listContent({ token, section }),
   });
   const meta = {
     offerwall: {
@@ -1007,38 +1045,42 @@ function ContentSection({
         "No games are live yet. Game partners are reviewing TapOne — approved games will appear here, with the best ones featured on the home page.",
     },
   }[kind];
-  // One card per partner (owner order 2026-11-21): the merged lists
-  // can hold the same partner twice — TheoremReach showed two cards
-  // in Offers — so duplicates collapse here as well as server-side.
-  const allItems = dedupePartners([
-    ...(query.data?.items ?? []),
-    ...(includeSurveyWalls ? (wallsQuery.data?.items ?? []) : []),
-  ]);
-  const loading =
-    query.isPending || (includeSurveyWalls === true && wallsQuery.isPending);
+  // One card per partner (owner order 2026-11-21): the same partner
+  // can hold an offerwall row and a survey row that both show in this
+  // section, so duplicates collapse here as well as server-side.
+  const allItems = dedupePartners(query.data?.items ?? []);
+  const t = useT();
+  const loading = query.isPending;
   return (
     <div>
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{heading ?? meta.title}</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t(heading ?? meta.title)}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Showing what's available for your account. This space fills as
-        partners are approved and added.
+        {t("Showing what's available for your account. This space fills as partners are approved and added.")}
       </p>
       <div className="mt-5">
         <SectionStats token={token} kind={kind} />
       </div>
       {loading ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : allItems.length > 0 ? (
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-          {allItems.map((item) => (
-            <OfferwallCard key={item.id} item={item} />
+        <div
+          className="mt-6 flex snap-x snap-mandatory overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="list"
+          aria-label={meta.title}
+        >
+          {chunk3(allItems).map((page, pi) => (
+            <div key={pi} className="grid w-full shrink-0 snap-start grid-cols-3 gap-3 sm:gap-4" role="listitem">
+              {page.map((item, ci) => (
+                <OfferwallCard key={item.id} item={item} tint={pi * 3 + ci} />
+              ))}
+            </div>
           ))}
         </div>
       ) : (
         <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{meta.icon}</span>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">{meta.empty}</p>
+          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(meta.empty)}</p>
         </div>
       )}
     </div>
@@ -1060,6 +1102,8 @@ type FeedGame = ApiResponse<typeof api, "listGameFeed">["games"][number];
  * here: tapping a survey card opens THAT survey directly.
  */
 function SurveysSection({ token, controls }: { token: string; controls: SiteControls }) {
+  const t = useT();
+  const tf = useTf();
   // Surveys are matched per user AND per device by the panels, so
   // the visitor's device + user agent ride along (same as Games).
   // No popup here: tapping a survey card opens that survey
@@ -1087,20 +1131,19 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
   return (
     <div>
       {homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Surveys</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Surveys")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        The latest surveys matched to your account from every survey
-        partner — tap a survey to start it.
+        {t("The latest surveys matched to your account from every survey partner — tap a survey to start it.")}
       </p>
       <div className="mt-5">
         <SectionStats token={token} kind="survey" />
       </div>
       {query.isPending ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">Loading surveys…</p>
+        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading surveys…")}</p>
       ) : query.isError ? (
         <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            Surveys could not be loaded just now.
+            {t("Surveys could not be loaded just now.")}
           </p>
           <button
             type="button"
@@ -1115,19 +1158,17 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
         <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{Icons.survey("h-10 w-10")}</span>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            No surveys are available for your account right now. Survey
-            partners match new surveys to accounts through the day —
-            check back soon.
+            {t("No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.")}
           </p>
         </div>
       ) : (
         <>
           <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
             <p className="font-display text-lg font-extrabold sm:text-xl">
-              {surveys.length} Available Surveys
+              {tf("{0} Available Surveys", surveys.length)}
             </p>
             <p className="text-sm font-semibold text-[var(--dim)]">
-              Total Potential Earnings{" "}
+              {t("Total Potential Earnings")}{" "}
               <span className="font-display text-lg font-extrabold text-green-600 dark:text-green-400">
                 {fmt(totalPotential)}
               </span>
@@ -1135,7 +1176,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <label htmlFor="survey-provider-filter" className="text-sm font-bold">
-              Filter by Provider
+              {t("Filter by Provider")}
             </label>
             <select
               id="survey-provider-filter"
@@ -1143,7 +1184,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
               onChange={(e) => setProvider(e.target.value)}
               className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]"
             >
-              <option value="all">All Providers</option>
+              <option value="all">{t("All Providers")}</option>
               {providers.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -1156,20 +1197,19 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
                 onClick={() => setProvider("all")}
                 className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-red-700"
               >
-                Show All
+                {t("Show All")}
               </button>
             )}
           </div>
           {shown.length > 0 ? (
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="mt-5 flex flex-col gap-3">
               {shown.map((s) => (
                 <SurveyCard key={s.key} survey={s} />
               ))}
             </div>
           ) : (
             <p className="mt-6 text-sm text-[var(--dim)]">
-              No surveys from {provider} right now — pick another
-              provider or press Show All.
+              {tf("No surveys from {0} right now — pick another provider or press Show All.", provider)}
             </p>
           )}
         </>
@@ -1179,9 +1219,10 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
 }
 
 /**
- * One survey, TimeBucks style: big payout top-left, green arrow
- * button top-right, clock + minutes under the payout, the provider's
- * logo bottom-right — no title, no description. The whole card is the
+ * One survey, reference-picture style (owner order 2026-11-30): a
+ * full-width mint row — the provider's logo on the LEFT, clock +
+ * minutes in the middle, the payout in orange on the RIGHT. No title
+ * in the row (it stays in the aria-label). The whole row is the
  * survey's own entry link: tapping opens that one survey directly,
  * never the partner's website.
  */
@@ -1192,41 +1233,31 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
       href={survey.url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Survey from ${survey.provider} paying ${fmt(survey.payoutCents)}${survey.minutes != null ? `, about ${survey.minutes} minutes` : ""}`}
-      className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+      aria-label={`Survey from ${survey.provider}${survey.title ? `: ${survey.title}` : ""} paying ${fmt(survey.payoutCents)}${survey.minutes != null ? `, about ${survey.minutes} minutes` : ""}`}
+      className="flex w-full items-center gap-3 rounded-2xl bg-[#e9f7f0] px-4 py-3 ring-1 ring-[#d8efe3] transition hover:ring-[var(--brand)] dark:bg-[#122019] dark:ring-[#1e3328] sm:gap-4 sm:px-5"
     >
-      <span className="flex items-start justify-between gap-2">
-        <span className="font-display text-2xl font-extrabold text-[var(--text)]">
-          {fmt(survey.payoutCents)}
-        </span>
+      {logo ? (
+        <img
+          src={logo}
+          alt={survey.provider}
+          className="h-11 w-11 flex-none rounded-full object-contain"
+          loading="lazy"
+        />
+      ) : (
         <span
-          className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-green-500 text-white"
+          className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--surface-2)] font-display text-lg font-extrabold text-[var(--brand)]"
           aria-hidden="true"
         >
-          {Icons.chevronRight("h-5 w-5")}
-        </span>
-      </span>
-      {survey.minutes != null && (
-        <span className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
-          {Icons.clock("h-4 w-4")} {survey.minutes} min
+          {survey.provider.slice(0, 1).toUpperCase()}
         </span>
       )}
-      <span className="mt-auto flex items-end justify-between gap-2 pt-3">
-        <span className="min-w-0 truncate text-xs font-semibold text-[var(--dim)]">
-          {survey.title ?? ""}
+      {survey.minutes != null && (
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
+          {Icons.clock("h-4 w-4")} {survey.minutes} Min
         </span>
-        {logo ? (
-          <img
-            src={logo}
-            alt={survey.provider}
-            className="h-6 max-w-[76px] flex-none object-contain"
-            loading="lazy"
-          />
-        ) : (
-          <span className="flex-none text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
-            {survey.provider}
-          </span>
-        )}
+      )}
+      <span className="ml-auto font-display text-lg font-extrabold text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-xl">
+        {fmt(survey.payoutCents)}
       </span>
     </a>
   );
@@ -1393,6 +1424,14 @@ function cleanedGameImageUrl(
  * else in the card — no platform icon, no provider name, no
  * description, no rating. The card itself is the button.
  *
+ * Size is measured from the owner's reference picture (2026-11-30,
+ * "Aqua Sort" card, 248px wide in the screenshot): card w-48 mobile
+ * / sm:w-60, art ~90% of the card width, name ~10.5% of the card
+ * width, price ~13.5% of the card width, art corner radius 10px.
+ * Same card, same size for every game — any country, any IP,
+ * Android and iOS. The games LIST is still per-country / per-IP
+ * from the feed; only the card look and size change here.
+ *
  * Picture fit is Fix Round 2 (2026-11-29, unchanged): the whole
  * picture sits INSIDE its box — object-contain with a small uniform
  * padding, no blurred backdrop, no crop, no white/black corners.
@@ -1412,7 +1451,7 @@ function GameCard({
       role="listitem"
       onClick={onOpen}
       aria-label={`${item.title} — earn up to ${fmt(total)}`}
-      className="w-36 flex-none overflow-hidden rounded-2xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
+      className="w-48 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-60"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
@@ -1421,30 +1460,35 @@ function GameCard({
             alt={item.title}
             // Fix round 2 (2026-11-29, owner order — final): the
             // whole picture sits INSIDE its box — object-contain
-            // with a small uniform padding (p-2), no blurred
-            // backdrop, no rounding on the img, plain card
-            // background. The picture fills ~95% of the box, so it
+            // with a small uniform padding (p-2.5 mobile, p-3
+            // from sm — ~5% of the card width, so the art is ~90%
+            // of the card width as in the reference picture), no
+            // blurred backdrop, plain card background. The img
+            // carries rounded corners (radius = padding + 10px, so
+            // the visible art corner is 10px, as in the picture);
+            // object-contain stays, the art is never cropped.
+            // The picture fills ~90% of the box, so it
             // still looks full, but art already cut inside the
             // supplier's own file (e.g. Snake Slide) now sits
             // inside the box instead of touching its border.
             // Round 1's mistake was keeping the blurry enlarged
             // backdrop behind the inset picture — the halo read as
             // every game spilling outside. The backdrop is gone.
-            className="h-full w-full object-contain p-2"
+            className="h-full w-full object-contain p-2.5 rounded-[20px] sm:p-3 sm:rounded-[22px]"
             loading="lazy"
             onError={() => setImgOk(false)}
           />
         ) : (
-          <span className="flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[var(--brand)]">
+          <span className="flex h-full w-full items-center justify-center rounded-[20px] bg-[var(--surface-2)] text-[var(--brand)] sm:rounded-[22px]">
             {Icons.game("h-12 w-12")}
           </span>
         )}
       </span>
-      <span className="block px-3 pb-3 pt-2">
-        <span className="block truncate font-display text-sm font-bold text-[var(--text)]">
+      <span className="block px-3 pb-5 pt-5">
+        <span className="block truncate font-display text-[20px] font-bold leading-tight text-[var(--text)] sm:text-[25px]">
           {item.title}
         </span>
-        <span className="mt-1 block font-display text-lg font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]">
+        <span className="mt-5 block font-display text-[26px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[33px]">
           {fmtCardPrice(total)}
         </span>
       </span>
@@ -1479,7 +1523,7 @@ function FeedGameCard({
       onClick={onOpen}
       role="listitem"
       aria-label={`${title} — earn ${fmt(game.payoutCents)}`}
-      className="w-36 flex-none overflow-hidden rounded-2xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
+      className="w-48 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-60"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {art && imgOk ? (
@@ -1488,23 +1532,27 @@ function FeedGameCard({
             alt={title}
             // Fix round 2 (2026-11-29): same as GameCard — the
             // whole picture sits INSIDE its box, object-contain
-            // with a small p-2 padding, no blurred backdrop, no
-            // rounding on the img, plain card background.
-            className="h-full w-full object-contain p-2"
+            // with a small p-2.5 / sm:p-3 padding, no blurred
+            // backdrop, plain card background. The img carries
+            // rounded corners (radius = padding + 10px, so the
+            // visible art corner is 10px, as in the reference
+            // picture) — object-contain stays, the art is never
+            // cropped.
+            className="h-full w-full object-contain p-2.5 rounded-[20px] sm:p-3 sm:rounded-[22px]"
             loading="lazy"
             onError={() => setImgOk(false)}
           />
         ) : (
-          <span className="flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[var(--brand)]">
+          <span className="flex h-full w-full items-center justify-center rounded-[20px] bg-[var(--surface-2)] text-[var(--brand)] sm:rounded-[22px]">
             {Icons.game("h-12 w-12")}
           </span>
         )}
       </span>
-      <span className="block px-3 pb-3 pt-2">
-        <span className="block truncate font-display text-sm font-bold text-[var(--text)]">
+      <span className="block px-3 pb-5 pt-5">
+        <span className="block truncate font-display text-[20px] font-bold leading-tight text-[var(--text)] sm:text-[25px]">
           {title}
         </span>
-        <span className="mt-1 block font-display text-lg font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]">
+        <span className="mt-5 block font-display text-[26px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[33px]">
           {fmtCardPrice(game.payoutCents)}
         </span>
       </span>
@@ -1526,6 +1574,8 @@ function GamePopup({
   item: GameItem;
   onClose: () => void;
 }) {
+  const t = useT();
+  const tf = useTf();
   const total = gameTotalCents(item);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1581,8 +1631,8 @@ function GamePopup({
             <table className="mt-4 w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-left text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
-                  <th scope="col" className="py-2 pr-3">Event</th>
-                  <th scope="col" className="py-2 text-right">Cash</th>
+                  <th scope="col" className="py-2 pr-3">{t("Event")}</th>
+                  <th scope="col" className="py-2 text-right">{t("Cash")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1603,7 +1653,7 @@ function GamePopup({
               <tfoot>
                 <tr>
                   <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
-                    Total
+                    {t("Total")}
                   </td>
                   <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                     {fmt(total)}
@@ -1613,11 +1663,7 @@ function GamePopup({
             </table>
           ) : total > 0 ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              Complete this game to earn{" "}
-              <span className="font-display font-extrabold text-green-600 dark:text-green-400">
-                {fmt(total)}
-              </span>
-              .
+              {tf("Complete this game to earn {0}.", fmt(total))}
             </p>
           ) : null}
           {item.url ? (
@@ -1627,11 +1673,11 @@ function GamePopup({
               rel="noreferrer"
               className="mt-5 block rounded-full bg-green-600 px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-green-700"
             >
-              Play and Earn {fmt(total)}
+              {t("Play and Earn")} {fmt(total)}
             </a>
           ) : (
             <p className="mt-5 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-center text-sm font-semibold text-[var(--dim)]">
-              This game is not open for play yet.
+              {t("This game is not open for play yet.")}
             </p>
           )}
         </div>
@@ -1659,6 +1705,8 @@ function FeedGamePopup({
   token: string;
   onClose: () => void;
 }) {
+  const t = useT();
+  const tf = useTf();
   const title = game.title ?? game.provider;
   const hasDetail = game.offerId != null;
   const detail = useQuery({
@@ -1740,27 +1788,26 @@ function FeedGamePopup({
           {d?.requirements && (
             <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
               <span className="font-bold text-[var(--text)]">
-                Requirements:{" "}
+                {t("Requirements:")}{" "}
               </span>
               {d.requirements}
             </p>
           )}
           {hasDetail && detail.isPending ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              Loading payout steps…
+              {t("Loading payout steps…")}
             </p>
           ) : hasDetail && (detail.isError || (d && !d.found)) ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              Couldn&apos;t load the payout steps for this game — the total
-              below is still what you can earn.
+              {t("Couldn't load the payout steps for this game — the total below is still what you can earn.")}
             </p>
           ) : null}
           {goals.length > 0 ? (
             <table className="mt-4 w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-left text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
-                  <th scope="col" className="py-2 pr-3">Event</th>
-                  <th scope="col" className="py-2 text-right">Cash</th>
+                  <th scope="col" className="py-2 pr-3">{t("Event")}</th>
+                  <th scope="col" className="py-2 text-right">{t("Cash")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1775,12 +1822,12 @@ function FeedGamePopup({
                       {m.event}
                       {m.optional && (
                         <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">
-                          Bonus
+                          {t("Bonus")}
                         </span>
                       )}
                       {done && (
                         <span className="ml-2 rounded-full bg-green-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                          ✓ Done
+                          {t("✓ Done")}
                         </span>
                       )}
                     </td>
@@ -1794,7 +1841,7 @@ function FeedGamePopup({
               <tfoot>
                 <tr>
                   <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
-                    Total
+                    {t("Total")}
                   </td>
                   <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                     {fmt(total)}
@@ -1804,11 +1851,7 @@ function FeedGamePopup({
             </table>
           ) : total > 0 ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              Complete this game to earn{" "}
-              <span className="font-display font-extrabold text-green-600 dark:text-green-400">
-                {fmt(total)}
-              </span>
-              .
+              {tf("Complete this game to earn {0}.", fmt(total))}
             </p>
           ) : null}
           <a
@@ -1817,7 +1860,7 @@ function FeedGamePopup({
             rel="noreferrer"
             className="mt-5 block rounded-full bg-green-600 px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-green-700"
           >
-            Play and Earn {fmt(total)}
+            {t("Play and Earn")} {fmt(total)}
           </a>
         </div>
       </div>
@@ -1841,6 +1884,8 @@ type GameEntry =
  * games appear only from partners the admin added after approval.
  */
 function GamesSection({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const query = useQuery({
     queryKey: ["content", "game", token],
     queryFn: () => api.listContent({ token, kind: "game" }),
@@ -1911,10 +1956,9 @@ function GamesSection({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Games</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Games")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Games matched to your account and your device, from every game
-        partner. Tap a game to see how its payout adds up.
+        {t("Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.")}
       </p>
       <div className="mt-5">
         <SectionStats token={token} kind="game" />
@@ -1943,14 +1987,12 @@ function GamesSection({ token }: { token: string }) {
       </div>
 
       {query.isPending || feedQuery.isPending ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">Loading games…</p>
+        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading games…")}</p>
       ) : entries.length === 0 ? (
         <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{Icons.game("h-10 w-10")}</span>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            No games are live yet. Game partners are reviewing TapOne —
-            as soon as one approves us and its games are added, they
-            will appear here for your device.
+            {t("No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.")}
           </p>
         </div>
       ) : (
@@ -1965,8 +2007,7 @@ function GamesSection({ token }: { token: string }) {
           ) : (
             <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center">
               <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">
-                No {platform === "ios" ? "iOS" : "Android"} games
-                right now — try the other platform.
+                {tf("No {0} games right now — try the other platform.", platform === "ios" ? "iOS" : "Android")}
               </p>
             </div>
           )}
@@ -1990,6 +2031,8 @@ function GamesSection({ token }: { token: string }) {
 // ------------------------------------------------------------- withdraw tab
 
 function WithdrawTab({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const info = useQuery({
     queryKey: ["withdraw-info", token],
@@ -2018,25 +2061,25 @@ function WithdrawTab({ token }: { token: string }) {
       });
     },
     onSuccess: () => {
-      setSuccess("Request sent. You will receive your withdrawal within 5 days.");
+      setSuccess(t("Request sent. You will receive your withdrawal within 5 days."));
       setAmount("");
       setDetails({});
       void queryClient.invalidateQueries({ queryKey: ["withdraw-info", token] });
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
     },
-    onError: (error) => setFormError(error.message),
+    onError: (error) => setFormError(t(error.message)),
   });
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Withdraw</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Withdraw")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Payment methods available for your account.
-        Minimum withdrawal {info.data ? fmt(info.data.minWithdrawCents) : "…"}. No fees taken by TapOne.
+        {t("Payment methods available for your account.")}{" "}
+        {tf("Minimum withdrawal {0}. No fees taken by TapOne.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
       </p>
 
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
-        <p className="text-sm font-semibold text-[var(--dim)]">Available balance</p>
+        <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
         <p className="mt-1 font-display text-4xl font-extrabold text-[var(--text)]">
           {info.data ? fmt(info.data.balanceCents) : "…"}
         </p>
@@ -2049,19 +2092,19 @@ function WithdrawTab({ token }: { token: string }) {
           setFormError(null);
           setSuccess(null);
           if (!selected) {
-            setFormError("No payment method is available for your account yet.");
+            setFormError(t("No payment method is available for your account yet."));
             return;
           }
           for (const field of selected.fields) {
             if (!details[field.key]?.trim()) {
-              setFormError(`Please fill in: ${field.label}.`);
+              setFormError(tf("Please fill in: {0}", field.label));
               return;
             }
           }
           request.mutate();
         }}
       >
-        <p className="font-display text-base font-bold">Payment method</p>
+        <p className="font-display text-base font-bold">{t("Payment method")}</p>
         <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Payment method">
           {methods.map((m) => (
             <button
@@ -2105,7 +2148,7 @@ function WithdrawTab({ token }: { token: string }) {
             ))}
             <div>
               <label htmlFor="wd-amount" className="text-sm font-semibold">
-                Amount (USD)
+                {t("Amount (USD)")}
               </label>
               <input
                 id="wd-amount"
@@ -2134,14 +2177,14 @@ function WithdrawTab({ token }: { token: string }) {
           disabled={request.isPending || !selected}
           className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60 sm:w-auto"
         >
-          {request.isPending ? "Sending…" : "Request withdrawal"}
+          {request.isPending ? t("Sending…") : t("Request withdrawal")}
         </button>
       </form>
 
       <section className="mt-6" aria-label="My withdrawal requests">
-        <h2 className="font-display text-lg font-bold">My requests</h2>
+        <h2 className="font-display text-lg font-bold">{t("My requests")}</h2>
         {info.isPending ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : info.data && info.data.withdrawals.length > 0 ? (
           <ul className="mt-3 space-y-3">
             {info.data.withdrawals.map((w) => (
@@ -2157,25 +2200,25 @@ function WithdrawTab({ token }: { token: string }) {
                     label={w.methodLabel}
                   />
                   <span>
-                    {w.methodLabel} · Requested {fmtDateTime(w.createdAt)}
-                    {w.decidedAt ? ` · Decided ${fmtDateTime(w.decidedAt)}` : ""}
+                    {w.methodLabel} · {tf("Requested {0}", fmtDateTime(w.createdAt))}
+                    {w.decidedAt ? ` · ${tf("Decided {0}", fmtDateTime(w.decidedAt))}` : ""}
                   </span>
                 </p>
                 {w.status === "pending" && (
                   <p className="mt-1.5 text-sm text-[var(--dim)]">
-                    You will receive your withdrawal within 5 days.
+                    {t("You will receive your withdrawal within 5 days.")}
                   </p>
                 )}
                 {w.adminNote && (
                   <p className="mt-1.5 text-sm">
-                    <span className="font-semibold">Note:</span> {w.adminNote}
+                    <span className="font-semibold">{t("Note:")}</span> {w.adminNote}
                   </p>
                 )}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm text-[var(--dim)]">You have not requested a withdrawal yet.</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("You have not requested a withdrawal yet.")}</p>
         )}
       </section>
     </div>
@@ -2185,24 +2228,26 @@ function WithdrawTab({ token }: { token: string }) {
 // -------------------------------------------------------------- history tab
 
 function HistoryTab({ token }: { token: string }) {
+  // `tr`, not `t`: the entries map below uses `t` for the entry.
+  const tr = useT();
   const history = useQuery({
     queryKey: ["history", token],
     queryFn: () => api.getHistory({ token, limit: 100 }),
   });
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">History</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">Every dollar in and out of your account.</p>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{tr("History")}</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
       ) : history.data && history.data.entries.length > 0 ? (
         <ul className="mt-5 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {history.data.entries.map((t) => (
             <li key={t.id} className="flex items-center justify-between gap-3 py-3.5">
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">{t.note || KIND_LABELS[t.kind] || t.kind}</p>
+                <p className="truncate text-sm font-semibold">{t.note || tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
                 <p className="text-xs text-[var(--dim)]">
-                  {KIND_LABELS[t.kind] ?? t.kind} · {fmtDateTime(t.createdAt)}
+                  {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
                 </p>
               </div>
               <span
@@ -2218,7 +2263,7 @@ function HistoryTab({ token }: { token: string }) {
         </ul>
       ) : (
         <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
-          No history yet — your earnings and withdrawals will appear here.
+          {tr("No history yet — your earnings and withdrawals will appear here.")}
         </div>
       )}
     </div>
@@ -2232,26 +2277,137 @@ function HistoryTab({ token }: { token: string }) {
 // earnings are under $1.00. The unlock is permanent — lifetime earnings
 // never reset — so a user who reaches $1 never sees this card again.
 function ContestLockedCard({ earnedCents, contestName }: { earnedCents: number; contestName: string }) {
+  const t = useT();
+  const tf = useTf();
   const { remainingCents } = contestUnlockProgress(earnedCents);
   const pct = Math.min(100, Math.max(0, earnedCents));
   return (
     <div className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
-      <p className="font-display text-lg font-extrabold">Earn $1 to unlock</p>
+      <p className="font-display text-lg font-extrabold">{t("Earn $1 to unlock")}</p>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        {fmt(earnedCents)} earned — {fmt(remainingCents)} left
+        {tf("{0} earned — {1} left", fmt(earnedCents), fmt(remainingCents))}
       </p>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--border)]">
         <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${pct}%` }} />
       </div>
       <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-        Earn {fmt(CONTEST_UNLOCK_CENTS)} in total from offers, surveys and games to open the {contestName}. Your
-        earnings count toward it no matter how long they take — a minute or ten days.
+        {tf("Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.", fmt(CONTEST_UNLOCK_CENTS), t(contestName))}
       </p>
     </div>
   );
 }
 
-function DailyContestTab({ token }: { token: string }) {
+// ------------------------------------------------------- contest board look
+// RewardJoy-style leaderboard look for the Daily + Affiliate contests
+// (owner order 2026-11-30): cream banner with the pool in big orange
+// type, a clock + countdown row, two-digit ranks, avatar over name, and
+// an orange prize ticket on the right. TapOne's own system is untouched
+// — same pools, same ladder, same top 30, same $1 gate, same auto-settle.
+// Deliberately NOT in the look: no stars, no country flags, no Guide
+// link, no Warning badges, no copied artwork (no laurels, no logo).
+
+// Row background tints, like the reference boards: rank 1 cream,
+// rank 2 soft lavender, rank 3 cream again, the rest plain.
+function contestRowTint(rank: number): string {
+  if (rank === 1 || rank === 3) return "bg-[#fdf6e3] dark:bg-[#2b2118]";
+  if (rank === 2) return "bg-[#f3f1fb] dark:bg-[#26202e]";
+  return "";
+}
+
+// Prize ticket colours, like the reference boards: gold for 1st,
+// silver-grey for 2nd, bronze for 3rd, TapOne orange for the rest.
+function contestTicketCls(rank: number): string {
+  if (rank === 1) return "bg-[#fdf3c4] text-[var(--brand-deep)] dark:bg-[#3a2f10]";
+  if (rank === 2) return "bg-[#efedf7] text-[var(--dim)] dark:bg-[#2b2836]";
+  if (rank === 3) return "bg-[#fbeed3] text-[#a06a1c] dark:bg-[#33261a] dark:text-[#d99a4e]";
+  return "bg-[#fdf3d9] text-[var(--brand-deep)] dark:bg-[#332619]";
+}
+
+// Prize ticket: pale ticket badge with a dashed perforation stub on the
+// left and the prize in orange. Amounts stay in TapOne's fmt() ($X.XX).
+function PrizeTicket({ rank, prizeCents }: { rank: number; prizeCents: number }) {
+  return (
+    <span
+      className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-display text-base font-extrabold tabular-nums ${contestTicketCls(rank)}`}
+    >
+      <span aria-hidden className="h-4 border-l border-dashed border-current opacity-40" />
+      {fmt(prizeCents)}
+    </span>
+  );
+}
+
+// Cream banner with the pool in big orange type and the period word
+// under it — the heading of both contest boards.
+function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
+  return (
+    <div
+      className="bg-[#fdf6e3] px-6 py-6 text-center dark:bg-[#2b2118]"
+      style={{ clipPath: "polygon(4% 0, 96% 0, 100% 100%, 0 100%)" }}
+    >
+      <p className="font-display text-4xl font-extrabold tabular-nums text-[var(--brand-deep)] sm:text-5xl">
+        {fmt(totalCents)}
+      </p>
+      <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
+        {period}
+      </p>
+    </div>
+  );
+}
+
+// One board row: two-digit rank, avatar with the name under it, the
+// stat in the middle, and the prize ticket on the right. The avatar
+// carries the user's country-flag badge at its bottom-right edge
+// (same FlagBadge pattern as the feed rows in LiveFeed.tsx).
+function ContestBoardRow({
+  rank,
+  name,
+  pictureUrl,
+  flagEmoji,
+  isMe,
+  stat,
+  prizeCents,
+}: {
+  rank: number;
+  name: string;
+  pictureUrl: string | null;
+  flagEmoji?: string | null;
+  isMe?: boolean;
+  stat: ReactNode;
+  prizeCents: number;
+}) {
+  const t = useT();
+  return (
+    <li
+      className={`flex items-center gap-3 px-3 py-3 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
+    >
+      <span className="w-8 shrink-0 text-center font-display text-base font-bold tabular-nums text-[var(--dim)]">
+        {String(rank).padStart(2, "0")}
+      </span>
+      <span className="flex w-[76px] shrink-0 flex-col items-center">
+        <span className="relative">
+          <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-lg font-extrabold text-white">
+            {pictureUrl ? (
+              <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
+            ) : (
+              name.charAt(0).toUpperCase()
+            )}
+          </span>
+          <FlagBadge flagEmoji={flagEmoji} size="sm" />
+        </span>
+        <span className="mt-1 w-full truncate text-center text-xs font-semibold">
+          {name}
+          {isMe ? ` ${t("(you)")}` : ""}
+        </span>
+      </span>
+      <span className="min-w-0 flex-1">{stat}</span>
+      <PrizeTicket rank={rank} prizeCents={prizeCents} />
+    </li>
+  );
+}
+
+function DailyContestTab({ token, user }: { token: string; user: User }) {
+  const t = useT();
+  const tf = useTf();
   const contest = useQuery({
     queryKey: ["daily-contest", token],
     queryFn: () => api.getDailyContest({ token }),
@@ -2272,81 +2428,67 @@ function DailyContestTab({ token }: { token: string }) {
   const countdown = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Daily Contest</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Top 30 by today&apos;s earnings from offers, surveys and games. Prizes are paid in full to the winners&apos;
-        balances when the day ends at midnight UTC — then a new contest starts.
-      </p>
       {contest.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">Could not load the contest — pull to retry.</p>
+        <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
       ) : !isContestUnlocked(d.myLifetimeEarnedCents) ? (
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} contestName="Daily Contest" />
       ) : (
         <>
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">{fmt(d.totalCents)}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Today&apos;s prize pool</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold tabular-nums break-words">{countdown}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Left until midnight UTC</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">
-                {d.myRank ? `#${d.myRank}` : "—"}
-              </p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Your rank today</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">{fmt(d.myEarnedCents)}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
-                Your earnings today{d.myPrizeCents > 0 ? ` · prize ${fmt(d.myPrizeCents)}` : ""}
-              </p>
-            </div>
-          </div>
+          <ContestBanner totalCents={d.totalCents} period="DAILY" />
+          <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
+            {Icons.clock("h-5 w-5 shrink-0")}
+            {countdown}
+          </p>
 
           {d.standings.length > 0 ? (
-            <ul className="mt-5 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
+            <ul className="mt-4">
               {d.standings.map((s) => (
-                <li
+                <ContestBoardRow
                   key={s.rank}
-                  className={`flex items-center gap-3 py-3 ${s.isMe ? "rounded-xl bg-[var(--brand)]/10 px-2" : ""}`}
-                >
-                  <span className="w-7 shrink-0 text-center font-display text-base font-extrabold">#{s.rank}</span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-sm font-extrabold text-white">
-                    {s.pictureUrl ? (
-                      <img src={s.pictureUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      s.name.charAt(0).toUpperCase()
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">
-                      {s.name}
-                      {s.isMe ? " (you)" : ""}
+                  rank={s.rank}
+                  name={s.name}
+                  pictureUrl={s.pictureUrl}
+                  flagEmoji={s.flagEmoji}
+                  isMe={s.isMe}
+                  stat={
+                    <span className="font-display text-lg font-bold tabular-nums text-[var(--ink)]">
+                      {fmt(s.earnedCents)}
                     </span>
-                    <span className="block text-xs text-[var(--dim)]">Earned {fmt(s.earnedCents)} today</span>
-                  </span>
-                  <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
-                    {fmt(s.prizeCents)}
-                  </span>
-                </li>
+                  }
+                  prizeCents={s.prizeCents}
+                />
               ))}
             </ul>
           ) : (
             <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
-              No earnings yet today — complete an offer, survey or game to join the contest.
+              {t("No earnings yet today — complete an offer, survey or game to join the contest.")}
+            </div>
+          )}
+
+          {d.myRank != null && d.myRank > d.standings.length && (
+            <div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
+              <ul>
+                <ContestBoardRow
+                  rank={d.myRank}
+                  name={user.name}
+                  pictureUrl={user.pictureUrl}
+                  flagEmoji={user.flagEmoji}
+                  stat={
+                    <span className="font-display text-lg font-bold tabular-nums text-[var(--ink)]">
+                      {fmt(d.myEarnedCents)}
+                    </span>
+                  }
+                  prizeCents={d.myPrizeCents}
+                />
+              </ul>
             </div>
           )}
 
           {d.lastSettlement && (
             <p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
-              Last settled day ({d.lastSettlement.dayKey}): {d.lastSettlement.winners} winner
-              {d.lastSettlement.winners === 1 ? "" : "s"} paid {fmt(d.lastSettlement.totalPaidCents)} from a{" "}
-              {fmt(d.lastSettlement.totalCents)} pool.
+              {tf("Last settled day ({0}): {1} {2} paid {3} from a {4} pool.", d.lastSettlement.dayKey, d.lastSettlement.winners, t(d.lastSettlement.winners === 1 ? "winner" : "winners"), fmt(d.lastSettlement.totalPaidCents), fmt(d.lastSettlement.totalCents))}
             </p>
           )}
         </>
@@ -2357,7 +2499,9 @@ function DailyContestTab({ token }: { token: string }) {
 
 // ------------------------------------------------------------ affiliate contest
 
-function AffiliateContestTab({ token }: { token: string }) {
+function AffiliateContestTab({ token, user }: { token: string; user: User }) {
+  const t = useT();
+  const tf = useTf();
   const contest = useQuery({
     queryKey: ["affiliate-contest", token],
     queryFn: () => api.getAffiliateContest({ token }),
@@ -2379,85 +2523,71 @@ function AffiliateContestTab({ token }: { token: string }) {
   const countdown = `${dd}d ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Affiliate Contest</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first
-        withdrawal — signups alone do not count. Prizes are paid in full to the winners&apos; balances when the week
-        ends on Monday 00:00 UTC — then a new contest starts.
-      </p>
       {contest.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">Could not load the contest — pull to retry.</p>
+        <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
       ) : !isContestUnlocked(d.myLifetimeEarnedCents) ? (
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} contestName="Affiliate Contest" />
       ) : (
         <>
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">{fmt(d.totalCents)}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">This week&apos;s prize pool</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold tabular-nums break-words">{countdown}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Left until Monday 00:00 UTC</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">
-                {d.myRank ? `#${d.myRank}` : "—"}
-              </p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Your rank this week</p>
-            </div>
-            <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold break-words">{d.myValidInvites}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
-                Your valid invites this week{d.myPrizeCents > 0 ? ` · prize ${fmt(d.myPrizeCents)}` : ""}
-              </p>
-            </div>
-          </div>
+          <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
+          <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
+            {Icons.clock("h-5 w-5 shrink-0")}
+            {countdown}
+          </p>
 
           {d.standings.length > 0 ? (
-            <ul className="mt-5 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
+            <ul className="mt-4">
               {d.standings.map((s) => (
-                <li
+                <ContestBoardRow
                   key={s.rank}
-                  className={`flex items-center gap-3 py-3 ${s.isMe ? "rounded-xl bg-[var(--brand)]/10 px-2" : ""}`}
-                >
-                  <span className="w-7 shrink-0 text-center font-display text-base font-extrabold">#{s.rank}</span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-sm font-extrabold text-white">
-                    {s.pictureUrl ? (
-                      <img src={s.pictureUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      s.name.charAt(0).toUpperCase()
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">
-                      {s.name}
-                      {s.isMe ? " (you)" : ""}
+                  rank={s.rank}
+                  name={s.name}
+                  pictureUrl={s.pictureUrl}
+                  flagEmoji={s.flagEmoji}
+                  isMe={s.isMe}
+                  stat={
+                    <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
+                      <span className={s.rank === 1 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"}>
+                        {Icons.users("h-5 w-5")}
+                      </span>
+                      <span className="text-[var(--ink)]">{s.validInvites}</span>
                     </span>
-                    <span className="block text-xs text-[var(--dim)]">
-                      {s.validInvites} valid {s.validInvites === 1 ? "invite" : "invites"} this week
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
-                    {fmt(s.prizeCents)}
-                  </span>
-                </li>
+                  }
+                  prizeCents={s.prizeCents}
+                />
               ))}
             </ul>
           ) : (
             <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
-              No valid invites yet this week — invite friends and help them take their first withdrawal to join the
-              contest.
+              {t("No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.")}
+            </div>
+          )}
+
+          {d.myRank != null && d.myRank > d.standings.length && (
+            <div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
+              <ul>
+                <ContestBoardRow
+                  rank={d.myRank}
+                  name={user.name}
+                  pictureUrl={user.pictureUrl}
+                  flagEmoji={user.flagEmoji}
+                  stat={
+                    <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
+                      <span className="text-[var(--dim)]">{Icons.users("h-5 w-5")}</span>
+                      <span className="text-[var(--ink)]">{d.myValidInvites}</span>
+                    </span>
+                  }
+                  prizeCents={d.myPrizeCents}
+                />
+              </ul>
             </div>
           )}
 
           {d.lastSettlement && (
             <p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
-              Last settled week (week of {d.lastSettlement.weekKey}): {d.lastSettlement.winners} winner
-              {d.lastSettlement.winners === 1 ? "" : "s"} paid {fmt(d.lastSettlement.totalPaidCents)} from a{" "}
-              {fmt(d.lastSettlement.totalCents)} pool.
+              {tf("Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.", d.lastSettlement.weekKey, d.lastSettlement.winners, t(d.lastSettlement.winners === 1 ? "winner" : "winners"), fmt(d.lastSettlement.totalPaidCents), fmt(d.lastSettlement.totalCents))}
             </p>
           )}
         </>
@@ -2469,6 +2599,8 @@ function AffiliateContestTab({ token }: { token: string }) {
 // --------------------------------------------------------------- level tab
 
 function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void }) {
+  const t = useT();
+  const tf = useTf();
   const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
   const d = lvl.data;
   return (
@@ -2483,7 +2615,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           ⭐ Lv.{d?.level ?? "–"}
           {d?.title && <span className="ml-2 text-sm font-semibold text-[var(--brand-deep)]">{d.title}</span>}
         </span>
-        <span className="text-sm font-bold text-[var(--brand-deep)]">Privileges →</span>
+        <span className="text-sm font-bold text-[var(--brand-deep)]">{t("Privileges →")}</span>
       </span>
       <span className="mt-3 block h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
         <span className="block h-full rounded-full bg-[var(--brand)]" style={{ width: `${d?.progressPct ?? 0}%` }} />
@@ -2491,32 +2623,191 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       <span className="mt-2 block text-xs font-semibold text-[var(--dim)]">
         {d
           ? d.nextTitle
-            ? `${fmt(d.totalEarnedCents)} earned · Progress to ${d.nextTitle.name} — ${d.progressPct}%`
-            : `${fmt(d.totalEarnedCents)} earned · Highest title reached`
-          : "Loading your progress…"}
+            ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), d.nextTitle.name, d.progressPct)
+            : tf("{0} earned · Highest title reached", fmt(d.totalEarnedCents))
+          : t("Loading your progress…")}
       </span>
     </button>
   );
 }
 
+// ------------------------------------------------------------ level titles
+// Title-card look (owner order 2026-11-30): the six Level & Privileges
+// titles render as RewardJoy-style cards — a gradient banner with the
+// title name, a hexagon badge with a gem, "Lv.{level}" + "Unlocks at
+// Level X", dots at the bottom — and a white card below with the
+// one-time reward and the user's progress toward that title. The
+// screenshots' Title Bonus / Bonus Rate / Chargeback Rate rows are NOT
+// shown anywhere. Badges are original inline SVG in the reference
+// colours and shapes (no copied image files). Amounts and unlock levels
+// always come from the level API — only the per-title colours are keyed
+// by title name here.
+
+type TitleTheme = {
+  banner: string;
+  badgeOuter: string;
+  badgeInner: string;
+  gem: string;
+  accent: string;
+  accentDark: string;
+};
+
+const TITLE_THEMES: Record<string, TitleTheme> = {
+  Bronze: {
+    banner: "linear-gradient(115deg, #abe7ce 0%, #5fd3a5 55%, #2fca96 100%)",
+    badgeOuter: "#8fd8b8",
+    badgeInner: "#43b889",
+    gem: "#e9f8f0",
+    accent: "#2fca96",
+    accentDark: "#1d8f66",
+  },
+  Silver: {
+    banner: "linear-gradient(115deg, #b7c2de 0%, #9aa8cf 55%, #8395c4 100%)",
+    badgeOuter: "#d3dae9",
+    badgeInner: "#98a5c4",
+    gem: "#f2f4f9",
+    accent: "#8395c4",
+    accentDark: "#5d6f9e",
+  },
+  Gold: {
+    banner: "linear-gradient(115deg, #ddd0a6 0%, #d3bd7d 55%, #c2a55e 100%)",
+    badgeOuter: "#e9daaa",
+    badgeInner: "#c2a55e",
+    gem: "#fdf6da",
+    accent: "#c2a55e",
+    accentDark: "#96792f",
+  },
+  Diamond: {
+    banner: "linear-gradient(115deg, #a3d8e8 0%, #8ac7dc 55%, #6fb6cb 100%)",
+    badgeOuter: "#c2e4ee",
+    badgeInner: "#79b8cd",
+    gem: "#eef8fb",
+    accent: "#6fb6cb",
+    accentDark: "#3f8ea6",
+  },
+  Champion: {
+    banner: "linear-gradient(115deg, #c8aeea 0%, #b393df 55%, #a184d2 100%)",
+    badgeOuter: "#dccdf3",
+    badgeInner: "#ab87d8",
+    gem: "#f5eefc",
+    accent: "#a184d2",
+    accentDark: "#7a57b3",
+  },
+  Master: {
+    banner: "linear-gradient(115deg, #ded3a4 0%, #d0bf85 55%, #bfa96a 100%)",
+    badgeOuter: "#e3cf8e",
+    badgeInner: "#141414",
+    gem: "#e8c95c",
+    accent: "#bfa96a",
+    accentDark: "#8a7433",
+  },
+};
+
+const TITLE_THEME_FALLBACK: TitleTheme = {
+  banner: "linear-gradient(115deg, #d7dce6 0%, #b9c2d4 55%, #9aa5bd 100%)",
+  badgeOuter: "#d3dae9",
+  badgeInner: "#98a5c4",
+  gem: "#f2f4f9",
+  accent: "#8395c4",
+  accentDark: "#5d6f9e",
+};
+
+// Hexagon badge with a gem, drawn as inline SVG (original drawing).
+// Flat-top hexagon: lighter outer ring, darker inner hexagon, gem in
+// the middle; a white facet highlight gives the bevelled look.
+function TitleBadge({ name, size = 110 }: { name: string; size?: number }) {
+  const t = TITLE_THEMES[name] ?? TITLE_THEME_FALLBACK;
+  const gem =
+    name === "Bronze" ? (
+      <polygon points="42,42 78,42 60,82" fill={t.gem} />
+    ) : name === "Silver" ? (
+      <polygon points="60,36 76,60 60,84 44,60" fill={t.gem} />
+    ) : name === "Gold" ? (
+      <polygon points="60,37 66,52 82,53 69,63 74,79 60,70 47,79 51,63 38,53 54,52" fill={t.gem} />
+    ) : name === "Diamond" ? (
+      <g>
+        <polygon points="38,52 60,40 82,52 60,84" fill={t.gem} />
+        <polygon points="38,52 60,52 60,84" fill="#ffffff" opacity={0.45} />
+        <polyline points="38,52 82,52" stroke={t.badgeInner} strokeWidth={1.5} />
+      </g>
+    ) : name === "Champion" ? (
+      <polygon
+        points="60,34 65,49 78,42 71,55 86,60 71,65 78,78 65,71 60,86 55,71 42,78 49,65 34,60 49,55 42,42 55,49"
+        fill={t.gem}
+      />
+    ) : name === "Master" ? (
+      <g fill={t.gem}>
+        <polygon points="40,72 40,50 50,60 60,44 70,60 80,50 80,72" />
+        <rect x="40" y="72" width="40" height="5" rx="1" />
+      </g>
+    ) : (
+      <polygon points="60,36 76,60 60,84 44,60" fill={t.gem} />
+    );
+  return (
+    <svg width={size} height={size} viewBox="0 0 120 120" role="img" aria-label={`${name} badge`}>
+      <polygon points="112,60 86,105 34,105 8,60 34,15 86,15" fill={t.badgeOuter} />
+      <polygon points="100,60 80,95 40,95 20,60 40,25 80,25" fill={t.badgeInner} />
+      <polygon points="34,15 86,15 80,25 40,25" fill="#ffffff" opacity={0.3} />
+      <polygon points="8,60 34,15 40,25 20,60" fill="#ffffff" opacity={0.15} />
+      {gem}
+    </svg>
+  );
+}
+
+// Progress toward one title, in the same band the server uses for
+// progressPct: from the previous title's level to this title's level.
+// A reached title is 100%; the next title reuses the server's
+// progressPct so the card matches the "Your level" card exactly.
+function titleProgressPct(
+  title: { name: string; level: number; reached: boolean },
+  titles: { name: string; level: number }[],
+  level: number,
+  progressPct: number,
+  nextTitle: { name: string } | null,
+): number {
+  if (title.reached) return 100;
+  if (nextTitle && title.name === nextTitle.name) return progressPct;
+  const idx = titles.findIndex((t) => t.name === title.name);
+  const prevLevel = idx > 0 ? (titles[idx - 1]?.level ?? 0) : 0;
+  const span = Math.max(1, title.level - prevLevel);
+  return Math.min(100, Math.max(0, Math.floor(((level - prevLevel) / span) * 100)));
+}
+
 function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void }) {
+  const t = useT();
+  const tf = useTf();
   void go;
   const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
   const d = lvl.data;
+  const titles = d?.titles ?? [];
+  const currentIdx = titles.findIndex((t) => t.current);
+  const nextIdx = titles.findIndex((t) => !t.reached);
+  const defaultIdx = currentIdx >= 0 ? currentIdx : nextIdx >= 0 ? nextIdx : 0;
+  const [titleIdx, setTitleIdx] = useState(0);
+  const [titleIdxSet, setTitleIdxSet] = useState(false);
+  useEffect(() => {
+    if (d && !titleIdxSet) {
+      setTitleIdx(defaultIdx);
+      setTitleIdxSet(true);
+    }
+  }, [d, titleIdxSet, defaultIdx]);
+  const shown = titles[titleIdx] ?? titles[defaultIdx] ?? null;
+  const theme = TITLE_THEMES[shown?.name ?? ""] ?? TITLE_THEME_FALLBACK;
+  const shownPct = shown
+    ? titleProgressPct(shown, titles, d?.level ?? 0, d?.progressPct ?? 0, d?.nextTitle ?? null)
+    : 0;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Level &amp; Privileges</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Level & Privileges")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
-        Every $1 you earn raises you one level. The moment you reach a new
-        title, its one-time Level Reward is credited to your balance
-        automatically
+        {t("Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically")}
         {d && d.titles.length > 0
-          ? ` — ${fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0))} in total across all ${d.titles.length} titles`
+          ? ` — ${tf("{0} in total across all {1} titles", fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)), d.titles.length)}`
           : ""}
-        {" "}— and it is saved in your history, not just shown here.
+        {" "}{t("— and it is saved in your history, not just shown here.")}
       </p>
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Your level">
-        <p className="text-sm font-semibold text-[var(--dim)]">Your level</p>
+        <p className="text-sm font-semibold text-[var(--dim)]">{t("Your level")}</p>
         <p className="mt-1 font-display text-5xl font-extrabold text-[var(--text)]">
           {d ? `Lv.${d.level}` : "…"}
           {d?.title && (
@@ -2531,59 +2822,116 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
           {d
             ? d.nextTitle
-              ? `Progress to ${d.nextTitle.name} — ${d.progressPct}% · ${fmt(d.totalEarnedCents)} earned in total`
-              : `${fmt(d.totalEarnedCents)} earned in total · Master title reached`
+              ? tf("Progress to {0} — {1}% · {2} earned in total", d.nextTitle.name, d.progressPct, fmt(d.totalEarnedCents))
+              : tf("{0} earned in total · Master title reached", fmt(d.totalEarnedCents))
             : "Loading…"}
         </p>
         <p className="mt-3 inline-block rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-sm font-bold ring-1 ring-[var(--border)]">
           {d?.nextTitle
-            ? `Next reward: ${fmt(d.nextTitle.rewardCents)} when you reach ${d.nextTitle.name} (Level ${d.nextTitle.level.toLocaleString()})`
+            ? tf("Next reward: {0} when you reach {1} (Level {2})", fmt(d.nextTitle.rewardCents), d.nextTitle.name, d.nextTitle.level.toLocaleString())
             : d
-              ? `Every title reward collected — ${fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0))} in total`
-              : "Loading your rewards…"}
+              ? tf("Every title reward collected — {0} in total", fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))
+              : t("Loading your rewards…")}
         </p>
       </section>
 
       <section className="mt-6" aria-label="Titles">
-        <h2 className="font-display text-lg font-bold">Titles &amp; Level Rewards</h2>
-        <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
-          {(d?.titles ?? []).map((title) => (
-            <li key={title.name} className="flex items-center gap-3 py-3">
-              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-extrabold ${title.reached ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
-                {title.name.charAt(0)}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold">{title.name}</span>
-                <span className="block text-xs text-[var(--dim)]">
-                  Unlocks at Level {title.level.toLocaleString()} · One-time reward {fmt(title.rewardCents)}
+        <h2 className="font-display text-lg font-bold">{t("Titles & Level Rewards")}</h2>
+{d && shown ? (
+          <div className="mt-3 overflow-hidden rounded-3xl ring-1 ring-[var(--border)]">
+            <div className="relative px-4 pb-5 pt-6 text-center" style={{ background: theme.banner }}>
+              <button
+                type="button"
+                aria-label="Previous title"
+                disabled={titleIdx <= 0}
+                onClick={() => setTitleIdx((i) => Math.max(0, i - 1))}
+                className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-bold text-white transition hover:bg-white/40 disabled:opacity-40"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                aria-label="Next title"
+                disabled={titleIdx >= titles.length - 1}
+                onClick={() => setTitleIdx((i) => Math.min(titles.length - 1, i + 1))}
+                className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-bold text-white transition hover:bg-white/40 disabled:opacity-40"
+              >
+                ›
+              </button>
+              <p className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+                {shown.name}
+              </p>
+              <div className="mt-4 flex justify-center">
+                <TitleBadge name={shown.name} />
+              </div>
+              <p className="mt-4 flex flex-wrap items-center justify-center gap-3 text-white">
+                <span className="font-display text-lg font-bold">Lv.{d.level}</span>
+                <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-bold">
+                  Unlocks at Level {shown.level.toLocaleString()}
                 </span>
-              </span>
-              <span className="shrink-0 font-display text-base font-extrabold text-[var(--brand-deep)]">
-                {fmt(title.rewardCents)}
-              </span>
-              {title.current ? (
-                <span className="rounded-full bg-[var(--pill)] px-2.5 py-1 text-xs font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">Your title</span>
-              ) : title.reached ? (
-                <span className="text-sm font-bold text-[var(--brand-deep)]">✓ Paid</span>
+              </p>
+              <div className="mt-5 flex items-center justify-center gap-2">
+                {titles.map((t, i) => (
+                  <button
+                    key={t.name}
+                    type="button"
+                    aria-label={`Show ${t.name}`}
+                    onClick={() => setTitleIdx(i)}
+                    className={`h-2.5 w-2.5 rounded-full ${i === titleIdx ? "bg-white" : "bg-white/40"}`}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="bg-[var(--surface)] px-5 py-5">
+              <div className="flex items-center justify-between gap-3">
+                <span>
+                  <span className="block text-sm font-semibold text-[var(--dim)]">One-time reward</span>
+                  <span className="block text-xs text-[var(--dim)]">
+                    Paid once, the moment you reach {shown.name}
+                  </span>
+                </span>
+                <span className="font-display text-2xl font-extrabold" style={{ color: theme.accentDark }}>
+                  {fmt(shown.rewardCents)}
+                </span>
+              </div>
+              <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                <div className="h-full rounded-full" style={{ width: `${shownPct}%`, background: theme.accent }} />
+              </div>
+              <p className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-[var(--dim)]">
+                <span>
+                  {shown.reached
+                    ? `Level ${shown.level.toLocaleString()} reached`
+                    : `Lv.${d.level} of Lv.${shown.level.toLocaleString()}`}
+                </span>
+                <span>{shownPct}%</span>
+              </p>
+              {shown.current ? (
+                <p className="mt-3 inline-block rounded-full bg-[var(--pill)] px-3 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+                  {t("Your title")}
+                </p>
+              ) : shown.reached ? (
+                <p className="mt-3 inline-block rounded-full bg-[var(--pill)] px-3 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+                  {t("✓ Paid")}
+                </p>
               ) : null}
-            </li>
-          ))}
-        </ul>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+        )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-          Each title pays its reward once, the moment you reach it — every
-          user, automatically, no claiming needed.
+          {t("Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.")}
           {d && d.titles.length > 0
-            ? ` Together the ${d.titles.length} titles pay ${fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0))}.`
+            ? ` ${tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}`
             : ""}
-          {" "}Chargebacks can reduce your level and title, but a reward
-          already paid is never taken back.
+          {" "}{t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
         </p>
       </section>
 
       <section className="mt-6" aria-label="Level reward history">
-        <h2 className="font-display text-lg font-bold">Level Rewards you received</h2>
+        <h2 className="font-display text-lg font-bold">{t("Level Rewards you received")}</h2>
         {lvl.isPending ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : d && d.rewardHistory.length > 0 ? (
           <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
             {d.rewardHistory.map((h) => (
@@ -2601,8 +2949,8 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             {(() => {
               const first = d?.titles.find((t) => t.rewardCents > 0);
               return first
-                ? `No Level Rewards yet — your first one, ${fmt(first.rewardCents)}, is credited the moment you reach ${first.name} at Level ${first.level.toLocaleString()}.`
-                : "No Level Rewards yet — rewards are credited the moment you reach a title.";
+                ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), first.name, first.level.toLocaleString())
+                : t("No Level Rewards yet — rewards are credited the moment you reach a title.");
             })()}
           </p>
         )}
@@ -2614,6 +2962,8 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
 // ------------------------------------------------------------ affiliate tab
 
 function AffiliateTab({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const aff = useQuery({
     queryKey: ["affiliate", token],
     queryFn: () => api.getAffiliate({ token }),
@@ -2622,17 +2972,13 @@ function AffiliateTab({ token }: { token: string }) {
   const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Affiliate</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Affiliate")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
-        Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn{" "}
-        <strong className="text-[var(--text)]">{aff.data?.firstWithdrawalPct ?? 8}% of that withdrawal</strong> — once
-        per friend. After that, you earn{" "}
-        <strong className="text-[var(--text)]">{aff.data?.lifetimePct ?? 5}% of every withdrawal they take</strong> —
-        for life, paid in dollars.
+        {tf("Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn {0}% of that withdrawal — once per friend. After that, you earn {1}% of every withdrawal they take — for life, paid in dollars.", aff.data?.firstWithdrawalPct ?? 8, aff.data?.lifetimePct ?? 5)}
       </p>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Referral link">
-        <p className="text-sm font-semibold text-[var(--dim)]">Your referral link</p>
+        <p className="text-sm font-semibold text-[var(--dim)]">{t("Your referral link")}</p>
         <div className="mt-2 flex flex-col gap-2 sm:flex-row">
           <code className="flex-1 truncate rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
             {link || "Loading…"}
@@ -2648,44 +2994,43 @@ function AffiliateTab({ token }: { token: string }) {
             }}
             className="rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
-            {copied ? "Copied!" : "Copy link"}
+            {copied ? t("Copied!") : t("Copy link")}
           </button>
         </div>
         <p className="mt-3 text-sm text-[var(--dim)]">
-          Your code: <span className="font-display font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+          {t("Your code:")} <span className="font-display font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
         </p>
       </section>
 
       <section className="mt-4 grid grid-cols-2 gap-3" aria-label="Affiliate stats">
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <p className="font-display text-2xl font-extrabold">{aff.data?.referrals.length ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Total referrals</p>
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Total referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <p className="font-display text-2xl font-extrabold">
             {aff.data ? fmt(aff.data.totalCommissionCents) : "–"}
           </p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Lifetime commission earned</p>
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Lifetime commission earned")}</p>
         </div>
       </section>
 
       <section className="mt-6" aria-label="My referrals">
-        <h2 className="font-display text-lg font-bold">My referrals</h2>
+        <h2 className="font-display text-lg font-bold">{t("My referrals")}</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Everyone who signed up with your link — every signup, what each
-          of them has earned, and the commission they made for you.
+          {t("Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.")}
         </p>
         {aff.isPending ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : aff.data && aff.data.referrals.length > 0 ? (
           <div className="mt-3 overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--dim)]">
-                  <th scope="col" className="px-3 py-3 font-bold sm:px-4">Name</th>
-                  <th scope="col" className="px-2 py-3 font-bold">Joined</th>
-                  <th scope="col" className="px-2 py-3 text-right font-bold">They earned</th>
-                  <th scope="col" className="px-3 py-3 text-right font-bold sm:px-4">Your commission</th>
+                  <th scope="col" className="px-3 py-3 font-bold sm:px-4">{t("Name")}</th>
+                  <th scope="col" className="px-2 py-3 font-bold">{t("Joined")}</th>
+                  <th scope="col" className="px-2 py-3 text-right font-bold">{t("They earned")}</th>
+                  <th scope="col" className="px-3 py-3 text-right font-bold sm:px-4">{t("Your commission")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
@@ -2694,7 +3039,7 @@ function AffiliateTab({ token }: { token: string }) {
                     <td className="break-words px-3 py-3 font-semibold sm:px-4">
                       {r.name}
                       <span className="block text-xs font-normal text-[var(--dim)]">
-                        First withdrawal: {r.firstWithdrawalDone ? "Done ✓" : "Pending"}
+                        {t("First withdrawal:")} {r.firstWithdrawalDone ? t("Done ✓") : t("Pending")}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-3 text-xs text-[var(--dim)]">{fmtDate(r.joinedAt)}</td>
@@ -2708,8 +3053,7 @@ function AffiliateTab({ token }: { token: string }) {
               <tfoot>
                 <tr className="border-t border-[var(--border)] bg-[var(--surface-2)] font-bold">
                   <td className="px-3 py-3 sm:px-4" colSpan={2}>
-                    Total · {aff.data.referrals.length}{" "}
-                    {aff.data.referrals.length === 1 ? "referral" : "referrals"}
+                    {tf("Total · {0} {1}", aff.data.referrals.length, t(aff.data.referrals.length === 1 ? "referral" : "referrals"))}
                   </td>
                   <td className="px-2 py-3 text-right">
                     {fmt(aff.data.referrals.reduce((s, r) => s + r.totalEarnedCents, 0))}
@@ -2723,7 +3067,7 @@ function AffiliateTab({ token }: { token: string }) {
           </div>
         ) : (
           <p className="mt-3 text-sm text-[var(--dim)]">
-            No referrals yet. Share your link and start earning commission.
+            {t("No referrals yet. Share your link and start earning commission.")}
           </p>
         )}
       </section>
@@ -2744,6 +3088,8 @@ function ProfileTab({
   go: (t: DashboardTab) => void;
   onSignOut: () => void;
 }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
   const stats = useQuery({ queryKey: ["my-stats", token], queryFn: () => api.getMyStats({ token }) });
@@ -2761,7 +3107,7 @@ function ProfileTab({
       setUploadError(null);
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
     },
-    onError: (e) => setUploadError(e.message),
+    onError: (e) => setUploadError(t(e.message)),
   });
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -2777,22 +3123,60 @@ function ProfileTab({
       setEditingName(false);
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
     },
-    onError: (e) => setNameError(e.message),
+    onError: (e) => setNameError(t(e.message)),
   });
   const [tokenCopied, setTokenCopied] = useState(false);
-  // Profile shows NO IP address, NO country and NO login method —
-  // IP and country are admin-only (never even sent to this client).
+  // Profile shows NO IP address and NO login method — those stay
+  // admin-only (never even sent to this client). Country + flag ARE
+  // shown here (owner order 2026-11-30, display only — the user
+  // cannot change them; only Admin → Fix country can).
+  // App language: the user's saved choice ("en" until they pick
+  // their country's main language). Options come from
+  // user.languageOptions — server-computed from the locked
+  // signup-IP country: English always, plus the country's main
+  // language when it has a dictionary. Each option carries its
+  // country's flag — English → US flag, the second language →
+  // the user's stored flagEmoji (the SAME value the Country row
+  // shows), so the two flags always match.
+  const lang = normalizeLang(user.language);
+  const languageOptions = user.languageOptions ?? [{ code: "en", flag: "🇺🇸" }];
+  const currentLangOption =
+    languageOptions.find((o) => o.code === lang) ?? languageOptions[0];
+  const [langOpen, setLangOpen] = useState(false);
+  const [langError, setLangError] = useState<string | null>(null);
+  const setLanguage = useMutation({
+    mutationFn: async (code: Lang) => api.setLanguage({ token, language: code }),
+    onSuccess: () => {
+      setLangError(null);
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+    },
+    onError: (e) => setLangError(t(e.message)),
+  });
   // The Offer Token IS shown: it is this user's own unique token —
   // every TapOne user has a different one.
+  const countryLabel = user.countryName
+    ? `${user.flagEmoji ? `${user.flagEmoji} ` : ""}${user.countryName}`
+    : "—";
   const rows: [string, string][] = [
     ["Email", user.email],
     ["Offer Token", user.offerToken],
     ["Member since", fmtDate(user.createdAt)],
+    ["Country", countryLabel],
   ];
+  // Row icons, immediately LEFT of each label, in the beige tone of the
+  // owner's reference screenshot (#c1ae9f). "Country" has no row in this
+  // patch — it comes from the profile-country patch — but its globe is
+  // mapped here so the icon renders on that row once merged.
+  const rowIcons: Record<string, (c?: string) => ReactNode> = {
+    Email: Icons.mail,
+    Country: Icons.globe,
+    "Offer Token": Icons.user,
+    "Member since": Icons.calendar,
+  };
   const d = lvl.data;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Profile</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Profile")}</h1>
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           {user.pictureUrl ? (
@@ -2804,11 +3188,11 @@ function ProfileTab({
           )}
           <div className="min-w-0">
             <p className="font-display text-xl font-bold">
-              {greeting}, {firstName}
+              {t(greeting)}, {firstName}
             </p>
             <p className="text-sm text-[var(--dim)]">{user.email}</p>
             <label className="mt-2 inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
-              {upload.isPending ? "Uploading…" : "Choose File"}
+              {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -2830,7 +3214,7 @@ function ProfileTab({
         <div className="mt-6 rounded-2xl bg-[var(--surface-2)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--dim)]">Username</p>
+              <p className="text-xs font-semibold text-[var(--dim)]">{t("Username")}</p>
               <p className="mt-0.5 truncate font-display text-base font-bold">{user.name}</p>
             </div>
             {!editingName &&
@@ -2844,11 +3228,11 @@ function ProfileTab({
                   }}
                   className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
                 >
-                  Change username
+                  {t("Change username")}
                 </button>
               ) : (
                 <span className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)]">
-                  Username locked
+                  {t("Username locked")}
                 </span>
               ))}
           </div>
@@ -2859,7 +3243,7 @@ function ProfileTab({
                 e.preventDefault();
                 setNameError(null);
                 if (!nameDraft.trim()) {
-                  setNameError("Type a username.");
+                  setNameError(t("Type a username."));
                   return;
                 }
                 saveName.mutate();
@@ -2873,7 +3257,7 @@ function ProfileTab({
                 onChange={(e) => setNameDraft(e.target.value)}
                 autoComplete="off"
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
-                placeholder="Your username"
+                placeholder={t("Your username")}
               />
               {nameError && (
                 <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{nameError}</p>
@@ -2884,28 +3268,26 @@ function ProfileTab({
                   disabled={saveName.isPending}
                   className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                 >
-                  {saveName.isPending ? "Saving…" : "Save username"}
+                  {saveName.isPending ? t("Saving…") : t("Save username")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingName(false)}
                   className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
               </div>
             </form>
           )}
           <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-            This is the username shown to your referrals.
-            Your email address stays the same. You can change your username
-            3 times in total —{" "}
+            {t("This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —")}{" "}
             <strong className="text-[var(--text)]">
               {user.nameChangesLeft}{" "}
-              {user.nameChangesLeft === 1 ? "change" : "changes"} left
+              {t(user.nameChangesLeft === 1 ? "change" : "changes")} {t("left")}
             </strong>
             {user.nameChangesLeft === 0
-              ? ", so your username is now locked."
+              ? t(", so your username is now locked.")
               : "."}
           </p>
         </div>
@@ -2921,7 +3303,7 @@ function ProfileTab({
               onClick={() => go("level")}
               className="text-sm font-bold text-[var(--brand-deep)]"
             >
-              Privilege →
+              {t("Privilege →")}
             </button>
           </div>
           <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface)]">
@@ -2929,42 +3311,67 @@ function ProfileTab({
           </div>
           <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
             {d?.nextTitle
-              ? `Progress to ${d.nextTitle.name} — ${d.progressPct}%`
-              : "Highest title reached"}
+              ? tf("Progress to {0} — {1}%", d.nextTitle.name, d.progressPct)
+              : t("Highest title reached")}
           </p>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-2xl bg-[var(--pill)] p-4 ring-1 ring-[var(--border)]">
-            <p className="text-xs font-semibold text-[var(--dim)]">Main Balance</p>
-            <p className="mt-1 font-display text-2xl font-extrabold">{fmt(user.balanceCents)}</p>
-            <button
-              type="button"
-              onClick={() => go("withdraw")}
-              className="mt-2 rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)]"
-            >
-              Cashout
-            </button>
+        {/* Performance — balance cards, screenshot look (owner order
+            2026-11-30): one white card, two rows; Cashout/History buttons
+            keep their exact onClick targets, only the look changed. */}
+        <section className="mt-4" aria-label="Performance">
+          <h2 className="font-display text-lg font-bold">Performance</h2>
+          <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+            <div className="flex items-center gap-4">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[#c1ae9f]">
+                {Icons.piggy("h-7 w-7")}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-2xl font-extrabold">
+                  {fmt(user.balanceCents)}
+                </span>
+                <span className="block text-sm font-semibold text-[var(--dim)]">
+                  {t("Main Balance")}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => go("withdraw")}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--brand)]/10 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] transition hover:bg-[var(--brand)]/15 dark:text-[var(--brand)]"
+              >
+                {Icons.arrowUpRight("h-4 w-4")} {t("Cashout")}
+              </button>
+            </div>
+            <div className="mt-5 flex items-center gap-4">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[#c1ae9f]">
+                {Icons.wallet("h-7 w-7")}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-2xl font-extrabold">
+                  {stats.data ? fmt(stats.data.totalCashoutCents) : "…"}
+                </span>
+                <span className="block text-sm font-semibold text-[var(--dim)]">
+                  {t("Total Cashout")}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => go("history")}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--brand)]/10 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] transition hover:bg-[var(--brand)]/15 dark:text-[var(--brand)]"
+              >
+                {Icons.history("h-4 w-4")} {t("History")}
+              </button>
+            </div>
           </div>
-          <div className="rounded-2xl bg-[var(--surface-2)] p-4 ring-1 ring-[var(--border)]">
-            <p className="text-xs font-semibold text-[var(--dim)]">Total Cashout</p>
-            <p className="mt-1 font-display text-2xl font-extrabold">
-              {stats.data ? fmt(stats.data.totalCashoutCents) : "…"}
-            </p>
-            <button
-              type="button"
-              onClick={() => go("history")}
-              className="mt-2 rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
-            >
-              History
-            </button>
-          </div>
-        </div>
+        </section>
 
         <dl className="mt-6 divide-y divide-[var(--border)]">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-center justify-between gap-4 py-3">
-              <dt className="text-sm font-semibold text-[var(--dim)]">{label}</dt>
+              <dt className="flex items-center gap-2.5 text-sm font-semibold text-[var(--dim)]">
+                {rowIcons[label]?.("h-5 w-5 shrink-0 text-[#c1ae9f]")}
+                {t(label)}
+              </dt>
               <dd className="text-right font-display text-sm font-bold">
                 {label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
@@ -2980,7 +3387,7 @@ function ProfileTab({
                       }}
                       className="shrink-0 rounded-full bg-[var(--pill)] px-3 py-1.5 font-sans text-xs font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
                     >
-                      {tokenCopied ? "Copied!" : "Copy"}
+                      {tokenCopied ? t("Copied!") : t("Copy")}
                     </button>
                   </span>
                 ) : (
@@ -2989,28 +3396,98 @@ function ProfileTab({
               </dd>
             </div>
           ))}
+          {/* Language (owner order 2026-11-30): the dropdown
+              exactly like the owner's screenshot — a pill with
+              the selected language's flag + name + chevron; the
+              open menu lists English (US flag) and the account
+              country's main language (that country's flag), with
+              a checkmark on the selected one. The flag for the
+              second language is the user's stored flagEmoji —
+              the SAME value the Country row shows — so the two
+              flags always match. Options come from
+              user.languageOptions (server-computed from the
+              locked signup-IP country); when the country's main
+              language is English there is only the English
+              option. */}
+          <div className="flex items-center justify-between gap-4 py-3">
+            <dt className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]">
+              {Icons.globe("h-5 w-5 text-[#c1ae9f]")}
+              {t("Language")}
+            </dt>
+            <dd className="relative">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={langOpen}
+                onClick={() => setLangOpen((v) => !v)}
+                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+              >
+                <span aria-hidden="true">{currentLangOption?.flag ?? "🇺🇸"}</span>
+                <span>{LANGUAGE_META[normalizeLang(currentLangOption?.code)].name}</span>
+                {Icons.chevronDown("h-4 w-4")}
+              </button>
+              {langOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close language menu"
+                    className="fixed inset-0 z-10 cursor-default"
+                    onClick={() => setLangOpen(false)}
+                  />
+                  <span
+                    role="listbox"
+                    className="absolute right-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+                  >
+                    {languageOptions.map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        role="option"
+                        aria-selected={lang === opt.code}
+                        disabled={setLanguage.isPending}
+                        onClick={() => {
+                          setLangOpen(false);
+                          if (opt.code !== lang) setLanguage.mutate(normalizeLang(opt.code));
+                        }}
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
+                          lang === opt.code ? "text-[var(--brand-deep)]" : ""
+                        }`}
+                      >
+                        <span aria-hidden="true">{opt.flag}</span>
+                        <span className="flex-1 text-left">{LANGUAGE_META[normalizeLang(opt.code)].name}</span>
+                        {lang === opt.code && Icons.check("h-4 w-4 shrink-0")}
+                      </button>
+                    ))}
+                  </span>
+                </>
+              )}
+              {langError && (
+                <p role="alert" className="mt-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
+                  {langError}
+                </p>
+              )}
+            </dd>
+          </div>
         </dl>
         <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-4 py-3 text-xs leading-relaxed text-[var(--dim)]">
-          Your Offer Token is unique to your account — every TapOne user
-          has a different one. Offers, surveys, games and payment methods
-          are matched to your account automatically.
+          {t("Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.")}
         </p>
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Settings">
-        <h2 className="font-display text-lg font-bold">Settings</h2>
+        <h2 className="font-display text-lg font-bold">{t("Settings")}</h2>
         <div className="mt-3 divide-y divide-[var(--border)]">
           <div className="flex items-center justify-between gap-4 py-3">
             <span>
-              <span className="block text-sm font-bold">Wallet</span>
-              <span className="block text-xs text-[var(--dim)]">Your balance and cashout methods</span>
+              <span className="block text-sm font-bold">{t("Wallet")}</span>
+              <span className="block text-xs text-[var(--dim)]">{t("Your balance and cashout methods")}</span>
             </span>
             <button
               type="button"
               onClick={() => go("withdraw")}
               className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
             >
-              Open
+              {t("Open")}
             </button>
           </div>
         </div>
@@ -3019,7 +3496,7 @@ function ProfileTab({
           onClick={onSignOut}
           className="mt-5 flex items-center gap-2 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-bold text-red-600 dark:text-red-400"
         >
-          {Icons.logout("h-4 w-4")} Sign out
+          {Icons.logout("h-4 w-4")} {t("Sign out")}
         </button>
       </section>
     </div>
@@ -3119,6 +3596,8 @@ function TaskBrandIcon({
 }
 
 function RedeemTab({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const home = useQuery({
     queryKey: ["public-home"],
@@ -3146,7 +3625,7 @@ function RedeemTab({ token }: { token: string }) {
     },
     onError: (e) => {
       setRedeemed(null);
-      setError(e.message);
+      setError(t(e.message));
     },
   });
 
@@ -3189,11 +3668,11 @@ function RedeemTab({ token }: { token: string }) {
     setProofError(null);
     if (!file) return;
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setProofError("Please choose a PNG, JPG or WebP image.");
+      setProofError(t("Please choose a PNG, JPG or WebP image."));
       return;
     }
     if (file.size > 2_200_000) {
-      setProofError("That image is too large — please pick one under 2 MB.");
+      setProofError(t("That image is too large — please pick one under 2 MB."));
       return;
     }
     const { dataBase64, mimeType } = await fileToBase64(file);
@@ -3232,25 +3711,22 @@ function RedeemTab({ token }: { token: string }) {
       setProofError(null);
       setProofSent(
         kind === "facebook_follow"
-          ? "Facebook proof sent — waiting for review."
-          : "Trustpilot proof sent — waiting for review.",
+          ? t("Facebook proof sent — waiting for review.")
+          : t("Trustpilot proof sent — waiting for review."),
       );
       void queryClient.invalidateQueries({ queryKey: ["proof-rewards", token] });
     },
     onError: (e) => {
       setProofSent(null);
-      setProofError(e.message);
+      setProofError(t(e.message));
     },
   });
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Redeem Code</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Redeem Code")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
-        Daily redeem codes are shared on our social channels — join them so
-        you never miss a code. Enter a code below and its full reward goes
-        straight into your balance. For account questions, you can also use
-        Help.
+        {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
       </p>
       {links.length > 0 && (
         <section className="mt-5 grid gap-3 sm:grid-cols-2" aria-label="Redeem codes on social media">
@@ -3267,11 +3743,11 @@ function RedeemTab({ token }: { token: string }) {
               <span className="min-w-0 flex-1">
                 <span className="block font-display text-base font-bold">{link.label}</span>
                 <span className="mt-0.5 block text-sm text-[var(--dim)]">
-                  {REDEEM_BLURBS[link.platform] ?? "Follow us"}
+                  {t(REDEEM_BLURBS[link.platform] ?? "Follow us")}
                 </span>
               </span>
               <span className="shrink-0 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white">
-                Open
+                {t("Open")}
               </span>
             </a>
           ))}
@@ -3281,9 +3757,9 @@ function RedeemTab({ token }: { token: string }) {
         className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
         aria-label="Redeem a code"
       >
-        <h2 className="font-display text-lg font-bold">Enter your code</h2>
+        <h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          Type the code exactly as it was shared — for example TAPONE10.
+          {t("Type the code exactly as it was shared — for example TAPONE10.")}
         </p>
         <form
           className="mt-3 flex flex-col gap-2 sm:flex-row"
@@ -3292,7 +3768,7 @@ function RedeemTab({ token }: { token: string }) {
             setError(null);
             setRedeemed(null);
             if (!code.trim()) {
-              setError("Enter a code first.");
+              setError(t("Enter a code first."));
               return;
             }
             redeem.mutate();
@@ -3312,13 +3788,12 @@ function RedeemTab({ token }: { token: string }) {
             disabled={redeem.isPending}
             className="shrink-0 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
-            {redeem.isPending ? "Redeeming…" : "Redeem"}
+            {redeem.isPending ? t("Redeeming…") : t("Redeem")}
           </button>
         </form>
         {redeemed && (
           <p role="status" className="mt-3 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-            Redeemed! {fmt(redeemed.amountCents)} from code {redeemed.code} was
-            added to your balance.
+            {tf("Redeemed! {0} from code {1} was added to your balance.", fmt(redeemed.amountCents), redeemed.code)}
           </p>
         )}
         {error && (
@@ -3342,11 +3817,9 @@ function RedeemTab({ token }: { token: string }) {
             className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
             aria-label="One-time rewards"
           >
-            <h2 className="font-display text-lg font-bold">One-time rewards</h2>
+            <h2 className="font-display text-lg font-bold">{t("One-time rewards")}</h2>
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-              Complete a task once and get its reward in your balance after
-              the TapOne team checks your screenshot. Each task pays only once
-              per user, and it disappears here once it is approved.
+              {t("Complete a task once and get its reward in your balance after the TapOne team checks your screenshot. Each task pays only once per user, and it disappears here once it is approved.")}
             </p>
 
             {proofs.data.facebook !== "approved" && (
@@ -3354,7 +3827,7 @@ function RedeemTab({ token }: { token: string }) {
                 <p className="flex items-center gap-2 font-display text-base font-bold">
                   <TaskBrandIcon kind="facebook" imageUrl={facebookImageUrl} />
                   <span>
-                    Follow us on Facebook — Get {fmt(proofs.data.facebookAmountCents)}
+                    {tf("Follow us on Facebook — Get {0}", fmt(proofs.data.facebookAmountCents))}
                   </span>
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -3366,18 +3839,17 @@ function RedeemTab({ token }: { token: string }) {
                         rel="noreferrer"
                         className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
                       >
-                        Open our Facebook Page
+                        {t("Open our Facebook Page")}
                       </a>{" "}
-                      and follow it, then send your Facebook username and a
-                      screenshot as proof.
+                      {t("and follow it, then send your Facebook username and a screenshot as proof.")}
                     </>
                   ) : (
-                    "Follow our Facebook Page, then send your Facebook username and a screenshot as proof."
+                    t("Follow our Facebook Page, then send your Facebook username and a screenshot as proof.")
                   )}
                 </p>
                 {proofs.data.facebook === "pending" ? (
                   <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                    Pending review — your proof is waiting for review.
+                    {t("Pending review — your proof is waiting for review.")}
                   </p>
                 ) : (
                   <form
@@ -3391,18 +3863,18 @@ function RedeemTab({ token }: { token: string }) {
                   >
                     {proofs.data.facebook === "rejected" && (
                       <p className="text-sm text-[var(--dim)]">
-                        Your last proof was not accepted — you can send a new one.
+                        {t("Your last proof was not accepted — you can send a new one.")}
                       </p>
                     )}
                     <input
                       value={fbUsername}
                       onChange={(e) => setFbUsername(e.target.value)}
-                      placeholder="Your Facebook username"
+                      placeholder={t("Your Facebook username")}
                       maxLength={120}
                       className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
                     />
                     <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
-                      {fbImage ? fbImage.fileName : "Choose screenshot"}
+                      {fbImage ? fbImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
@@ -3423,7 +3895,7 @@ function RedeemTab({ token }: { token: string }) {
                         disabled={submitProof.isPending}
                         className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
-                        {submitProof.isPending ? "Sending…" : "Send proof"}
+                        {submitProof.isPending ? t("Sending…") : t("Send proof")}
                       </button>
                     </div>
                   </form>
@@ -3436,7 +3908,7 @@ function RedeemTab({ token }: { token: string }) {
                 <p className="flex items-center gap-2 font-display text-base font-bold">
                   <TaskBrandIcon kind="trustpilot" />
                   <span>
-                    Review us on Trustpilot — Get {fmt(proofs.data.trustpilotAmountCents)}
+                    {tf("Review us on Trustpilot — Get {0}", fmt(proofs.data.trustpilotAmountCents))}
                   </span>
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -3446,14 +3918,13 @@ function RedeemTab({ token }: { token: string }) {
                     rel="noreferrer"
                     className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
                   >
-                    Open our Trustpilot page
+                    {t("Open our Trustpilot page")}
                   </a>{" "}
-                  and write a review, then send a screenshot of it as proof.
-                  No username needed — just the screenshot.
+                  {t("and write a review, then send a screenshot of it as proof. No username needed — just the screenshot.")}
                 </p>
                 {proofs.data.trustpilot === "pending" ? (
                   <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                    Pending review — your proof is waiting for review.
+                    {t("Pending review — your proof is waiting for review.")}
                   </p>
                 ) : (
                   <form
@@ -3467,11 +3938,11 @@ function RedeemTab({ token }: { token: string }) {
                   >
                     {proofs.data.trustpilot === "rejected" && (
                       <p className="text-sm text-[var(--dim)]">
-                        Your last proof was not accepted — you can send a new one.
+                        {t("Your last proof was not accepted — you can send a new one.")}
                       </p>
                     )}
                     <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
-                      {tpImage ? tpImage.fileName : "Choose screenshot"}
+                      {tpImage ? tpImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
@@ -3492,7 +3963,7 @@ function RedeemTab({ token }: { token: string }) {
                         disabled={submitProof.isPending}
                         className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
-                        {submitProof.isPending ? "Sending…" : "Send proof"}
+                        {submitProof.isPending ? t("Sending…") : t("Send proof")}
                       </button>
                     </div>
                   </form>
@@ -3546,6 +4017,7 @@ function NotificationBell({
   // also respects Site Controls (a hidden section cannot be opened).
   onOpenTab?: (tab: DashboardTab) => void;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const list = useQuery({
@@ -3599,7 +4071,7 @@ function NotificationBell({
           />
           <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <span className="font-display text-sm font-bold">Notifications</span>
+              <span className="font-display text-sm font-bold">{t("Notifications")}</span>
               {/* Always visible (fix round 1): it used to render only
                   while unread > 0. Disabled when nothing is unread —
                   tapping it marks every listed item read at once, the
@@ -3610,12 +4082,12 @@ function NotificationBell({
                 onClick={() => mark.mutate(undefined)}
                 className="text-xs font-bold text-[var(--brand-deep)] disabled:opacity-40"
               >
-                Mark all as read
+                {t("Mark all as read")}
               </button>
             </span>
             <span className="block max-h-96 overflow-y-auto">
               {list.isPending ? (
-                <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">Loading…</span>
+                <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">{t("Loading…")}</span>
               ) : items.length > 0 ? (
                 items.map((a) => (
                   <button
@@ -3648,7 +4120,7 @@ function NotificationBell({
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
                       >
-                        {a.kind === "event"
+                        {t(a.kind === "event"
                           ? "Event"
                           : a.kind === "withdrawal"
                             ? "Withdrawal"
@@ -3656,7 +4128,7 @@ function NotificationBell({
                               ? "Contest"
                               : a.kind === "help"
                                 ? "Help"
-                                : "Announcement"}
+                                : "Announcement")}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -3711,7 +4183,7 @@ function NotificationBell({
                 ))
               ) : (
                 <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">
-                  No announcements yet. New events and updates from TapOne will appear here.
+                  {t("No announcements yet. New events and updates from TapOne will appear here.")}
                 </span>
               )}
             </span>
@@ -3725,6 +4197,7 @@ function NotificationBell({
 // ----------------------------------------------------------------- help tab
 
 function HelpTab({ token }: { token: string }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState("");
   const [offerToken, setOfferToken] = useState("");
@@ -3742,11 +4215,11 @@ function HelpTab({ token }: { token: string }) {
     setFormError(null);
     if (!file) return;
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setFormError("Please choose a PNG, JPG or WebP image.");
+      setFormError(t("Please choose a PNG, JPG or WebP image."));
       return;
     }
     if (file.size > 2_200_000) {
-      setFormError("That image is too large — please pick one under 2 MB.");
+      setFormError(t("That image is too large — please pick one under 2 MB."));
       return;
     }
     const { dataBase64, mimeType } = await fileToBase64(file);
@@ -3780,14 +4253,14 @@ function HelpTab({ token }: { token: string }) {
       setSent(true);
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
     },
-    onError: (error) => setFormError(error.message),
+    onError: (error) => setFormError(t(error.message)),
   });
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">Help</h1>
+      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Help")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Messages go straight to the TapOne team. Your reply will be sent to your email by TapOne.
+        {t("Messages go straight to the TapOne team. Your reply will be sent to your email by TapOne.")}
       </p>
 
       <LiveChatPanel token={token} />
@@ -3799,34 +4272,34 @@ function HelpTab({ token }: { token: string }) {
           setFormError(null);
           setSent(false);
           if (!subject.trim()) {
-            setFormError("Please choose a subject.");
+            setFormError(t("Please choose a subject."));
             return;
           }
           // Offer Token is REQUIRED (owner order 2026-11-30): the
           // message does not send without one. The word "required"
           // is deliberately NOT shown on the field or its hint.
           if (!offerToken.trim()) {
-            setFormError("Please enter your Offer Token.");
+            setFormError(t("Please enter your Offer Token."));
             return;
           }
           if (!body.trim()) {
-            setFormError("Please write your message first.");
+            setFormError(t("Please write your message first."));
             return;
           }
           // Fix round 1 (2026-11-28, owner order): a photo is
           // REQUIRED — a Help message cannot be sent without one.
           // The server enforces this too.
           if (!imageData) {
-            setFormError("Please add a photo.");
+            setFormError(t("Please add a photo."));
             return;
           }
           send.mutate();
         }}
       >
-        <p className="font-display text-base font-bold">✉️ Help — send a message</p>
+        <p className="font-display text-base font-bold">{t("✉️ Help — send a message")}</p>
         <div className="mt-3">
           <label htmlFor="help-subject" className="text-sm font-semibold">
-            Subject
+            {t("Subject")}
           </label>
           <select
             id="help-subject"
@@ -3834,21 +4307,21 @@ function HelpTab({ token }: { token: string }) {
             onChange={(e) => setSubject(e.target.value)}
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           >
-            <option value="">Choose a subject…</option>
-            <option value="Withdrawal not received">Withdrawal not received</option>
-            <option value="Withdrawal issue">Withdrawal issue</option>
-            <option value="Withdrawal method">Withdrawal method</option>
-            <option value="Reward not received">Reward not received</option>
-            <option value="Offer or survey not credited">Offer or survey not credited</option>
-            <option value="Account or login issue">Account or login issue</option>
-            <option value="Game not working">Game not working</option>
-            <option value="Offerwall not working">Offerwall not working</option>
-            <option value="Other question">Other question</option>
+            <option value="">{t("Choose a subject…")}</option>
+            <option value="Withdrawal not received">{t("Withdrawal not received")}</option>
+            <option value="Withdrawal issue">{t("Withdrawal issue")}</option>
+            <option value="Withdrawal method">{t("Withdrawal method")}</option>
+            <option value="Reward not received">{t("Reward not received")}</option>
+            <option value="Offer or survey not credited">{t("Offer or survey not credited")}</option>
+            <option value="Account or login issue">{t("Account or login issue")}</option>
+            <option value="Game not working">{t("Game not working")}</option>
+            <option value="Offerwall not working">{t("Offerwall not working")}</option>
+            <option value="Other question">{t("Other question")}</option>
           </select>
         </div>
         <div className="mt-3">
           <label htmlFor="help-offer-token" className="text-sm font-semibold">
-            Offer Token
+            {t("Offer Token")}
           </label>
           <input
             id="help-offer-token"
@@ -3859,11 +4332,11 @@ function HelpTab({ token }: { token: string }) {
             autoComplete="off"
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
-          <p className="mt-1 text-xs text-[var(--dim)]">Your Offer Token ID is in your Profile.</p>
+          <p className="mt-1 text-xs text-[var(--dim)]">{t("Your Offer Token ID is in your Profile.")}</p>
         </div>
         <div className="mt-3">
           <label htmlFor="help-body" className="text-sm font-semibold">
-            Message
+            {t("Message")}
           </label>
           <textarea
             id="help-body"
@@ -3871,13 +4344,13 @@ function HelpTab({ token }: { token: string }) {
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={4}
-            placeholder="How can we help?"
+            placeholder={t("How can we help?")}
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
         </div>
         <div className="mt-3">
           <label htmlFor="help-image" className="text-sm font-semibold">
-            Photo
+            {t("Photo")}
           </label>
           <input
             id="help-image"
@@ -3907,7 +4380,7 @@ function HelpTab({ token }: { token: string }) {
                   }}
                   className="mt-1 text-sm font-bold text-red-600 dark:text-red-400"
                 >
-                  Remove photo
+                  {t("Remove photo")}
                 </button>
               </div>
             </div>
@@ -3920,7 +4393,7 @@ function HelpTab({ token }: { token: string }) {
         )}
         {sent && (
           <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
-            Message sent. Your reply will be sent to your email by TapOne.
+            {t("Message sent. Your reply will be sent to your email by TapOne.")}
           </p>
         )}
         <button
@@ -3928,7 +4401,7 @@ function HelpTab({ token }: { token: string }) {
           disabled={send.isPending}
           className="mt-4 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
-          {Icons.send("h-4 w-4")} {send.isPending ? "Sending…" : "Send message"}
+          {Icons.send("h-4 w-4")} {send.isPending ? t("Sending…") : t("Send message")}
         </button>
       </form>
     </div>
@@ -3946,22 +4419,25 @@ function HelpTab({ token }: { token: string }) {
 type ChatMsg = ApiResponse<typeof api, "getLiveChat">["messages"][number];
 
 function ChatRoleBadge({ role }: { role: ChatMsg["role"] }) {
+  const t = useT();
   if (role === "owner")
     return (
       <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
-        ✓ Official TapOne
+        ✓ {t("Official TapOne")}
       </span>
     );
   if (role === "manager")
     return (
       <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
-        ✓ Manager
+        ✓ {t("Manager")}
       </span>
     );
   return null;
 }
 
 function LiveChatPanel({ token }: { token: string }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -3997,7 +4473,7 @@ function LiveChatPanel({ token }: { token: string }) {
       setSendError(null);
       void queryClient.invalidateQueries({ queryKey: ["live-chat", token] });
     },
-    onError: (e) => setSendError(e.message),
+    onError: (e) => setSendError(t(e.message)),
   });
 
   const blockUser = useMutation({
@@ -4014,7 +4490,7 @@ function LiveChatPanel({ token }: { token: string }) {
     },
     onError: (e) => {
       setBlockBusy(null);
-      setBlockError(e.message);
+      setBlockError(t(e.message));
     },
   });
 
@@ -4028,7 +4504,7 @@ function LiveChatPanel({ token }: { token: string }) {
     },
     onError: (e) => {
       setBlockBusy(null);
-      setBlockError(e.message);
+      setBlockError(t(e.message));
     },
   });
 
@@ -4042,7 +4518,7 @@ function LiveChatPanel({ token }: { token: string }) {
     },
     onError: (e) => {
       setDeleteBusy(null);
-      setDeleteError(e.message);
+      setDeleteError(t(e.message));
     },
   });
 
@@ -4064,23 +4540,23 @@ function LiveChatPanel({ token }: { token: string }) {
           💬
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-display text-base font-bold">Live Chat</span>
+          <span className="block font-display text-base font-bold">{t("Live Chat")}</span>
           <span className="block text-sm text-[var(--dim)]">
-            Chat with TapOne team — tap to open.
+            {t("Chat with TapOne team — tap to open.")}
           </span>
         </span>
         <span className="shrink-0 text-sm font-bold text-[var(--brand)]">
-          {open ? "Close ▲" : "Open ▼"}
+          {open ? t("Close ▲") : t("Open ▼")}
         </span>
       </button>
 
       {open && (
         <div className="mt-4">
           {chat.isPending ? (
-            <p className="text-sm text-[var(--dim)]">Loading…</p>
+            <p className="text-sm text-[var(--dim)]">{t("Loading…")}</p>
           ) : chat.isError ? (
             <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
-              {chat.error.message}
+              {t(chat.error.message)}
             </p>
           ) : (
             <>
@@ -4090,7 +4566,7 @@ function LiveChatPanel({ token }: { token: string }) {
               >
                 {messages.length === 0 ? (
                   <p className="py-6 text-center text-sm text-[var(--dim)]">
-                    No messages yet — say hello!
+                    {t("No messages yet — say hello!")}
                   </p>
                 ) : (
                   messages.map((m) => {
@@ -4136,7 +4612,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                   }}
                                   className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
                                 >
-                                  Unblock user
+                                  {t("Unblock user")}
                                 </button>
                               ) : (
                                 <>
@@ -4151,10 +4627,10 @@ function LiveChatPanel({ token }: { token: string }) {
                                     aria-label="Block length"
                                     className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold outline-none"
                                   >
-                                    <option value="permanent">Permanent</option>
-                                    <option value="1">1 day</option>
-                                    <option value="7">7 days</option>
-                                    <option value="30">30 days</option>
+                                    <option value="permanent">{t("Permanent")}</option>
+                                    <option value="1">{t("1 day")}</option>
+                                    <option value="7">{t("7 days")}</option>
+                                    <option value="30">{t("30 days")}</option>
                                   </select>
                                   <button
                                     type="button"
@@ -4169,7 +4645,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                     }}
                                     className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
                                   >
-                                    Block user
+                                    {t("Block user")}
                                   </button>
                                 </>
                               )}
@@ -4182,7 +4658,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                 }}
                                 className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
                               >
-                                Delete
+                                {t("Delete")}
                               </button>
                             </span>
                           )}
@@ -4207,11 +4683,7 @@ function LiveChatPanel({ token }: { token: string }) {
                   role="status"
                   className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-700 dark:text-amber-300"
                 >
-                  You are blocked from sending messages in Live Chat
-                  {chat.data.blockedUntil
-                    ? ` until ${fmtDate(chat.data.blockedUntil)}`
-                    : " permanently"}
-                  . You can still read the chat.
+                  {tf("You are blocked from sending messages in Live Chat {0}. You can still read the chat.", chat.data.blockedUntil ? tf("until {0}", fmtDate(chat.data.blockedUntil)) : t("permanently"))}
                 </p>
               ) : (
                 <form
@@ -4226,7 +4698,7 @@ function LiveChatPanel({ token }: { token: string }) {
                   <input
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder="Write a message…"
+                    placeholder={t("Write a message…")}
                     maxLength={1000}
                     aria-label="Live Chat message"
                     className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
@@ -4236,7 +4708,7 @@ function LiveChatPanel({ token }: { token: string }) {
                     disabled={send.isPending || !draft.trim()}
                     className="flex shrink-0 items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60"
                   >
-                    {Icons.send("h-4 w-4")} Send
+                    {Icons.send("h-4 w-4")} {t("Send")}
                   </button>
                 </form>
               )}
