@@ -75,6 +75,16 @@ export function flagEmojiFor(countryCode: string): string {
 // no shadow around it (owner correction 2026-11-30). Renders nothing
 // when flagEmoji is null — no placeholder, no empty space. The parent
 // avatar must sit inside a `relative` wrapper (this badge is absolute).
+// Flag badge at an avatar's bottom-right (owner order 2026-11-30,
+// REVERSING the same-day "no box" fix): the reference rows show the
+// flag inside a small WHITE box — white on the page, so the box itself
+// is barely noticeable, but it frames the flag, keeps it straight and
+// stops it shifting between rows and countries. The box is a fixed
+// size per variant (~40% of the avatar, measured off his reference
+// crop) with the flag emoji centred inside it, glued to the avatar
+// edge — the same box on every avatar, every country: Top 100, Daily
+// + Affiliate contests, Latest completed and the pre-login rows all
+// use this one component, so all four places change together.
 export function FlagBadge({
   flagEmoji,
   size,
@@ -85,14 +95,14 @@ export function FlagBadge({
   if (!flagEmoji) return null;
   const cls =
     size === "lg"
-      ? "h-[13px] w-[18px] text-[11px]"
+      ? "h-[15px] w-[20px] text-[11px]"
       : size === "md"
-        ? "h-[12px] w-[16px] text-[10px]"
-        : "h-[11px] w-[15px] text-[10px]";
+        ? "h-[14px] w-[18px] text-[10px]"
+        : "h-[13px] w-[16px] text-[10px]";
   return (
     <span
       aria-hidden="true"
-      className={`absolute -bottom-0.5 -right-0.5 leading-none ${cls}`}
+      className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[3px] bg-white shadow-sm ring-1 ring-black/10 ${cls}`}
     >
       {flagEmoji}
     </span>
