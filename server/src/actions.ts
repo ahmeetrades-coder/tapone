@@ -12,7 +12,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, desc, eq, gt, gte, inArray, isNull, lt, ne, notLike, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
@@ -3163,6 +3163,151 @@ async function settleDueAffiliateContestsBestEffort(db: DB): Promise<void> {
   } catch {
     // The next read retries; the page must still load.
   }
+}
+
+// ------------------------------------------- contest prize backfill
+// CONTEST PRIZE BACKFILL (owner order 2026-11-30, ONE-TIME): past
+// Daily / Affiliate Contest prizes must ALSO count in the Top 100.
+// Prizes won before the forward fix (commit 978c086) were paid
+// balance-only — the settle functions credited the balance but never
+// touched totalEarnedCents — so they never appeared in the Top 100
+// and never moved levels. This function adds those OLD prizes to
+// each winner's lifetime total, once, and is a no-op afterwards.
+//
+// Source of truth: the prize ledger. Every prize ever paid is
+// exactly one transactions row of kind "contest_prize" (inserted
+// only by settleDailyContestDay) or "affiliate_contest_prize"
+// (inserted only by settleAffiliateContestWeek), in the same batch
+// as its balance credit — so a committed prize always has its row,
+// and a failed settle has none. The dead leaderboard tables
+// (contestAwards etc., removed 2026-11-22) never wrote these kinds
+// and are deliberately NOT read. Weekly check-in needs nothing
+// here: it already counted toward totalEarnedCents when each day
+// was completed (syncWeeklyCheckin), so check-in rows are never
+// summed and syncWeeklyCheckin is never called.
+//
+// Safety, in order:
+//   - Balance is NEVER touched — the prizes were already paid in
+//     full when they were won; only the missing lifetime total is
+//     added.
+//   - Cutoff: only prize rows created at or before the run's start
+//     are summed. The run happens at server boot, before the
+//     server listens and before the startup catch-up settle (10 s
+//     timer) can pay a new prize — so a prize paid by the new
+//     forward-fix code can never be counted twice.
+//   - Crash-safe: each user's total update and its audit row
+//     (contestPrizeBackfill) ride in ONE batch, so the two can
+//     never drift apart; a re-run after an interrupted first run
+//     skips users who already have an audit row.
+//   - Marker last: the backfill_runs row is written only after
+//     every user is done. A second boot sees it and returns
+//     "already-ran" without touching anything.
+//   - Levels move too: checkLevelUps runs for every affected user
+//     after the totals (it re-reads the user and pays any title
+//     reward the backfilled prize unlocked, ledger-guarded against
+//     double-pay — exactly like the forward fix). A prize-triggered
+//     level reward is an ordinary level_reward row dated today, so
+//     it counts in TODAY's Daily Contest standings (level_reward
+//     is in DAILY_CONTEST_EARNING_KINDS) — never back into the
+//     settled day. It does NOT complete a check-in day
+//     (level_reward is not in CHECKIN_EARNING_KINDS).
+//   - Daily Contest standings are otherwise untouched: no new
+//     transaction row is written by this function, and contest_prize
+//     is not in DAILY_CONTEST_EARNING_KINDS, so no prize amount can
+//     ever appear in a standing.
+// Server-only: exported for the standalone server's boot hook, NOT
+// an action in the Actions map — no client call can trigger it.
+export async function backfillContestPrizeLifetime(db: DB): Promise<{
+  status: "done" | "already-ran";
+  users: number;
+  totalCents: number;
+  cutoffMs: number;
+}> {
+  const KEY = "contest_prize_lifetime_v1";
+  const cutoff = new Date();
+  const cutoffMs = cutoff.getTime();
+  const existing = await db
+    .select()
+    .from(schema.backfillRuns)
+    .where(eq(schema.backfillRuns.key, KEY))
+    .limit(1);
+  const marker = existing[0];
+  if (marker) {
+    return {
+      status: "already-ran",
+      users: marker.userCount,
+      totalCents: marker.totalCents,
+      cutoffMs: marker.ranAt.getTime(),
+    };
+  }
+  const sums = await db
+    .select({
+      userId: schema.transactions.userId,
+      prizeCents: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        inArray(schema.transactions.kind, [
+          "contest_prize",
+          "affiliate_contest_prize",
+        ]),
+        gt(schema.transactions.amountCents, 0),
+        lte(schema.transactions.createdAt, cutoff),
+      ),
+    )
+    .groupBy(schema.transactions.userId);
+  const detail: { userId: number; prizeCents: number }[] = [];
+  let totalCents = 0;
+  for (const row of sums) {
+    if (row.prizeCents <= 0) continue;
+    // Already done in an interrupted earlier run — skip, never add twice.
+    const done = await db
+      .select()
+      .from(schema.contestPrizeBackfill)
+      .where(eq(schema.contestPrizeBackfill.userId, row.userId))
+      .limit(1);
+    const audit = done[0];
+    if (audit) {
+      detail.push({ userId: row.userId, prizeCents: audit.amountCents });
+      totalCents += audit.amountCents;
+      continue;
+    }
+    const users = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, row.userId))
+      .limit(1);
+    const user = users[0];
+    if (!user) continue;
+    await db.batch([
+      db
+        .update(schema.users)
+        .set({ totalEarnedCents: user.totalEarnedCents + row.prizeCents })
+        .where(eq(schema.users.id, row.userId)),
+      db.insert(schema.contestPrizeBackfill).values({
+        userId: row.userId,
+        amountCents: row.prizeCents,
+        createdAt: cutoff,
+      }),
+    ]);
+    detail.push({ userId: row.userId, prizeCents: row.prizeCents });
+    totalCents += row.prizeCents;
+  }
+  for (const d of detail) {
+    await checkLevelUps(db, d.userId);
+  }
+  await db
+    .insert(schema.backfillRuns)
+    .values({
+      key: KEY,
+      ranAt: cutoff,
+      totalCents,
+      userCount: detail.length,
+      detailJson: JSON.stringify(detail),
+    })
+    .onConflictDoNothing();
+  return { status: "done", users: detail.length, totalCents, cutoffMs };
 }
 
 // ------------------------------------------- referral withdrawal commission
