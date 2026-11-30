@@ -3317,9 +3317,12 @@ export async function backfillContestPrizeLifetime(db: DB): Promise<{
 // ONLY affiliate commission now; the old 8%-of-earnings credit in
 // applyRewardCredit is removed). When the admin approves a withdrawal:
 //   - the invitee's FIRST approved withdrawal ever → the inviter gets
-//     8% of the withdrawal amount (setting affiliate_earning_pct);
+//     8% of the withdrawal amount (setting affiliate_earning_pct) —
+//     CAPPED at $5.00 of withdrawal (owner order 2026-11-30): however
+//     large the first withdrawal is ($10 / $20 / $50), the 8% is
+//     calculated on $5.00 only, so it pays at most $0.40;
 //   - EVERY later approved withdrawal → the inviter gets 5% of the
-//     amount, for life (setting affiliate_spending_pct).
+//     amount, for life (setting affiliate_spending_pct) — uncapped.
 // "First" means the invitee has NO other approved withdrawal in the
 // DB — so an OLD user who never withdrew yet still earns their
 // inviter 8% on their first withdrawal after this patch, and an old
@@ -3362,7 +3365,12 @@ async function creditReferralWithdrawalCommission(
   const isFirst = prior.length === 0;
   const pct = isFirst ? firstPct : lifetimePct;
   if (pct <= 0) return;
-  const commission = Math.round((w.amountCents * pct) / 100);
+  // First-withdrawal cap (owner order 2026-11-30): the 8% first
+  // commission is calculated on at most $5.00 (500 cents), however
+  // large the first withdrawal is — so it pays at most $0.40.
+  // Later withdrawals pay 5% of the full amount, uncapped.
+  const baseCents = isFirst ? Math.min(w.amountCents, 500) : w.amountCents;
+  const commission = Math.round((baseCents * pct) / 100);
   if (commission <= 0) return;
   const referrers = await db
     .select()
@@ -3385,6 +3393,15 @@ async function creditReferralWithdrawalCommission(
     .onConflictDoNothing()
     .returning();
   if (inserted.length === 0) return;
+  // History note: when the first-withdrawal cap applies, show the
+  // capped base ($5.00) next to the real withdrawal amount, so the
+  // inviter can see why the commission is $0.40 on a $50 withdrawal.
+  // Uncapped cases keep the exact old wording.
+  const firstName = user.name.split(" ")[0] ?? "your referral";
+  const capped = isFirst && w.amountCents > 500;
+  const note = capped
+    ? `Referral commission — ${pct}% of $5.00 on ${firstName}'s first withdrawal of $${(w.amountCents / 100).toFixed(2)}`
+    : `Referral commission — ${pct}% of ${firstName}'s ${isFirst ? "first " : ""}withdrawal of $${(w.amountCents / 100).toFixed(2)}`;
   await db.batch([
     db
       .update(schema.users)
@@ -3397,7 +3414,7 @@ async function creditReferralWithdrawalCommission(
       userId: referrer.id,
       kind: "affiliate_earning",
       amountCents: commission,
-      note: `Referral commission — ${pct}% of ${user.name.split(" ")[0] ?? "your referral"}'s ${isFirst ? "first " : ""}withdrawal of $${(w.amountCents / 100).toFixed(2)}`,
+      note,
       refId: user.id,
     }),
   ]);
@@ -9557,10 +9574,11 @@ export const Actions = {
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
       // Approved withdrawals pay the inviter: 8% of the invitee's
-      // FIRST approved withdrawal, 5% of every later one, for life
-      // (creditReferralWithdrawalCommission — idempotent per
-      // withdrawal, so this can never double-pay). Rejected
-      // withdrawals pay nothing.
+      // FIRST approved withdrawal — calculated on at most $5.00
+      // (owner order 2026-11-30, so at most $0.40) — and 5% of
+      // every later one, for life (creditReferralWithdrawalCommission
+      // — idempotent per withdrawal, so this can never double-pay).
+      // Rejected withdrawals pay nothing.
       if (args.decision === "approved") {
         await creditReferralWithdrawalCommission(db, w);
       }
@@ -10252,7 +10270,7 @@ export const Actions = {
 
   adminApproveHelpMessage: defineAction({
     description:
-      "Approves one user help appeal after the admin has read and solved it.",
+      "Approves one user help appeal after the admin has read and solved it. The user gets a bell notification (kind \"help\", target Help) saying the request was accepted and a reply was sent to their email.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       messageId: z.number().int().positive(),
@@ -10270,10 +10288,34 @@ export const Actions = {
       if (!msg) throw new Error("That message no longer exists.");
       if (msg.sender !== "user")
         throw new Error("Only a user's own appeal can be approved.");
-      await db
-        .update(schema.messages)
-        .set({ status: "approved", readByAdmin: 1 })
-        .where(eq(schema.messages.id, args.messageId));
+      // Already approved: approving twice must not send the user a
+      // second bell notification (same guard as adminDecideWithdrawal).
+      if (msg.status === "approved")
+        throw new Error("This request was already approved.");
+      // Per-user bell notification, created in the SAME batch as the
+      // approval (owner order 2026-11-30) — the user is told their
+      // help request was accepted and a reply was sent to their
+      // email, and tapping it opens Help. Only this user ever sees
+      // it (getAnnouncements filters by userId). The wording assumes
+      // the normal flow — the admin replies by email (adminReply)
+      // and then approves; Approve itself sends no email, so an
+      // approval with no reply first would tell the user a reply was
+      // sent when none was. Only Accept sends this — Help has no
+      // Reject action, so there is no reject notice to build.
+      await db.batch([
+        db
+          .update(schema.messages)
+          .set({ status: "approved", readByAdmin: 1 })
+          .where(eq(schema.messages.id, args.messageId)),
+        db.insert(schema.announcements).values({
+          kind: "help",
+          userId: msg.userId,
+          title: "Your request accepted",
+          body: "Your help request has been accepted. The TapOne team has sent a reply to your email.",
+          // Tap → Help ("help"), where the thread shows Approved.
+          target: "help",
+        }),
+      ]);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -11049,8 +11091,11 @@ export const Actions = {
           // "contest" added for auto-settle winner notices (kind
           // "contest", target "contest" / "affiliate-contest") — the
           // bell would otherwise fail response validation on a
-          // contest prize row and show nothing at all.
-          kind: z.enum(["announcement", "event", "withdrawal", "contest"]),
+          // contest prize row and show nothing at all. "help" added
+          // the same way for help-request accepted notices (kind
+          // "help", target "help") — without it the bell would fail
+          // validation on a help row and show nothing at all.
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help"]),
           title: z.string(),
           body: z.string(),
           // Deep-link target: the dashboard tab id the bell opens on
@@ -11143,8 +11188,10 @@ export const Actions = {
           id: z.number(),
           // "contest" added — per-user contest winner notices are
           // stored in the same table, so the Admin list must accept
-          // the kind even though Admin never creates it.
-          kind: z.enum(["announcement", "event", "withdrawal", "contest"]),
+          // the kind even though Admin never creates it. "help"
+          // added the same way (help-request accepted notices are
+          // per-user rows too, created server-side only).
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help"]),
           title: z.string(),
           body: z.string(),
           createdAt: z.string(),

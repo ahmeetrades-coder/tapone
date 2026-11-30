@@ -303,11 +303,17 @@ export const chatBlocks = sqliteTable("chat_blocks", {
 // announcements — the notification bell. Most rows are owner broadcasts
 // (userId null): every row is shown to ALL users. kind is "announcement"
 // (news, e.g. "withdraw will be late") or "event" (an upcoming event).
-// "withdrawal" and "contest" are per-user kinds created server-side
-// only: a withdraw approve/reject notice, and a contest winner prize
-// notice (auto-settle, 2026-11-29) — never created from Admin, and
+// "withdrawal", "contest" and "help" are per-user kinds created
+// server-side only: a withdraw approve/reject notice, a contest winner
+// prize notice (auto-settle, 2026-11-29), and a help-request accepted
+// notice (owner order 2026-11-30) — never created from Admin, and
 // never listed in the admin Announcements panel (the admin create /
 // update request enums still accept announcement / event only).
+// NOTE: this enum is TypeScript-only — the SQLite column is plain
+// text with no CHECK constraint (see drizzle/0021), so adding a kind
+// needs NO migration; the getAnnouncements / adminListAnnouncements
+// response enums in actions.ts must list it too, or the bell fails
+// response validation on such a row and shows nothing at all.
 // The admin creates, edits and deletes them from Admin → Announcements;
 // posting one needs no code change or redeploy — it reaches every user
 // immediately. Rows with a userId set are PER-USER notifications, not
@@ -318,7 +324,7 @@ export const chatBlocks = sqliteTable("chat_blocks", {
 export const announcements = sqliteTable("announcements", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   kind: text("kind", {
-    enum: ["announcement", "event", "withdrawal", "contest"],
+    enum: ["announcement", "event", "withdrawal", "contest", "help"],
   })
     .notNull()
     .default("announcement"),
@@ -332,8 +338,8 @@ export const announcements = sqliteTable("announcements", {
   // no destination: tapping only marks it read, as before. Set
   // server-side when the notification is created (proof invite →
   // "contact"; withdraw approve/reject → "withdraw"; contest prize →
-  // "contest" / "affiliate-contest"). Broadcasts
-  // and older rows have NULL.
+  // "contest" / "affiliate-contest"; help accepted → "help").
+  // Broadcasts and older rows have NULL.
   target: text("target"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
