@@ -614,7 +614,7 @@ function DashboardHome({
       {homeVisible(controls, "balance") && (
       <section className="mt-5 overflow-hidden rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)] sm:p-7" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">
+        <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[#f38e3f] sm:text-5xl">
           {fmt(user.balanceCents)}
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
@@ -1073,7 +1073,11 @@ function ContentSection({
           aria-label={meta.title}
         >
           {chunk3(allItems).map((page, pi) => (
-            <div key={pi} className="grid w-full shrink-0 snap-start grid-cols-3 gap-3 sm:gap-4" role="listitem">
+            <div
+              key={pi}
+              className={`grid w-full shrink-0 snap-start gap-3 sm:gap-4 ${page.length === 1 ? "grid-cols-1" : page.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}
+              role="listitem"
+            >
               {page.map((item, ci) => (
                 <OfferwallCard key={item.id} item={item} tint={pi * 3 + ci} />
               ))}
@@ -2084,7 +2088,7 @@ function WithdrawTab({ token }: { token: string }) {
 
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold text-[var(--text)]">
+        <p className="mt-1 font-display text-4xl font-extrabold text-[#f38e3f]">
           {info.data ? fmt(info.data.balanceCents) : "…"}
         </p>
       </section>
@@ -2319,12 +2323,16 @@ function contestRowTint(rank: number): string {
 }
 
 // Prize ticket colours, like the reference boards: gold for 1st,
-// silver-grey for 2nd, bronze for 3rd, TapOne orange for the rest.
+// silver-grey for 2nd, bronze for 3rd, pale ticket for the rest. The
+// prize AMOUNT text on every ticket is the reference's light orange
+// #f38e3f (owner order 2026-11-30, sampled from his $120 DAILY
+// screenshot) — the same light amount text as the banner and the
+// standings, in Daily and Affiliate alike.
 function contestTicketCls(rank: number): string {
-  if (rank === 1) return "bg-[#fdf3c4] text-[var(--brand-deep)] dark:bg-[#3a2f10]";
-  if (rank === 2) return "bg-[#efedf7] text-[var(--dim)] dark:bg-[#2b2836]";
-  if (rank === 3) return "bg-[#fbeed3] text-[#a06a1c] dark:bg-[#33261a] dark:text-[#d99a4e]";
-  return "bg-[#fdf3d9] text-[var(--brand-deep)] dark:bg-[#332619]";
+  if (rank === 1) return "bg-[#fdf3c4] text-[#f38e3f] dark:bg-[#3a2f10]";
+  if (rank === 2) return "bg-[#efedf7] text-[#f38e3f] dark:bg-[#2b2836]";
+  if (rank === 3) return "bg-[#fbeed3] text-[#f38e3f] dark:bg-[#33261a]";
+  return "bg-[#fdf3d9] text-[#f38e3f] dark:bg-[#332619]";
 }
 
 // Prize ticket: pale ticket badge with a dashed perforation stub on the
@@ -2340,17 +2348,44 @@ function PrizeTicket({ rank, prizeCents }: { rank: number; prizeCents: number })
   );
 }
 
+// Laurel sprig beside the contest pool, drawn as original inline SVG
+// (owner order 2026-11-30 — the reference banner has faint laurel
+// branches flanking the amount; pale tan, same look, no copied image).
+function ContestLaurel({ flip }: { flip?: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 40 72"
+      className={`pointer-events-none absolute top-1/2 h-14 w-7 -translate-y-1/2 text-[#e3cf9e] opacity-70 ${flip ? "right-3 -scale-x-100" : "left-3"}`}
+    >
+      <path d="M20 68 C 14 52, 14 30, 20 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <ellipse cx="13" cy="56" rx="6" ry="3" fill="currentColor" transform="rotate(-35 13 56)" />
+      <ellipse cx="27" cy="50" rx="6" ry="3" fill="currentColor" transform="rotate(35 27 50)" />
+      <ellipse cx="13" cy="42" rx="6" ry="3" fill="currentColor" transform="rotate(-35 13 42)" />
+      <ellipse cx="27" cy="36" rx="6" ry="3" fill="currentColor" transform="rotate(35 27 36)" />
+      <ellipse cx="13" cy="28" rx="6" ry="3" fill="currentColor" transform="rotate(-35 13 28)" />
+      <ellipse cx="27" cy="22" rx="6" ry="3" fill="currentColor" transform="rotate(35 27 22)" />
+      <ellipse cx="20" cy="12" rx="5" ry="3" fill="currentColor" />
+    </svg>
+  );
+}
+
 // White banner with the pool in big orange type and the period word
-// (owner order 2026-11-30 — the cream fill read as a solid yellow block;
-// the reference banner is white, #ffffff sampled from his screenshot).
-// under it — the heading of both contest boards.
+// under it — the heading of both contest boards. (Owner order
+// 2026-11-30: the reference banner is white with faint laurels; the
+// amount is the reference's light orange #f38e3f, sampled from his
+// $120 DAILY screenshot — not TapOne's darker brand-deep. Same size on
+// mobile and desktop: text-4xl everywhere, py-3, ~99px tall like the
+// reference's 198px strip.)
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
   return (
     <div
-      className="bg-white px-6 py-4 text-center dark:bg-[#2b2118]"
+      className="relative bg-white px-6 py-3 text-center dark:bg-[#2b2118]"
       style={{ clipPath: "polygon(4% 0, 96% 0, 100% 100%, 0 100%)" }}
     >
-      <p className="font-display text-4xl font-extrabold tabular-nums text-[var(--brand-deep)] sm:text-5xl">
+      <ContestLaurel />
+      <ContestLaurel flip />
+      <p className="font-display text-4xl font-extrabold tabular-nums text-[#f38e3f]">
         {fmt(totalCents)}
       </p>
       <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
@@ -2459,7 +2494,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   flagEmoji={s.flagEmoji}
                   isMe={s.isMe}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[var(--ink)]">
+                    <span className="font-display text-lg font-bold tabular-nums text-[#f38e3f]">
                       {fmt(s.earnedCents)}
                     </span>
                   }
@@ -2482,7 +2517,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   pictureUrl={user.pictureUrl}
                   flagEmoji={user.flagEmoji}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[var(--ink)]">
+                    <span className="font-display text-lg font-bold tabular-nums text-[#f38e3f]">
                       {fmt(d.myEarnedCents)}
                     </span>
                   }
@@ -2558,7 +2593,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                       <span className={s.rank === 1 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"}>
                         {Icons.users("h-5 w-5")}
                       </span>
-                      <span className="text-[var(--ink)]">{s.validInvites}</span>
+                      <span className="text-[#f38e3f]">{s.validInvites}</span>
                     </span>
                   }
                   prizeCents={s.prizeCents}
@@ -2582,7 +2617,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   stat={
                     <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
                       <span className="text-[var(--dim)]">{Icons.users("h-5 w-5")}</span>
-                      <span className="text-[var(--ink)]">{d.myValidInvites}</span>
+                      <span className="text-[#f38e3f]">{d.myValidInvites}</span>
                     </span>
                   }
                   prizeCents={d.myPrizeCents}
@@ -2617,7 +2652,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="font-display text-base font-bold">
+        <span className="font-display text-base font-bold text-[#f38e3f]">
           ⭐ Lv.{d?.level ?? "–"}
           {d?.title && <span className="ml-2 text-sm font-semibold text-[var(--brand-deep)]">{d.title}</span>}
         </span>
@@ -2805,16 +2840,18 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Level & Privileges")}</h1>
+      {d && d.titles.length > 0 && (
+        <p className="mt-2 inline-block rounded-full bg-[var(--pill)] px-3.5 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+          {tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
+        </p>
+      )}
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {t("Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically")}
-        {d && d.titles.length > 0
-          ? ` — ${tf("{0} in total across all {1} titles", fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)), d.titles.length)}`
-          : ""}
         {" "}{t("— and it is saved in your history, not just shown here.")}
       </p>
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Your level">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Your level")}</p>
-        <p className="mt-1 font-display text-5xl font-extrabold text-[var(--text)]">
+        <p className="mt-1 font-display text-5xl font-extrabold text-[#f38e3f]">
           {d ? `Lv.${d.level}` : "…"}
           {d?.title && (
             <span className="ml-3 align-middle font-display text-xl font-extrabold text-[var(--brand-deep)]">
@@ -2845,7 +2882,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         <h2 className="font-display text-lg font-bold">{t("Titles & Level Rewards")}</h2>
 {d && shown ? (
           <div className="mt-3 overflow-hidden rounded-3xl ring-1 ring-[var(--border)]">
-            <div className="relative px-4 pb-5 pt-6 text-center" style={{ background: theme.banner }}>
+            <div className="relative px-4 pb-5 pt-4 text-center" style={{ background: theme.banner }}>
               <button
                 type="button"
                 aria-label="Previous title"
@@ -2867,16 +2904,18 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
               <p className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
                 {shown.name}
               </p>
-              <div className="mt-4 flex justify-center">
+              <div className="mt-2 flex justify-center">
                 <TitleBadge name={shown.name} />
               </div>
-              <p className="mt-4 flex flex-wrap items-center justify-center gap-3 text-white">
-                <span className="font-display text-lg font-bold">Lv.{d.level}</span>
+              <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
+                {shown.current && (
+                  <span className="font-display text-lg font-bold">Lv.{d.level}</span>
+                )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-bold">
                   Unlocks at Level {shown.level.toLocaleString()}
                 </span>
               </p>
-              <div className="mt-5 flex items-center justify-center gap-2">
+              <div className="mt-3 flex items-center justify-center gap-2">
                 {titles.map((t, i) => (
                   <button
                     key={t.name}
@@ -2931,9 +2970,6 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
           {t("Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.")}
-          {d && d.titles.length > 0
-            ? ` ${tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}`
-            : ""}
           {" "}{t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
         </p>
       </section>
@@ -3304,7 +3340,7 @@ function ProfileTab({
 
         <div className="mt-4 rounded-2xl bg-[var(--surface-2)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-base font-bold">
+            <p className="font-display text-base font-bold text-[#f38e3f]">
               Lv.{d?.level ?? user.level}
               {d?.title && <span className="ml-2 text-[var(--brand-deep)]">{d.title}</span>}
             </p>
@@ -3337,7 +3373,7 @@ function ProfileTab({
                 {Icons.piggy("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold">
+                <span className="block font-display text-2xl font-extrabold text-[#f38e3f]">
                   {fmt(user.balanceCents)}
                 </span>
                 <span className="block text-sm font-semibold text-[var(--dim)]">
@@ -3357,7 +3393,7 @@ function ProfileTab({
                 {Icons.wallet("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold">
+                <span className="block font-display text-2xl font-extrabold text-[#f38e3f]">
                   {stats.data ? fmt(stats.data.totalCashoutCents) : "…"}
                 </span>
                 <span className="block text-sm font-semibold text-[var(--dim)]">
