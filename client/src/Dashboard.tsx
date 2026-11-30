@@ -920,12 +920,12 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
 // The tint cycles by CARD INDEX — never by wall name — so any wall the
 // owner adds later from Admin gets the same look automatically.
 const WALL_TINTS = [
-  "to-emerald-50 dark:to-emerald-950/60",
-  "to-teal-50 dark:to-teal-950/60",
-  "to-violet-50 dark:to-violet-950/60",
-  "to-orange-50 dark:to-orange-950/60",
-  "to-pink-50 dark:to-pink-950/60",
-  "to-sky-50 dark:to-sky-950/60",
+  "bg-emerald-50 dark:bg-emerald-950/60",
+  "bg-teal-50 dark:bg-teal-950/60",
+  "bg-violet-50 dark:bg-violet-950/60",
+  "bg-orange-50 dark:bg-orange-950/60",
+  "bg-pink-50 dark:bg-pink-950/60",
+  "bg-sky-50 dark:bg-sky-950/60",
 ];
 
 // Chunk into pages of 3 (owner order 2026-11-30): exactly 3 wall cards
@@ -980,10 +980,11 @@ function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) 
       </span>
     </>
   );
-  // Screenshot look (owner order 2026-11-30): white rounded card, soft
-  // pastel wash from the top, logo centred, name dark bold at the
-  // bottom. Card is 3:4, the ratio measured off the reference picture (254x340 in the owner's screenshot).
-  const cls = `relative flex aspect-[3/4] flex-col rounded-3xl bg-linear-to-b from-[var(--surface)] ${wash} ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]`;
+  // Reference look (owner order 2026-11-30, from his rewardjoy "Offer
+  // Partners" screenshot): solid pastel fills the WHOLE card, logo
+  // centred, name dark bold at the bottom — no white top, no border
+  // box. Card is 3:4, moderate rounding (rounded-2xl, not rounded-3xl).
+  const cls = `relative flex aspect-[3/4] flex-col rounded-2xl ${wash} transition hover:ring-1 hover:ring-[var(--brand)]`;
   return item.url ? (
     <a
       href={item.url}
@@ -1336,11 +1337,12 @@ function PlatformIcon({
 }
 
 /**
- * One carousel row: scrolls left/right with arrow buttons. Each game
- * is rendered exactly once — an earlier version duplicated the row's
- * content so scrolling wrapped around seamlessly (the TimeBucks
- * loop), which made every game appear twice; removed 2026-11-25
- * (owner order: no duplicates).
+ * One carousel row: swipe/scroll only — NO arrow buttons (owner order
+ * 2026-11-30: the left/right arrows were never asked for, removed).
+ * Each game is rendered exactly once — an earlier version duplicated
+ * the row's content so scrolling wrapped around seamlessly (the
+ * TimeBucks loop), which made every game appear twice; removed
+ * 2026-11-25 (owner order: no duplicates).
  */
 function LoopRow<T,>({
   items,
@@ -1354,28 +1356,8 @@ function LoopRow<T,>({
   keyOf: (item: T) => string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const nudge = (dir: 1 | -1) =>
-    ref.current?.scrollBy({ left: dir * 340, behavior: "smooth" });
   return (
     <div>
-      <div className="mb-2 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => nudge(-1)}
-          aria-label={`Scroll ${label} left`}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
-        >
-          {Icons.chevronLeft("h-5 w-5")}
-        </button>
-        <button
-          type="button"
-          onClick={() => nudge(1)}
-          aria-label={`Scroll ${label} right`}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
-        >
-          {Icons.chevronRight("h-5 w-5")}
-        </button>
-      </div>
       <div
         ref={ref}
         className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -2373,8 +2355,9 @@ function ContestLaurel({ flip }: { flip?: boolean }) {
 // White banner with the pool in big orange type and the period word
 // under it — the heading of both contest boards. (Owner order
 // 2026-11-30: the reference banner is white with faint laurels; the
-// amount is #626262, sampled from his latest screenshot's amounts list
-// (owner order 2026-11-30) — soft grey. Same size on
+// amount is the reference's light orange #f38e3f, sampled from his
+// $120 DAILY screenshot (owner correction 2026-11-30: the banner amounts
+// stay yellow — only the standings/ticket amounts are #626262). Same size on
 // mobile and desktop: text-4xl everywhere, py-3, ~99px tall like the
 // reference's 198px strip.)
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
@@ -2385,7 +2368,7 @@ function ContestBanner({ totalCents, period }: { totalCents: number; period: str
     >
       <ContestLaurel />
       <ContestLaurel flip />
-      <p className="font-display text-4xl font-extrabold tabular-nums text-[#626262]">
+      <p className="font-display text-4xl font-extrabold tabular-nums text-[#f38e3f]">
         {fmt(totalCents)}
       </p>
       <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
@@ -2654,7 +2637,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       <span className="flex items-center justify-between gap-3">
         <span className="font-display text-base font-bold text-[#626262]">
           ⭐ Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ml-2 text-sm font-semibold text-[var(--brand-deep)]">{d.title}</span>}
+          {d?.title && <span className="ml-2 text-sm font-semibold text-[#626262]">{d.title}</span>}
         </span>
         <span className="text-sm font-bold text-[var(--brand-deep)]">{t("Privileges →")}</span>
       </span>
@@ -2854,7 +2837,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         <p className="mt-1 font-display text-5xl font-extrabold text-[#626262]">
           {d ? `Lv.${d.level}` : "…"}
           {d?.title && (
-            <span className="ml-3 align-middle font-display text-xl font-extrabold text-[var(--brand-deep)]">
+            <span className="ml-3 align-middle font-display text-xl font-extrabold text-[#626262]">
               {d.title}
             </span>
           )}
@@ -3340,9 +3323,9 @@ function ProfileTab({
 
         <div className="mt-4 rounded-2xl bg-[var(--surface-2)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-base font-bold text-[#f38e3f]">
+            <p className="font-display text-base font-bold text-[#626262]">
               Lv.{d?.level ?? user.level}
-              {d?.title && <span className="ml-2 text-[var(--brand-deep)]">{d.title}</span>}
+              {d?.title && <span className="ml-2 text-[#626262]">{d.title}</span>}
             </p>
             <button
               type="button"
@@ -3373,7 +3356,7 @@ function ProfileTab({
                 {Icons.piggy("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold text-[#f38e3f]">
+                <span className="block font-display text-2xl font-extrabold text-[#626262]">
                   {fmt(user.balanceCents)}
                 </span>
                 <span className="block text-sm font-semibold text-[var(--dim)]">
@@ -3393,7 +3376,7 @@ function ProfileTab({
                 {Icons.wallet("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold text-[#f38e3f]">
+                <span className="block font-display text-2xl font-extrabold text-[#626262]">
                   {stats.data ? fmt(stats.data.totalCashoutCents) : "…"}
                 </span>
                 <span className="block text-sm font-semibold text-[var(--dim)]">
