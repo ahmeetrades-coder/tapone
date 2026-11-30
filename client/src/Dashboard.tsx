@@ -8,6 +8,7 @@ import { CONTEST_UNLOCK_CENTS, contestUnlockProgress, isContestUnlocked } from "
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import { FooterThemePill, Wordmark } from "./App";
+import gemBlockPuzzleClean from "./assets/gem-block-puzzle-clean.webp";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -1358,6 +1359,33 @@ function fmtCardPrice(cents: number): string {
   return `$${(cents / 100).toFixed(2).replace(/\.?0+$/, "")}`;
 }
 
+// Gem Block Puzzle (owner order 2026-11-30): the supplier's own icon
+// file (api.lootably.com image 81-260071, via the Offerwall.GG feed)
+// has solid black corners baked in — verified pixel-by-pixel, all
+// four corners pure black and opaque — so the card showed black
+// triangles at all four corners. The cleaned local copy
+// (gem-block-puzzle-clean.webp) has only those corner pixels made
+// transparent; the art in the middle is bit-identical. Matching is
+// by the supplier image id in the URL, with the title as a fallback,
+// so it covers the game on both the Android and iOS tabs (same game,
+// same image, different payout per platform). Every other game keeps
+// its own feed image. The same helper is also used for the GamePopup /
+// FeedGamePopup large thumbnails (owner order 2026-11-30), so tapping
+// the card shows the cleaned image in the popup too.
+const GEM_BLOCK_PUZZLE_IMAGE_ID = "81-260071";
+function cleanedGameImageUrl(
+  imageUrl: string | null | undefined,
+  title: string | null | undefined,
+): string | undefined {
+  if (!imageUrl) return undefined;
+  if (
+    imageUrl.includes(GEM_BLOCK_PUZZLE_IMAGE_ID) ||
+    title === "Gem Block Puzzle"
+  )
+    return gemBlockPuzzleClean;
+  return imageUrl;
+}
+
 /**
  * One game card (reference-picture design, owner order 2026-11-30):
  * large square artwork on top, the title below it in dark text, and
@@ -1389,7 +1417,7 @@ function GameCard({
       <span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
           <img
-            src={item.imageUrl}
+            src={cleanedGameImageUrl(item.imageUrl, item.title)}
             alt={item.title}
             // Fix round 2 (2026-11-29, owner order — final): the
             // whole picture sits INSIDE its box — object-contain
@@ -1440,8 +1468,11 @@ function FeedGameCard({
   onOpen: () => void;
 }) {
   const [imgOk, setImgOk] = useState(true);
-  const art = game.imageUrl ?? game.providerImageUrl;
   const title = game.title ?? game.provider;
+  const art = cleanedGameImageUrl(
+    game.imageUrl ?? game.providerImageUrl,
+    title,
+  );
   return (
     <button
       type="button"
@@ -1530,7 +1561,7 @@ function GamePopup({
         </div>
         {item.imageUrl && (
           <img
-            src={item.imageUrl}
+            src={cleanedGameImageUrl(item.imageUrl, item.title)}
             alt={item.title}
             className="aspect-video w-full object-cover"
           />
@@ -1660,7 +1691,10 @@ function FeedGamePopup({
   // callback URL to carry &offerId={offerId}&goalId={goalId}.
   const completed = new Set(d?.completedGoalIds ?? []);
   const total = d?.found ? d.totalCents : game.payoutCents;
-  const art = d?.imageUrl ?? game.imageUrl ?? game.providerImageUrl;
+  const art = cleanedGameImageUrl(
+    d?.imageUrl ?? game.imageUrl ?? game.providerImageUrl,
+    title,
+  );
   const playUrl = d?.url ?? game.url;
   return (
     <div
@@ -3609,7 +3643,7 @@ function NotificationBell({
                         className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
                           a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
-                            : a.kind === "withdrawal"
+                            : a.kind === "withdrawal" || a.kind === "help"
                               ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
@@ -3620,7 +3654,9 @@ function NotificationBell({
                             ? "Withdrawal"
                             : a.kind === "contest"
                               ? "Contest"
-                              : "Announcement"}
+                              : a.kind === "help"
+                                ? "Help"
+                                : "Announcement"}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -3648,6 +3684,17 @@ function NotificationBell({
                           className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
                         >
                           {Icons.gift("h-4 w-4")}
+                        </span>
+                      )}
+                      {/* Help icon (owner order 2026-11-30): help-request
+                          accepted notices (kind "help", target "help")
+                          show the same mail icon the Help menu uses. */}
+                      {a.kind === "help" && (
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                        >
+                          {Icons.mail("h-4 w-4")}
                         </span>
                       )}
                       <span>{a.title}</span>
