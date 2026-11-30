@@ -1044,9 +1044,6 @@ function ContentSection({
     <div>
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t(heading ?? meta.title)}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        {t("Showing what's available for your account. This space fills as partners are approved and added.")}
-      </p>
       <div className="mt-5">
         <SectionStats token={token} kind={kind} />
       </div>
@@ -1930,9 +1927,6 @@ function GamesSection({ token }: { token: string }) {
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Games")}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        {t("Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.")}
-      </p>
       <div className="mt-5">
         <SectionStats token={token} kind="game" />
       </div>
@@ -2935,8 +2929,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-          {t("Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.")}
-          {" "}{t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
+          {t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
         </p>
       </section>
 
@@ -3293,7 +3286,7 @@ function ProfileTab({
             </form>
           )}
           <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-            {t("This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —")}{" "}
+            {t("You can change your username 3 times in total —")}{" "}
             <strong className="text-[var(--text)]">
               {user.nameChangesLeft}{" "}
               {t(user.nameChangesLeft === 1 ? "change" : "changes")} {t("left")}
