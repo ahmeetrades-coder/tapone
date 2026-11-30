@@ -1349,11 +1349,25 @@ function LoopRow<T,>({
   );
 }
 
+// Card price, reference-picture style: "$20.8", not "$20.80". The
+// shared fmt() always keeps two decimals, but the Playtime card shows
+// the price the way the reference card does — trailing zeros trimmed,
+// so $20.80 -> $20.8, $3.00 -> $3, $2.45 stays $2.45. Only the card
+// price uses this; popups, balances and everything else keep fmt().
+function fmtCardPrice(cents: number): string {
+  return `$${(cents / 100).toFixed(2).replace(/\.?0+$/, "")}`;
+}
+
 /**
- * One game card (TimeBucks model): large square artwork on top, the
- * title below it, the total payout in large bold green at the bottom
- * left and a small platform icon at the bottom right. The card itself
- * is the button — no Start button, no description, no rating.
+ * One game card (reference-picture design, owner order 2026-11-30):
+ * large square artwork on top, the title below it in dark text, and
+ * the total payout in large bold orange below the title. Nothing
+ * else in the card — no platform icon, no provider name, no
+ * description, no rating. The card itself is the button.
+ *
+ * Picture fit is Fix Round 2 (2026-11-29, unchanged): the whole
+ * picture sits INSIDE its box — object-contain with a small uniform
+ * padding, no blurred backdrop, no crop, no white/black corners.
  */
 function GameCard({
   item,
@@ -1402,14 +1416,8 @@ function GameCard({
         <span className="block truncate font-display text-sm font-bold text-[var(--text)]">
           {item.title}
         </span>
-        <span className="mt-1.5 flex items-end justify-between gap-2">
-          <span className="font-display text-lg font-extrabold leading-none text-green-600 dark:text-green-400">
-            {fmt(total)}
-          </span>
-          <PlatformIcon
-            platform={item.platform}
-            className="h-[18px] w-[18px] flex-none text-[var(--dim)]"
-          />
+        <span className="mt-1 block font-display text-lg font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]">
+          {fmtCardPrice(total)}
         </span>
       </span>
     </button>
@@ -1418,11 +1426,11 @@ function GameCard({
 
 /**
  * One game from a partner's own items feed (listGameFeed): the same
- * card as an admin-added game — artwork, title, payout — but tapping
- * it now opens the payout popup first (FeedGamePopup), exactly like
- * an admin-added game, instead of jumping straight out to the
- * game's own link. PLAY AND EARN inside the popup is what opens
- * the link.
+ * reference-picture card as an admin-added game — artwork, title,
+ * orange payout — but tapping it now opens the payout popup first
+ * (FeedGamePopup), exactly like an admin-added game, instead of
+ * jumping straight out to the game's own link. PLAY AND EARN inside
+ * the popup is what opens the link.
  */
 function FeedGameCard({
   game,
@@ -1465,13 +1473,8 @@ function FeedGameCard({
         <span className="block truncate font-display text-sm font-bold text-[var(--text)]">
           {title}
         </span>
-        <span className="mt-1.5 flex items-end justify-between gap-2">
-          <span className="font-display text-lg font-extrabold leading-none text-green-600 dark:text-green-400">
-            {fmt(game.payoutCents)}
-          </span>
-          <span className="min-w-0 truncate text-xs font-semibold text-[var(--dim)]">
-            {game.provider}
-          </span>
+        <span className="mt-1 block font-display text-lg font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]">
+          {fmtCardPrice(game.payoutCents)}
         </span>
       </span>
     </button>
@@ -3340,7 +3343,7 @@ function RedeemTab({ token }: { token: string }) {
                 </p>
                 {proofs.data.facebook === "pending" ? (
                   <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                    Pending review — your proof is waiting for the owner.
+                    Pending review — your proof is waiting for review.
                   </p>
                 ) : (
                   <form
@@ -3416,7 +3419,7 @@ function RedeemTab({ token }: { token: string }) {
                 </p>
                 {proofs.data.trustpilot === "pending" ? (
                   <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                    Pending review — your proof is waiting for the owner.
+                    Pending review — your proof is waiting for review.
                   </p>
                 ) : (
                   <form
@@ -3677,6 +3680,7 @@ function NotificationBell({
 function HelpTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState("");
+  const [offerToken, setOfferToken] = useState("");
   const [body, setBody] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -3713,6 +3717,7 @@ function HelpTab({ token }: { token: string }) {
       return api.sendHelpMessage({
         token,
         subject: subject.trim(),
+        offerToken: offerToken.trim(),
         body: body.trim(),
         imageDataBase64: imageData.dataBase64,
         imageMimeType: imageData.mimeType,
@@ -3720,6 +3725,7 @@ function HelpTab({ token }: { token: string }) {
     },
     onSuccess: () => {
       setSubject("");
+      setOfferToken("");
       setBody("");
       setImageFile(null);
       setImagePreview(null);
@@ -3747,6 +3753,13 @@ function HelpTab({ token }: { token: string }) {
           setSent(false);
           if (!subject.trim()) {
             setFormError("Please choose a subject.");
+            return;
+          }
+          // Offer Token is REQUIRED (owner order 2026-11-30): the
+          // message does not send without one. The word "required"
+          // is deliberately NOT shown on the field or its hint.
+          if (!offerToken.trim()) {
+            setFormError("Please enter your Offer Token.");
             return;
           }
           if (!body.trim()) {
@@ -3787,6 +3800,21 @@ function HelpTab({ token }: { token: string }) {
           </select>
         </div>
         <div className="mt-3">
+          <label htmlFor="help-offer-token" className="text-sm font-semibold">
+            Offer Token
+          </label>
+          <input
+            id="help-offer-token"
+            type="text"
+            value={offerToken}
+            onChange={(e) => setOfferToken(e.target.value)}
+            placeholder="e.g. OT-XXXXXXXXXX"
+            autoComplete="off"
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+          />
+          <p className="mt-1 text-xs text-[var(--dim)]">Your Offer Token ID is in your Profile.</p>
+        </div>
+        <div className="mt-3">
           <label htmlFor="help-body" className="text-sm font-semibold">
             Message
           </label>
@@ -3802,7 +3830,7 @@ function HelpTab({ token }: { token: string }) {
         </div>
         <div className="mt-3">
           <label htmlFor="help-image" className="text-sm font-semibold">
-            Photo <span className="font-normal text-[var(--dim)]">(required — a screenshot of the problem)</span>
+            Photo
           </label>
           <input
             id="help-image"
@@ -3991,7 +4019,7 @@ function LiveChatPanel({ token }: { token: string }) {
         <span className="min-w-0 flex-1">
           <span className="block font-display text-base font-bold">Live Chat</span>
           <span className="block text-sm text-[var(--dim)]">
-            Chat with other TapOne users — tap to open.
+            Chat with TapOne team — tap to open.
           </span>
         </span>
         <span className="shrink-0 text-sm font-bold text-[var(--brand)]">

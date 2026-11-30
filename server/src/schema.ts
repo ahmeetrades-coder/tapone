@@ -255,6 +255,11 @@ export const messages = sqliteTable("messages", {
   // Optional screenshot / photo the user attached to a help appeal
   // (blob URL, same storage as profile pictures).
   imageUrl: text("image_url"),
+  // Offer Token the user typed into the Help form (owner order
+  // 2026-11-30): required at send time, shown to the admin in the
+  // Inbox thread next to the sender's details. NULL for appeals sent
+  // before this field existed, and for admin replies.
+  offerToken: text("offer_token"),
   // Help-appeal status: "pending" until the admin approves the appeal
   // in the Inbox; admin replies are stored as "approved".
   status: text("status").notNull().default("pending"),
@@ -761,6 +766,18 @@ export const affiliateWithdrawalCommissions = sqliteTable(
 //     (merged with real valid invites for that week, clamped at 0).
 //     NO fake invitee account and NO fake withdrawal is ever
 //     created — the count lives only here.
+//   - "balance_cents": cents added to / removed from the user's
+//     dollar balance by "Adjust balance" (owner order 2026-11-30).
+//     Written whenever the balance actually moves — an add (any
+//     "counts in" choice) or a Balance-only debit. Read by NOTHING:
+//     audit only, shown in Admin → Users → "Check-in & contests"
+//     → Recent adjustments. period_key is the UTC day (audit only).
+//   - "lifetime_cents": cents added to / removed from the user's
+//     lifetime earnings (Top 100 total) by "Lifetime earnings"
+//     (owner order 2026-11-30). period_key is always "lifetime".
+//     Read by NOTHING: audit only, shown in the same Recent
+//     adjustments list. The lifetime total itself lives on the user
+//     row (total_earned_cents), not in these rows.
 // A negative delta may offset real earnings / real invites (that is
 // how "reduce" and "set to zero" work on a user who already earned
 // or invited), but every consumer clamps the merged total at zero,
@@ -775,6 +792,8 @@ export const adminAdjustments = sqliteTable("admin_adjustments", {
       "daily_cents",
       "affiliate_cents",
       "affiliate_invites",
+      "balance_cents",
+      "lifetime_cents",
     ],
   }).notNull(),
   periodKey: text("period_key").notNull().default(""),

@@ -869,23 +869,52 @@ function UsersTab({ token }: { token: string }) {
     onError: (e) => setRowError(e.message),
   });
 
+  // "Adjust balance" (owner order 2026-11-30): separate Add /
+  // Reduce / Set to zero buttons, like the "Check-in & contests"
+  // panel below — the old minus-sign debit was confusing. The
+  // amount is always typed positive; Reduce sends it negative to
+  // the server, and Set to zero sends minus the whole current
+  // balance. Set to zero is ALWAYS Balance-only (countsIn "none"),
+  // whatever the dropdown says — it must clear the whole balance,
+  // and a section debit never touches the balance.
   const adjust = useMutation({
-    mutationFn: async (userId: number) => {
-      const dollars = Number.parseFloat(adjustAmount);
-      if (!Number.isFinite(dollars) || dollars === 0)
-        throw new Error("Enter an amount (use a minus sign to debit).");
+    mutationFn: async (input: {
+      userId: number;
+      mode: "add" | "reduce" | "zero";
+    }) => {
+      let amountCents: number;
+      let countsIn = adjustCountsIn;
+      if (input.mode === "zero") {
+        const balanceCents =
+          users.data?.users.find((x) => x.id === input.userId)
+            ?.balanceCents ?? 0;
+        if (balanceCents <= 0)
+          throw new Error("Balance is already $0.00.");
+        amountCents = -balanceCents;
+        countsIn = "none";
+      } else {
+        const dollars = Number.parseFloat(adjustAmount);
+        if (!Number.isFinite(dollars) || dollars <= 0)
+          throw new Error("Enter an amount above $0.00.");
+        amountCents =
+          Math.round(dollars * 100) * (input.mode === "reduce" ? -1 : 1);
+      }
       return api.adminAdjustBalance({
         adminToken: token,
-        userId,
-        amountCents: Math.round(dollars * 100),
+        userId: input.userId,
+        amountCents,
         note: adjustNote.trim() || "Admin adjustment",
-        countsIn: adjustCountsIn,
+        countsIn,
       });
     },
-    onSuccess: () => {
-      const dollars = Number.parseFloat(adjustAmount);
-      const isDebit = Number.isFinite(dollars) && dollars < 0;
-      if (isDebit && adjustCountsIn !== "none") {
+    onSuccess: (_d, input) => {
+      if (input.mode === "zero") {
+        // A Balance-only debit also reduces today's Daily Contest
+        // and the open check-in progress (owner order 2026-11-29).
+        setRowOk(
+          `Balance is now $0.00. It also reduces today's Daily Contest and open check-in progress (each capped at what it holds).`,
+        );
+      } else if (input.mode === "reduce" && adjustCountsIn !== "none") {
         // A debit with a section chosen reduces ONLY that section —
         // the balance is untouched (owner order 2026-11-29).
         const sectionName =
@@ -897,11 +926,11 @@ function UsersTab({ token }: { token: string }) {
         setRowOk(
           `Balance unchanged — only ${sectionName} was reduced (capped at what it holds).`,
         );
-      } else if (isDebit) {
+      } else if (input.mode === "reduce") {
         // A Balance-only debit also reduces today's Daily Contest
         // and the open check-in progress (owner order 2026-11-29).
         setRowOk(
-          `Balance updated — it is already in the user's history. It also reduces today's Daily Contest and open check-in progress (each capped at what it holds).`,
+          `Balance updated. It also reduces today's Daily Contest and open check-in progress (each capped at what it holds).`,
         );
       } else {
         const section =
@@ -912,9 +941,7 @@ function UsersTab({ token }: { token: string }) {
               : adjustCountsIn === "affiliate"
                 ? " — it also counts toward their Affiliate earnings."
                 : "";
-        setRowOk(
-          `Balance updated — it is already in the user's history.${section}`,
-        );
+        setRowOk(`Balance updated.${section}`);
       }
       setAdjustFor(null);
       setAdjustAmount("");
@@ -1109,22 +1136,14 @@ function UsersTab({ token }: { token: string }) {
                 </form>
               )}
               {adjustFor === u.id && (
-                <form
-                  className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setRowError(null);
-                    setRowOk(null);
-                    adjust.mutate(u.id);
-                  }}
-                >
+                <div className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3">
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       aria-label="Adjustment amount in dollars"
                       value={adjustAmount}
                       onChange={(e) => setAdjustAmount(e.target.value)}
                       inputMode="decimal"
-                      placeholder="Amount $ (e.g. 5 or -2.50)"
+                      placeholder="Amount $ (e.g. 5 or 2.50)"
                       className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
                     />
                     <input
@@ -1132,19 +1151,50 @@ function UsersTab({ token }: { token: string }) {
                       {...FIELDS.adminAdjustBalance.note}
                       value={adjustNote}
                       onChange={(e) => setAdjustNote(e.target.value)}
-                      placeholder="Note (shows in user history)"
+                      placeholder="Note (for your admin record)"
                       className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
                     />
-                    <button
-                      type="submit"
-                      disabled={adjust.isPending}
-                      className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-                    >
-                      Apply
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={adjust.isPending}
+                        onClick={() => {
+                          setRowError(null);
+                          setRowOk(null);
+                          adjust.mutate({ userId: u.id, mode: "add" });
+                        }}
+                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        disabled={adjust.isPending}
+                        onClick={() => {
+                          setRowError(null);
+                          setRowOk(null);
+                          adjust.mutate({ userId: u.id, mode: "reduce" });
+                        }}
+                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                      >
+                        Reduce
+                      </button>
+                      <button
+                        type="button"
+                        disabled={u.balanceCents <= 0 || adjust.isPending}
+                        onClick={() => {
+                          setRowError(null);
+                          setRowOk(null);
+                          adjust.mutate({ userId: u.id, mode: "zero" });
+                        }}
+                        className="rounded-full bg-red-500/10 px-4 py-2 text-sm font-bold text-red-600 disabled:opacity-60 dark:text-red-400"
+                      >
+                        Set to zero
+                      </button>
+                    </div>
                   </div>
                   <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
-                    Where else does it count? (Every add also counts toward today's Daily Contest. A debit with a section reduces only that section — the balance is not touched. A Balance-only debit also reduces today's Daily Contest and open check-in progress.)
+                    Where else does it count? (Every add also counts toward today's Daily Contest. A debit with a section reduces only that section — the balance is not touched. A Balance-only debit also reduces today's Daily Contest and open check-in progress. Set to zero always uses Balance only and clears the whole balance.)
                     <select
                       aria-label="Where the added balance counts"
                       value={adjustCountsIn}
@@ -1165,7 +1215,7 @@ function UsersTab({ token }: { token: string }) {
                       <option value="affiliate">Affiliate earnings</option>
                     </select>
                   </label>
-                </form>
+                </div>
               )}
               {manualFor === u.id && (
                 <ManualAdjustPanel token={token} userId={u.id} userName={u.name} />
@@ -1181,16 +1231,21 @@ function UsersTab({ token }: { token: string }) {
 // ------------------------------------------- manual adjust panel (users)
 // Admin → Users → "Check-in & contests": add / reduce / zero one user's
 // Weekly Check-in progress (their currently open 24h window only),
-// today's Daily Contest earnings, and this week's Affiliate Contest
-// valid invites. Shows the live values first (real vs manual), so the
-// owner adjusts with eyes open, then the last few adjustments as the
-// audit trail. No balance change happens here — balance adds live in
-// "Adjust balance" above (with its own "counts in" choice).
+// today's Daily Contest earnings, this week's Affiliate Contest
+// valid invites, and their lifetime earnings (the Top 100 total —
+// the balance is never touched there, and a reduce/zero never
+// lowers the level). Shows the live values first (real vs manual),
+// so the owner adjusts with eyes open, then the last few
+// adjustments as the audit trail. No balance change happens here —
+// balance adds live in "Adjust balance" above (with its own
+// "counts in" choice).
 const ADJUST_KIND_LABELS: Record<string, string> = {
   checkin_cents: "Check-in",
   daily_cents: "Daily Contest",
   affiliate_cents: "Affiliate earnings",
   affiliate_invites: "Affiliate invites",
+  balance_cents: "Balance",
+  lifetime_cents: "Lifetime earnings (Top 100)",
 };
 
 function ManualAdjustPanel({
@@ -1206,6 +1261,7 @@ function ManualAdjustPanel({
   const [checkinAmount, setCheckinAmount] = useState("");
   const [dailyAmount, setDailyAmount] = useState("");
   const [inviteCount, setInviteCount] = useState("");
+  const [lifetimeAmount, setLifetimeAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
@@ -1319,8 +1375,43 @@ function ManualAdjustPanel({
     onError: fail,
   });
 
+  // Lifetime earnings — Top 100 (owner order 2026-11-30): the
+  // balance is never touched here, and nothing shows in the user's
+  // History. An add can unlock a level reward (the message says so
+  // when the fresh balance comes back higher); reducing or zeroing
+  // never lowers the level.
+  const lifetime = useMutation({
+    mutationFn: async (mode: "add" | "reduce" | "zero") => {
+      const cents = mode === "zero" ? 0 : parseDollars(lifetimeAmount);
+      if (cents === null || (mode !== "zero" && cents <= 0))
+        throw new Error("Enter an amount above $0.00.");
+      return api.adminAdjustLifetimeEarned({
+        adminToken: token,
+        userId,
+        mode,
+        amountCents: cents,
+        note: "Admin adjustment",
+      });
+    },
+    onSuccess: (d) => {
+      const prevBalance = state.data?.balanceCents ?? 0;
+      setLifetimeAmount("");
+      done(
+        `Lifetime earnings are now ${fmt(d.lifetimeEarnedCents)} (Top 100).` +
+          (d.balanceCents > prevBalance
+            ? ` A level reward of ${fmt(d.balanceCents - prevBalance)} was also paid to their balance.`
+            : ` Balance unchanged.`),
+      );
+    },
+    onError: fail,
+  });
+
   const s = state.data;
-  const busy = checkin.isPending || daily.isPending || invites.isPending;
+  const busy =
+    checkin.isPending ||
+    daily.isPending ||
+    invites.isPending ||
+    lifetime.isPending;
   const pill =
     "rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold disabled:opacity-60";
   const pillDanger =
@@ -1547,6 +1638,72 @@ function ManualAdjustPanel({
                     setError(null);
                     setOk(null);
                     invites.mutate("zero");
+                  }}
+                  className={pillDanger}
+                >
+                  Set to zero
+                </button>
+              </div>
+            </div>
+          </section>
+          <section>
+            <p className="text-sm font-bold">
+              Lifetime earnings — Top 100
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              {`Lifetime total: ${fmt(s.lifetime.totalEarnedCents)} — this is the number the Top 100 board ranks by. Balance is never touched here, and nothing shows in the user's History. An add can unlock a level reward; reducing or zeroing never lowers the level, and the $1 contest gate follows the new lifetime at once.`}
+            </p>
+            {s.lifetime.totalEarnedCents <= 0 && (
+              <p className="mt-0.5 text-xs text-[var(--dim)]">
+                Lifetime earnings are already $0.00 — nothing to reduce.
+              </p>
+            )}
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                aria-label="Lifetime earnings amount in dollars"
+                value={lifetimeAmount}
+                onChange={(e) => setLifetimeAmount(e.target.value)}
+                inputMode="decimal"
+                placeholder="Amount $ (e.g. 10 or 0.50)"
+                disabled={busy}
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)] disabled:opacity-60"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={lifetime.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    lifetime.mutate("add");
+                  }}
+                  className={pill}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    s.lifetime.totalEarnedCents <= 0 || lifetime.isPending
+                  }
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    lifetime.mutate("reduce");
+                  }}
+                  className={pill}
+                >
+                  Reduce
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    s.lifetime.totalEarnedCents <= 0 || lifetime.isPending
+                  }
+                  onClick={() => {
+                    setError(null);
+                    setOk(null);
+                    lifetime.mutate("zero");
                   }}
                   className={pillDanger}
                 >
@@ -2831,6 +2988,17 @@ function InboxTab({ token }: { token: string }) {
                 >
                   {m.subject && <p className="text-sm font-bold">{m.subject}</p>}
                   <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.body}</p>
+                  {m.sender === "user" && m.offerToken && (
+                    <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
+                      Offer Token: {m.offerToken}
+                      {thread.data?.userOfferToken &&
+                        m.offerToken !== thread.data.userOfferToken && (
+                          <span className="ml-1 font-bold text-amber-600 dark:text-amber-400">
+                            ⚠ does not match this account's Offer Token ({thread.data.userOfferToken})
+                          </span>
+                        )}
+                    </p>
+                  )}
                   {m.imageUrl && (
                     <a href={m.imageUrl} target="_blank" rel="noreferrer" className="mt-2 block">
                       <img
@@ -3921,7 +4089,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                         type="button"
                         onClick={() => {
                           setEditingId(a.id);
-                          setEditKind(a.kind);
+                          setEditKind(a.kind === "event" ? "event" : "announcement");
                           setEditTitle(a.title);
                           setEditBody(a.body);
                         }}

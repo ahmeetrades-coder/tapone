@@ -2187,7 +2187,9 @@ type AdminAdjustmentKind =
   | "checkin_cents"
   | "daily_cents"
   | "affiliate_cents"
-  | "affiliate_invites";
+  | "affiliate_invites"
+  | "balance_cents"
+  | "lifetime_cents";
 
 /**
  * Sums of one kind of manual adjustment for one period, per user.
@@ -4875,12 +4877,23 @@ async function loadChatMessages(db: DB, limit = 100) {
   };
 }
 
+// Mask a payout name for the public pre-login Live cashout list:
+// keep everything except the last 3 characters, then "***"
+// ("elijah123" -> "elijah***"). Names of 3 or fewer characters keep
+// only their first character ("Ali" -> "A***", "" -> "***") so the
+// avatar initial-letter fallback still has a letter to show.
+function maskPayoutName(name: string): string {
+  if (!name) return "***";
+  if (name.length <= 3) return `${name.slice(0, 1)}***`;
+  return `${name.slice(0, -3)}***`;
+}
+
 // ------------------------------------------------------------------ actions
 
 export const Actions = {
   getPublicHome: defineAction({
     description:
-      "Public landing data: Google client id, featured games, priced items for all three sections (offerwalls, surveys, games), section counts, recent approved payouts.",
+      "Public landing data: Google client id, featured games, priced items for all three sections (offerwalls, surveys, games), section counts, recent approved payouts (names masked, profile pictures; no method, no time).",
     request: z.object({}),
     response: z.object({
       googleClientId: z.string(),
@@ -4911,12 +4924,14 @@ export const Actions = {
       // menu links. Public by design — it only says which sections
       // are visible, and users see that anyway.
       siteControls: siteControlsShape,
+      // Live cashout (pre-login): masked name + amount + the user's
+      // current profile picture. No method, no time, no flag — the
+      // client shows nothing else.
       recentPayouts: z.array(
         z.object({
           name: z.string(),
           amountCents: z.number(),
-          methodLabel: z.string(),
-          decidedAt: z.string().nullable(),
+          pictureUrl: z.string().nullable(),
         }),
       ),
     }),
@@ -4930,16 +4945,14 @@ export const Actions = {
       const payouts = await db
         .select({
           amountCents: schema.withdrawals.amountCents,
-          method: schema.withdrawals.method,
-          decidedAt: schema.withdrawals.decidedAt,
           name: schema.users.name,
+          pictureUrl: schema.users.pictureUrl,
         })
         .from(schema.withdrawals)
         .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
         .where(eq(schema.withdrawals.status, "approved"))
         .orderBy(desc(schema.withdrawals.id))
-        .limit(5);
-      const customLabels = await customMethodLabels(db);
+        .limit(4);
       return {
         googleClientId: settings["google_client_id"] ?? "",
         featuredGames: items
@@ -4970,10 +4983,9 @@ export const Actions = {
         socialLinks: socialLinksFrom(settings),
         siteControls: parseSiteControls(settings),
         recentPayouts: payouts.map((p) => ({
-          name: p.name.split(" ")[0] ?? p.name,
+          name: maskPayoutName(p.name.split(" ")[0] ?? p.name),
           amountCents: p.amountCents,
-          methodLabel: METHODS[p.method]?.label ?? customLabels.get(p.method) ?? p.method,
-          decidedAt: p.decidedAt ? p.decidedAt.toISOString() : null,
+          pictureUrl: p.pictureUrl ?? null,
         })),
       };
     },
@@ -6302,7 +6314,7 @@ export const Actions = {
   }),
 
   getHistory: defineAction({
-    description: "The signed-in user's full money history: earnings, commissions, withdrawal holds and refunds.",
+    description: "The signed-in user's full money history: earnings, commissions, withdrawal holds and refunds. Admin balance adjustments are NEVER listed here (owner order 2026-11-30): the user only sees the changed balance/total, never an 'admin adjusted' row. The one exception is the PubScale chargeback, which reuses the admin_adjust kind — its note always contains 'chargeback', so it stays visible, exactly as its own description promises.",
     request: z.object({
       token: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(50),
@@ -6328,6 +6340,16 @@ export const Actions = {
           and(
             eq(schema.transactions.userId, user.id),
             ne(schema.transactions.amountCents, 0),
+            // Admin balance adjustments are NEVER shown in the
+            // user's History (owner order 2026-11-30): the user
+            // only sees the changed balance/total. The one
+            // exception is the PubScale chargeback, which REUSES
+            // the admin_adjust kind — its note always contains
+            // "chargeback" (see pubscaleChargeback), so it stays
+            // visible, and chargebackRatePct counts exactly those
+            // rows. Filtering is done here in SQL (not after the
+            // limit) so the page still fills with real entries.
+            sql`(${schema.transactions.kind} <> 'admin_adjust' OR lower(${schema.transactions.note}) LIKE '%chargeback%')`,
           ),
         )
         .orderBy(desc(schema.transactions.id))
@@ -6434,11 +6456,12 @@ export const Actions = {
 
   sendHelpMessage: defineAction({
     description:
-      "Sends a help message from the signed-in user to the admin inbox. A screenshot/photo (PNG/JPG/WebP, under 2 MB) is REQUIRED (owner order 2026-11-28) and stored as a site blob. The appeal starts as Pending until the admin approves it, and a copy is emailed to the business inbox (info@tapone.store) when RESEND_API_KEY is set.",
+      "Sends a help message from the signed-in user to the admin inbox. A screenshot/photo (PNG/JPG/WebP, under 2 MB) is REQUIRED (owner order 2026-11-28) and stored as a site blob. The user's Offer Token is REQUIRED too (owner order 2026-11-30): it is stored on the appeal and shown to the admin in the Inbox thread next to the sender's details, so a token that does not match the sender's account stands out. The appeal starts as Pending until the admin approves it, and a copy is emailed to the business inbox (info@tapone.store) when RESEND_API_KEY is set.",
     request: z.object({
       token: z.string().min(1).max(200),
       subject: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
+      offerToken: z.string().trim().min(1).max(40),
       imageDataBase64: z.string().min(1).max(3_000_000),
       imageMimeType: z.string().min(1).max(60),
     }),
@@ -6471,6 +6494,13 @@ export const Actions = {
           subject: args.subject,
           body: args.body,
           imageUrl,
+          // Offer Token the user typed into the Help form (required):
+          // the admin sees it in the Inbox thread next to the
+          // sender's details. A token that does not match the
+          // sender's own Offer Token is still accepted — the message
+          // is never blocked for it; the mismatch is flagged to the
+          // admin in adminGetThread instead.
+          offerToken: args.offerToken,
           status: "pending",
           readByAdmin: 0,
           readByUser: 1,
@@ -8553,7 +8583,7 @@ export const Actions = {
   // cascade. Positive adds still move totalEarnedCents / levels
   // exactly as before (unchanged behaviour).
   adminAdjustBalance: defineAction({
-    description: "Manually credits or debits a user's dollar balance with a note (recorded in their history). $0 is rejected and a debit can never take the balance below $0.00. On an ADD, countsIn picks where the amount also counts — Weekly Check-in (checkin), Daily Contest today (daily), Affiliate earnings (affiliate) — or balance only (none). Every add also counts toward today's Daily Contest standings, whatever countsIn is; a 'daily' add counts exactly once, through its daily adjustment rather than the balance row. On a DEBIT with a section chosen, that section ALONE is reduced (capped at what it holds, never below $0.00) and the balance is NOT touched. A 'Balance only' DEBIT also reduces today's Daily Contest total and the current open check-in progress by the same amount (each capped at what it holds; a completed check-in day is never touched; affiliate is never affected).",
+    description: "Manually credits or debits a user's dollar balance with a note (recorded in the admin audit trail — Recent adjustments in Admin → Users — and never shown in the user's History). $0 is rejected and a debit can never take the balance below $0.00. On an ADD, countsIn picks where the amount also counts — Weekly Check-in (checkin), Daily Contest today (daily), Affiliate earnings (affiliate) — or balance only (none). Every add also counts toward today's Daily Contest standings, whatever countsIn is; a 'daily' add counts exactly once, through its daily adjustment rather than the balance row. On a DEBIT with a section chosen, that section ALONE is reduced (capped at what it holds, never below $0.00) and the balance is NOT touched. A 'Balance only' DEBIT also reduces today's Daily Contest total and the current open check-in progress by the same amount (each capped at what it holds; a completed check-in day is never touched; affiliate is never affected).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
@@ -8758,6 +8788,23 @@ export const Actions = {
             kind: "admin_adjust",
             amountCents: args.amountCents,
             note: txnNote,
+          }),
+          // AUDIT (owner order 2026-11-30): every balance move
+          // also leaves one durable admin_adjustments row (kind
+          // "balance_cents") so the admin can still see it in
+          // Users → "Check-in & contests" → Recent adjustments.
+          // A balance-only add used to have NO admin-side row at
+          // all — its only record was the History transaction,
+          // which the user no longer sees (see getHistory).
+          // Section-only debits move no balance, so they get no
+          // balance row (their section row is the audit). No
+          // replay or standings function reads this kind.
+          db.insert(schema.adminAdjustments).values({
+            userId: user.id,
+            kind: "balance_cents",
+            periodKey: utcDayKeyOf(new Date()),
+            deltaCents: balanceDelta,
+            note: args.note || "Admin adjustment",
           }),
         );
       }
@@ -9122,6 +9169,120 @@ export const Actions = {
     },
   }),
 
+  // ADMIN ADJUST — LIFETIME EARNINGS / TOP 100 (owner order
+  // 2026-11-30). Adds to, reduces, or zeroes ONE user's lifetime
+  // earnings (users.totalEarnedCents) — the number the Top 100
+  // Earners board ranks by and the $1 contest gate reads. Exact
+  // semantics:
+  //   - LIFETIME-ONLY: the balance is NEVER touched — no balance
+  //     update, no History transaction. A lifetime add therefore
+  //     does NOT count in today's Daily Contest standings (no
+  //     admin_adjust transaction is written, and the audit row
+  //     below is kind "lifetime_cents", which no standings or
+  //     check-in replay reads) and never completes a check-in day.
+  //   - "add": lifetime grows by the amount. checkLevelUps runs,
+  //     so a level the add unlocks pays its title reward at once
+  //     (like every other lifetime increase); the reward lands in
+  //     the balance and the lifetime total, exactly like a real
+  //     earning.
+  //   - "reduce": lifetime falls by the amount, clamped at $0.00
+  //     (a reduce larger than the lifetime zeroes it). The LEVEL
+  //     NEVER falls: checkLevelUps is deliberately NOT called on
+  //     a reduce or zero, so the user's level number and every
+  //     title reward already paid stay exactly as they were. If
+  //     the user later earns back up, checkLevelUps runs on the
+  //     next real credit and the level returns — already-paid
+  //     titles are ledger-guarded and never pay twice.
+  //   - "zero": lifetime becomes $0.00. Balance, level and paid
+  //     titles are untouched.
+  //   - $1 GATE: the gate reads totalEarnedCents, so it follows
+  //     the new lifetime at once — an add can unlock the contests,
+  //     a reduce/zero below $1.00 locks them again until the user
+  //     earns back up. That is a direct consequence of "lifetime
+  //     is the gate", stated here, not hidden.
+  //   - AUDIT: one durable admin_adjustments row (kind
+  //     "lifetime_cents", period_key "lifetime", delta +/-) per
+  //     action — visible to the admin in Users → "Check-in &
+  //     contests" → Recent adjustments. Nothing is ever shown in
+  //     the user's History (no transaction row exists for this).
+  adminAdjustLifetimeEarned: defineAction({
+    description: "Admin: add to, reduce, or zero one user's lifetime earnings (the Top 100 total). Balance is never touched and nothing is shown in the user's History; the change is recorded in the admin audit trail only. An add can unlock a level reward; a reduce or zero never lowers the level or takes back a paid title. The $1 contest gate follows the new lifetime automatically.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      mode: z.enum(["add", "reduce", "zero"]),
+      amountCents: z.number().int().min(0).max(100_000_000).default(0),
+      note: z.string().trim().max(200).default("Admin adjustment"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      lifetimeEarnedCents: z.number(),
+      balanceCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      const before = user.totalEarnedCents;
+      let delta = 0;
+      if (args.mode === "add") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to add.");
+        delta = args.amountCents;
+      } else if (args.mode === "reduce") {
+        if (args.amountCents <= 0)
+          throw new Error("Enter an amount above $0.00 to reduce.");
+        if (before <= 0)
+          throw new Error("Lifetime earnings are already $0.00 — nothing to reduce.");
+        delta = -Math.min(args.amountCents, before);
+      } else {
+        if (before <= 0)
+          throw new Error("Lifetime earnings are already $0.00.");
+        delta = -before;
+      }
+      // Lifetime only: the balance is never in the update, and no
+      // transaction row is written — so no Daily Contest standings,
+      // no check-in replay and no History entry can ever see this.
+      const statements: BatchItem<"sqlite">[] = [
+        db
+          .update(schema.users)
+          .set({ totalEarnedCents: before + delta })
+          .where(eq(schema.users.id, user.id)),
+        db.insert(schema.adminAdjustments).values({
+          userId: user.id,
+          kind: "lifetime_cents",
+          periodKey: "lifetime",
+          deltaCents: delta,
+          note: args.note || "Admin adjustment",
+        }),
+      ];
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      // A lifetime increase can unlock a level (and pay its title
+      // reward); a reduce/zero deliberately never runs this, so
+      // the level never falls and paid titles are never taken back.
+      if (args.mode === "add") await checkLevelUps(db, user.id);
+      const after = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, user.id))
+        .limit(1);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        lifetimeEarnedCents:
+          after[0]?.totalEarnedCents ?? before + delta,
+        balanceCents: after[0]?.balanceCents ?? user.balanceCents,
+      };
+    },
+  }),
+
   // ADMIN ADJUST — CURRENT VALUES FOR ONE USER (owner order
   // 2026-11-29). The read behind the Admin → Users manual-adjustment
   // panel: the user's balance plus the live value of each adjustable
@@ -9131,7 +9292,7 @@ export const Actions = {
   // manual — so the owner sees what is real and what he already
   // added before adjusting again.
   adminGetUserAdjustState: defineAction({
-    description: "Admin: the live adjustable values for one user — balance, Weekly Check-in position/goal/open-window progress/waiting state, today's Daily Contest earnings (real vs manual), and this week's Affiliate Contest valid invites (real vs manual).",
+    description: "Admin: the live adjustable values for one user — balance, lifetime earnings (Top 100 total), Weekly Check-in position/goal/open-window progress/waiting state, today's Daily Contest earnings (real vs manual), and this week's Affiliate Contest valid invites (real vs manual).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
@@ -9139,6 +9300,9 @@ export const Actions = {
     response: z.object({
       userName: z.string(),
       balanceCents: z.number(),
+      lifetime: z.object({
+        totalEarnedCents: z.number(),
+      }),
       checkin: z.object({
         position: z.number(),
         goalCents: z.number(),
@@ -9185,6 +9349,9 @@ export const Actions = {
       return {
         userName: user.name,
         balanceCents: user.balanceCents,
+        lifetime: {
+          totalEarnedCents: user.totalEarnedCents,
+        },
         checkin: {
           position: state.position,
           goalCents,
@@ -9966,12 +10133,14 @@ export const Actions = {
   }),
 
   adminGetThread: defineAction({
-    description: "One user's full help thread for the admin; marks user messages as read.",
+    description:
+      "One user's full help thread for the admin; marks user messages as read. Each user message carries the Offer Token the user typed into the Help form (null for appeals sent before the field existed, and for admin replies), and userOfferToken is the sender's real Offer Token from their account — the admin panel flags a typed token that does not match it.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       userId: z.number().int().positive(),
     }),
     response: z.object({
+      userOfferToken: z.string().nullable(),
       messages: z.array(
         z.object({
           id: z.number(),
@@ -9979,6 +10148,7 @@ export const Actions = {
           subject: z.string(),
           body: z.string(),
           imageUrl: z.string().nullable(),
+          offerToken: z.string().nullable(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -9987,6 +10157,11 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      const userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
       const rows = await db
         .select()
         .from(schema.messages)
@@ -10003,12 +10178,14 @@ export const Actions = {
           ),
         );
       return {
+        userOfferToken: userRows[0]?.offerToken ?? null,
         messages: rows.map((m) => ({
           id: m.id,
           sender: m.sender,
           subject: m.subject,
           body: m.body,
           imageUrl: m.imageUrl,
+          offerToken: m.offerToken ?? null,
           status: m.status,
           createdAt: m.createdAt.toISOString(),
         })),
