@@ -2809,37 +2809,8 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         {t("Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically")}
         {" "}{t("— and it is saved in your history, not just shown here.")}
       </p>
-      <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Your level">
-        <p className="text-sm font-semibold text-[var(--dim)]">{t("Your level")}</p>
-        <p className="mt-1 font-display text-5xl font-extrabold text-[#626262]">
-          {d ? `Lv.${d.level}` : "…"}
-          {d?.title && (
-            <span className="ml-3 align-middle font-display text-5xl font-extrabold text-[#626262]">
-              {d.title}
-            </span>
-          )}
-        </p>
-        <div className="mt-4 h-3.5 overflow-hidden rounded-full bg-white">
-          <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${d?.progressPct ?? 0}%` }} />
-        </div>
-        <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
-          {d
-            ? d.nextTitle
-              ? tf("Progress to {0} — {1}% · {2} earned in total", d.nextTitle.name, d.progressPct, fmt(d.totalEarnedCents))
-              : tf("{0} earned in total · Master title reached", fmt(d.totalEarnedCents))
-            : "Loading…"}
-        </p>
-        <p className="mt-3 inline-block rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-sm font-bold ring-1 ring-[var(--border)]">
-          {d?.nextTitle
-            ? tf("Next reward: {0} when you reach {1} (Level {2})", fmt(d.nextTitle.rewardCents), d.nextTitle.name, d.nextTitle.level.toLocaleString())
-            : d
-              ? tf("Every title reward collected — {0} in total", fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))
-              : t("Loading your rewards…")}
-        </p>
-      </section>
 
       <section className="mt-6" aria-label="Titles">
-        <h2 className="font-display text-lg font-bold">{t("Titles & Level Rewards")}</h2>
 {d && shown ? (
           <div className="mt-3 overflow-hidden rounded-3xl ring-1 ring-[var(--border)]">
             <div className="relative px-4 pb-5 pt-4 text-center" style={{ background: theme.banner }}>
