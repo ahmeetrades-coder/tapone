@@ -917,24 +917,11 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
 // Offerwall / survey-partner card tints (owner order 2026-11-30):
 // soft pastel wash, surface at the top fading to the tint at the
 // bottom, exactly like the reference picture (green, teal, purple…).
-// The tint cycles by CARD INDEX — never by wall name — so any wall the
-// owner adds later from Admin gets the same look automatically.
-const WALL_TINTS = [
-  "bg-emerald-50 dark:bg-emerald-950/60",
-  "bg-teal-50 dark:bg-teal-950/60",
-  "bg-violet-50 dark:bg-violet-950/60",
-  "bg-orange-50 dark:bg-orange-950/60",
-  "bg-pink-50 dark:bg-pink-950/60",
-  "bg-sky-50 dark:bg-sky-950/60",
-];
-
-// Chunk into pages of 3 (owner order 2026-11-30): exactly 3 wall cards
-// per swipe page on every screen; one swipe = the next 3 walls.
-function chunk3<T>(items: T[]): T[][] {
-  const pages: T[][] = [];
-  for (let i = 0; i < items.length; i += 3) pages.push(items.slice(i, i + 3));
-  return pages;
-}
+// Wall cards are PLAIN WHITE again (owner order 2026-11-30 — revert to
+// the original system, pre-LOOK batch 2d45f4d): NO tint, NO swipe, NO
+// pages. The solid-pastel tint made both live walls read green, and the
+// swipe pages hid walls. A wall added later from Admin just joins the
+// grid, so this problem cannot come back.
 
 /**
  * Offerwalls card (owner order 2026-11-21, TimeBucks model): ONLY the
@@ -946,10 +933,9 @@ function chunk3<T>(items: T[]): T[][] {
  * with its own offers, TapOne only links to it. Individual surveys
  * and games live on their own tabs, never as wall cards.
  */
-function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) {
+function OfferwallCard({ item }: { item: ContentListItem }) {
   const [imgOk, setImgOk] = useState(true);
   const name = item.provider || item.title;
-  const wash = WALL_TINTS[((tint % WALL_TINTS.length) + WALL_TINTS.length) % WALL_TINTS.length];
   const inner = (
     <>
       {item.badge && (
@@ -957,12 +943,12 @@ function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) 
           {item.badge}
         </span>
       )}
-      <span className="flex flex-1 items-center justify-center px-4">
+      <span className="flex h-16 items-center justify-center sm:h-20">
         {item.imageUrl && imgOk ? (
           <img
             src={item.imageUrl}
             alt={name}
-            className="max-h-20 max-w-[80%] object-contain sm:max-h-24"
+            className="max-h-16 max-w-[75%] object-contain sm:max-h-20"
             loading="lazy"
             onError={() => setImgOk(false)}
           />
@@ -975,16 +961,15 @@ function OfferwallCard({ item, tint }: { item: ContentListItem; tint: number }) 
           </span>
         )}
       </span>
-      <span className="block truncate px-2 pb-5 pt-1 text-center font-display text-sm font-bold text-[var(--text)] sm:text-base">
+      <span className="mt-3 block truncate text-center font-display text-sm font-bold text-[var(--text)] sm:text-base">
         {name}
       </span>
     </>
   );
-  // Reference look (owner order 2026-11-30, from his rewardjoy "Offer
-  // Partners" screenshot): solid pastel fills the WHOLE card, logo
-  // centred, name dark bold at the bottom — no white top, no border
-  // box. Card is 3:4, moderate rounding (rounded-2xl, not rounded-3xl).
-  const cls = `relative flex aspect-[3/4] flex-col rounded-2xl ${wash} transition hover:ring-1 hover:ring-[var(--brand)]`;
+  // Original look (owner order 2026-11-30, revert to 2d45f4d): plain
+  // white card, logo centred, name centred below — no tint, no aspect.
+  const cls =
+    "relative block rounded-2xl bg-[var(--surface)] px-4 py-6 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]";
   return item.url ? (
     <a
       href={item.url}
@@ -1068,21 +1053,9 @@ function ContentSection({
       {loading ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : allItems.length > 0 ? (
-        <div
-          className="mt-6 flex snap-x snap-mandatory overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          role="list"
-          aria-label={meta.title}
-        >
-          {chunk3(allItems).map((page, pi) => (
-            <div
-              key={pi}
-              className={`grid w-full shrink-0 snap-start gap-3 sm:gap-4 ${page.length === 1 ? "grid-cols-1" : page.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}
-              role="listitem"
-            >
-              {page.map((item, ci) => (
-                <OfferwallCard key={item.id} item={item} tint={pi * 3 + ci} />
-              ))}
-            </div>
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+          {allItems.map((item) => (
+            <OfferwallCard key={item.id} item={item} />
           ))}
         </div>
       ) : (
@@ -2637,7 +2610,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       <span className="flex items-center justify-between gap-3">
         <span className="font-display text-base font-bold text-[#626262]">
           ⭐ Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ml-2 text-sm font-semibold text-[#626262]">{d.title}</span>}
+          {d?.title && <span className="ml-2 text-base font-bold text-[#626262]">{d.title}</span>}
         </span>
         <span className="text-sm font-bold text-[var(--brand-deep)]">{t("Privileges →")}</span>
       </span>
@@ -2837,7 +2810,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         <p className="mt-1 font-display text-5xl font-extrabold text-[#626262]">
           {d ? `Lv.${d.level}` : "…"}
           {d?.title && (
-            <span className="ml-3 align-middle font-display text-xl font-extrabold text-[#626262]">
+            <span className="ml-3 align-middle font-display text-5xl font-extrabold text-[#626262]">
               {d.title}
             </span>
           )}
