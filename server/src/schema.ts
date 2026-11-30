@@ -105,6 +105,13 @@ export const users = sqliteTable("users", {
   titleRewardsPaidJson: text("title_rewards_paid_json").notNull().default("[]"),
   // Dark/light choice, saved per user so it persists across devices.
   theme: text("theme").notNull().default("light"),
+  // App language, saved per user so it persists across devices and
+  // sessions. Default "en" — every account opens in English until
+  // the user picks their country's main language from Profile
+  // (owner order 2026-11-30). Only values in SUPPORTED_LANGUAGES
+  // (server/src/languages.ts) are ever honoured; anything else
+  // reads back as "en".
+  language: text("language").notNull().default("en"),
   referralCode: text("referral_code").notNull().unique(),
   // Offer Token shown on the user's own Profile. Every user gets their
   // OWN unique token (generated at sign-up, unique in the DB) — no two
@@ -193,6 +200,17 @@ export const contentItems = sqliteTable("content_items", {
   // table in the game's detail popup; the amounts add up to the total
   // payout shown on the game card. Edited in Admin → Content.
   milestonesJson: text("milestones_json").notNull().default("[]"),
+  // Where this wall's card shows (owner order 2026-11-30 — the owner
+  // picks per wall in Admin → Content): "offerwalls" (Offerwalls tab
+  // only), "partners" (Survey Partners tab only), "both" (both tabs),
+  // or "games" (game rows only; the Games tab lists games by kind,
+  // not by showIn). Backfilled from kind by 0038; the admin save
+  // action defaults it from kind when unset.
+  showIn: text("show_in", {
+    enum: ["offerwalls", "partners", "both", "games"],
+  })
+    .notNull()
+    .default("offerwalls"),
   // Comma-separated ISO country codes, or "ALL".
   countries: text("countries").notNull().default("ALL"),
   featured: integer("featured").notNull().default(0),
