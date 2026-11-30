@@ -85,6 +85,34 @@ export function flagEmojiFor(countryCode: string): string {
 // edge — the same box on every avatar, every country: Top 100, Daily
 // + Affiliate contests, Latest completed and the pre-login rows all
 // use this one component, so all four places change together.
+// The two regional-indicator letters of a flag emoji (🇵🇰 -> "pk").
+// TapOne stores only ISO country flags, so every flag converts;
+// anything else returns null and the emoji is used as a fallback.
+function flagEmojiToCode(flagEmoji: string): string | null {
+  const points = Array.from(flagEmoji);
+  if (points.length !== 2) return null;
+  const p0 = points[0];
+  const p1 = points[1];
+  if (!p0 || !p1) return null;
+  const a = p0.codePointAt(0)! - 0x1f1e6;
+  const b = p1.codePointAt(0)! - 0x1f1e6;
+  if (a < 0 || a > 25 || b < 0 || b > 25) return null;
+  return String.fromCharCode(97 + a, 97 + b);
+}
+
+/**
+ * Country flag badge — FLAT flag image, exactly like the reference
+ * (owner order 2026-11-30, final): NO white box, NO ring, NO shadow.
+ * The flag sits straight and glued on the avatar's bottom-right.
+ *
+ * Why an image, not the emoji: the raw flag emoji renders as a WAVY
+ * flag on the owner's phone (Samsung-style emoji font) — that is the
+ * "tedhe-medhe" look. A flat PNG from flagcdn is straight on EVERY
+ * device and EVERY country, so the problem cannot come back. The ISO
+ * code is derived from the emoji itself, so every call site keeps
+ * passing flagEmoji unchanged and every country works the same way.
+ * If the image ever fails to load, the plain emoji shows (no box).
+ */
 export function FlagBadge({
   flagEmoji,
   size,
@@ -92,20 +120,36 @@ export function FlagBadge({
   flagEmoji: string | null | undefined;
   size: "sm" | "md" | "lg";
 }) {
+  const [failed, setFailed] = useState(false);
   if (!flagEmoji) return null;
-  const cls =
+  const dims =
     size === "lg"
-      ? "h-[15px] w-[20px] text-[11px]"
+      ? "h-[15px] w-[20px]"
       : size === "md"
-        ? "h-[14px] w-[18px] text-[10px]"
-        : "h-[13px] w-[16px] text-[10px]";
+        ? "h-[14px] w-[18px]"
+        : "h-[13px] w-[16px]";
+  const code = flagEmojiToCode(flagEmoji);
+  if (!code || failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center leading-none ${dims} ${
+          size === "lg" ? "text-[15px]" : size === "md" ? "text-[14px]" : "text-[13px]"
+        }`}
+      >
+        {flagEmoji}
+      </span>
+    );
+  }
   return (
-    <span
+    <img
+      src={`https://flagcdn.com/w40/${code}.png`}
+      alt=""
       aria-hidden="true"
-      className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[3px] bg-white shadow-sm ring-1 ring-black/10 ${cls}`}
-    >
-      {flagEmoji}
-    </span>
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={`absolute -bottom-0.5 -right-0.5 rounded-[2px] object-cover ${dims}`}
+    />
   );
 }
 
