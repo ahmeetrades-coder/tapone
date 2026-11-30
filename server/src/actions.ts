@@ -2329,10 +2329,13 @@ async function affiliateEarnedTotalCents(
 //    (kind "contest", target "contest") in the same batch as the
 //    credit, so the prize and its notice can never part ways.
 //  - A prize is a transactions row of kind "contest_prize", so it
-//    shows in the winner's History as "Daily contest prize". It does
-//    NOT touch totalEarnedCents and never calls checkLevelUps —
-//    contest prizes do not move level progress ($1 earned = 1 level
-//    stays based on offerwall / survey / game earnings only).
+//    shows in the winner's History as "Daily contest prize". It DOES
+//    count toward lifetime earnings (totalEarnedCents) and can unlock
+//    level rewards (owner order 2026-11-30) — so a prize moves the
+//    winner up the Top 100, exactly like any other earning. It still
+//    does NOT count in Daily Contest standings (contest_prize is not
+//    in DAILY_CONTEST_EARNING_KINDS), so a prize can never feed back
+//    into the next day's contest.
 
 const DAILY_CONTEST_MAX_RANK = 30;
 const DAILY_CONTEST_DEFAULT_TOTAL_CENTS = 2000;
@@ -2607,10 +2610,15 @@ async function dailyContestEarnedFor(
  * IDEMPOTENT — the settlement row (UNIQUE day_key) is inserted FIRST
  * with onConflictDoNothing; if it already exists (or another request
  * won the race) nothing is paid again. Returns settled:false when the
- * day was already settled. Prizes are balance-only: totalEarnedCents
- * is untouched and checkLevelUps is never called, so prizes do not
- * move level progress. The total used is the owner's setting at
- * settlement time.
+ * day was already settled. Prizes are real earnings (owner order
+ * 2026-11-30): each prize is added to the winner's lifetime
+ * totalEarnedCents in the same batch as the balance credit, and
+ * checkLevelUps runs for each winner right after the batch, so a
+ * prize can move the winner up the Top 100 and unlock a level
+ * reward. The prize itself still never counts in Daily Contest
+ * standings (contest_prize is not in DAILY_CONTEST_EARNING_KINDS),
+ * so there is no feedback loop. The total used is the owner's
+ * setting at settlement time.
  */
 async function settleDailyContestDay(
   db: DB,
@@ -2669,7 +2677,12 @@ async function settleDailyContestDay(
       statements.push(
         db
           .update(schema.users)
-          .set({ balanceCents: user.balanceCents + w.prizeCents })
+          .set({
+            balanceCents: user.balanceCents + w.prizeCents,
+            // Prize counts toward lifetime earnings (owner order
+            // 2026-11-30): Top 100 ranks by totalEarnedCents.
+            totalEarnedCents: user.totalEarnedCents + w.prizeCents,
+          })
           .where(eq(schema.users.id, w.userId)),
         db.insert(schema.transactions).values({
           userId: w.userId,
@@ -2692,6 +2705,21 @@ async function settleDailyContestDay(
     }
     const [first, ...rest] = statements;
     if (first) await db.batch([first, ...rest]);
+    // Prizes move levels too: checkLevelUps re-reads each winner
+    // (so it runs AFTER the batch, never inside it) and pays any
+    // title reward the prize unlocked — exactly like the referral
+    // commission path (creditReferralWithdrawalCommission). A
+    // prize-triggered level reward is an ordinary level_reward row:
+    // it counts in the Daily Contest of the day it is paid (the new
+    // day, since settlement runs at/after midnight), never back
+    // into the settled day. syncWeeklyCheckin is deliberately NOT
+    // called here: neither contest_prize nor level_reward is in
+    // CHECKIN_EARNING_KINDS, so a prize cannot complete a check-in
+    // day.
+    for (const w of winners) {
+      if (!byId.has(w.userId)) continue;
+      await checkLevelUps(db, w.userId);
+    }
   }
   return {
     settled: true,
@@ -2771,8 +2799,11 @@ async function settleDueDailyContestsBestEffort(db: DB): Promise<void> {
 //    "affiliate-contest") in the same batch as the credit.
 //  - A prize is a transactions row of kind "affiliate_contest_prize",
 //    so it shows in the winner's History as "Affiliate Contest
-//    prize". It does NOT touch totalEarnedCents and never calls
-//    checkLevelUps — contest prizes do not move level progress.
+//    prize". It DOES count toward lifetime earnings (totalEarnedCents)
+//    and can unlock level rewards (owner order 2026-11-30) — so a
+//    prize moves the winner up the Top 100, exactly like any other
+//    earning. It still never counts in any contest standings, so a
+//    prize can never feed back into a contest.
 
 const AFFILIATE_CONTEST_MAX_RANK = 30;
 const AFFILIATE_CONTEST_DEFAULT_TOTAL_CENTS = 5000;
@@ -2978,10 +3009,14 @@ async function affiliateContestInvitesFor(
  * IDEMPOTENT — the settlement row (UNIQUE week_key) is inserted FIRST
  * with onConflictDoNothing; if it already exists (or another request
  * won the race) nothing is paid again. Returns settled:false when the
- * week was already settled. Prizes are balance-only: totalEarnedCents
- * is untouched and checkLevelUps is never called, so prizes do not
- * move level progress. The total used is the owner's setting at
- * settlement time.
+ * week was already settled. Prizes are real earnings (owner order
+ * 2026-11-30): each prize is added to the winner's lifetime
+ * totalEarnedCents in the same batch as the balance credit, and
+ * checkLevelUps runs for each winner right after the batch, so a
+ * prize can move the winner up the Top 100 and unlock a level
+ * reward. The prize itself still never counts in any contest
+ * standings, so there is no feedback loop. The total used is the
+ * owner's setting at settlement time.
  */
 async function settleAffiliateContestWeek(
   db: DB,
@@ -3040,7 +3075,12 @@ async function settleAffiliateContestWeek(
       statements.push(
         db
           .update(schema.users)
-          .set({ balanceCents: user.balanceCents + w.prizeCents })
+          .set({
+            balanceCents: user.balanceCents + w.prizeCents,
+            // Prize counts toward lifetime earnings (owner order
+            // 2026-11-30): Top 100 ranks by totalEarnedCents.
+            totalEarnedCents: user.totalEarnedCents + w.prizeCents,
+          })
           .where(eq(schema.users.id, w.userId)),
         db.insert(schema.transactions).values({
           userId: w.userId,
@@ -3063,6 +3103,18 @@ async function settleAffiliateContestWeek(
     }
     const [first, ...rest] = statements;
     if (first) await db.batch([first, ...rest]);
+    // Prizes move levels too: checkLevelUps re-reads each winner
+    // (so it runs AFTER the batch, never inside it) and pays any
+    // title reward the prize unlocked — exactly like the referral
+    // commission path (creditReferralWithdrawalCommission).
+    // syncWeeklyCheckin is deliberately NOT called here: neither
+    // affiliate_contest_prize nor level_reward is in
+    // CHECKIN_EARNING_KINDS, so a prize cannot complete a check-in
+    // day.
+    for (const w of winners) {
+      if (!byId.has(w.userId)) continue;
+      await checkLevelUps(db, w.userId);
+    }
   }
   return {
     settled: true,
@@ -4782,7 +4834,7 @@ export const Actions = {
     },
   }),
 
-    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names and profile pictures are returned — never email, IP, country or account IDs.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, total earning and total cashout (approved withdrawals only). No contests, no prizes. No login needed; no email, IP, country or account IDs are ever returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
+    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names and profile pictures are returned — never email, IP, country or account IDs.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country or account IDs are ever returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
     description:
       "Detects the caller's IP, country, flag, VPN suspicion and whether new signups from that country are banned (no account needed).",
     request: z.object({ ip: z.string().max(64).optional() }),
