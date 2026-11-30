@@ -1183,7 +1183,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
             )}
           </div>
           {shown.length > 0 ? (
-            <div className="mt-5 flex flex-col gap-3">
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
               {shown.map((s) => (
                 <SurveyCard key={s.key} survey={s} />
               ))}
@@ -1200,12 +1200,12 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
 }
 
 /**
- * One survey, reference-picture style (owner order 2026-11-30): a
- * full-width mint row — the provider's logo on the LEFT, clock +
- * minutes in the middle, the payout in orange on the RIGHT. No title
- * in the row (it stays in the aria-label). The whole row is the
- * survey's own entry link: tapping opens that one survey directly,
- * never the partner's website.
+ * One survey, ORIGINAL card (owner order 2026-11-30 — revert to the
+ * pre-LOOK batch scene, 2d45f4d): white card in a 2-column grid
+ * (left-right on mobile). Big payout on top with a green chevron
+ * button, minutes below it, survey title + provider logo at the
+ * bottom. The whole card is the survey's own entry link: tapping
+ * opens that one survey directly, never the partner's website.
  */
 function SurveyCard({ survey }: { survey: FeedSurvey }) {
   const logo = survey.imageUrl ?? survey.providerImageUrl;
@@ -1214,31 +1214,41 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
       href={survey.url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Survey from ${survey.provider}${survey.title ? `: ${survey.title}` : ""} paying ${fmt(survey.payoutCents)}${survey.minutes != null ? `, about ${survey.minutes} minutes` : ""}`}
-      className="flex w-full items-center gap-3 rounded-2xl bg-[#e9f7f0] px-4 py-3 ring-1 ring-[#d8efe3] transition hover:ring-[var(--brand)] dark:bg-[#122019] dark:ring-[#1e3328] sm:gap-4 sm:px-5"
+      aria-label={`Survey from ${survey.provider} paying ${fmt(survey.payoutCents)}${survey.minutes != null ? `, about ${survey.minutes} minutes` : ""}`}
+      className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
     >
-      {logo ? (
-        <img
-          src={logo}
-          alt={survey.provider}
-          className="h-11 w-11 flex-none rounded-full object-contain"
-          loading="lazy"
-        />
-      ) : (
+      <span className="flex items-start justify-between gap-2">
+        <span className="font-display text-2xl font-extrabold text-[var(--text)]">
+          {fmt(survey.payoutCents)}
+        </span>
         <span
-          className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--surface-2)] font-display text-lg font-extrabold text-[var(--brand)]"
+          className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-green-500 text-white"
           aria-hidden="true"
         >
-          {survey.provider.slice(0, 1).toUpperCase()}
+          {Icons.chevronRight("h-5 w-5")}
         </span>
-      )}
+      </span>
       {survey.minutes != null && (
-        <span className="flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
-          {Icons.clock("h-4 w-4")} {survey.minutes} Min
+        <span className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
+          {Icons.clock("h-4 w-4")} {survey.minutes} min
         </span>
       )}
-      <span className="ml-auto font-display text-lg font-extrabold text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-xl">
-        {fmt(survey.payoutCents)}
+      <span className="mt-auto flex items-end justify-between gap-2 pt-3">
+        <span className="min-w-0 truncate text-xs font-semibold text-[var(--dim)]">
+          {survey.title ?? ""}
+        </span>
+        {logo ? (
+          <img
+            src={logo}
+            alt={survey.provider}
+            className="h-6 max-w-[76px] flex-none object-contain"
+            loading="lazy"
+          />
+        ) : (
+          <span className="flex-none text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+            {survey.provider}
+          </span>
+        )}
       </span>
     </a>
   );
