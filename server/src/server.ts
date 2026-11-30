@@ -50,7 +50,7 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import { dirname, join, resolve } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { z, type BlobClient, type Ctx } from "@hatch/space-sdk";
-import { Actions } from "./actions";
+import { Actions, backfillContestPrizeLifetime } from "./actions";
 import * as schema from "./schema";
 
 // ------------------------------------------------------------------ config
@@ -338,6 +338,32 @@ async function serveStatic(pathname: string): Promise<Response> {
   return new Response(
     "TapOne client is not built yet. Run `bun run build` first.",
     { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+  );
+}
+
+// ------------------------------------------- one-time contest prize backfill
+// CONTEST PRIZE BACKFILL (owner order 2026-11-30): past Daily /
+// Affiliate Contest prizes were paid balance-only, so they never
+// reached lifetime earnings / Top 100. The forward fix (commit
+// 978c086) counts prizes from new settlements onward; this one-time
+// boot job adds the OLD prizes to totalEarnedCents, once, from the
+// prize ledger (transactions kind contest_prize /
+// affiliate_contest_prize). It runs BEFORE the server starts
+// listening, so no dashboard read (lazy settle) and no startup
+// catch-up settle (10 s timer, armed below) can pay a new prize
+// before it — a new prize can never be counted twice. It never
+// touches balances (prizes were already paid in full) and it never
+// crashes the boot: a failure is logged and the next boot retries
+// (users already done are skipped via their audit rows).
+try {
+  const r = await backfillContestPrizeLifetime(makeCtx().db<typeof schema>());
+  console.log(
+    `[tapone] contest prize backfill (${r.status}) — ${r.users} users, $${(r.totalCents / 100).toFixed(2)} lifetime added`,
+  );
+} catch (err) {
+  console.error(
+    "[tapone] contest prize backfill failed (will retry next boot):",
+    err,
   );
 }
 
