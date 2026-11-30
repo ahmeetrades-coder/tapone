@@ -614,7 +614,7 @@ function DashboardHome({
       {homeVisible(controls, "balance") && (
       <section className="mt-5 overflow-hidden rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)] sm:p-7" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[#f38e3f] sm:text-5xl">
+        <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">
           {fmt(user.balanceCents)}
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
@@ -2088,7 +2088,7 @@ function WithdrawTab({ token }: { token: string }) {
 
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold text-[#f38e3f]">
+        <p className="mt-1 font-display text-4xl font-extrabold text-[var(--text)]">
           {info.data ? fmt(info.data.balanceCents) : "…"}
         </p>
       </section>
@@ -2324,15 +2324,15 @@ function contestRowTint(rank: number): string {
 
 // Prize ticket colours, like the reference boards: gold for 1st,
 // silver-grey for 2nd, bronze for 3rd, pale ticket for the rest. The
-// prize AMOUNT text on every ticket is the reference's light orange
-// #f38e3f (owner order 2026-11-30, sampled from his $120 DAILY
-// screenshot) — the same light amount text as the banner and the
-// standings, in Daily and Affiliate alike.
+// prize AMOUNT text on every ticket is #626262 (owner order 2026-11-30,
+// sampled from his latest screenshot's amounts list — soft grey, not
+// orange) — the same amount text as the banner and the standings,
+// in Daily and Affiliate alike.
 function contestTicketCls(rank: number): string {
-  if (rank === 1) return "bg-[#fdf3c4] text-[#f38e3f] dark:bg-[#3a2f10]";
-  if (rank === 2) return "bg-[#efedf7] text-[#f38e3f] dark:bg-[#2b2836]";
-  if (rank === 3) return "bg-[#fbeed3] text-[#f38e3f] dark:bg-[#33261a]";
-  return "bg-[#fdf3d9] text-[#f38e3f] dark:bg-[#332619]";
+  if (rank === 1) return "bg-[#fdf3c4] text-[#626262] dark:bg-[#3a2f10]";
+  if (rank === 2) return "bg-[#efedf7] text-[#626262] dark:bg-[#2b2836]";
+  if (rank === 3) return "bg-[#fbeed3] text-[#626262] dark:bg-[#33261a]";
+  return "bg-[#fdf3d9] text-[#626262] dark:bg-[#332619]";
 }
 
 // Prize ticket: pale ticket badge with a dashed perforation stub on the
@@ -2373,8 +2373,8 @@ function ContestLaurel({ flip }: { flip?: boolean }) {
 // White banner with the pool in big orange type and the period word
 // under it — the heading of both contest boards. (Owner order
 // 2026-11-30: the reference banner is white with faint laurels; the
-// amount is the reference's light orange #f38e3f, sampled from his
-// $120 DAILY screenshot — not TapOne's darker brand-deep. Same size on
+// amount is #626262, sampled from his latest screenshot's amounts list
+// (owner order 2026-11-30) — soft grey. Same size on
 // mobile and desktop: text-4xl everywhere, py-3, ~99px tall like the
 // reference's 198px strip.)
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
@@ -2385,7 +2385,7 @@ function ContestBanner({ totalCents, period }: { totalCents: number; period: str
     >
       <ContestLaurel />
       <ContestLaurel flip />
-      <p className="font-display text-4xl font-extrabold tabular-nums text-[#f38e3f]">
+      <p className="font-display text-4xl font-extrabold tabular-nums text-[#626262]">
         {fmt(totalCents)}
       </p>
       <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
@@ -2494,7 +2494,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   flagEmoji={s.flagEmoji}
                   isMe={s.isMe}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[#f38e3f]">
+                    <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
                       {fmt(s.earnedCents)}
                     </span>
                   }
@@ -2517,7 +2517,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   pictureUrl={user.pictureUrl}
                   flagEmoji={user.flagEmoji}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[#f38e3f]">
+                    <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
                       {fmt(d.myEarnedCents)}
                     </span>
                   }
@@ -2593,7 +2593,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                       <span className={s.rank === 1 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"}>
                         {Icons.users("h-5 w-5")}
                       </span>
-                      <span className="text-[#f38e3f]">{s.validInvites}</span>
+                      <span className="text-[#626262]">{s.validInvites}</span>
                     </span>
                   }
                   prizeCents={s.prizeCents}
@@ -2617,7 +2617,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   stat={
                     <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
                       <span className="text-[var(--dim)]">{Icons.users("h-5 w-5")}</span>
-                      <span className="text-[#f38e3f]">{d.myValidInvites}</span>
+                      <span className="text-[#626262]">{d.myValidInvites}</span>
                     </span>
                   }
                   prizeCents={d.myPrizeCents}
@@ -2652,7 +2652,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="font-display text-base font-bold text-[#f38e3f]">
+        <span className="font-display text-base font-bold text-[#626262]">
           ⭐ Lv.{d?.level ?? "–"}
           {d?.title && <span className="ml-2 text-sm font-semibold text-[var(--brand-deep)]">{d.title}</span>}
         </span>
@@ -2851,7 +2851,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
       </p>
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Your level">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Your level")}</p>
-        <p className="mt-1 font-display text-5xl font-extrabold text-[#f38e3f]">
+        <p className="mt-1 font-display text-5xl font-extrabold text-[#626262]">
           {d ? `Lv.${d.level}` : "…"}
           {d?.title && (
             <span className="ml-3 align-middle font-display text-xl font-extrabold text-[var(--brand-deep)]">
