@@ -1888,6 +1888,9 @@ type ContentItemData = ApiResponse<typeof api, "adminListContent">["items"][numb
 interface ContentForm {
   id?: number;
   kind: "offerwall" | "survey" | "game";
+  // Where this wall's card shows (owner order 2026-11-30): picked
+  // per wall in the form below. Game rows always show in Games.
+  showIn: "offerwalls" | "partners" | "both" | "games";
   title: string;
   provider: string;
   description: string;
@@ -1910,6 +1913,7 @@ interface ContentForm {
 
 const EMPTY_FORM: ContentForm = {
   kind: "offerwall",
+  showIn: "offerwalls",
   title: "",
   provider: "",
   description: "",
@@ -2579,6 +2583,7 @@ function ContentTab({ token }: { token: string }) {
         adminToken: token,
         id: f.id,
         kind: f.kind,
+        showIn: f.showIn,
         title: f.title.trim(),
         provider: f.provider.trim(),
         description: f.description.trim(),
@@ -2620,6 +2625,7 @@ function ContentTab({ token }: { token: string }) {
   const editForm = (item: ContentItemData): ContentForm => ({
     id: item.id,
     kind: item.kind,
+    showIn: item.showIn,
     title: item.title,
     provider: item.provider,
     description: item.description,
@@ -2649,6 +2655,13 @@ function ContentTab({ token }: { token: string }) {
     (i) => kindFilter === "all" || i.kind === kindFilter,
   );
   const kindLabel = { offerwall: "Offerwall", survey: "Survey", game: "Game" } as const;
+  // Where a wall's card shows (owner order 2026-11-30).
+  const showInLabel = {
+    offerwalls: "Offerwalls",
+    partners: "Survey Partners",
+    both: "Offerwalls + Survey Partners",
+    games: "Games",
+  } as const;
 
   const fieldCls =
     "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
@@ -2717,7 +2730,16 @@ function ContentTab({ token }: { token: string }) {
               <select
                 id="ct-kind"
                 value={form.kind}
-                onChange={(e) => setForm({ ...form, kind: e.target.value as ContentForm["kind"] })}
+                onChange={(e) => {
+                  const k = e.target.value as ContentForm["kind"];
+                  // Switching kind resets the placement to that kind's
+                  // default — the owner picks "Show in" again below.
+                  setForm({
+                    ...form,
+                    kind: k,
+                    showIn: k === "offerwall" ? "offerwalls" : k === "survey" ? "partners" : "games",
+                  });
+                }}
                 className={fieldCls}
               >
                 <option value="offerwall">Offerwall</option>
@@ -2725,6 +2747,25 @@ function ContentTab({ token }: { token: string }) {
                 <option value="game">Game</option>
               </select>
             </div>
+            {(form.kind === "offerwall" || form.kind === "survey") && (
+              <div>
+                <label htmlFor="ct-showin" className="text-sm font-semibold">Show in</label>
+                <select
+                  id="ct-showin"
+                  {...FIELDS.adminUpsertContent.showIn}
+                  value={form.showIn}
+                  onChange={(e) => setForm({ ...form, showIn: e.target.value as ContentForm["showIn"] })}
+                  className={fieldCls}
+                >
+                  <option value="offerwalls">Offerwalls only</option>
+                  <option value="partners">Survey Partners only</option>
+                  <option value="both">Both</option>
+                </select>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                  Where this wall&apos;s card shows to users. A survey wall shows only in Survey Partners unless you pick Both.
+                </p>
+              </div>
+            )}
             <div>
               <label htmlFor="ct-title" className="text-sm font-semibold">Title</label>
               <input id="ct-title" {...FIELDS.adminUpsertContent.title} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={fieldCls} placeholder="e.g. MM Wall" />
@@ -2888,6 +2929,8 @@ function ContentTab({ token }: { token: string }) {
                 </p>
                 <p className="truncate text-sm text-[var(--dim)]">
                   {item.provider || "—"} · {item.rewardCents != null ? fmt(item.rewardCents) : "no set reward"} · {item.countries}
+                  {` · shows in ${showInLabel[item.showIn]}`}
+                  {item.feedUrl ? " (feed only — no card)" : ""}
                   {item.kind === "game" ? ` · ${item.platform}${item.milestones.length > 0 ? ` · ${item.milestones.length} milestones` : ""}` : ""}
                   {item.badge ? ` · badge ${item.badge}` : ""}
                   {item.feedUrl ? ` · feed: ${item.feedAuthKind === "bearer" ? "bearer" : "open"}${item.feedSecretSet ? " · feed key set" : ""}${item.feedCategory ? ` · category ${item.feedCategoryMode === "exclude" ? "excludes" : "only"} ${item.feedCategory}` : ""}` : ""}

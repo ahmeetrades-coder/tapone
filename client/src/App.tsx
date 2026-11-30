@@ -12,6 +12,7 @@ detectNetworkClient,
 getSiteOrigin,
 getThemeMode,
 isAuthError,
+FlagBadge,
 fmt,
 getSessionToken,
 loadGoogleIdentity,
@@ -1425,8 +1426,9 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
               </a>
             </section>
 
-            {/* live cashout — pre-login, screenshot design: avatar +
-                masked name + amount only. No flag, no time, no method.
+            {/* live cashout — pre-login, screenshot design: avatar with
+                country-flag badge + masked name + amount only. No time,
+                no method.
                 "All" is plain text, not a link — there is nowhere to
                 go from the sign-in page. */}
             {home.data && home.data.recentPayouts.length > 0 && (
@@ -1441,17 +1443,20 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                 <ul className="mt-4 space-y-3">
                   {home.data.recentPayouts.map((p, i) => (
                     <li key={i} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-                      {p.pictureUrl ? (
-                        <img
-                          src={p.pictureUrl}
-                          alt={p.name}
-                          className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
-                        />
-                      ) : (
-                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] font-display text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
-                          {(p.name || "?").slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
+                      <span className="relative h-12 w-12 shrink-0">
+                        {p.pictureUrl ? (
+                          <img
+                            src={p.pictureUrl}
+                            alt={p.name}
+                            className="h-full w-full rounded-full object-cover ring-1 ring-[var(--border)]"
+                          />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface)] font-display text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                            {(p.name || "?").slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <FlagBadge flagEmoji={p.flagEmoji} size="lg" />
+                      </span>
                       <span className="min-w-0 flex-1 truncate text-base font-semibold">{p.name}</span>
                       <span className="shrink-0 border-l border-[var(--border)] pl-4 font-display text-lg font-bold">
                         {fmt(p.amountCents)}
