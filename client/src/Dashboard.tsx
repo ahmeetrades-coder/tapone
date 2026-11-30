@@ -130,6 +130,19 @@ export function Dashboard({
   });
   const socialLinks = home.data?.socialLinks ?? [];
 
+  const user = me.data?.user;
+
+  // App language (owner order 2026-11-30): the user's saved
+  // language from getMe — "en" until they pick their country's
+  // main language in Profile → Language. The whole signed-in
+  // dashboard below renders inside LangContext, so every section
+  // translates; the pre-login homepage has no provider and stays
+  // English.
+  // NOTE (2026-11-30 white-page fix): these two lines MUST stay
+  // above displayTabs below — displayTabs calls translate(lang, …)
+  // while it renders, so `lang` has to exist before that line runs.
+  const lang = normalizeLang(user?.language);
+
   // Site Controls (Admin → Site Controls): which dashboard sections
   // show, what they are called, and the owner's custom menu links.
   // No saved config yet = the built-in layout (everything visible).
@@ -182,16 +195,6 @@ export function Dashboard({
       onSignOut();
     }
   }, [me.isError, me.error, onSignOut]);
-
-  const user = me.data?.user;
-
-  // App language (owner order 2026-11-30): the user's saved
-  // language from getMe — "en" until they pick their country's
-  // main language in Profile → Language. The whole signed-in
-  // dashboard below renders inside LangContext, so every section
-  // translates; the pre-login homepage has no provider and stays
-  // English.
-  const lang = normalizeLang(user?.language);
 
   // Fix round 1 (2026-11-28): the proof invite used to fire only
   // on sign-in, so a user who stays logged in never got it. Check
