@@ -1059,7 +1059,7 @@ function UsersTab({ token }: { token: string }) {
                   {u.pictureUrl ? (
                     <img src={u.pictureUrl} alt="" className="h-11 w-11 rounded-full object-cover" />
                   ) : (
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] font-display text-lg font-extrabold text-white">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-extrabold text-white">
                       {u.name.charAt(0).toUpperCase()}
                     </span>
                   )}
@@ -3236,7 +3236,7 @@ function InboxTab({ token }: { token: string }) {
           {threads.data.threads.map((t) => (
             <li key={t.userId}>
               <button type="button" onClick={() => setOpenUserId(t.userId)} className="flex w-full items-center gap-3 py-4 text-left">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] font-display font-extrabold text-white">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-extrabold text-white">
                   {t.userName.charAt(0).toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -3406,7 +3406,7 @@ function LiveChatTab({ token }: { token: string }) {
                       className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
                     />
                   ) : (
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] avatar-letter font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
                       {(m.name || "?").slice(0, 1).toUpperCase()}
                     </span>
                   )}
@@ -3509,7 +3509,7 @@ function LiveChatTab({ token }: { token: string }) {
                           className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
                         />
                       ) : (
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] font-display font-extrabold text-white">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-extrabold text-white">
                           {p.name.charAt(0).toUpperCase()}
                         </span>
                       )}
@@ -3963,7 +3963,7 @@ function NotificationsTab({ token }: { token: string }) {
             <li key={n.id} className={`rounded-2xl bg-[var(--surface)] p-4 ring-1 sm:p-5 ${n.read ? "ring-[var(--border)]" : "ring-[var(--gold)]"}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] font-display text-lg font-extrabold text-white">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-extrabold text-white">
                     {n.userName.charAt(0).toUpperCase() || "?"}
                   </span>
                   <div className="min-w-0">

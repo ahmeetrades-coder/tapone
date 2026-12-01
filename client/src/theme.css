@@ -107,3 +107,16 @@
   --pill: #332619;
   --brand-deep: #ffa25e;
 }
+
+/* Avatar letters render in the system sans stack, NOT Sora
+   (font-display): Sora's capital Q has a below-baseline hooked tail,
+   so at small size inside the avatar circle it reads as lowercase
+   "q" (or "9"). The system stack's Q has a flat, clearly capital
+   shape. Plain class on purpose: greppable, unconditional in the
+   built CSS, and it wins over font-display even if both ever land on
+   the same span (unlayered beats layered). Only the font-family of
+   single-letter avatar circles changes — colours, sizes and layout
+   are untouched. */
+.avatar-letter {
+  font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
