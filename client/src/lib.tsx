@@ -33,6 +33,18 @@ export function fmtDateTime(iso: string): string {
   });
 }
 
+// Time only (no date, no month) — used by the signed-in Live Cashout
+// "Latest completed" rows (owner order 2026-12-01). Deliberately separate
+// from fmtDateTime, which must keep showing dates everywhere else
+// (withdraw requests/history, chat, Admin).
+export function fmtTime(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 // -------------------------------------------------------------- countries
 
 // Full ISO 3166-1 alpha-2 country list (249 codes). Names come from

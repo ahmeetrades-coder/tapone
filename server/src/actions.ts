@@ -2474,6 +2474,16 @@ async function affiliateEarnedTotalCents(
 //    into the next day's contest.
 
 const DAILY_CONTEST_MAX_RANK = 30;
+
+// $1 contest unlock (owner order 2026-11-28) — the SAME gate the client
+// reads in client/src/contestGate.ts (CONTEST_UNLOCK_CENTS = 100). A user
+// is "unlocked" once their LIFETIME total earnings reach $1.00. The
+// standings below show ONLY unlocked users (owner order 2026-12-01):
+// until a user unlocks they do not appear in the Daily or Affiliate
+// Contest boards at all — no matter how much they earned that day or how
+// many valid invites they have — and they cannot win a prize, because
+// settlement pays winners from these same standings functions.
+const CONTEST_UNLOCK_CENTS = 100;
 const DAILY_CONTEST_DEFAULT_TOTAL_CENTS = 2000;
 
 // Owner-approved ladder at the $20.00 default total, rank 1..30 in
@@ -2650,20 +2660,48 @@ async function dailyContestTotals(
 }
 
 /**
+ * The subset of `ids` whose lifetime total earnings have reached the
+ * $1 contest unlock (users.totalEarnedCents >= CONTEST_UNLOCK_CENTS).
+ * Read fresh on every call — a new earning (or an admin lifetime add)
+ * unlocks a user immediately, and a chargeback dropping lifetime below
+ * $1 locks them again until it is back (no sticky flag — owner did
+ * not order one). Empty input → empty set, no query.
+ */
+async function unlockedUserIds(db: DB, ids: number[]): Promise<Set<number>> {
+  if (ids.length === 0) return new Set<number>();
+  const rows = await db
+    .select({
+      id: schema.users.id,
+      totalEarnedCents: schema.users.totalEarnedCents,
+    })
+    .from(schema.users)
+    .where(inArray(schema.users.id, ids));
+  return new Set(
+    rows
+      .filter((r) => r.totalEarnedCents >= CONTEST_UNLOCK_CENTS)
+      .map((r) => r.id),
+  );
+}
+
+/**
  * Top-30 standings for one UTC day: userId + total earnings from
  * every source in [day 00:00 UTC, next day 00:00 UTC) PLUS manual
  * adjustments for that day, highest first. Only users with earnings
  * > $0 appear (the site-wide rule: $0 never shows) — so a user the
- * admin zeroed drops off the board. Settlement settles from this same
- * function, so the new totals settle too, and a manual boost counts
- * toward prizes too.
+ * admin zeroed drops off the board. Owner order 2026-12-01: only
+ * $1-UNLOCKED users appear at all — a locked user never shows,
+ * whatever they earned today, and cannot win a prize (settlement
+ * settles from this same function, so the filter covers prizes too).
+ * A manual boost on a locked user stays hidden until they unlock.
  */
 async function dailyContestStandings(
   db: DB,
   dayKey: string,
 ): Promise<{ userId: number; earnedCents: number }[]> {
   const totals = await dailyContestTotals(db, dayKey);
+  const unlocked = await unlockedUserIds(db, [...totals.keys()]);
   return [...totals.entries()]
+    .filter(([userId]) => unlocked.has(userId))
     .map(([userId, earnedCents]) => ({
       userId,
       earnedCents: Math.max(0, earnedCents),
@@ -3097,16 +3135,21 @@ async function affiliateContestTotals(
  * Valid = an invited user whose FIRST approved withdrawal was
  * decided inside that week, PLUS the admin's manual invites for
  * that week. Only users with at least one valid invite appear — so
- * a user the admin zeroed drops off the board. Settlement settles
- * from this same function, so a manual boost counts toward prizes
- * too.
+ * a user the admin zeroed drops off the board. Owner order
+ * 2026-12-01: only $1-UNLOCKED users appear at all — a locked user
+ * never shows, however many valid invites they have (even one), and
+ * cannot win a prize (settlement settles from this same function,
+ * so the filter covers prizes too). A manual boost on a locked user
+ * stays hidden until they unlock.
  */
 async function affiliateContestStandings(
   db: DB,
   weekKey: string,
 ): Promise<{ userId: number; validInvites: number }[]> {
   const totals = await affiliateContestTotals(db, weekKey);
+  const unlocked = await unlockedUserIds(db, [...totals.keys()]);
   return [...totals.entries()]
+    .filter(([userId]) => unlocked.has(userId))
     .map(([userId, validInvites]) => ({
       userId,
       validInvites: Math.max(0, validInvites),

@@ -7,7 +7,7 @@
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, fmt, fmtDateTime, letterAvatarBg, type LetterAvatar } from "./lib";
+import { FlagBadge, fmt, fmtTime, letterAvatarBg, type LetterAvatar } from "./lib";
 import { useT, useTf } from "./i18n";
 
 type LiveItem = ApiResponse<typeof api, "getLiveCompletions">["items"][number];
@@ -121,7 +121,7 @@ export function LiveCompletionsFeed() {
                   </span>
                   <span className="block text-xs text-[var(--dim)]">
                     {i.network} · {t(i.kind === "survey" ? "Survey" : "Offer")} ·{" "}
-                    {fmtDateTime(i.createdAt)}
+                    {fmtTime(i.createdAt)}
                   </span>
                 </span>
               </span>
