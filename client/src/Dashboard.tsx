@@ -718,13 +718,23 @@ function CheckinBonus({ token }: { token: string }) {
     d?.waitingForNext && d.nextDayStartsAt
       ? Date.parse(d.nextDayStartsAt)
       : null;
+  // Deadline countdown for the currently OPEN day: the server sends
+  // todayEndsAt only on open days Day 2–7 (null while waiting and on
+  // open Day 1). Same 1-second tick; when it hits zero the state is
+  // refetched once so the reset to Day 1 shows immediately.
+  const deadlineEndsAt =
+    !d?.waitingForNext && d?.todayEndsAt
+      ? Date.parse(d.todayEndsAt)
+      : null;
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
-    if (nextStartsAt === null) return;
+    if (nextStartsAt === null && deadlineEndsAt === null) return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [nextStartsAt]);
+  }, [nextStartsAt, deadlineEndsAt]);
   const remainingMs = nextStartsAt === null ? 0 : Math.max(0, nextStartsAt - nowMs);
+  const deadlineRemainingMs =
+    deadlineEndsAt === null ? 0 : Math.max(0, deadlineEndsAt - nowMs);
   const refetchRef = useRef(checkin.refetch);
   refetchRef.current = checkin.refetch;
   const refetchedForRef = useRef<string | null>(null);
@@ -741,6 +751,20 @@ function CheckinBonus({ token }: { token: string }) {
       void refetchRef.current();
     }
   }, [d?.waitingForNext, d?.nextDayStartsAt, nextStartsAt, remainingMs]);
+  const deadlineRefetchedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !d?.waitingForNext &&
+      d?.todayEndsAt !== null &&
+      d?.todayEndsAt !== undefined &&
+      deadlineEndsAt !== null &&
+      deadlineRemainingMs <= 0 &&
+      deadlineRefetchedForRef.current !== d.todayEndsAt
+    ) {
+      deadlineRefetchedForRef.current = d.todayEndsAt;
+      void refetchRef.current();
+    }
+  }, [d?.waitingForNext, d?.todayEndsAt, deadlineEndsAt, deadlineRemainingMs]);
   return (
     <section className="mb-6 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-6" aria-label="Weekly check-in">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -834,6 +858,11 @@ function CheckinBonus({ token }: { token: string }) {
                   style={{ width: `${todayPct}%` }}
                 />
               </div>
+              {deadlineEndsAt !== null ? (
+                <p className="mt-2 font-display text-base font-extrabold text-[var(--text)]">
+                  ⏳ {formatCountdown(deadlineRemainingMs)}
+                </p>
+              ) : null}
               <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
                 {t("Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.")}
               </p>

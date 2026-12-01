@@ -1921,6 +1921,14 @@ function dayKeyOf(d: Date): string {
 //     ("Day N+1 starts in Xh Ym") until it opens. When the user is
 //     on Day 1 because the streak broke, the window is open
 //     immediately, so there is NO timer (nextDayStartsAt is null).
+//   * DEADLINE TIMER (owner order 2026-12-01): while a day is OPEN,
+//     getCheckin also returns the window's end time (todayEndsAt)
+//     and the client shows a live countdown to it — on open days
+//     Day 2–7 ONLY. Open Day 1 has no deadline timer (Day 1 is
+//     already set/open), and while waiting for the next window only
+//     the "Day N+1 starts in" countdown shows. Timer only — no
+//     warning text. The reset-on-expiry behaviour is unchanged
+//     (lazy settle in getCheckin).
 const DEFAULT_CHECKIN_REWARDS_CENTS = [20, 25, 30, 40, 50, 65, 70];
 const DEFAULT_CHECKIN_GOAL_CENTS = 100;
 
@@ -1984,6 +1992,8 @@ interface RollingCheckinState {
   waiting: boolean;
   /** When the current/next window opens (null = open now). */
   windowOpenAt: Date | null;
+  /** When the currently open window ends (null while waiting for the next window). */
+  windowEndsAt: Date | null;
   /** Earnings inside the currently open window (0 while waiting). */
   windowEarnedCents: number;
   /** Positions completed in the cycle shown in the 7 boxes. */
@@ -2191,6 +2201,7 @@ async function loadRollingCheckinState(
     position,
     waiting,
     windowOpenAt: waiting ? new Date(windowOpen) : null,
+    windowEndsAt: waiting ? null : new Date(windowOpen + CHECKIN_WINDOW_MS),
     windowEarnedCents: waiting ? 0 : windowEarned,
     cycleCompletedPositions,
     cycleEarnedByPosition,
@@ -6955,7 +6966,7 @@ export const Actions = {
 
   getCheckin: defineAction({
     description:
-      "Weekly check-in streak state on rolling 24-hour windows: settles any completed day first, then returns the user's current 7-day streak — Day 1 to Day 7, in order — with each day's earnings toward the daily goal, completion, its streak-position reward, the current streak and today's position, plus the countdown timer fields. Every user has their own 24-hour clock: Day N opens only after Days 1..N-1 are complete, exactly 24 hours after the previous day's completion moment (never midnight, never the next calendar day); a missed 24h window restarts the streak at Day 1 immediately. After any day completes, nextDayStartsAt is the next window's open time (ISO) and the client shows a live countdown to it; when the user is on Day 1 after a broken streak the window is open at once, so nextDayStartsAt is null and no timer shows. The goal and the 7 amounts are the owner's settings (Admin → Settings → Money; the 7 amounts are the streak positions in order, whatever they sum to — the owner set the live total to $15.00). There is no claim action — a day completes automatically when the user earns the goal amount inside its 24h window from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the streak position, never the calendar weekday. Earnings outside an open window never count.",
+      "Weekly check-in streak state on rolling 24-hour windows: settles any completed day first, then returns the user's current 7-day streak — Day 1 to Day 7, in order — with each day's earnings toward the daily goal, completion, its streak-position reward, the current streak and today's position, plus the countdown timer fields. Every user has their own 24-hour clock: Day N opens only after Days 1..N-1 are complete, exactly 24 hours after the previous day's completion moment (never midnight, never the next calendar day); a missed 24h window restarts the streak at Day 1 immediately. After any day completes, nextDayStartsAt is the next window's open time (ISO) and the client shows a live countdown to it; when the user is on Day 1 after a broken streak the window is open at once, so nextDayStartsAt is null and no timer shows. todayEndsAt is the open window's end time (ISO) — the client shows a live countdown to it on open days Day 2–7 only; it is null while waiting and on open Day 1. The goal and the 7 amounts are the owner's settings (Admin → Settings → Money; the 7 amounts are the streak positions in order, whatever they sum to — the owner set the live total to $15.00). There is no claim action — a day completes automatically when the user earns the goal amount inside its 24h window from offers, surveys or invite commissions, and its bonus is credited at that moment. Rewards follow the streak position, never the calendar weekday. Earnings outside an open window never count.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       goalCents: z.number(),
@@ -6976,6 +6987,12 @@ export const Actions = {
       waitingForNext: z.boolean(),
       nextDayStartsAt: z.string().nullable(),
       nextDayPosition: z.number().nullable(),
+      // Deadline countdown: the open window's end time (ISO). The
+      // client shows a live countdown to it, but ONLY on open days
+      // Day 2–7. Null while waiting for the next window, and null on
+      // open Day 1 (owner order 2026-12-01: Day 1 is already set/open,
+      // no timer there).
+      todayEndsAt: z.string().nullable(),
       lastCompletedPosition: z.number().nullable(),
       lastCompletedRewardCents: z.number().nullable(),
       days: z.array(
@@ -7084,6 +7101,12 @@ export const Actions = {
           ? state.windowOpenAt.toISOString()
           : null,
         nextDayPosition: state.waiting ? state.position : null,
+        // Deadline countdown, Day 2–7 open days only: the open
+        // window's end. Null while waiting and on open Day 1.
+        todayEndsAt:
+          !state.waiting && state.position >= 2 && state.windowEndsAt
+            ? state.windowEndsAt.toISOString()
+            : null,
         lastCompletedPosition: last ? last.position : null,
         lastCompletedRewardCents: lastReward,
         days,
