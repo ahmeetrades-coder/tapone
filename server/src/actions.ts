@@ -694,12 +694,20 @@ async function notifyHelpReplyByEmail(args: {
   const subjectLine =
     "TapOne Help — reply to your message" +
     (args.subject ? ": " + args.subject : "");
-  const text =
-    "Hi " +
-    args.userName +
-    ",\n\n" +
-    args.body +
-    "\n\n— The TapOne team\n\n(You sent a Help message on TapOne; this is our reply.)";
+  // Branded like every other user email (logo + Hi {first name} +
+  // Start Earning Now button); the reply text itself is unchanged.
+  const branded = brandUserEmail({
+    firstName: firstNameOf(args.userName),
+    bodyText:
+      args.body +
+      "\n\n— The TapOne team\n\n(You sent a Help message on TapOne; this is our reply.)",
+    bodyHtml:
+      "<p>" +
+      esc(args.body).replace(/\n/g, "<br>") +
+      "</p>" +
+      "<p>— The TapOne team</p>" +
+      "<p><small>You sent a Help message on TapOne; this is our reply.</small></p>",
+  });
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -711,13 +719,8 @@ async function notifyHelpReplyByEmail(args: {
         from: "TapOne <info@tapone.store>",
         to: [args.userEmail],
         subject: subjectLine,
-        text,
-        html:
-          "<p>" +
-          esc(args.body).replace(/\n/g, "<br>") +
-          "</p>" +
-          "<p>— The TapOne team</p>" +
-          "<p><small>You sent a Help message on TapOne; this is our reply.</small></p>",
+        text: branded.text,
+        html: branded.html,
       }),
     });
     if (!res.ok) {
@@ -839,6 +842,70 @@ async function sendResendEmail(args: {
   }
 }
 
+// ------------------------------------------------------- branded user email
+//
+// Every email TapOne sends to a USER shares one branded wrapper (owner
+// order 2026-12-01, from the Freelancer email he showed): the TapOne
+// squirrel logo + "TapOne" at the top, a personal "Hi {first name},"
+// greeting, and a yellow "Start Earning Now" button linking to the
+// live site below the message. The message/code content itself is
+// unchanged — only the header + greeting + footer wrap it. The
+// plain-text version carries the same greeting and a link line (text
+// mail cannot show images or buttons). The internal admin alert
+// (notifyHelpByEmail, to info@tapone.store) is NOT wrapped: it is an
+// alert to the owner, not a message to a user.
+const TAPONE_LOGO_URL =
+  "https://raw.githubusercontent.com/ahmeetrades-coder/tapone/main/client/src/assets/squirrel-logo-small.webp";
+const TAPONE_SITE_URL = "https://www.tapone.store";
+
+/** First word of a stored name ("Mohammed Ahmed" -> "Mohammed"). */
+export function firstNameOf(name: string): string {
+  return (name ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Wraps already-built body content in the shared TapOne email brand. */
+export function brandUserEmail(args: {
+  firstName: string; // "" -> plain "Hi," (the old behaviour)
+  bodyHtml: string; // already-escaped inner content
+  bodyText: string; // plain-text inner content
+}): { text: string; html: string } {
+  const greet = args.firstName ? `Hi ${args.firstName},` : "Hi,";
+  return {
+    text:
+      greet +
+      "\n\n" +
+      args.bodyText +
+      "\n\nStart earning now: " +
+      TAPONE_SITE_URL,
+    html:
+      '<div style="font-family:Arial,Helvetica,sans-serif;color:#333333;max-width:560px;margin:0 auto;">' +
+      '<div style="padding:8px 0 16px;">' +
+      '<img src="' +
+      TAPONE_LOGO_URL +
+      '" alt="TapOne" width="40" height="40" style="vertical-align:middle;border:0;" />' +
+      '<span style="font-size:22px;font-weight:bold;vertical-align:middle;margin-left:8px;">TapOne</span>' +
+      "</div>" +
+      "<p>" +
+      escapeHtml(greet) +
+      "</p>" +
+      args.bodyHtml +
+      '<div style="text-align:center;padding:24px 0 8px;">' +
+      '<a href="' +
+      TAPONE_SITE_URL +
+      '" style="display:inline-block;background:#f7cb05;color:#333333;font-weight:bold;text-decoration:none;padding:12px 28px;border-radius:8px;">Start Earning Now</a>' +
+      "</div>" +
+      "</div>",
+  };
+}
+
 /** What a 6-digit code is for. Only two purposes exist: "signup"
  *  (email sign-up verification) and "reset" (forgot-password reset).
  *  The Profile change-password flow — and its "change" purpose — were
@@ -851,6 +918,7 @@ function sendVerificationCodeEmail(
   email: string,
   code: string,
   purpose: EmailCodePurpose,
+  firstName = "",
 ): Promise<boolean> {
   const subject =
     purpose === "reset"
@@ -860,21 +928,25 @@ function sendVerificationCodeEmail(
     purpose === "reset"
       ? "You asked to reset your TapOne password. Use this code to set a new password:"
       : "Use this code to verify your email and activate your TapOne account:";
-  return sendResendEmail({
-    to: email,
-    subject,
-    text:
-      "Hi,\n\n" +
+  const branded = brandUserEmail({
+    firstName,
+    bodyText:
       line +
       "\n\n" +
       code +
       "\n\nThis code expires in 15 minutes. If you did not ask for this, ignore this email.\n\n— The TapOne team",
-    html:
-      "<p>Hi,</p><p>" +
+    bodyHtml:
+      "<p>" +
       line +
       "</p><p style=\"font-size:24px;font-weight:bold;letter-spacing:4px;\">" +
       code +
       "</p><p>This code expires in 15 minutes. If you did not ask for this, ignore this email.</p><p>— The TapOne team</p>",
+  });
+  return sendResendEmail({
+    to: email,
+    subject,
+    text: branded.text,
+    html: branded.html,
   });
 }
 
@@ -925,7 +997,16 @@ async function issueEmailCode(
     attempts: 0,
     expiresAt: new Date(now.getTime() + EMAIL_CODE_TTL_MS),
   });
-  const sent = await sendVerificationCodeEmail(email, code, purpose);
+  // Greet the user by first name from their own stored row, so the
+  // code mail is branded like every other user email. A missing row
+  // falls back to plain "Hi," (the old behaviour).
+  const userRows = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.email, email))
+    .limit(1);
+  const firstName = userRows[0] ? firstNameOf(userRows[0].name) : "";
+  const sent = await sendVerificationCodeEmail(email, code, purpose, firstName);
   return sent ? "sent" : "unavailable";
 }
 
@@ -10503,18 +10584,25 @@ export const Actions = {
         target: null,
       });
       // Email the same text to this user only — best effort: a mail
-      // failure must never lose the message itself.
+      // failure must never lose the message itself. Branded like
+      // every other user email (logo + Hi {first name} + Start
+      // Earning Now button); the message text itself is unchanged.
       const esc = (s: string) =>
         s
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;");
+      const branded = brandUserEmail({
+        firstName: firstNameOf(user.name),
+        bodyText: args.message,
+        bodyHtml: esc(args.message).replace(/\n/g, "<br>"),
+      });
       await sendResendEmail({
         to: user.email,
         subject: "Message from TapOne",
-        text: args.message,
-        html: esc(args.message).replace(/\n/g, "<br>"),
+        text: branded.text,
+        html: branded.html,
       });
       ctx.invalidateQueries();
       return { ok: true };
