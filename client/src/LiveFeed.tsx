@@ -39,14 +39,14 @@ function Avatar({
     />
   ) : letterAvatar ? (
     <span
-      className={`${cls} flex shrink-0 items-center justify-center rounded-full ${letterAvatarBg(letterAvatar.colorIndex)} font-display font-extrabold text-white ring-1 ring-[var(--border)]`}
+      className={`${cls} flex shrink-0 items-center justify-center rounded-full ${letterAvatarBg(letterAvatar.colorIndex)} avatar-letter font-extrabold text-white ring-1 ring-[var(--border)]`}
       aria-hidden="true"
     >
       {letterAvatar.letter}
     </span>
   ) : (
     <span
-      className={`${cls} flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]`}
+      className={`${cls} flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] avatar-letter font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]`}
       aria-hidden="true"
     >
       {(name || "?").slice(0, 1).toUpperCase()}

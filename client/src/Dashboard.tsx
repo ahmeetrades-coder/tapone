@@ -263,7 +263,7 @@ export function Dashboard({
         <Wordmark />
         {user && (
           <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
-            <span className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full font-display font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
               {user.pictureUrl ? (
                 <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
               ) : user.letterAvatar ? (
@@ -330,7 +330,7 @@ export function Dashboard({
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
                   onClick={() => setAvatarOpen((v) => !v)}
-                  className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full font-display text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
+                  className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
                 >
                   {user.pictureUrl ? (
                     <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
@@ -2392,7 +2392,7 @@ function ContestBoardRow({
       </span>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
         <span className="relative">
-          <span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full font-display text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+          <span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
             {pictureUrl ? (
               <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
             ) : letterAvatar ? (
@@ -3170,7 +3170,7 @@ function ProfileTab({
           {user.pictureUrl ? (
             <img src={user.pictureUrl} alt="" className="h-16 w-16 rounded-full object-cover" />
           ) : (
-            <span className={`flex h-16 w-16 items-center justify-center rounded-full font-display text-2xl font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+            <span className={`flex h-16 w-16 items-center justify-center rounded-full avatar-letter text-2xl font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
               {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
             </span>
           )}
@@ -3523,7 +3523,7 @@ function SocialLogo({ imageUrl, label }: { imageUrl: string; label: string }) {
   const [failed, setFailed] = useState(false);
   if (failed || !imageUrl) {
     return (
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display text-lg font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] avatar-letter text-lg font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
         {label.slice(0, 1).toUpperCase()}
       </span>
     );
@@ -4575,7 +4575,7 @@ function LiveChatPanel({ token }: { token: string }) {
                             className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
                           />
                         ) : (
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] font-display font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] avatar-letter font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
                             {(m.name || "?").slice(0, 1).toUpperCase()}
                           </span>
                         )}
