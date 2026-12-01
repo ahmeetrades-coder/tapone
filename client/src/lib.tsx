@@ -101,6 +101,11 @@ function flagEmojiToCode(flagEmoji: string): string | null {
  * (~1px) around the flag, rounded-[2px], NO ring, NO shadow. The box
  * is barely noticeable — it just frames the flag and keeps it straight.
  *
+ * SIZES (owner order 2026-12-01, reference ratio): the TOTAL badge
+ * (flag + 1px box) is ~1/3 of the avatar it sits on — sm 11x8 on a
+ * 40px avatar (13px badge, 32.5%), md 12x9 on a 44px avatar (14px
+ * badge, 31.8%), lg 14x10 on a 48px avatar (16px badge, 33.3%).
+ *
  * Why an image, not the emoji: the raw flag emoji renders as a WAVY
  * flag on the owner's phone (Samsung-style emoji font) — that is the
  * "tedhe-medhe" look. A flat PNG from flagcdn is straight on EVERY
@@ -120,17 +125,17 @@ export function FlagBadge({
   if (!flagEmoji) return null;
   const dims =
     size === "lg"
-      ? "h-[15px] w-[20px]"
+      ? "h-[10px] w-[14px]"
       : size === "md"
-        ? "h-[14px] w-[18px]"
-        : "h-[13px] w-[16px]";
+        ? "h-[9px] w-[12px]"
+        : "h-[8px] w-[11px]";
   const code = flagEmojiToCode(flagEmoji);
   if (!code || failed) {
     return (
       <span
         aria-hidden="true"
         className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center leading-none ${dims} ${
-          size === "lg" ? "text-[15px]" : size === "md" ? "text-[14px]" : "text-[13px]"
+          size === "lg" ? "text-[10px]" : size === "md" ? "text-[9px]" : "text-[8px]"
         }`}
       >
         {flagEmoji}

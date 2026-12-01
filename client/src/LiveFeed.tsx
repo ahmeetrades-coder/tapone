@@ -46,7 +46,9 @@ function Avatar({
   return (
     <span className="relative shrink-0">
       {inner}
-      <FlagBadge flagEmoji={flagEmoji} size="md" />
+      {/* Badge follows the avatar size so the total badge stays ~1/3
+          of the avatar (reference ratio): 40px avatar -> sm, 44px -> md. */}
+      <FlagBadge flagEmoji={flagEmoji} size={size === "lg" ? "md" : "sm"} />
     </span>
   );
 }
