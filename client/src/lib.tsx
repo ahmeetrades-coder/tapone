@@ -71,20 +71,15 @@ export function flagEmojiFor(countryCode: string): string {
 
 // Small country-flag badge that overlaps the bottom-right edge of a
 // circular avatar, exactly like the owner's reference picture (flag ≈
-// 1/3 of the avatar width). The flag shows DIRECTLY — no box, no ring,
-// no shadow around it (owner correction 2026-11-30). Renders nothing
-// when flagEmoji is null — no placeholder, no empty space. The parent
-// avatar must sit inside a `relative` wrapper (this badge is absolute).
-// Flag badge at an avatar's bottom-right (owner order 2026-11-30,
-// REVERSING the same-day "no box" fix): the reference rows show the
-// flag inside a small WHITE box — white on the page, so the box itself
-// is barely noticeable, but it frames the flag, keeps it straight and
-// stops it shifting between rows and countries. The box is a fixed
-// size per variant (~40% of the avatar, measured off his reference
-// crop) with the flag emoji centred inside it, glued to the avatar
-// edge — the same box on every avatar, every country: Top 100, Daily
-// + Affiliate contests, Latest completed and the pre-login rows all
-// use this one component, so all four places change together.
+// 1/4–1/3 of the avatar width). The flat flag image sits inside a
+// LIGHT white box — ~1px white padding, small rounded corners, no
+// ring, no shadow (owner order 2026-12-01, from his reference
+// screenshot: the box is barely noticeable, it just frames the flag).
+// Renders nothing when flagEmoji is null — no placeholder, no empty
+// space. The parent avatar must sit inside a `relative` wrapper (this
+// badge is absolute). One component feeds every place — Top 100,
+// Daily + Affiliate standings, Latest completed, pre-login Live
+// cashout rows — so all of them change together.
 // The two regional-indicator letters of a flag emoji (🇵🇰 -> "pk").
 // TapOne stores only ISO country flags, so every flag converts;
 // anything else returns null and the emoji is used as a fallback.
@@ -101,9 +96,10 @@ function flagEmojiToCode(flagEmoji: string): string | null {
 }
 
 /**
- * Country flag badge — FLAT flag image, exactly like the reference
- * (owner order 2026-11-30, final): NO white box, NO ring, NO shadow.
- * The flag sits straight and glued on the avatar's bottom-right.
+ * Country flag badge — FLAT flag image in a LIGHT white box, exactly
+ * like the reference (owner order 2026-12-01): thin white padding
+ * (~1px) around the flag, rounded-[2px], NO ring, NO shadow. The box
+ * is barely noticeable — it just frames the flag and keeps it straight.
  *
  * Why an image, not the emoji: the raw flag emoji renders as a WAVY
  * flag on the owner's phone (Samsung-style emoji font) — that is the
@@ -142,14 +138,19 @@ export function FlagBadge({
     );
   }
   return (
-    <img
-      src={`https://flagcdn.com/w40/${code}.png`}
-      alt=""
+    <span
       aria-hidden="true"
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={`absolute -bottom-0.5 -right-0.5 rounded-[2px] object-cover ${dims}`}
-    />
+      className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[2px] bg-white p-[1px]"
+    >
+      <img
+        src={`https://flagcdn.com/w40/${code}.png`}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className={`block rounded-[1px] object-cover ${dims}`}
+      />
+    </span>
   );
 }
 
