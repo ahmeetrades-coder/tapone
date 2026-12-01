@@ -15,6 +15,7 @@ isAuthError,
 FlagBadge,
 fmt,
 getSessionToken,
+letterAvatarBg,
 loadGoogleIdentity,
 renderGoogleButton,
 setSessionToken,
@@ -1450,6 +1451,10 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                             alt={p.name}
                             className="h-full w-full rounded-full object-cover ring-1 ring-[var(--border)]"
                           />
+                        ) : p.letterAvatar ? (
+                          <span className={`flex h-full w-full items-center justify-center rounded-full ${letterAvatarBg(p.letterAvatar.colorIndex)} font-display text-xl font-extrabold text-white ring-1 ring-[var(--border)]`}>
+                            {p.letterAvatar.letter}
+                          </span>
                         ) : (
                           <span className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface)] font-display text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
                             {(p.name || "?").slice(0, 1).toUpperCase()}

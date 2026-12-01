@@ -159,6 +159,31 @@ export function FlagBadge({
   );
 }
 
+// Letter-avatar colours, index 0–7 (must stay in this order — the server
+// hash indexes into it). White bold letters on every one.
+export const LETTER_AVATAR_COLORS = [
+  "bg-[#c62828]", // 0 red
+  "bg-[#e65100]", // 1 deep orange
+  "bg-[#6a1b9a]", // 2 purple
+  "bg-[#1565c0]", // 3 blue
+  "bg-[#00695c]", // 4 teal
+  "bg-[#2e7d32]", // 5 green
+  "bg-[#ad1457]", // 6 pink
+  "bg-[#283593]", // 7 indigo
+];
+
+// Letter avatar for email-signup users with no photo (owner order
+// 2026-12-01): { letter, colorIndex } computed server-side from the
+// email. Google users get null — their avatar is untouched.
+export type LetterAvatar = { letter: string; colorIndex: number } | null;
+
+export function letterAvatarBg(colorIndex: number): string {
+  const i =
+    ((colorIndex % LETTER_AVATAR_COLORS.length) + LETTER_AVATAR_COLORS.length) %
+    LETTER_AVATAR_COLORS.length;
+  return LETTER_AVATAR_COLORS[i] ?? LETTER_AVATAR_COLORS[0]!;
+}
+
 // ---------------------------------------------------------------- session
 
 const SESSION_KEY = "tapone3.session";

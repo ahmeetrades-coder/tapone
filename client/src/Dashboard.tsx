@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, getThemeMode, isAuthError } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, getThemeMode, isAuthError, letterAvatarBg, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -263,9 +263,11 @@ export function Dashboard({
         <Wordmark />
         {user && (
           <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display font-extrabold text-white">
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full font-display font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
               {user.pictureUrl ? (
                 <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
+              ) : user.letterAvatar ? (
+                user.letterAvatar.letter
               ) : (
                 user.name.charAt(0).toUpperCase()
               )}
@@ -328,10 +330,12 @@ export function Dashboard({
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
                   onClick={() => setAvatarOpen((v) => !v)}
-                  className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-base font-extrabold text-white ring-2 ring-[var(--border)]"
+                  className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full font-display text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
                 >
                   {user.pictureUrl ? (
                     <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
+                  ) : user.letterAvatar ? (
+                    user.letterAvatar.letter
                   ) : (
                     user.name.charAt(0).toUpperCase()
                   )}
@@ -2364,6 +2368,7 @@ function ContestBoardRow({
   name,
   pictureUrl,
   flagEmoji,
+  letterAvatar,
   isMe,
   stat,
   prizeCents,
@@ -2372,6 +2377,7 @@ function ContestBoardRow({
   name: string;
   pictureUrl: string | null;
   flagEmoji?: string | null;
+  letterAvatar?: LetterAvatar;
   isMe?: boolean;
   stat: ReactNode;
   prizeCents: number;
@@ -2386,9 +2392,11 @@ function ContestBoardRow({
       </span>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
         <span className="relative">
-          <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-[var(--avatar)] font-display text-base font-extrabold text-white">
+          <span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full font-display text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
             {pictureUrl ? (
               <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
+            ) : letterAvatar ? (
+              letterAvatar.letter
             ) : (
               name.charAt(0).toUpperCase()
             )}
@@ -2452,6 +2460,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   name={s.name}
                   pictureUrl={s.pictureUrl}
                   flagEmoji={s.flagEmoji}
+                  letterAvatar={s.letterAvatar}
                   isMe={s.isMe}
                   stat={
                     <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
@@ -2476,6 +2485,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   name={user.name}
                   pictureUrl={user.pictureUrl}
                   flagEmoji={user.flagEmoji}
+                  letterAvatar={user.letterAvatar}
                   stat={
                     <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
                       {fmt(d.myEarnedCents)}
@@ -2547,6 +2557,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   name={s.name}
                   pictureUrl={s.pictureUrl}
                   flagEmoji={s.flagEmoji}
+                  letterAvatar={s.letterAvatar}
                   isMe={s.isMe}
                   stat={
                     <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
@@ -2574,6 +2585,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   name={user.name}
                   pictureUrl={user.pictureUrl}
                   flagEmoji={user.flagEmoji}
+                  letterAvatar={user.letterAvatar}
                   stat={
                     <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
                       <span className="text-[var(--dim)]">{Icons.users("h-5 w-5")}</span>
@@ -3158,8 +3170,8 @@ function ProfileTab({
           {user.pictureUrl ? (
             <img src={user.pictureUrl} alt="" className="h-16 w-16 rounded-full object-cover" />
           ) : (
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--avatar)] font-display text-2xl font-extrabold text-white">
-              {user.name.charAt(0).toUpperCase()}
+            <span className={`flex h-16 w-16 items-center justify-center rounded-full font-display text-2xl font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+              {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
             </span>
           )}
           <div className="min-w-0">
@@ -4091,7 +4103,7 @@ function NotificationBell({
                         className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
                           a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
-                            : a.kind === "withdrawal" || a.kind === "help"
+                            : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message"
                               ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
@@ -4104,7 +4116,9 @@ function NotificationBell({
                               ? "Contest"
                               : a.kind === "help"
                                 ? "Help"
-                                : "Announcement")}
+                                : a.kind === "message"
+                                  ? "Message"
+                                  : "Announcement")}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -4136,8 +4150,10 @@ function NotificationBell({
                       )}
                       {/* Help icon (owner order 2026-11-30): help-request
                           accepted notices (kind "help", target "help")
-                          show the same mail icon the Help menu uses. */}
-                      {a.kind === "help" && (
+                          show the same mail icon the Help menu uses.
+                          Admin-to-user messages (kind "message", owner
+                          order 2026-12-01) get the same mail icon. */}
+                      {(a.kind === "help" || a.kind === "message") && (
                         <span
                           aria-hidden="true"
                           className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
