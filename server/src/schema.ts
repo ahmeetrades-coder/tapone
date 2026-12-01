@@ -321,12 +321,14 @@ export const chatBlocks = sqliteTable("chat_blocks", {
 // announcements — the notification bell. Most rows are owner broadcasts
 // (userId null): every row is shown to ALL users. kind is "announcement"
 // (news, e.g. "withdraw will be late") or "event" (an upcoming event).
-// "withdrawal", "contest" and "help" are per-user kinds created
-// server-side only: a withdraw approve/reject notice, a contest winner
-// prize notice (auto-settle, 2026-11-29), and a help-request accepted
-// notice (owner order 2026-11-30) — never created from Admin, and
-// never listed in the admin Announcements panel (the admin create /
-// update request enums still accept announcement / event only).
+// "withdrawal", "contest", "help" and "message" are per-user kinds
+// created server-side only: a withdraw approve/reject notice, a contest
+// winner prize notice (auto-settle, 2026-11-29), a help-request accepted
+// notice (owner order 2026-11-30), and an admin-to-one-user message
+// (owner order 2026-12-01: bell + email to that user only) — never
+// created from Admin, and never listed in the admin Announcements
+// panel (the admin create / update request enums still accept
+// announcement / event only).
 // NOTE: this enum is TypeScript-only — the SQLite column is plain
 // text with no CHECK constraint (see drizzle/0021), so adding a kind
 // needs NO migration; the getAnnouncements / adminListAnnouncements
@@ -342,7 +344,7 @@ export const chatBlocks = sqliteTable("chat_blocks", {
 export const announcements = sqliteTable("announcements", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   kind: text("kind", {
-    enum: ["announcement", "event", "withdrawal", "contest", "help"],
+    enum: ["announcement", "event", "withdrawal", "contest", "help", "message"],
   })
     .notNull()
     .default("announcement"),

@@ -837,6 +837,19 @@ function DeployTab({ token }: { token: string }) {
 
 // ------------------------------------------------------------------ users
 
+// Message templates for Admin → Users → Message (owner order
+// 2026-12-01). Picking one copies its text into the box — the admin
+// can edit it before sending. "Write your own" leaves the box empty.
+// Templates are fixed in code for now; making them editable from
+// Admin is a possible follow-up, not built here.
+const MESSAGE_TEMPLATES = [
+  { key: "welcome", label: "Welcome", text: "🎁 Welcome to TapOne! Complete surveys, play games and earn real money. Good luck! 🍀" },
+  { key: "enjoy", label: "Enjoy TapOne", text: "😊 Enjoy your time on TapOne — keep earning and have fun! 🎉" },
+  { key: "surveys", label: "New surveys", text: "📋 New surveys are waiting for you! Complete them and earn. 💰" },
+  { key: "games", label: "Play games", text: "🎮 Play games on TapOne and earn rewards for every level you complete! 🏆" },
+  { key: "checkin", label: "Daily check-in", text: "📅 Don't forget your daily check-in — earn your reward every day! ✅" },
+] as const;
+
 function UsersTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -849,6 +862,9 @@ function UsersTab({ token }: { token: string }) {
   >("none");
   const [countryFor, setCountryFor] = useState<number | null>(null);
   const [countryPick, setCountryPick] = useState("");
+  const [messageFor, setMessageFor] = useState<number | null>(null);
+  const [messageText, setMessageText] = useState("");
+  const [messageTemplate, setMessageTemplate] = useState("");
   const [rowError, setRowError] = useState<string | null>(null);
   const [rowOk, setRowOk] = useState<string | null>(null);
 
@@ -967,6 +983,34 @@ function UsersTab({ token }: { token: string }) {
       setRowOk("Country corrected — the user's withdraw methods now follow the new country.");
       setCountryFor(null);
       setCountryPick("");
+      refresh();
+    },
+    onError: (e) => setRowError(e.message),
+  });
+
+  // "Message" (owner order 2026-12-01): send any message to ONE
+  // user only — a bell notification plus an email to that user's own
+  // email address. Nobody else gets either one.
+  const messageUser = useMutation({
+    mutationFn: async (input: { userId: number }) => {
+      const text = messageText.trim();
+      if (!text) throw new Error("Write the message first.");
+      return api.adminMessageUser({
+        adminToken: token,
+        userId: input.userId,
+        message: text,
+      });
+    },
+    onSuccess: (_d, input) => {
+      const name =
+        users.data?.users.find((x) => x.id === input.userId)?.name ??
+        "that user";
+      setRowOk(
+        `Message sent to ${name} — by email and in their bell notifications.`,
+      );
+      setMessageFor(null);
+      setMessageText("");
+      setMessageTemplate("");
       refresh();
     },
     onError: (e) => setRowError(e.message),
@@ -1095,6 +1139,17 @@ function UsersTab({ token }: { token: string }) {
                 >
                   {Icons.globe("h-4 w-4")} Fix country
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessageFor(messageFor === u.id ? null : u.id);
+                    setMessageText("");
+                    setMessageTemplate("");
+                  }}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                >
+                  {Icons.mail("h-4 w-4")} Message
+                </button>
               </div>
               {countryFor === u.id && (
                 <form
@@ -1219,6 +1274,62 @@ function UsersTab({ token }: { token: string }) {
               )}
               {manualFor === u.id && (
                 <ManualAdjustPanel token={token} userId={u.id} userName={u.name} />
+              )}
+              {messageFor === u.id && (
+                <div className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
+                    Message to {u.name} only — nobody else gets it. It arrives by email and in their bell notifications.
+                    <select
+                      aria-label="Message template"
+                      value={messageTemplate}
+                      onChange={(e) => {
+                        const key = e.target.value;
+                        setMessageTemplate(key);
+                        const picked = MESSAGE_TEMPLATES.find(
+                          (t) => t.key === key,
+                        );
+                        // A template copies its text into the box (the
+                        // admin can edit it before sending); "Write your
+                        // own" leaves the box empty for free text.
+                        setMessageText(picked ? picked.text : "");
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal text-[var(--text)] outline-none focus:border-[var(--brand)]"
+                    >
+                      <option value="">Write your own</option>
+                      {MESSAGE_TEMPLATES.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                    <textarea
+                      aria-label="Message to this user"
+                      {...FIELDS.adminMessageUser.message}
+                      value={messageText}
+                      onChange={(e) => setMessageText(e.target.value)}
+                      rows={3}
+                      placeholder="Write the message…"
+                      className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal text-[var(--text)] outline-none focus:border-[var(--brand)]"
+                    />
+                  </label>
+                  <div>
+                    <button
+                      type="button"
+                      disabled={
+                        messageUser.isPending || messageText.trim().length === 0
+                      }
+                      onClick={() => {
+                        setRowError(null);
+                        setRowOk(null);
+                        messageUser.mutate({ userId: u.id });
+                      }}
+                      className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      {Icons.send("h-4 w-4")}{" "}
+                      {messageUser.isPending ? "Sending…" : "Send message"}
+                    </button>
+                  </div>
+                </div>
               )}
             </li>
           ))}

@@ -423,6 +423,38 @@ async function uniqueUsername(db: DB, base: string): Promise<string> {
   return `${stem}${Date.now() % 100000}`;
 }
 
+// Letter-avatar palette index from an email — FNV-1a + xor-fold, so the
+// same email always maps to the same colour and different emails spread
+// across all 8 colours. Verified on 20 real-looking emails (all 8 colours
+// used) and 200 synthetic emails (17–38 per colour). Lower-cased first,
+// so "Ahmed99@GMAIL.com" and "ahmed99@gmail.com" map together.
+export function letterAvatarColorIndex(email: string): number {
+  const s = email.trim().toLowerCase();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return (((h ^ (h >>> 16)) >>> 0) % 8);
+}
+
+// Email-signup users with no photo ONLY. Google users get null (their
+// avatar is untouched). A set photo gets null (photo always wins).
+// Empty/missing email gets null — never a crash, never a "?" letter.
+// The raw email is NEVER returned to any client — only { letter,
+// colorIndex } leaves the server.
+export function letterAvatarFor(u: {
+  email: string;
+  loginMethod: string;
+  pictureUrl: string | null | undefined;
+}): { letter: string; colorIndex: number } | null {
+  if (u.loginMethod !== "email") return null;
+  if (u.pictureUrl) return null;
+  const first = (u.email ?? "").trim().charAt(0);
+  if (!first) return null;
+  return { letter: first.toUpperCase(), colorIndex: letterAvatarColorIndex(u.email) };
+}
+
 function publicUser(u: UserRow, titles: readonly TitleDef[] = DEFAULT_TITLES) {
   return {
     id: u.id,
@@ -436,6 +468,7 @@ function publicUser(u: UserRow, titles: readonly TitleDef[] = DEFAULT_TITLES) {
     email: u.email,
     pictureUrl: u.pictureUrl ?? null,
     loginMethod: u.loginMethod,
+    letterAvatar: letterAvatarFor(u),
     // Country name + flag are sent to the user's own client so Profile
     // can show them (owner order 2026-11-30, display only).
     countryName: u.countryName ?? null,
@@ -3486,6 +3519,12 @@ const userShape = z.object({
   email: z.string(),
   pictureUrl: z.string().nullable(),
   loginMethod: z.string(),
+  // Letter avatar (owner order 2026-12-01): email-signup users with no
+  // photo get a coloured circle with the first letter of their email.
+  // Google users get null here — their avatar is untouched. Only the
+  // letter + colour index leaves the server; the raw email is never
+  // sent in a feed payload.
+  letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(),
   // Country name + flag are shown on the user's own Profile (owner
   // order 2026-11-30, display only — the user cannot change them).
   // No `ip` and no `countryCode` in the user-facing shape: IP and the
@@ -4998,6 +5037,10 @@ export const Actions = {
           amountCents: z.number(),
           pictureUrl: z.string().nullable(),
           flagEmoji: z.string().nullable(),
+          // Letter avatar for email-signup users with no photo (owner
+          // order 2026-12-01): letter + colour index only, never the
+          // raw email. Google users get null here.
+          letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(),
         }),
       ),
     }),
@@ -5015,6 +5058,9 @@ export const Actions = {
           pictureUrl: schema.users.pictureUrl,
           flagEmoji: schema.users.flagEmoji,
           countryCode: schema.users.countryCode,
+          // Server-side only, for the letter avatar (never returned raw).
+          loginMethod: schema.users.loginMethod,
+          email: schema.users.email,
         })
         .from(schema.withdrawals)
         .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
@@ -5055,12 +5101,13 @@ export const Actions = {
           amountCents: p.amountCents,
           pictureUrl: p.pictureUrl ?? null,
           flagEmoji: p.flagEmoji ?? flagFromCountryCode(p.countryCode),
+          letterAvatar: letterAvatarFor({ email: p.email, loginMethod: p.loginMethod, pictureUrl: p.pictureUrl }),
         })),
       };
     },
   }),
 
-    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
+    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }), network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), letterAvatar: letterAvatarFor(u), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
     description:
       "Detects the caller's IP, country, flag, VPN suspicion and whether new signups from that country are banned (no account needed).",
     request: z.object({ ip: z.string().max(64).optional() }),
@@ -6935,6 +6982,7 @@ export const Actions = {
           name: z.string(),
           pictureUrl: z.string().nullable(),
           flagEmoji: z.string().nullable(),
+          letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(),
           earnedCents: z.number(),
           prizeCents: z.number(),
           isMe: z.boolean(),
@@ -6976,6 +7024,7 @@ export const Actions = {
           name: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
           pictureUrl: u?.pictureUrl ?? null,
           flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null,
+          letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }),
           earnedCents: s.earnedCents,
           prizeCents: ladder[i] ?? 0,
           isMe: s.userId === user.id,
@@ -7140,6 +7189,7 @@ export const Actions = {
           name: z.string(),
           pictureUrl: z.string().nullable(),
           flagEmoji: z.string().nullable(),
+          letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(),
           validInvites: z.number(),
           prizeCents: z.number(),
           isMe: z.boolean(),
@@ -7181,6 +7231,7 @@ export const Actions = {
           name: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
           pictureUrl: u?.pictureUrl ?? null,
           flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null,
+          letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }),
           validInvites: s.validInvites,
           prizeCents: ladder[i] ?? 0,
           isMe: s.userId === user.id,
@@ -10411,6 +10462,65 @@ export const Actions = {
     },
   }),
 
+  // ADMIN MESSAGE TO ONE USER (owner order 2026-12-01).
+  //
+  // The admin picks one user in Admin → Users and types any message.
+  // It goes to THAT user only, in two places at once: a bell
+  // notification (kind "message", title "Message from TapOne team")
+  // AND an email to the user's own email address from
+  // TapOne <info@tapone.store> (subject "Message from TapOne").
+  // Nobody else gets either one. No "admin" / "owner" wording reaches
+  // the user anywhere — the notification title says "TapOne team",
+  // the email subject says "TapOne", and both bodies are the admin's
+  // exact message text. The email is best effort like the help reply
+  // (sendResendEmail): a mail failure never loses the message itself,
+  // which is already in the user's bell.
+  adminMessageUser: defineAction({
+    description:
+      "Sends a message from the admin to ONE user only: a bell notification (kind \"message\", title \"Message from TapOne team\") and an email to that user's email address from TapOne <info@tapone.store>. Nobody else receives either one.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      message: z.string().trim().min(1).max(2000),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = userRows[0];
+      if (!user) throw new Error("That user no longer exists.");
+      await db.insert(schema.announcements).values({
+        kind: "message",
+        userId: args.userId,
+        title: "Message from TapOne team",
+        body: args.message,
+        // No target: tapping only marks it read (same as a broadcast).
+        target: null,
+      });
+      // Email the same text to this user only — best effort: a mail
+      // failure must never lose the message itself.
+      const esc = (s: string) =>
+        s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      await sendResendEmail({
+        to: user.email,
+        subject: "Message from TapOne",
+        text: args.message,
+        html: esc(args.message).replace(/\n/g, "<br>"),
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   adminApproveHelpMessage: defineAction({
     description:
       "Approves one user help appeal after the admin has read and solved it. The user gets a bell notification (kind \"help\", target Help) saying the request was accepted and a reply was sent to their email.",
@@ -11238,7 +11348,11 @@ export const Actions = {
           // the same way for help-request accepted notices (kind
           // "help", target "help") — without it the bell would fail
           // validation on a help row and show nothing at all.
-          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help"]),
+          // "message" added the same way for admin-to-one-user
+          // messages (kind "message", no target) — without it the
+          // bell would fail validation on a message row and show
+          // nothing at all.
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message"]),
           title: z.string(),
           body: z.string(),
           // Deep-link target: the dashboard tab id the bell opens on
@@ -11333,8 +11447,10 @@ export const Actions = {
           // stored in the same table, so the Admin list must accept
           // the kind even though Admin never creates it. "help"
           // added the same way (help-request accepted notices are
+          // per-user rows too, created server-side only). "message"
+          // added the same way (admin-to-one-user messages are
           // per-user rows too, created server-side only).
-          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help"]),
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message"]),
           title: z.string(),
           body: z.string(),
           createdAt: z.string(),

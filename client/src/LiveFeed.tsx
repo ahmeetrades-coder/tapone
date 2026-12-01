@@ -7,7 +7,7 @@
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, fmt, fmtDateTime } from "./lib";
+import { FlagBadge, fmt, fmtDateTime, letterAvatarBg, type LetterAvatar } from "./lib";
 import { useT, useTf } from "./i18n";
 
 type LiveItem = ApiResponse<typeof api, "getLiveCompletions">["items"][number];
@@ -18,11 +18,13 @@ function Avatar({
   name,
   size,
   flagEmoji,
+  letterAvatar,
 }: {
   pictureUrl: string | null | undefined;
   name: string;
   size: "md" | "lg";
   flagEmoji?: string | null;
+  letterAvatar?: LetterAvatar;
 }) {
   const cls =
     size === "lg"
@@ -35,6 +37,13 @@ function Avatar({
       className={`${cls} shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]`}
       loading="lazy"
     />
+  ) : letterAvatar ? (
+    <span
+      className={`${cls} flex shrink-0 items-center justify-center rounded-full ${letterAvatarBg(letterAvatar.colorIndex)} font-display font-extrabold text-white ring-1 ring-[var(--border)]`}
+      aria-hidden="true"
+    >
+      {letterAvatar.letter}
+    </span>
   ) : (
     <span
       className={`${cls} flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]`}
@@ -104,7 +113,7 @@ export function LiveCompletionsFeed() {
           {items.map((i) => (
             <li key={i.id} className="flex items-center justify-between gap-3 py-3">
               <span className="flex min-w-0 items-center gap-3">
-                <Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} />
+                <Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} letterAvatar={i.letterAvatar} />
                 <OfferThumb imageUrl={i.imageUrl} name={i.title} />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">
@@ -155,7 +164,7 @@ export function TopEarnersList() {
               <span className="w-8 shrink-0 text-center font-display text-base font-extrabold text-[var(--brand)]">
                 {u.rank}
               </span>
-              <Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} />
+              <Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} letterAvatar={u.letterAvatar} />
               <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                 {u.name}
               </span>
