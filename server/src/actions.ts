@@ -509,6 +509,51 @@ export function faceVerificationEnabledFrom(settings: Record<string, string>) {
   return settings.face_verification_enabled !== "0";
 }
 
+// One entry of a face verification submission's photos_json array
+// (migration 0041): one photo per direction step, each with its own
+// duplicate-picture flag (the earliest other account whose scan
+// contains the exact same picture bytes, or nulls when there is
+// none). The legacy image_url / image_hash / duplicate_of_* columns
+// mirror the FIRST photo (left) only.
+type FacePhotoEntry = {
+  direction: string;
+  imageUrl: string;
+  imageHash: string | null;
+  duplicateOfUserId: number | null;
+  duplicateOfUsername: string | null;
+  duplicateOfEmail: string | null;
+  duplicateOfImageUrl: string | null;
+};
+
+// Canonical direction order for a submission: left, right, up, down.
+// The "bring face closer" step takes no photo.
+const FACE_PHOTO_DIRECTIONS = ["left", "right", "up", "down"] as const;
+
+// Parses the photos_json column (migration 0041). Returns [] for old
+// single-photo rows (photos_json NULL) and for corrupt JSON — those
+// rows display via the legacy image_url columns.
+function parseFacePhotosJson(raw: string | null | undefined): FacePhotoEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
+      .map((p) => ({
+        direction: typeof p.direction === "string" ? p.direction : "photo",
+        imageUrl: typeof p.imageUrl === "string" ? p.imageUrl : "",
+        imageHash: typeof p.imageHash === "string" ? p.imageHash : null,
+        duplicateOfUserId: typeof p.duplicateOfUserId === "number" ? p.duplicateOfUserId : null,
+        duplicateOfUsername: typeof p.duplicateOfUsername === "string" ? p.duplicateOfUsername : null,
+        duplicateOfEmail: typeof p.duplicateOfEmail === "string" ? p.duplicateOfEmail : null,
+        duplicateOfImageUrl: typeof p.duplicateOfImageUrl === "string" ? p.duplicateOfImageUrl : null,
+      }))
+      .filter((p) => p.imageUrl !== "");
+  } catch {
+    return [];
+  }
+}
+
 function publicUser(
   u: UserRow,
   titles: readonly TitleDef[] = DEFAULT_TITLES,
@@ -9082,9 +9127,20 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      // Unverified email signups are HIDDEN here, old and new alike
+      // (owner order 2026-12-02 ~02:37 PST): an email signup inserts
+      // the user row immediately with emailVerified = 0, and the
+      // account only becomes real once the code is entered. Until
+      // then it must NOT show in Admin → Users. The rows are NOT
+      // deleted — they stay in the DB, re-signup with the same email
+      // still just sends a fresh code, and the account appears here
+      // the moment verifyEmailCode flips emailVerified to 1. Google
+      // accounts are created verified (default 1), so they are
+      // unaffected.
       const rows = await db
         .select()
         .from(schema.users)
+        .where(eq(schema.users.emailVerified, 1))
         .orderBy(desc(schema.users.id))
         .limit(args.limit);
       const byId = new Map(rows.map((u) => [u.id, u]));
@@ -12998,13 +13054,27 @@ export const Actions = {
   // same picture file sent from another account (SHA-256 of the file);
   // the same face in a different photo is NOT auto-detected — that
   // stays the owner's visual check in Admin.
+  //
+  // Four photos per submission (owner order 2026-12-02 ~02:32 PST):
+  // one photo per direction step (left, right, up, down). The
+  // "bring face closer" step takes no photo. The legacy image_url /
+  // image_hash / duplicate_of_* columns always mirror the FIRST
+  // photo (left), so rows written before migration 0041 keep
+  // working.
   submitFaceVerification: defineAction({
     description:
-      "Sends the user's face scan for the withdrawal check: a camera photo (or an uploaded picture when the camera is unavailable). Only when the Admin toggle is ON and this user currently owes a scan. The picture is hashed (SHA-256) and compared with every earlier scan — an exact match from another account is flagged for the owner in Admin. The scan auto-submits from the guided capture screen; the verdict is the owner's manual review in Admin.",
+      "Sends the user's face scan for the withdrawal check: FOUR camera photos — one for each direction step (left, right, up, down) — taken at the end of each verified movement. Only when the Admin toggle is ON and this user currently owes a scan. Each picture is hashed (SHA-256) and compared with every earlier scan — an exact match from another account on ANY of the four is flagged for the owner in Admin. The scan auto-submits from the guided capture screen; the verdict is the owner's manual review in Admin.",
     request: z.object({
       token: z.string().min(1).max(200),
-      imageDataBase64: z.string().min(1).max(3_000_000),
-      imageMimeType: z.string().min(1).max(60),
+      photos: z
+        .array(
+          z.object({
+            direction: z.enum(["left", "right", "up", "down"]),
+            imageDataBase64: z.string().min(1).max(3_000_000),
+            imageMimeType: z.string().min(1).max(60),
+          }),
+        )
+        .length(4),
     }),
     response: z.object({ ok: z.literal(true), duplicate: z.boolean() }),
     async handler(ctx, args) {
@@ -13017,36 +13087,64 @@ export const Actions = {
         throw new Error("You are already verified.");
       if (user.faceVerificationStatus !== "required")
         throw new Error("No face verification is needed right now.");
-      if (!["image/png", "image/jpeg", "image/webp"].includes(args.imageMimeType))
-        throw new Error("Please choose a PNG, JPG or WebP image.");
-      const bytes = Buffer.from(args.imageDataBase64, "base64");
-      if (bytes.length === 0 || bytes.length > 2_200_000)
-        throw new Error("That image is too large — please pick one under 2 MB.");
-      // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST):
-      // the SHA-256 of these exact bytes, compared with every scan
+      // The four photos must be exactly one per direction step.
+      const directions = args.photos.map((p) => p.direction).sort();
+      if (directions.join(",") !== "down,left,right,up")
+        throw new Error("Four photos are needed — left, right, up and down.");
+      const ordered = [...args.photos].sort(
+        (a, b) => FACE_PHOTO_DIRECTIONS.indexOf(a.direction) - FACE_PHOTO_DIRECTIONS.indexOf(b.direction),
+      );
+      // Decode + validate every photo first, so a bad 4th photo fails
+      // before anything is stored.
+      const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string }[] = [];
+      for (const photo of ordered) {
+        if (!["image/png", "image/jpeg", "image/webp"].includes(photo.imageMimeType))
+          throw new Error("Please choose a PNG, JPG or WebP image.");
+        const bytes = Buffer.from(photo.imageDataBase64, "base64");
+        if (bytes.length === 0 || bytes.length > 2_200_000)
+          throw new Error("That image is too large — please pick one under 2 MB.");
+        decoded.push({
+          direction: photo.direction,
+          bytes,
+          mimeType: photo.imageMimeType,
+          imageHash: createHash("sha256").update(bytes).digest("hex"),
+        });
+      }
+      // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST,
+      // extended 2026-12-02 ~02:32 PST to ALL FOUR photos): the
+      // SHA-256 of each photo's exact bytes, compared with every scan
       // submitted before from ANOTHER account (pending, approved or
-      // rejected — all of them). The earliest match wins. The SAME
-      // account re-sending its own picture after a reject is NOT a
+      // rejected — all of them). A photo matches when its hash equals
+      // an earlier row's image_hash OR any hash in that row's
+      // photos_json. The earliest match wins, per photo. The SAME
+      // account re-sending its own pictures after a reject is NOT a
       // duplicate: it is the same account, and the owner expects the
-      // user to be able to try again.
-      const imageHash = createHash("sha256").update(bytes).digest("hex");
-      const [dup] = await db
+      // user to be able to try again. (The queue is small — a full
+      // scan of earlier rows is cheap and keeps the check correct for
+      // photos stored only inside photos_json.)
+      const prior = await db
         .select({
           userId: schema.faceVerifications.userId,
           userName: schema.users.name,
           email: schema.users.email,
           imageUrl: schema.faceVerifications.imageUrl,
+          imageHash: schema.faceVerifications.imageHash,
+          photosJson: schema.faceVerifications.photosJson,
         })
         .from(schema.faceVerifications)
         .innerJoin(schema.users, eq(schema.users.id, schema.faceVerifications.userId))
-        .where(
-          and(
-            eq(schema.faceVerifications.imageHash, imageHash),
-            ne(schema.faceVerifications.userId, user.id),
-          ),
-        )
-        .orderBy(asc(schema.faceVerifications.createdAt))
-        .limit(1);
+        .where(ne(schema.faceVerifications.userId, user.id))
+        .orderBy(asc(schema.faceVerifications.createdAt), asc(schema.faceVerifications.id));
+      const findDuplicate = (hash: string) => {
+        for (const row of prior) {
+          if (row.imageHash === hash)
+            return { userId: row.userId, userName: row.userName, email: row.email, imageUrl: row.imageUrl };
+          const hit = parseFacePhotosJson(row.photosJson).find((p) => p.imageHash === hash);
+          if (hit)
+            return { userId: row.userId, userName: row.userName, email: row.email, imageUrl: hit.imageUrl };
+        }
+        return null;
+      };
       const [held] = await db
         .select()
         .from(schema.withdrawals)
@@ -13058,20 +13156,40 @@ export const Actions = {
         )
         .orderBy(desc(schema.withdrawals.id))
         .limit(1);
-      const key = `face-verification/user-${user.id}-${Date.now()}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
-      const imageUrl = await ctx.blobs.getUrl(key);
-      const statements: BatchItem<"sqlite">[] = [
-        db.insert(schema.faceVerifications).values({
-          userId: user.id,
-          withdrawalId: held?.id ?? null,
+      // Store all four photos; the direction in the key keeps the
+      // four uploads distinct even in the same millisecond.
+      const stored: FacePhotoEntry[] = [];
+      for (const photo of decoded) {
+        const dup = findDuplicate(photo.imageHash);
+        const key = `face-verification/user-${user.id}-${Date.now()}-${photo.direction}`;
+        await ctx.blobs.put(key, photo.bytes, { contentType: photo.mimeType });
+        const imageUrl = await ctx.blobs.getUrl(key);
+        stored.push({
+          direction: photo.direction,
           imageUrl,
-          imageHash,
-          status: "pending",
+          imageHash: photo.imageHash,
           duplicateOfUserId: dup?.userId ?? null,
           duplicateOfUsername: dup?.userName ?? null,
           duplicateOfEmail: dup?.email ?? null,
           duplicateOfImageUrl: dup?.imageUrl ?? null,
+        });
+      }
+      // Legacy columns mirror the FIRST photo (left) so old readers
+      // and old rows keep working; the first duplicate found (if any)
+      // is mirrored the same way.
+      const firstDup = stored.find((p) => p.duplicateOfUserId !== null);
+      const statements: BatchItem<"sqlite">[] = [
+        db.insert(schema.faceVerifications).values({
+          userId: user.id,
+          withdrawalId: held?.id ?? null,
+          imageUrl: stored[0]!.imageUrl,
+          imageHash: stored[0]!.imageHash,
+          photosJson: JSON.stringify(stored),
+          status: "pending",
+          duplicateOfUserId: firstDup?.duplicateOfUserId ?? null,
+          duplicateOfUsername: firstDup?.duplicateOfUsername ?? null,
+          duplicateOfEmail: firstDup?.duplicateOfEmail ?? null,
+          duplicateOfImageUrl: firstDup?.duplicateOfImageUrl ?? null,
         }),
         db
           .update(schema.users)
@@ -13099,7 +13217,7 @@ export const Actions = {
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
       ctx.invalidateQueries();
-      return { ok: true as const, duplicate: dup !== undefined };
+      return { ok: true as const, duplicate: stored.some((p) => p.duplicateOfUserId !== null) };
     },
   }),
 
@@ -13122,6 +13240,20 @@ export const Actions = {
           duplicateOfUsername: z.string().nullable(),
           duplicateOfEmail: z.string().nullable(),
           duplicateOfImageUrl: z.string().nullable(),
+          // The four direction photos (migration 0041). Old
+          // single-photo rows carry one entry with direction "photo"
+          // built from the legacy columns (see the handler).
+          photos: z.array(
+            z.object({
+              direction: z.string(),
+              imageUrl: z.string(),
+              imageHash: z.string().nullable(),
+              duplicateOfUserId: z.number().nullable(),
+              duplicateOfUsername: z.string().nullable(),
+              duplicateOfEmail: z.string().nullable(),
+              duplicateOfImageUrl: z.string().nullable(),
+            }),
+          ),
           withdrawalAmountCents: z.number().nullable(),
           createdAt: z.string(),
         }),
@@ -13158,6 +13290,23 @@ export const Actions = {
       return {
         items: rows.map((r) => {
           const u = byId.get(r.userId);
+          // Four direction photos; old single-photo rows fall back to
+          // the one legacy picture (direction "photo").
+          const storedPhotos = parseFacePhotosJson(r.photosJson);
+          const photos: FacePhotoEntry[] =
+            storedPhotos.length > 0
+              ? storedPhotos
+              : [
+                  {
+                    direction: "photo",
+                    imageUrl: r.imageUrl,
+                    imageHash: r.imageHash ?? null,
+                    duplicateOfUserId: r.duplicateOfUserId ?? null,
+                    duplicateOfUsername: r.duplicateOfUsername ?? null,
+                    duplicateOfEmail: r.duplicateOfEmail ?? null,
+                    duplicateOfImageUrl: r.duplicateOfImageUrl ?? null,
+                  },
+                ];
           return {
             id: r.id,
             userId: r.userId,
@@ -13171,6 +13320,7 @@ export const Actions = {
             duplicateOfUsername: r.duplicateOfUsername ?? null,
             duplicateOfEmail: r.duplicateOfEmail ?? null,
             duplicateOfImageUrl: r.duplicateOfImageUrl ?? null,
+            photos,
             withdrawalAmountCents:
               r.withdrawalId != null
                 ? (wById.get(r.withdrawalId)?.amountCents ?? null)

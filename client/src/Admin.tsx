@@ -5266,35 +5266,71 @@ function FaceVerificationTab({ token }: { token: string }) {
                 </span>
               </div>
 
-              {item.duplicateOfUsername && (
-                <div className="mt-4 rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
-                  <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
-                    Ye picture pehle bhi aa chuki hai, is account se — {item.duplicateOfUsername}
-                    {item.duplicateOfEmail ? ` (${item.duplicateOfEmail})` : ""}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--dim)]">
-                    The exact same picture file was already submitted from another account. Compare both pictures below — the same face in a different photo is not auto-detected.
-                  </p>
-                  <div className="mt-3 grid grid-cols-2 gap-3">
-                    <figure>
-                      <img src={item.imageUrl} alt="This submission" className="w-full rounded-xl object-cover" />
-                      <figcaption className="mt-1 text-xs font-semibold">This submission — {item.userName}</figcaption>
-                    </figure>
-                    {item.duplicateOfImageUrl && (
-                      <figure>
-                        <img src={item.duplicateOfImageUrl} alt="Earlier submission" className="w-full rounded-xl object-cover" />
-                        <figcaption className="mt-1 text-xs font-semibold">Earlier — {item.duplicateOfUsername}</figcaption>
-                      </figure>
+              {(() => {
+                // Four direction photos (migration 0041); old
+                // single-photo rows fall back to the one legacy picture.
+                const photos =
+                  item.photos.length > 0
+                    ? item.photos
+                    : [
+                        {
+                          direction: "photo",
+                          imageUrl: item.imageUrl,
+                          imageHash: item.imageHash,
+                          duplicateOfUserId: item.duplicateOfUserId,
+                          duplicateOfUsername: item.duplicateOfUsername,
+                          duplicateOfEmail: item.duplicateOfEmail,
+                          duplicateOfImageUrl: item.duplicateOfImageUrl,
+                        },
+                      ];
+                const dupPhotos = photos.filter((p) => p.duplicateOfUserId != null);
+                const dirLabel = (d: string) => (d === "photo" ? "Photo" : d.charAt(0).toUpperCase() + d.slice(1));
+                return (
+                  <>
+                    {dupPhotos.length > 0 && (
+                      <div className="mt-4 rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
+                        <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                          {dupPhotos.map((p) => (
+                            <span key={p.direction} className="block">
+                              Ye picture pehle bhi aa chuki hai, is account se — {p.duplicateOfUsername}
+                              {p.duplicateOfEmail ? ` (${p.duplicateOfEmail})` : ""} ({dirLabel(p.direction)} photo)
+                            </span>
+                          ))}
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--dim)]">
+                          The exact same picture file was already submitted from another account. Compare the pictures below — the same face in a different photo is not auto-detected.
+                        </p>
+                        {dupPhotos.map((p) => (
+                          <div key={p.direction} className="mt-3 grid grid-cols-2 gap-3">
+                            <figure>
+                              <img src={p.imageUrl} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                              <figcaption className="mt-1 text-xs font-semibold">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
+                            </figure>
+                            {p.duplicateOfImageUrl && (
+                              <figure>
+                                <img src={p.duplicateOfImageUrl} alt="Earlier submission" className="w-full rounded-xl object-cover" />
+                                <figcaption className="mt-1 text-xs font-semibold">Earlier — {p.duplicateOfUsername}</figcaption>
+                              </figure>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     )}
-                  </div>
-                </div>
-              )}
 
-              {!item.duplicateOfUsername && (
-                <div className="mt-4">
-                  <img src={item.imageUrl} alt="Face verification photo" className="max-h-80 w-auto rounded-xl object-cover" />
-                </div>
-              )}
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      {photos.map((p) => (
+                        <figure key={p.direction}>
+                          <img src={p.imageUrl} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                          <figcaption className="mt-1 text-xs font-semibold">
+                            {dirLabel(p.direction)}
+                            {p.duplicateOfUserId != null ? " — same picture as another account" : ""}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
 
               {item.status === "pending" && (
                 <div className="mt-4 flex gap-2">
