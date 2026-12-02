@@ -24,6 +24,7 @@ import {
 import {
   allowedCurrenciesForCountry,
   currencyOptionsForUser,
+  COUNTRY_MAIN_CURRENCY,
   FALLBACK_RATES,
   normalizeCurrency,
   rateForCurrency,
@@ -114,6 +115,11 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // flag on the user row is NOT cleared by turning it off — if the
   // owner turns it back ON, users still waiting see the popup then.
   welcome_bonus_enabled: "1",
+  // "Sign ups in the past 24 hours" line on the sign-in card (owner
+  // order 2026-12-02): OFF by default — the line shows to nobody
+  // until the owner turns it ON in Admin. "1" = ON: the card shows
+  // the REAL count of verified signups in the last 24 hours.
+  show_signup_count_24h: "0",
   // One-time proof rewards INVITE notification (owner order
   // 2026-11-28, title-only since fix round 2, 2026-11-29): the
   // notification is ONLY the title "Two quick tasks — earn $0.20"
@@ -483,6 +489,15 @@ function welcomeBonusAmountFrom(settings: Record<string, string>): number {
 function welcomeBonusEnabledFrom(settings: Record<string, string>): boolean {
   const v = (settings["welcome_bonus_enabled"] ?? "").trim().toLowerCase();
   return v !== "0" && v !== "false";
+}
+
+// "Sign ups in the past 24 hours" line ON/OFF in force (owner order
+// 2026-12-02): the Admin toggle. Default OFF — a missing setting
+// means OFF, so the line shows to nobody until the owner turns it on
+// himself. Only an explicit "1" (or "true") turns it on.
+function showSignupCount24hFrom(settings: Record<string, string>): boolean {
+  const v = (settings["show_signup_count_24h"] ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on" || v === "yes";
 }
 
 // ---------------------------------------------------------------- helpers
@@ -4155,7 +4170,7 @@ const surveyFeedItemShape = z.object({
   title: z.string().nullable(),
   // What the USER earns for this survey: the partner payout with the
   // site's revenue share applied — the same share the reward callback
-  // will credit on completion (user_share_pct, default 70%).
+  // will credit on completion (user_share_pct, the configured user share).
   payoutCents: z.number(),
   minutes: z.number().nullable(),
   url: z.string(),
@@ -4463,11 +4478,11 @@ async function getOfferwallGgPerUsd(
  *     placement: 1000). Gross publisher revenue in dollars is
  *     therefore reward / perUsd — the same dollars the postback
  *     computes as currencyAmount / payoutDivisor (1000).
- *   - The user is credited 70% of that gross by applyRewardCredit
+ *   - The user is credited the configured user share of that gross by applyRewardCredit
  *     (user_share_pct), exactly as the postback does.
  *   - So the card shows payoutCents = round(reward / perUsd * 100)
- *     * 70 / 100, with the 70% applied ONCE here. Passing the gross
- *     through mapFeedSurvey would apply it a second time (49%),
+ *     * the configured share, applied ONCE here. Passing the gross
+ *     through mapFeedSurvey would apply it a second time,
  *     which is why this adapter has its own mapper.
  */
 function mapOfferwallGgOffer(
@@ -4490,7 +4505,7 @@ function mapOfferwallGgOffer(
   // same formula applyRewardCredit uses (round of gross dollars x
   // share), so the card never promises more than the postback will
   // credit. The old code rounded twice (gross to whole cents, then
-  // 70% of that) and floored at 1 cent: a 7-coin reward is $0.007
+  // the configured user share of that) and floored at 1 cent: a 7-coin reward is $0.007
   // gross, $0.0049 to the user, yet displayed $0.01 while crediting
   // $0.00. OWNER RULE 2026-11-25: no game under $1.00 lists at all —
   // every $0.xx price ($0.01, $0.03, $0.25, any $0.xx) is dropped,
@@ -4617,7 +4632,7 @@ const offerwallGgSurveysCache = new Map<
  *     userCents = round(0.875 * 70) = 61¢ — exactly what the
  *     postback credits (875 units → $0.875 → 61¢). The reward /
  *     perUsd path is kept only as a fallback for a survey that
- *     carries no payoutUsd. The 70% is applied ONCE here; routing
+ *     carries no payoutUsd. The configured user share is applied ONCE here; routing
  *     through mapFeedSurvey would read `reward` as DOLLARS
  *     (875 → $875 gross → $612.50 on the card), which is why this
  *     adapter has its own mapper.
@@ -5143,7 +5158,7 @@ function publicPartnerCallback(
  * callback: inserts the postback log row (its
  * unique txn_id is what makes a second call a duplicate — callers check
  * for an existing row BEFORE calling this), credits the user their
- * share (user_share_pct, default 70%) of the payout, writes the ledger
+ * share (user_share_pct, the configured user share) of the payout, writes the ledger
  * row, pays the referrer's earning commission, then settles level-ups
  * and the weekly check-in for both. Returns the credited cents.
  */
@@ -5409,6 +5424,492 @@ function maskPayoutName(name: string): string {
   return `${name.slice(0, -3)}***`;
 }
 
+// ------------------------------------------------------------------ Sign-in page games carousel (owner order 2026-12-02)
+//
+// The landing page's big squirrel picture is replaced by a carousel of
+// exactly 7 real Playtime games. The owner picks the 7 in Admin from a
+// picker that lists Playtime games from EVERY country (Android + iOS),
+// not just his own country — and those 7 show to EVERY visitor on the
+// sign-in page, whatever country they are in.
+//
+// That is why picks are SNAPSHOTS, not live feed lookups: when the owner
+// picks a game, its title, picture and price are stored as they stood in
+// the feed at pick time (the price comes from the game's own feed data —
+// the owner never types a price). The public page serves the snapshot, so
+// a picked game shows identically to everyone. If a picked game later
+// leaves the live feed, its snapshot keeps showing until the owner swaps
+// it out in Admin — the picker flags such picks as stale.
+//
+// The catalogue itself is built by sweeping the Playtime feeds country by
+// country. Offerwall.GG targets per country — a no-country call only
+// returns the server's own country (its OpenAPI 3.1 spec: `country` is an
+// "override", otherwise the country is detected from the caller's IP) —
+// so there is no one-call way to list every country's games. The sweep
+// runs one slice per Admin picker load plus a 15-minute background
+// interval, and persists in settings, so it converges on all countries
+// on its own. A NEW game partner row added in Admin joins the sweep
+// automatically, because the sweep reuses the same partner selection as
+// the signed-in Games tab (listGameFeed) — no code change, no deploy.
+
+// One featured game: title, picture and price as they stood in the feed.
+// The price is the game's own feed price (the user's share, exactly as
+// the Playtime card shows it) — never typed by hand, never invented.
+const manyWaysGameShape = z.object({
+  key: z.string(),
+  offerId: z.string().nullable(),
+  provider: z.string(),
+  title: z.string(),
+  imageUrl: z.string().nullable(),
+  payoutCents: z.number(),
+  // Which country's feed the stored price came from (shown in the
+  // picker so the owner sees what price he is featuring).
+  priceCountry: z.string().nullable(),
+});
+type ManyWaysGame = z.infer<typeof manyWaysGameShape>;
+
+// A catalogue entry: the game plus every country it was seen in, with
+// the price IN EACH of those countries (the same game pays differently
+// per country — the first-seen price is only the reference; the Admin
+// inventory reads the per-country prices from this map).
+const manyWaysCatalogGameShape = manyWaysGameShape.extend({
+  countries: z.array(z.string()),
+  prices: z.record(z.string(), z.number()),
+});
+type ManyWaysCatalogGame = z.infer<typeof manyWaysCatalogGameShape>;
+
+function parseManyWaysGames(raw: string | undefined): ManyWaysGame[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((v) => manyWaysGameShape.safeParse(v))
+      .filter((r) => r.success)
+      .map((r) => (r as { data: ManyWaysGame }).data)
+      .filter((g) => g.title.trim() !== "" && g.payoutCents > 0)
+      .slice(0, 7);
+  } catch {
+    return [];
+  }
+}
+
+function parseManyWaysCatalog(raw: string | undefined): ManyWaysCatalogGame[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((v) => manyWaysCatalogGameShape.safeParse(v))
+      .filter((r) => r.success)
+      .map((r) => (r as { data: ManyWaysCatalogGame }).data)
+      .filter((g) => g.title.trim() !== "" && g.payoutCents > 0);
+  } catch {
+    return [];
+  }
+}
+
+function manyWaysGamesFrom(settings: Record<string, string>): ManyWaysGame[] {
+  return parseManyWaysGames(settings["many_ways_games_json"]);
+}
+
+function manyWaysCatalogFrom(settings: Record<string, string>): ManyWaysCatalogGame[] {
+  return parseManyWaysCatalog(settings["many_ways_catalog_json"]);
+}
+
+function manyWaysCatalogCursorFrom(settings: Record<string, string>): number {
+  const n = Number.parseInt(settings["many_ways_catalog_cursor"] ?? "", 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+// Stable identity for one game across countries and devices: the
+// partner's numeric offer id when the feed carries one (Offerwall.GG),
+// else provider + title + picture. The feed's own `key` cannot be used —
+// it carries the per-call list index, so the same game in two countries
+// would look like two different games.
+function manyWaysGameKey(item: SurveyFeedItem): string {
+  if (item.offerId) return `${item.provider}:${item.offerId}`;
+  return `${item.provider}:${item.title ?? ""}:${item.imageUrl ?? ""}`;
+}
+
+function manyWaysFromFeedItem(item: SurveyFeedItem, priceCountry: string | null): ManyWaysGame | null {
+  const title = (item.title ?? "").trim();
+  if (!title || !item.imageUrl || item.payoutCents <= 0) return null;
+  return {
+    key: manyWaysGameKey(item),
+    offerId: item.offerId,
+    provider: item.provider,
+    title,
+    imageUrl: item.imageUrl,
+    payoutCents: item.payoutCents,
+    priceCountry,
+  };
+}
+
+// A stand-in user for feed calls that have no signed-in user: the feed
+// adapters need a country, and Offerwall.GG only returns clickUrls when
+// a userId is passed. The id is a stable per-country number so
+// offerwallGgGames' per-user cache never mixes two countries' feeds.
+function guestUserForCountry(countryCode: string | null): UserRow {
+  let h = 0;
+  for (const ch of countryCode ?? "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return {
+    id: 900000 + (h % 90000),
+    userCode: "tapone-picker",
+    offerToken: null,
+    countryCode,
+    ip: null,
+  } as unknown as UserRow;
+}
+
+// The live Playtime feed for ONE country + device — the same partner
+// selection as the signed-in Games tab (listGameFeed), only with the
+// guest user instead of a signed-in one. A game partner row added in
+// Admin later joins this automatically.
+async function manyWaysFeedForCountry(
+  db: DB,
+  settings: Record<string, string>,
+  countryCode: string | null,
+  device: "android" | "iphone",
+): Promise<SurveyFeedItem[]> {
+  const sharePct = settingInt(settings, "user_share_pct") || 70;
+  const wallRows = await db
+    .select()
+    .from(schema.contentItems)
+    .where(
+      and(
+        eq(schema.contentItems.kind, "offerwall"),
+        eq(schema.contentItems.active, 1),
+      ),
+    );
+  const offerwallGgWall = wallRows.find((r) =>
+    partnerKeyOf(r.provider, r.title).includes("offerwall.gg"),
+  );
+  const offerwallggAppId =
+    offerwallGgWall?.url.match(/\/wall\/([A-Za-z0-9]{32})/)?.[1] ?? "";
+  const feedCtx: PartnerFeedCtx = {
+    sharePct,
+    theoremReachSecret: settings["theoremreach_secret"] ?? "",
+    offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
+    offerwallggAppId,
+    device,
+    userAgent: "",
+  };
+  const rows = await db
+    .select()
+    .from(schema.contentItems)
+    .where(
+      and(
+        eq(schema.contentItems.kind, "game"),
+        eq(schema.contentItems.active, 1),
+      ),
+    )
+    .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
+  const guest = guestUserForCountry(countryCode);
+  const seenPartners = new Set<string>();
+  const partners = rows.filter((r) => {
+    if (!r.feedUrl) return false;
+    if (countryCode && !visibleInCountry(r.countries, countryCode)) return false;
+    const k = partnerKeyOf(r.provider, r.title);
+    if (seenPartners.has(k)) return false;
+    seenPartners.add(k);
+    return true;
+  });
+  const perPartner = await Promise.all(
+    partners.map((partnerRow) => gameFeedForPartner(partnerRow, guest, feedCtx)),
+  );
+  const byUrl = new Map<string, SurveyFeedItem>();
+  for (const item of perPartner.flat())
+    if (!byUrl.has(item.url)) byUrl.set(item.url, item);
+  return [...byUrl.values()];
+}
+
+// The visitor's own-country feed, both devices merged — the DEFAULT
+// carousel before the owner picks 7 (any 7 Playtime games).
+async function manyWaysFeedForVisitor(
+  db: DB,
+  settings: Record<string, string>,
+  countryCode: string | null,
+): Promise<ManyWaysGame[]> {
+  const [android, iphone] = await Promise.all([
+    manyWaysFeedForCountry(db, settings, countryCode, "android").catch(() => [] as SurveyFeedItem[]),
+    manyWaysFeedForCountry(db, settings, countryCode, "iphone").catch(() => [] as SurveyFeedItem[]),
+  ]);
+  const seen = new Set<string>();
+  const out: ManyWaysGame[] = [];
+  for (const item of [...android, ...iphone]) {
+    const game = manyWaysFromFeedItem(item, countryCode);
+    if (!game || seen.has(game.key)) continue;
+    seen.add(game.key);
+    out.push(game);
+  }
+  return out;
+}
+
+// Merge feed items for one country into the persisted catalogue:
+// first-seen price wins (with its country recorded); later sightings
+// only add their country to the entry's list.
+async function manyWaysMergeCatalog(
+  db: DB,
+  items: SurveyFeedItem[],
+  countryCode: string,
+): Promise<ManyWaysCatalogGame[]> {
+  const settings = await getSettings(db);
+  const catalog = manyWaysCatalogFrom(settings);
+  const byKey = new Map(catalog.map((g) => [g.key, g]));
+  for (const item of items) {
+    const game = manyWaysFromFeedItem(item, countryCode);
+    if (!game) continue;
+    const existing = byKey.get(game.key);
+    if (existing) {
+      if (!existing.countries.includes(countryCode))
+        existing.countries = [...existing.countries, countryCode].sort();
+      // The price IN this country (first-seen reference price never moves).
+      existing.prices = { ...existing.prices, [countryCode]: game.payoutCents };
+    } else {
+      byKey.set(game.key, {
+        ...game,
+        countries: [countryCode],
+        prices: { [countryCode]: game.payoutCents },
+      });
+    }
+  }
+  const merged = [...byKey.values()];
+  await saveSetting(db, "many_ways_catalog_json", JSON.stringify(merged));
+  await saveSetting(db, "many_ways_catalog_at", new Date().toISOString());
+  return merged;
+}
+
+const MANY_WAYS_SWEEP_SLICE = 24;
+const MANY_WAYS_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
+let manyWaysSweepRunning = false;
+let manyWaysSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+// One sweep slice: the next 24 countries (both devices), merged into
+// the catalogue. Runs in the background — a slice is at most 48 feed
+// calls, fetched 12 at a time so the 120/min partner limit is never
+// hit, and a dead feed only skips its country (fetchFeedJson returns
+// null; the slice still persists what it got).
+async function manyWaysRefreshSlice(db: DB): Promise<void> {
+  if (manyWaysSweepRunning) return;
+  manyWaysSweepRunning = true;
+  try {
+    const settings = await getSettings(db);
+    const countries = Object.keys(COUNTRY_MAIN_CURRENCY).sort();
+    if (countries.length === 0) return;
+    let cursor = manyWaysCatalogCursorFrom(settings) % countries.length;
+    const slice: string[] = [];
+    for (let i = 0; i < MANY_WAYS_SWEEP_SLICE; i++) {
+      const cc = countries[(cursor + i) % countries.length];
+      if (cc) slice.push(cc);
+    }
+    cursor = (cursor + MANY_WAYS_SWEEP_SLICE) % countries.length;
+    await saveSetting(db, "many_ways_catalog_cursor", String(cursor));
+    for (let i = 0; i < slice.length; i += 12) {
+      const batch = slice.slice(i, i + 12);
+      const jobs: { country: string; items: Promise<SurveyFeedItem[]> }[] = [];
+      for (const country of batch) {
+        for (const device of ["android", "iphone"] as const) {
+          jobs.push({
+            country,
+            items: manyWaysFeedForCountry(db, settings, country, device).catch(
+              () => [] as SurveyFeedItem[],
+            ),
+          });
+        }
+      }
+      const results = await Promise.all(jobs.map((j) => j.items));
+      for (let k = 0; k < jobs.length; k++) {
+        const job = jobs[k];
+        const items = results[k];
+        if (job && items) await manyWaysMergeCatalog(db, items, job.country);
+      }
+    }
+    // Follow the live setup: a partner removed in Admin drops out of
+    // the catalogue (and the inventory) on its own.
+    await manyWaysPruneCatalog(db, "game", "many_ways_catalog_json");
+  } catch {
+    // The sweep is best-effort background work — never break the Admin call.
+  } finally {
+    manyWaysSweepRunning = false;
+  }
+}
+
+function manyWaysStartSweepTimer(db: DB): void {
+  if (manyWaysSweepTimer) return;
+  try {
+    manyWaysSweepTimer = setInterval(() => {
+      void manyWaysRefreshSlice(db);
+      void manyWaysRefreshSurveyCatalog(db);
+    }, MANY_WAYS_SWEEP_INTERVAL_MS);
+    (manyWaysSweepTimer as unknown as { unref?: () => void }).unref?.();
+  } catch {
+    manyWaysSweepTimer = null;
+  }
+}
+
+// First ever picker open: seed the catalogue synchronously with the two
+// countries that matter most — the owner's own (PK) and the largest
+// catalogue (US) — so the picker is usable at once while the sweep
+// covers the rest in the background.
+async function manyWaysSeedCatalog(
+  db: DB,
+  settings: Record<string, string>,
+): Promise<ManyWaysCatalogGame[]> {
+  for (const country of ["PK", "US"]) {
+    for (const device of ["android", "iphone"] as const) {
+      const items = await manyWaysFeedForCountry(db, settings, country, device).catch(
+        () => [] as SurveyFeedItem[],
+      );
+      await manyWaysMergeCatalog(db, items, country);
+    }
+  }
+  return manyWaysCatalogFrom(await getSettings(db));
+}
+
+// Drop catalogue entries whose partner no longer has a live feed row in
+// Admin (owner order 2026-12-02, item 7 clarification): removing an
+// offerwall removes its games/surveys from the inventory on their own;
+// adding one brings them back on the next sweep. Picks are snapshots
+// and are NEVER pruned here — the owner swaps those himself.
+async function manyWaysPruneCatalog(
+  db: DB,
+  kind: "game" | "survey",
+  catalogKey: string,
+): Promise<void> {
+  const rows = await db
+    .select()
+    .from(schema.contentItems)
+    .where(
+      and(
+        eq(schema.contentItems.kind, kind),
+        eq(schema.contentItems.active, 1),
+      ),
+    );
+  const liveProviders = new Set(
+    rows.filter((r) => r.feedUrl).map((r) => r.provider || r.title),
+  );
+  const settings = await getSettings(db);
+  const catalog = parseManyWaysCatalog(settings[catalogKey]);
+  const kept = catalog.filter((g) => liveProviders.has(g.provider));
+  if (kept.length !== catalog.length)
+    await saveSetting(db, catalogKey, JSON.stringify(kept));
+}
+
+// --- Survey catalogue (Admin inventory, owner order 2026-12-02 item 7)
+//
+// Same shape as the games catalogue. Only sources with an enumerable
+// per-country feed land here:
+//   - a generic survey row WITH a feed URL: its feed is fetched once
+//     and stamped onto every country the row covers (the feed itself
+//     is country-agnostic);
+//   - CPX: its dedicated adapter needs only the app_id from the row's
+//     URL, so it enumerates too.
+// NOT enumerable, and recorded as such in the inventory instead of
+// faked:
+//   - Offerwall.GG surveys: GET /api/v1/surveys is 422 without the
+//     user's own IP + country — TapOne has no real user IP in each
+//     country, so no per-country list exists;
+//   - TheoremReach surveys: they open through the TheoremReach wall
+//     link; no per-country survey list is available in TapOne;
+//   - any survey row with no feed URL saved.
+function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
+  enumerable: boolean;
+  reason: string | null;
+} {
+  const key = partnerKeyOf(row.provider, row.title);
+  if (key.includes("theoremreach") || key.includes("theorem reach"))
+    return {
+      enumerable: false,
+      reason:
+        "No per-country feed available — TheoremReach surveys open through the TheoremReach wall link; TapOne has no per-country survey list for them.",
+    };
+  if (key.includes("offerwall.gg") || key.includes("offerwallgg"))
+    return {
+      enumerable: false,
+      reason:
+        "No per-country feed available — Offerwall.GG surveys need a real user IP in each country, and TapOne has none to list them from.",
+    };
+  if (!row.feedUrl)
+    return {
+      enumerable: false,
+      reason:
+        "No per-country feed available — no feed URL is saved for this partner in Admin → Content.",
+    };
+  return { enumerable: true, reason: null };
+}
+
+async function manyWaysRefreshSurveyCatalog(db: DB): Promise<void> {
+  try {
+    const settings = await getSettings(db);
+    const sharePct = settingInt(settings, "user_share_pct") || 70;
+    const rows = await db
+      .select()
+      .from(schema.contentItems)
+      .where(
+        and(
+          eq(schema.contentItems.kind, "survey"),
+          eq(schema.contentItems.active, 1),
+        ),
+      )
+      .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
+    const feedCtx: PartnerFeedCtx = {
+      sharePct,
+      theoremReachSecret: settings["theoremreach_secret"] ?? "",
+      offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
+      offerwallggAppId: "",
+      device: "android",
+      userAgent: "",
+    };
+    const guest = guestUserForCountry(null);
+    const catalog = manyWaysCatalogFrom(settings);
+    const byKey = new Map(catalog.map((g) => [g.key, g]));
+    const allCountries = Object.keys(COUNTRY_MAIN_CURRENCY).sort();
+    for (const row of rows) {
+      if (!surveySourceKind(row).enumerable) continue;
+      const items = await surveyFeedForPartner(row, guest, feedCtx).catch(
+        () => [] as SurveyFeedItem[],
+      );
+      const covered =
+        row.countries === "ALL"
+          ? allCountries
+          : row.countries
+              .split(",")
+              .map((c) => c.trim().toUpperCase())
+              .filter((c) => c !== "");
+      for (const item of items) {
+        const game = manyWaysFromFeedItem(item, null);
+        if (!game) continue;
+        const existing = byKey.get(game.key);
+        if (existing) {
+          for (const cc of covered) {
+            if (!existing.countries.includes(cc))
+              existing.countries = [...existing.countries, cc].sort();
+            existing.prices = { ...existing.prices, [cc]: game.payoutCents };
+          }
+        } else {
+          const prices: Record<string, number> = {};
+          for (const cc of covered) prices[cc] = game.payoutCents;
+          byKey.set(game.key, {
+            ...game,
+            priceCountry: null,
+            countries: [...covered].sort(),
+            prices,
+          });
+        }
+      }
+    }
+    await saveSetting(
+      db,
+      "surveys_catalog_json",
+      JSON.stringify([...byKey.values()]),
+    );
+    await saveSetting(db, "surveys_catalog_at", new Date().toISOString());
+    await manyWaysPruneCatalog(db, "survey", "surveys_catalog_json");
+  } catch {
+    // Best-effort background work — never break the Admin call.
+  }
+}
+
 // ------------------------------------------------------------------ actions
 
 export const Actions = {
@@ -5428,6 +5929,11 @@ export const Actions = {
         games: z.number(),
       }),
       minWithdrawCents: z.number(),
+      // "Sign ups in the past 24 hours" on the sign-in card (owner
+      // order 2026-12-02): the REAL count of verified signups in the
+      // last 24 hours — null when the Admin toggle is OFF, so the
+      // client shows nothing at all.
+      signupCount24h: z.number().nullable(),
       socialLinks: z.array(
         z.object({
           platform: z.string(),
@@ -5484,6 +5990,26 @@ export const Actions = {
         .where(eq(schema.withdrawals.status, "approved"))
         .orderBy(desc(schema.withdrawals.id))
         .limit(4);
+      // "Sign ups in the past 24 hours" (owner order 2026-12-02):
+      // counted live from the DB on every page load — only VERIFIED
+      // signups (emailVerified = 1) created in the last 24 hours.
+      // Google accounts are verified by default; an email signup that
+      // never entered its code is NOT a user and never counts. When
+      // the Admin toggle is OFF the count is null and the client
+      // shows nothing at all.
+      const signupCount24h = showSignupCount24hFrom(settings)
+        ? (
+          await db
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(
+              and(
+                eq(schema.users.emailVerified, 1),
+                gte(schema.users.createdAt, new Date(Date.now() - 24 * 60 * 60 * 1000)),
+              ),
+            )
+        ).length
+        : null;
       return {
         googleClientId: settings["google_client_id"] ?? "",
         featuredGames: items
@@ -5511,6 +6037,7 @@ export const Actions = {
           games: items.filter((i) => i.kind === "game").length,
         },
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+        signupCount24h,
         socialLinks: socialLinksFrom(settings),
         siteControls: parseSiteControls(settings),
         recentPayouts: payouts.map((p) => ({
@@ -5521,6 +6048,35 @@ export const Actions = {
           letterAvatar: letterAvatarFor({ email: p.email, loginMethod: p.loginMethod, pictureUrl: p.pictureUrl }),
         })),
       };
+    },
+  }),
+
+  // Sign-in page games carousel (owner order
+  // 2026-12-02): exactly 7 real Playtime games. When the owner has
+  // picked 7 in Admin, those snapshots show to EVERY visitor,
+  // whatever country they are in. Before he picks, any 7 Playtime
+  // games for the visitor's own country show (same live feed as the
+  // signed-in Games tab, both devices merged). Prices are the game's
+  // own feed price — never typed, never invented. Amounts are USD.
+  getManyWaysGames: defineAction({
+    description:
+      "The 7 games for the sign-in page games carousel: the owner's Admin picks (the same 7 for every visitor) or, before he picks, any 7 live Playtime games for the visitor's country. Each carries its real picture and its real feed price in USD.",
+    request: z.object({
+      countryCode: z.string().trim().max(2).optional(),
+      ip: z.string().trim().max(64).optional(),
+    }),
+    response: z.object({ games: z.array(manyWaysGameShape) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const picks = manyWaysGamesFrom(settings);
+      if (picks.length > 0) return { games: picks.slice(0, 7) };
+      let cc = args.countryCode?.trim().toUpperCase() || null;
+      if (!cc && args.ip?.trim())
+        cc = (await lookupGeo(args.ip.trim())).countryCode;
+      if (!cc) cc = (await lookupGeo(null)).countryCode;
+      const feed = await manyWaysFeedForVisitor(db, settings, cc);
+      return { games: feed.slice(0, 7) };
     },
   }),
 
@@ -6531,7 +7087,7 @@ export const Actions = {
   // their goals simply stay unticked — never faked.
   getOfferwallGgGameDetail: defineAction({
     description:
-      "One Offerwall.GG game's goal ladder for the Games-tab popup: each step's description and the dollars the user earns for it (70% share, once), plus the game's description, requirements and play link, and the goalIds this user already completed (ticked in the popup). Single-step games return an empty goals list.",
+      "One Offerwall.GG game's goal ladder for the Games-tab popup: each step's description and the dollars the user earns for it (configured user share, once), plus the game's description, requirements and play link, and the goalIds this user already completed (ticked in the popup). Single-step games return an empty goals list.",
     request: z.object({
       token: z.string().min(1).max(200),
       offerId: z.string().regex(/^\d{1,10}$/),
@@ -8320,7 +8876,7 @@ export const Actions = {
 
   postback: defineAction({
     description:
-      "Offerwall postback endpoint: credits the user 70% of the payout (idempotent per transaction id) and pays the referrer 8% earning commission.",
+      "Offerwall postback endpoint: credits the user the configured user share of the payout (idempotent per transaction id) and pays the referrer 8% earning commission.",
     request: z.object({
       network: z.string().max(80).default(""),
       user_code: z.string().trim().max(32).optional(),
@@ -8398,7 +8954,7 @@ export const Actions = {
 
   theoremReachCallback: defineAction({
     description:
-      "TheoremReach server-to-server reward callback: verifies the HMAC-SHA1 signature with the app's Secret Key (Admin → Settings), then credits the user — found by the Offer Token TheoremReach sends back as user_id — 70% of the reward. Idempotent per TheoremReach tx_id; reversals never credit.",
+      "TheoremReach server-to-server reward callback: verifies the HMAC-SHA1 signature with the app's Secret Key (Admin → Settings), then credits the user — found by the Offer Token TheoremReach sends back as user_id — the configured user share of the reward. Idempotent per TheoremReach tx_id; reversals never credit.",
     request: z.object({
       // All values are strings on purpose: they arrive as URL query
       // parameters and the exact text is part of the signed string.
@@ -8549,7 +9105,7 @@ export const Actions = {
 
   pubscaleCallback: defineAction({
     description:
-      "PubScale server-to-server reward callback: verifies the MD5 signature with the S2S secret key (Admin → Settings), then credits the user — found by the Offer Token PubScale sends back as user_id — 70% of the reward. Idempotent per PubScale token; zero/negative rewards never credit. The generic partner callback cannot verify PubScale: its signature is MD5, while the generic handler only does HMAC-SHA1/SHA-256 — hence this dedicated action, mirroring theoremReachCallback.",
+      "PubScale server-to-server reward callback: verifies the MD5 signature with the S2S secret key (Admin → Settings), then credits the user — found by the Offer Token PubScale sends back as user_id — the configured user share of the reward. Idempotent per PubScale token; zero/negative rewards never credit. The generic partner callback cannot verify PubScale: its signature is MD5, while the generic handler only does HMAC-SHA1/SHA-256 — hence this dedicated action, mirroring theoremReachCallback.",
     request: z.object({
       // All values are strings on purpose: they arrive as URL query
       // parameters and the exact text is part of the signed string.
@@ -8660,7 +9216,7 @@ export const Actions = {
 
   pubscaleChargeback: defineAction({
     description:
-      "PubScale chargeback/reversal callback: verifies the same MD5 signature as the reward callback with the S2S secret key (Admin → Settings), then deducts ONLY what the matching reward callback previously credited for that PubScale token — the 70% credited cents, never the full payout, never more than the user's current balance, never below $0.00. Idempotent per token; unknown tokens, unknown users and bad signatures deduct nothing. The reversal is a negative admin_adjust transaction whose note contains 'chargeback', so it shows in the user's History and counts in the existing chargeback rate. This is the ONLY place a PubScale callback ever deducts — /pubscale-callback credits and never debits.",
+      "PubScale chargeback/reversal callback: verifies the same MD5 signature as the reward callback with the S2S secret key (Admin → Settings), then deducts ONLY what the matching reward callback previously credited for that PubScale token — the credited user-share cents, never the full payout, never more than the user's current balance, never below $0.00. Idempotent per token; unknown tokens, unknown users and bad signatures deduct nothing. The reversal is a negative admin_adjust transaction whose note contains 'chargeback', so it shows in the user's History and counts in the existing chargeback rate. This is the ONLY place a PubScale callback ever deducts — /pubscale-callback credits and never debits.",
     request: z.object({
       // Same four parameters as the reward callback, same signed
       // string: the chargeback doc sends user_id/value/token/
@@ -8819,7 +9375,7 @@ export const Actions = {
 
   partnerCallback: defineAction({
     description:
-      "Reward callback for an owner-configured partner (Admin → Partner Callbacks): reads the user ID, transaction ID and payout from the parameter names the owner set for that partner, checks the secret/signature the owner configured (none / secret parameter / HMAC-SHA1 / HMAC-SHA256), then credits the user 70% through the same path as the built-in postbacks — referrer commission, level-ups and weekly check-in included. Idempotent per partner + transaction ID.",
+      "Reward callback for an owner-configured partner (Admin → Partner Callbacks): reads the user ID, transaction ID and payout from the parameter names the owner set for that partner, checks the secret/signature the owner configured (none / secret parameter / HMAC-SHA1 / HMAC-SHA256), then credits the user the configured user share through the same path as the built-in postbacks — referrer commission, level-ups and weekly check-in included. Idempotent per partner + transaction ID.",
     request: z.object({
       // The partner's key from its callback address:
       // /partner-callback/<key> on the standalone server.
@@ -9087,6 +9643,12 @@ export const Actions = {
         // amount new users get for clicking Continue (default $0.50).
         welcomeBonusAmountCents: z.number(),
         welcomeBonusEnabled: z.boolean(),
+        // "Sign ups in the past 24 hours" line on the sign-in card
+        // (owner order 2026-12-02): Admin toggle, OFF by default.
+        showSignupCount24h: z.boolean(),
+        // Sign-in page games carousel (owner order 2026-12-02): the
+        // owner's 7 picked games, as snapshots.
+        manyWaysGames: z.array(manyWaysGameShape),
         // The English invite message for the one-time proof rewards
         // (Admin → Settings → Money): sent once per user in their
         // notification bell. {facebook_amount} / {trustpilot_amount}
@@ -9240,6 +9802,8 @@ export const Actions = {
           trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
           welcomeBonusAmountCents: welcomeBonusAmountFrom(settings),
           welcomeBonusEnabled: welcomeBonusEnabledFrom(settings),
+          showSignupCount24h: showSignupCount24hFrom(settings),
+          manyWaysGames: manyWaysGamesFrom(settings),
           proofNotificationMessage: effectiveProofInviteMessage(settings),
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
@@ -9258,6 +9822,297 @@ export const Actions = {
           siteControls: parseSiteControls(settings),
           faceVerificationEnabled: faceVerificationEnabledFrom(settings),
         },
+      };
+    },
+  }),
+
+  // Admin picker for the sign-in page games carousel (owner order 2026-12-02,
+  // clarified the same day): lists Playtime games from EVERY country
+  // (Android + iOS), not just the admin's own country. The list is
+  // the persisted multi-country catalogue (see the sweep above); a new
+  // game partner row in Admin joins the sweep automatically, so its
+  // games appear here with no deploy and no code change. The owner
+  // picks any 7; their snapshots (title, picture, price) are what the
+  // sign-in page shows to everyone.
+  adminListManyWaysGames: defineAction({
+    description:
+      "Admin picker data for the sign-in page games carousel: the full multi-country Playtime games catalogue (Android + iOS, every country swept so far), the owner's current 7 picks, and how many of the 248 countries the catalogue covers yet.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      games: z.array(manyWaysCatalogGameShape),
+      picks: z.array(manyWaysGameShape),
+      countriesSwept: z.number(),
+      countriesTotal: z.number(),
+      catalogAt: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(ctx, args.adminToken);
+      const settings = await getSettings(db);
+      let catalog = manyWaysCatalogFrom(settings);
+      if (catalog.length === 0) {
+        catalog = await manyWaysSeedCatalog(db, settings);
+      } else {
+        void manyWaysRefreshSlice(db);
+        manyWaysStartSweepTimer(db);
+      }
+      const seen = new Set<string>();
+      for (const g of catalog) for (const c of g.countries) seen.add(c);
+      return {
+        games: catalog,
+        picks: manyWaysGamesFrom(settings),
+        countriesSwept: seen.size,
+        countriesTotal: Object.keys(COUNTRY_MAIN_CURRENCY).length,
+        catalogAt: settings["many_ways_catalog_at"] ?? null,
+      };
+    },
+  }),
+
+  // Admin inventory (owner order 2026-12-02, item 7): per-country
+  // surveys and games from the LIVE offerwall setup — counts, names
+  // and prices from the real feeds only, never invented. Sources with
+  // no enumerable per-country feed (TheoremReach surveys, Offerwall.GG
+  // surveys, wall-only partners like PubScale) are listed with an
+  // honest note instead of faked numbers. The sections follow Admin →
+  // Content on their own: removing an offerwall removes its inventory;
+  // adding one brings it back once its feed is set up as usual.
+  adminListInventory: defineAction({
+    description:
+      "Admin inventory: per-country surveys (count, which surveys, total price for one user) and per-country games split by offerwall (Offerwall.GG and PubScale in their own views), from the live feeds only. Sources with no enumerable per-country feed are listed with an honest note instead of invented numbers.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      surveys: z.object({
+        sources: z.array(
+          z.object({
+            key: z.string(),
+            name: z.string(),
+            hasFeed: z.boolean(),
+            note: z.string().nullable(),
+            countries: z.array(z.string()),
+            count: z.number(),
+            totalCents: z.number(),
+            items: z.array(manyWaysGameShape),
+          }),
+        ),
+        byCountry: z.array(
+          z.object({
+            countryCode: z.string(),
+            count: z.number(),
+            totalCents: z.number(),
+          }),
+        ),
+      }),
+      games: z.object({
+        partners: z.array(
+          z.object({
+            key: z.string(),
+            name: z.string(),
+            hasFeed: z.boolean(),
+            note: z.string().nullable(),
+            byCountry: z.array(
+              z.object({
+                countryCode: z.string(),
+                count: z.number(),
+                totalCents: z.number(),
+                items: z.array(manyWaysGameShape),
+              }),
+            ),
+          }),
+        ),
+      }),
+      catalogAt: z.string().nullable(),
+      countriesTotal: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(ctx, args.adminToken);
+      // Fresh survey catalogue on open (one call per enumerable row —
+      // right now there are none, so this is instant); games keep
+      // sweeping in the background.
+      await manyWaysRefreshSurveyCatalog(db);
+      void manyWaysRefreshSlice(db);
+      manyWaysStartSweepTimer(db);
+      const fresh = await getSettings(db);
+      const gameCatalog = manyWaysCatalogFrom(fresh);
+      const surveyCatalog = parseManyWaysCatalog(fresh["surveys_catalog_json"]);
+      const allCountries = Object.keys(COUNTRY_MAIN_CURRENCY).sort();
+      const codesOf = (countries: string): string[] =>
+        countries === "ALL"
+          ? allCountries
+          : countries
+              .split(",")
+              .map((c) => c.trim().toUpperCase())
+              .filter((c) => c !== "");
+
+      // ---- Surveys: one source per live survey row ----
+      const surveyRows = await db
+        .select()
+        .from(schema.contentItems)
+        .where(
+          and(
+            eq(schema.contentItems.kind, "survey"),
+            eq(schema.contentItems.active, 1),
+          ),
+        )
+        .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
+      const surveySources = surveyRows.map((row) => {
+        const kind = surveySourceKind(row);
+        const name = row.provider || row.title;
+        const items = surveyCatalog.filter((g) => g.provider === name);
+        const countries = [...new Set(items.flatMap((g) => g.countries))].sort();
+        return {
+          key: partnerKeyOf(row.provider, row.title),
+          name,
+          hasFeed: kind.enumerable,
+          note: kind.reason,
+          countries,
+          count: items.length,
+          totalCents: items.reduce((sum, g) => sum + g.payoutCents, 0),
+          items: items.map((g) => ({
+            key: g.key,
+            offerId: g.offerId,
+            provider: g.provider,
+            title: g.title,
+            imageUrl: g.imageUrl,
+            payoutCents: g.payoutCents,
+            priceCountry: g.priceCountry,
+          })),
+        };
+      });
+      const surveyByCountry = new Map<string, { count: number; totalCents: number }>();
+      for (const g of surveyCatalog)
+        for (const cc of Object.keys(g.prices)) {
+          const e = surveyByCountry.get(cc) ?? { count: 0, totalCents: 0 };
+          e.count += 1;
+          e.totalCents += g.prices[cc] ?? 0;
+          surveyByCountry.set(cc, e);
+        }
+
+      // ---- Games: one view per live game partner ----
+      const gameRows = await db
+        .select()
+        .from(schema.contentItems)
+        .where(
+          and(
+            eq(schema.contentItems.kind, "game"),
+            eq(schema.contentItems.active, 1),
+          ),
+        )
+        .orderBy(schema.contentItems.sortOrder, desc(schema.contentItems.id));
+      const offerwallRows = await db
+        .select()
+        .from(schema.contentItems)
+        .where(
+          and(
+            eq(schema.contentItems.kind, "offerwall"),
+            eq(schema.contentItems.active, 1),
+          ),
+        );
+      const feedProviders = [
+        ...new Set(
+          gameRows.filter((r) => r.feedUrl).map((r) => r.provider || r.title),
+        ),
+      ];
+      const manualByProvider = new Map<
+        string,
+        { title: string; imageUrl: string | null; payoutCents: number; countries: string[] }[]
+      >();
+      for (const row of gameRows.filter((r) => !r.feedUrl)) {
+        const name = row.provider || row.title;
+        const list = manualByProvider.get(name) ?? [];
+        list.push({
+          title: row.title,
+          imageUrl: row.imageUrl ?? null,
+          payoutCents: row.rewardCents ?? 0,
+          countries: codesOf(row.countries),
+        });
+        manualByProvider.set(name, list);
+      }
+      const gamePartners: {
+        key: string;
+        name: string;
+        hasFeed: boolean;
+        note: string | null;
+        byCountry: {
+          countryCode: string;
+          count: number;
+          totalCents: number;
+          items: ManyWaysGame[];
+        }[];
+      }[] = [];
+      const partnerNames = [...new Set([...feedProviders, ...manualByProvider.keys()])];
+      for (const provider of partnerNames) {
+        const entries = gameCatalog.filter((g) => g.provider === provider);
+        const manual = manualByProvider.get(provider) ?? [];
+        const perCountry = new Map<
+          string,
+          { totalCents: number; items: ManyWaysGame[] }
+        >();
+        for (const g of entries)
+          for (const cc of Object.keys(g.prices)) {
+            const price = g.prices[cc] ?? 0;
+            const e = perCountry.get(cc) ?? { totalCents: 0, items: [] };
+            e.totalCents += price;
+            e.items.push({ ...g, payoutCents: price, priceCountry: cc });
+            perCountry.set(cc, e);
+          }
+        for (const m of manual)
+          for (const cc of m.countries) {
+            const e = perCountry.get(cc) ?? { totalCents: 0, items: [] };
+            e.totalCents += m.payoutCents;
+            e.items.push({
+              key: `manual:${provider}:${m.title}`,
+              offerId: null,
+              provider,
+              title: m.title,
+              imageUrl: m.imageUrl,
+              payoutCents: m.payoutCents,
+              priceCountry: cc,
+            });
+            perCountry.set(cc, e);
+          }
+        gamePartners.push({
+          key: `feed:${provider}`,
+          name: provider,
+          hasFeed: feedProviders.includes(provider),
+          note: feedProviders.includes(provider)
+            ? null
+            : "No per-country game feed available — this partner's games were added by hand in Admin; their prices are the ones saved on each game.",
+          byCountry: [...perCountry.entries()]
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([countryCode, e]) => ({
+              countryCode,
+              count: e.items.length,
+              totalCents: e.totalCents,
+              items: e.items,
+            })),
+        });
+      }
+      // Wall-only partners (e.g. PubScale): an offerwall row whose
+      // games live inside its wall link — no feed, no list, just the
+      // honest note. Removing the row removes this view on its own.
+      for (const row of offerwallRows) {
+        const name = row.provider || row.title;
+        if (partnerNames.includes(name)) continue;
+        gamePartners.push({
+          key: `wall:${name}`,
+          name,
+          hasFeed: false,
+          note: "No per-country game feed available — this partner's games live inside its wall link; TapOne cannot list them per country.",
+          byCountry: [],
+        });
+      }
+      return {
+        surveys: {
+          sources: surveySources,
+          byCountry: [...surveyByCountry.entries()]
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([countryCode, e]) => ({ countryCode, ...e })),
+        },
+        games: { partners: gamePartners },
+        catalogAt:
+          fresh["many_ways_catalog_at"] ?? fresh["surveys_catalog_at"] ?? null,
+        countriesTotal: allCountries.length,
       };
     },
   }),
@@ -12297,7 +13152,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), and the 7 picked games for the sign-in page games carousel.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -12317,6 +13172,15 @@ export const Actions = {
       // at all and claimWelcomeBonus refuses.
       welcomeBonusAmountCents: z.number().int().min(1).max(100_000_000).optional(),
       welcomeBonusEnabled: z.boolean().optional(),
+      // "Sign ups in the past 24 hours" line on the sign-in card
+      // (owner order 2026-12-02): the Admin toggle — OFF (default)
+      // the line shows nowhere; ON the card shows the real count.
+      showSignupCount24h: z.boolean().optional(),
+      // Sign-in page games carousel (owner order 2026-12-02): the
+      // owner's 7 picked games, as snapshots (title, picture, price
+      // from the feed at pick time — never typed by hand). Max 7;
+      // the Admin picker enforces it too.
+      manyWaysGames: z.array(manyWaysGameShape).max(7).optional(),
       // The English invite message for the one-time proof rewards
       // (sent once per user in their notification bell). Use
       // {facebook_amount} and {trustpilot_amount} in the text — they
@@ -12420,6 +13284,10 @@ export const Actions = {
         updates.push(["welcome_bonus_amount_cents", String(args.welcomeBonusAmountCents)]);
       if (args.welcomeBonusEnabled !== undefined)
         updates.push(["welcome_bonus_enabled", args.welcomeBonusEnabled ? "1" : "0"]);
+      if (args.showSignupCount24h !== undefined)
+        updates.push(["show_signup_count_24h", args.showSignupCount24h ? "1" : "0"]);
+      if (args.manyWaysGames !== undefined)
+        updates.push(["many_ways_games_json", JSON.stringify(args.manyWaysGames)]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
       if (args.affiliateEarningPct !== undefined)
