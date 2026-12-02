@@ -28,7 +28,7 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
+type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -37,6 +37,8 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "withdrawals", label: "Withdrawals" },
   { id: "methods", label: "Withdraw Methods" },
   { id: "content", label: "Offerwalls / Surveys / Games" },
+  { id: "inventory-surveys", label: "Surveys Inventory" },
+  { id: "inventory-games", label: "Games Inventory" },
   { id: "inbox", label: "Inbox" },
   { id: "livechat", label: "Live Chat" },
   { id: "notifications", label: "Notifications" },
@@ -232,6 +234,8 @@ export function Admin() {
         {tab === "withdrawals" && <WithdrawalsTab token={token} />}
         {tab === "methods" && <WithdrawMethodsTab token={token} />}
         {tab === "content" && <ContentTab token={token} />}
+        {tab === "inventory-surveys" && <SurveysInventoryTab token={token} />}
+        {tab === "inventory-games" && <GamesInventoryTab token={token} />}
         {tab === "inbox" && <InboxTab token={token} />}
         {tab === "livechat" && <LiveChatTab token={token} />}
         {tab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
@@ -387,7 +391,7 @@ function Overview({
             <h2 className="font-display text-lg font-bold">Offerwall postback — give this to partners (e.g. MM Wall)</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               When a user completes an offer, the partner calls the postback and TapOne
-              credits the user <strong className="text-[var(--text)]">70% of the payout</strong> in
+              credits the user in
               dollars (plus 8% earning commission to their referrer). Each transaction ID
               credits only once. In this workspace the postback is the{" "}
               <code className="font-semibold text-[var(--text)]">postback</code> action with
@@ -420,8 +424,7 @@ function Overview({
               <code className="font-semibold break-all text-[var(--text)]">https://www.tapone.store/theoremreach-callback?...</code>).
               When a user finishes a survey, TheoremReach calls it, TapOne
               checks the signature with the Secret Key from Settings →
-              Postback security, and credits the user{" "}
-              <strong className="text-[var(--text)]">70% of the reward</strong> —
+              Postback security, and credits the user —
               the <code className="font-semibold text-[var(--text)]">{"{user_id}"}</code> that
               comes back is the Offer Token from the user&apos;s survey link,
               so the money lands on the right account. Each{" "}
@@ -437,7 +440,7 @@ function Overview({
               Every partner you set up in the{" "}
               <strong className="text-[var(--text)]">Partner Callbacks</strong> tab gets its
               own callback address below — paste it into that partner&apos;s dashboard and
-              its rewards credit the right user <strong className="text-[var(--text)]">70%</strong>,
+              its rewards credit the right user,
               exactly like the built-in postbacks, with no code change and no redeploy.
               The parameter names and the secret check are the ones you saved for that
               partner.
@@ -807,7 +810,7 @@ function DeployTab({ token }: { token: string }) {
             {(
               [
                 ["MIN_WITHDRAW_CENTS", `${fmt(d.minWithdrawCents)} minimum withdrawal`],
-                ["USER_SHARE_PCT", `${d.userSharePct}% of each postback payout goes to the user`],
+                ["USER_SHARE_PCT", `User share setting value: ${d.userSharePct}`],
                 ["AFFILIATE_EARNING_PCT", `${d.affiliateEarningPct}% first-withdrawal commission — inviter's share of an invitee's first approved withdrawal`],
                 ["AFFILIATE_SPENDING_PCT", `${d.affiliateSpendingPct}% lifetime withdrawal commission — inviter's share of every later approved withdrawal`],
               ] as [string, string][]
@@ -880,7 +883,7 @@ function DeployTab({ token }: { token: string }) {
           <li>Register <strong className="text-[var(--text)]">https://tapone.store</strong> in Google Cloud Console (origin + redirect URI) and publish the OAuth app.</li>
           <li>Change the admin password in the Settings tab.</li>
           <li>Set a postback secret, then give partners the postback parameters from the Overview tab.</li>
-          <li>Test: Google sign-in creates an account, a test postback credits 70% once, a withdrawal approves from the Withdrawals tab.</li>
+          <li>Test: Google sign-in creates an account, a test postback credits once, a withdrawal approves from the Withdrawals tab.</li>
         </ol>
       </section>
     </div>
@@ -4425,7 +4428,7 @@ function PostbacksTab({ token }: { token: string }) {
     <div>
       <h1 className="font-display text-2xl font-extrabold">Postbacks</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Every conversion partners send. Credited = 70% of the payout, paid to the user.
+        Every conversion partners send, credited to the user.
       </p>
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
@@ -4511,6 +4514,236 @@ function slugifyPartnerKey(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
+}
+
+// Admin inventory (owner order 2026-12-02, item 7): two SEPARATE tabs —
+// Surveys and Games — each built ONLY from live feed data. A source
+// with no enumerable per-country feed shows an honest note instead of
+// invented numbers. Both tabs share one adminListInventory fetch, and
+// the sections follow Admin → Content on their own: removing an
+// offerwall removes its inventory; adding one brings it back once its
+// feed is set up as usual.
+function inventoryCountryName(code: string): string {
+  return COUNTRIES.find((c) => c.code === code)?.name ?? code;
+}
+
+function SurveysInventoryTab({ token }: { token: string }) {
+  const q = useQuery({
+    queryKey: ["admin-inventory", token],
+    queryFn: () => api.adminListInventory({ adminToken: token }),
+  });
+  if (q.isPending)
+    return (
+      <div>
+        <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
+        <p className="mt-4 text-sm text-[var(--dim)]">Loading inventory…</p>
+      </div>
+    );
+  if (q.isError || !q.data)
+    return (
+      <div>
+        <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
+        <p className="mt-4 text-sm font-semibold text-red-600">Could not load the inventory.</p>
+      </div>
+    );
+  const data = q.data;
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
+      <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+        Which surveys are available right now, per country — how many, which ones, and the total
+        price for one user — from the live feeds only. A source with no per-country feed shows an
+        honest note instead of invented numbers.
+      </p>
+      <button
+        type="button"
+        onClick={() => void q.refetch()}
+        disabled={q.isFetching}
+        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+      >
+        Refresh
+      </button>
+      {data.surveys.byCountry.length > 0 && (
+        <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Surveys per country">
+          <h2 className="font-display text-lg font-bold">Per country</h2>
+          <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+            {data.surveys.byCountry.map((c) => (
+              <li key={c.countryCode} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+                <span className="text-sm font-bold">
+                  {inventoryCountryName(c.countryCode)} ({c.countryCode})
+                </span>
+                <span className="text-sm text-[var(--dim)]">
+                  {c.count} surveys · {fmt(c.totalCents)} total for one user
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {data.surveys.sources.map((src) => (
+        <section key={src.key} className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={src.name}>
+          <h2 className="font-display text-lg font-bold">{src.name}</h2>
+          {src.hasFeed ? (
+            <>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                {src.count} surveys · {fmt(src.totalCents)} total for one user ·{" "}
+                {src.countries.length >= data.countriesTotal
+                  ? "all countries"
+                  : `${src.countries.length} ${src.countries.length === 1 ? "country" : "countries"}`}
+              </p>
+              <ul className="mt-3 space-y-2">
+                {src.items.map((it) => (
+                  <li key={it.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                    {it.imageUrl ? (
+                      <img src={it.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{it.title}</span>
+                      <span className="block text-xs text-[var(--dim)]">{fmt(it.payoutCents)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{src.note}</p>
+          )}
+        </section>
+      ))}
+      {data.surveys.sources.length === 0 && (
+        <p className="mt-6 text-sm text-[var(--dim)]">No survey partner is set up in Admin → Content yet.</p>
+      )}
+    </div>
+  );
+}
+
+function GamesInventoryTab({ token }: { token: string }) {
+  const q = useQuery({
+    queryKey: ["admin-inventory", token],
+    queryFn: () => api.adminListInventory({ adminToken: token }),
+  });
+  const [partnerKey, setPartnerKey] = useState<string | null>(null);
+  const [countryCode, setCountryCode] = useState<string | null>(null);
+  if (q.isPending)
+    return (
+      <div>
+        <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
+        <p className="mt-4 text-sm text-[var(--dim)]">Loading inventory…</p>
+      </div>
+    );
+  if (q.isError || !q.data)
+    return (
+      <div>
+        <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
+        <p className="mt-4 text-sm font-semibold text-red-600">Could not load the inventory.</p>
+      </div>
+    );
+  const data = q.data;
+  const partners = data.games.partners;
+  const active = partners.find((pr) => pr.key === partnerKey) ?? partners[0];
+  const activeCountry =
+    active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
+      <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+        Which games are available right now, per country — how many, which ones, and their prices —
+        split by offerwall, each in its own view. A partner with no per-country game feed shows an
+        honest note instead of invented numbers.
+      </p>
+      <button
+        type="button"
+        onClick={() => void q.refetch()}
+        disabled={q.isFetching}
+        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+      >
+        Refresh
+      </button>
+      {partners.length === 0 && (
+        <p className="mt-6 text-sm text-[var(--dim)]">No game partner is set up in Admin → Content yet.</p>
+      )}
+      {partners.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {partners.map((pr) => (
+            <button
+              key={pr.key}
+              type="button"
+              onClick={() => {
+                setPartnerKey(pr.key);
+                setCountryCode(null);
+              }}
+              className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                active?.key === pr.key
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--surface-2)] text-[var(--dim)] ring-1 ring-[var(--border)] hover:text-[var(--text)]"
+              }`}
+            >
+              {pr.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {active && !active.hasFeed && (
+        <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
+          <h2 className="font-display text-lg font-bold">{active.name}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
+        </section>
+      )}
+      {active && active.hasFeed && (
+        <>
+          <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
+            <h2 className="font-display text-lg font-bold">{active.name} — per country</h2>
+            <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+              {active.byCountry.map((c) => (
+                <li key={c.countryCode}>
+                  <button
+                    type="button"
+                    onClick={() => setCountryCode(c.countryCode)}
+                    className={`flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left ring-1 ring-[var(--border)] ${
+                      activeCountry?.countryCode === c.countryCode
+                        ? "bg-[var(--brand)]/10 font-bold"
+                        : "bg-[var(--surface-2)]"
+                    }`}
+                  >
+                    <span className="text-sm font-bold">
+                      {inventoryCountryName(c.countryCode)} ({c.countryCode})
+                    </span>
+                    <span className="text-sm text-[var(--dim)]">
+                      {c.count} games · {fmt(c.totalCents)} total
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+          {activeCountry && (
+            <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} games`}>
+              <h2 className="font-display text-lg font-bold">
+                {inventoryCountryName(activeCountry.countryCode)} — {activeCountry.count} games, {fmt(activeCountry.totalCents)} total
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {activeCountry.items.map((it) => (
+                  <li key={it.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                    {it.imageUrl ? (
+                      <img src={it.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{it.title}</span>
+                      <span className="block text-xs text-[var(--dim)]">{fmt(it.payoutCents)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 function PartnerCallbacksTab({ token }: { token: string }) {
@@ -4661,7 +4894,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         say which parameters its callback sends for the user ID, the transaction ID and
         the payout, and how the call proves itself. Paste the partner&apos;s callback
         address into its dashboard; from then on its rewards credit the right user{" "}
-        <strong className="text-[var(--text)]">70%</strong> automatically — duplicate
+        automatically — duplicate
         transactions never credit twice, and the referrer commission, level-ups and the
         weekly check-in all follow from the same credit. The built-in generic postback
         and the TheoremReach callback keep working exactly as before.
@@ -5626,6 +5859,8 @@ function RedeemCodesTab({ token }: { token: string }) {
   );
 }
 
+type ManyWaysGame = ApiResponse<typeof api, "adminListManyWaysGames">["picks"][number];
+
 function SettingsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const overview = useQuery({
@@ -5651,6 +5886,22 @@ function SettingsTab({ token }: { token: string }) {
   // flips the toggle here.
   const [welcomeBonusAmount, setWelcomeBonusAmount] = useState("");
   const [welcomeBonusEnabled, setWelcomeBonusEnabled] = useState(true);
+  // "Sign ups in the past 24 hours" line on the sign-in card (owner
+  // order 2026-12-02): OFF by default — the line shows to nobody
+  // until the owner turns it ON here.
+  const [showSignupCount24h, setShowSignupCount24h] = useState(false);
+  // Sign-in page games carousel picks (owner order 2026-12-02): the 7
+  // games the sign-in page shows to everyone. The picker lists
+  // Playtime games from every country (Android + iOS); the price on
+  // each row is the game's own feed price — never typed here. The list
+  // loads on demand so opening Settings never waits on the feeds.
+  const [manyWaysPicks, setManyWaysPicks] = useState<ManyWaysGame[]>([]);
+  const [manyWaysSearch, setManyWaysSearch] = useState("");
+  const manyWaysCatalog = useQuery({
+    queryKey: ["admin-many-ways", token],
+    queryFn: () => api.adminListManyWaysGames({ adminToken: token }),
+    enabled: false,
+  });
   // One-time proof rewards INVITE message (owner order 2026-11-28):
   // the English text every user sees once in their notification bell
   // when they sign up / log in and still have a proof task to
@@ -5702,6 +5953,8 @@ function SettingsTab({ token }: { token: string }) {
       setTrustpilotProofAmount((s.trustpilotProofAmountCents / 100).toFixed(2));
       setWelcomeBonusAmount((s.welcomeBonusAmountCents / 100).toFixed(2));
       setWelcomeBonusEnabled(s.welcomeBonusEnabled !== false);
+      setShowSignupCount24h(s.showSignupCount24h === true);
+      setManyWaysPicks(s.manyWaysGames ?? []);
       setProofNotificationMessage(s.proofNotificationMessage);
       setUserSharePct(String(s.userSharePct));
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
@@ -5831,6 +6084,8 @@ function SettingsTab({ token }: { token: string }) {
         trustpilotProofAmountCents,
         welcomeBonusAmountCents,
         welcomeBonusEnabled,
+        showSignupCount24h,
+        manyWaysGames: manyWaysPicks,
         proofNotificationMessage: proofNotificationMessage.trim(),
         userSharePct: pct(userSharePct, "User share"),
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
@@ -6225,6 +6480,176 @@ function SettingsTab({ token }: { token: string }) {
           </div>
         </section>
 
+        {/* "Sign ups in the past 24 hours" line on the sign-in card
+            (owner order 2026-12-02): the card shows the REAL number
+            of verified signups in the last 24 hours, below the
+            buttons — "{N} sign ups in the past 24 hours". The count
+            is exact, recomputed on every page load; an email signup
+            that never entered its code is NOT a user and never counts.
+            OFF (default) means the line shows nowhere at all. Saves
+            with the rest of Settings below. */}
+        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign ups in the past 24 hours">
+          <h2 className="font-display text-lg font-bold">Sign ups in the past 24 hours</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            Shows the real number of verified signups in the last 24 hours on the sign-in card, below the buttons.
+            The count is exact — never rounded up, never with a "+" — and it is recomputed from the database on every
+            page load. When this is OFF, nothing about the count shows anywhere on the sign-in page.
+          </p>
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+            <label htmlFor="set-signup-count-24h" className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                id="set-signup-count-24h"
+                type="checkbox"
+                checked={showSignupCount24h}
+                onChange={(e) => setShowSignupCount24h(e.target.checked)}
+                className="h-5 w-5 accent-[var(--brand)]"
+              />
+              Sign ups line {showSignupCount24h ? "ON" : "OFF"}
+            </label>
+            <span className="shrink-0 text-xs text-[var(--dim)]">
+              {showSignupCount24h
+                ? "The card shows the real 24-hour count."
+                : "Nothing shows on the sign-in card."}
+            </span>
+          </div>
+        </section>
+
+        {/* Sign-in page games carousel picks (owner order 2026-12-02,
+            clarified the same day): the owner picks any 7 Playtime
+            games from EVERY country (Android + iOS) — the picker lists
+            them all, and the 7 show to everyone on the sign-in page.
+            Each game's price comes from its own feed data — the owner
+            never types prices. New Playtime games appear in the list
+            automatically. Picks save with the rest of Settings below,
+            no deploy, no code change. */}
+        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
+          <h2 className="font-display text-lg font-bold">Sign-in page games</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country
+            (Android + iOS) — the price on each row is that game&apos;s own Playtime price, and the
+            country next to it is where that price comes from. The 7 you pick show to everyone.
+            New Playtime games appear here automatically. Saves with the rest of Settings below.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold ring-1 ring-[var(--border)]">
+              Picked {manyWaysPicks.length} / 7
+            </span>
+            <button
+              type="button"
+              onClick={() => void manyWaysCatalog.refetch()}
+              disabled={manyWaysCatalog.isFetching}
+              className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            >
+              {manyWaysCatalog.data ? "Refresh game list" : "Load game picker"}
+            </button>
+            {manyWaysCatalog.data && (
+              <span className="text-xs text-[var(--dim)]">
+                {manyWaysCatalog.data.games.length} games · {manyWaysCatalog.data.countriesSwept} of{" "}
+                {manyWaysCatalog.data.countriesTotal} countries swept — the list keeps growing in the background.
+              </span>
+            )}
+          </div>
+          {manyWaysPicks.length > 0 && (
+            <ul className="mt-3 space-y-2">
+              {manyWaysPicks.map((g) => {
+                const inCatalog = manyWaysCatalog.data
+                  ? manyWaysCatalog.data.games.some((c) => c.key === g.key)
+                  : true;
+                return (
+                  <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                    {g.imageUrl ? (
+                      <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{g.title}</span>
+                      <span className="block text-xs text-[var(--dim)]">
+                        {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""}
+                        {!inCatalog ? " · no longer in the live catalogue — still shows until you swap it" : ""}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setManyWaysPicks((prev) => prev.filter((p) => p.key !== g.key))}
+                      className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold ring-1 ring-[var(--border)]"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {manyWaysCatalog.isFetching && (
+            <p className="mt-4 text-sm text-[var(--dim)]">Loading games…</p>
+          )}
+          {manyWaysCatalog.data && (
+            <>
+              <input
+                value={manyWaysSearch}
+                onChange={(e) => setManyWaysSearch(e.target.value)}
+                placeholder="Search games…"
+                className={`${fieldCls} mt-4`}
+              />
+              <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+                {manyWaysCatalog.data.games
+                  .filter((g) => {
+                    const q = manyWaysSearch.trim().toLowerCase();
+                    return q === "" || g.title.toLowerCase().includes(q) || g.provider.toLowerCase().includes(q);
+                  })
+                  .slice(0, 200)
+                  .map((g) => {
+                    const picked = manyWaysPicks.some((p) => p.key === g.key);
+                    const full = !picked && manyWaysPicks.length >= 7;
+                    return (
+                      <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                        <input
+                          type="checkbox"
+                          checked={picked}
+                          disabled={full}
+                          onChange={() => {
+                            setManyWaysPicks((prev) =>
+                              picked
+                                ? prev.filter((p) => p.key !== g.key)
+                                : prev.length >= 7
+                                  ? prev
+                                  : [
+                                      ...prev,
+                                      {
+                                        key: g.key,
+                                        offerId: g.offerId,
+                                        provider: g.provider,
+                                        title: g.title,
+                                        imageUrl: g.imageUrl,
+                                        payoutCents: g.payoutCents,
+                                        priceCountry: g.priceCountry,
+                                      },
+                                    ],
+                            );
+                          }}
+                          className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                          aria-label={`Feature ${g.title}`}
+                        />
+                        {g.imageUrl ? (
+                          <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                        ) : (
+                          <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-bold">{g.title}</span>
+                          <span className="block text-xs text-[var(--dim)]">
+                            {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""} · {g.provider} · in{" "}
+                            {g.countries.length} {g.countries.length === 1 ? "country" : "countries"}
+                          </span>
+                        </span>
+                      </li>
+                    );
+                  })}
+              </ul>
+            </>
+          )}
+        </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-bold">Levels &amp; Title Rewards</h2>
