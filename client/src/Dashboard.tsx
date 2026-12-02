@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -634,6 +634,13 @@ export function Dashboard({
   // panel always stay in USD.
   if (user) setDisplayMoney(user.currency, me.data?.currencyRate ?? 1);
   useEffect(() => () => resetDisplayMoney(), []);
+  // Header balance pill, length-adaptive (owner order 2026-12-02 —
+  // currency overflow): "Balance $97.00" fits, but "Balance PKR
+  // 26,844.77" wrapped to two lines. When the pill text would be
+  // long the "Balance" word is dropped and only the amount shows
+  // (smaller), so the pill stays one line and never overlaps the
+  // bell or avatar. USD keeps its exact current look.
+  const headerBalance = user ? fmt(user.balanceCents) : "";
 
   // App language (owner order 2026-11-30): the user's saved
   // language from getMe — "en" until they pick their country's
@@ -820,8 +827,14 @@ export function Dashboard({
           </span>
           <span className="flex items-center gap-2.5">
             {user && (
-              <span className="rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)]">
-                {translate(lang, "Balance")} {fmt(user.balanceCents)}
+              <span
+                className={`min-w-0 whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-bold text-[var(--text)] ring-1 ring-[var(--border)] ${
+                  headerBalance.length + 8 > 16 ? "text-xs" : "text-sm"
+                }`}
+              >
+                {headerBalance.length + 8 > 16
+                  ? headerBalance
+                  : `${translate(lang, "Balance")} ${headerBalance}`}
               </span>
             )}
             {user && <NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
@@ -1197,8 +1210,8 @@ function DashboardHome({
       {homeVisible(controls, "balance") && (
       <section className="mt-5 overflow-hidden rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)] sm:p-7" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">
-          {fmt(user.balanceCents)}
+        <p className="mt-1 font-display font-extrabold tracking-tight text-[var(--text)]">
+          <Money cents={user.balanceCents} size="4xl" />
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
           {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
@@ -1237,8 +1250,12 @@ function DashboardHome({
           <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-display text-xl font-extrabold">
-            {dash.data ? fmt(dash.data.affiliateEarnedCents) : "–"}
+          <p className="font-display font-extrabold">
+            {dash.data ? (
+              <Money cents={dash.data.affiliateEarnedCents} size="xl" />
+            ) : (
+              "–"
+            )}
           </p>
           <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Affiliate earned")}</p>
         </div>
@@ -1468,29 +1485,46 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
     queryFn: () => api.getMyStats({ token }),
   });
   const d = stats.data;
-  const cells: [string, string][] =
+  // Money values use the length-adaptive Money component (owner order
+  // 2026-12-02 — currency overflow): these cells are the same ~70px
+  // 3-column boxes as the quick stats, and a raw fmt() string like
+  // "PKR 64,967.10" painted 30px past the cell edge. Counts keep the
+  // old text-lg look; USD money values keep their exact old classes
+  // (xl tier: <=8 chars -> text-xl, e.g. "$234.75").
+  const moneyCell = (cents: number | undefined): ReactNode =>
+    cents == null ? (
+      <span className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">–</span>
+    ) : (
+      <Money cents={cents} size="xl" className="font-display font-extrabold text-[var(--brand)]" />
+    );
+  const countCell = (n: number | undefined): ReactNode => (
+    <span className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">
+      {n == null ? "–" : String(n)}
+    </span>
+  );
+  const cells: [string, ReactNode][] =
     kind === "survey"
       ? [
-          ["Surveys Completed", d ? String(d.surveysCompleted) : "–"],
-          ["Survey Earnings", d ? fmt(d.surveyEarningsCents) : "–"],
-          ["Pending Earnings", d ? fmt(d.pendingCents) : "–"],
+          ["Surveys Completed", countCell(d?.surveysCompleted)],
+          ["Survey Earnings", moneyCell(d?.surveyEarningsCents)],
+          ["Pending Earnings", moneyCell(d?.pendingCents)],
         ]
       : kind === "game"
         ? [
-            ["Challenges Completed", d ? String(d.challengesCompleted) : "–"],
-            ["Challenge Earnings", d ? fmt(d.challengeEarningsCents) : "–"],
-            ["Pending Earnings", d ? fmt(d.pendingCents) : "–"],
+            ["Challenges Completed", countCell(d?.challengesCompleted)],
+            ["Challenge Earnings", moneyCell(d?.challengeEarningsCents)],
+            ["Pending Earnings", moneyCell(d?.pendingCents)],
           ]
         : [
-            ["Offers Completed", d ? String(d.offersCompleted) : "–"],
-            ["Offer Earnings", d ? fmt(d.offerEarningsCents) : "–"],
-            ["Pending Earnings", d ? fmt(d.pendingCents) : "–"],
+            ["Offers Completed", countCell(d?.offersCompleted)],
+            ["Offer Earnings", moneyCell(d?.offerEarningsCents)],
+            ["Pending Earnings", moneyCell(d?.pendingCents)],
           ];
   return (
     <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Your stats in this section">
       {cells.map(([label, value]) => (
-        <div key={label} className="rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
-          <p className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">{value}</p>
+        <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
+          <p className="min-w-0">{value}</p>
           <p className="mt-0.5 text-[11px] font-semibold text-[var(--dim)] sm:text-xs">{t(label)}</p>
         </div>
       ))}
@@ -1759,9 +1793,11 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
             </p>
             <p className="text-sm font-semibold text-[var(--dim)]">
               {t("Total Potential Earnings")}{" "}
-              <span className="font-display text-lg font-extrabold text-green-600 dark:text-green-400">
-                {fmt(totalPotential)}
-              </span>
+              <Money
+                cents={totalPotential}
+                size="lg"
+                className="font-display font-extrabold text-green-600 dark:text-green-400"
+              />
             </p>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -1827,9 +1863,11 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
       className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
     >
       <span className="flex items-start justify-between gap-2">
-        <span className="font-display text-2xl font-extrabold text-[var(--text)]">
-          {fmt(survey.payoutCents)}
-        </span>
+        <Money
+          cents={survey.payoutCents}
+          size="2xl"
+          className="font-display font-extrabold text-[var(--text)]"
+        />
         <span
           className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-green-500 text-white"
           aria-hidden="true"
@@ -1979,10 +2017,30 @@ function fmtCardPrice(cents: number): string {
       currency,
       minimumFractionDigits: 0,
       maximumFractionDigits: 2,
-    }).format(value);
+    })
+      .format(value)
+      // Same non-breaking-space fix as fmt() in lib.tsx: Intl joins
+      // code and number with U+00A0, so the price is one unbreakable
+      // token that overflows the narrow game card. A normal space
+      // lets it wrap after the code instead.
+      .replace(/ /g, " ");
   } catch {
     return `$${value.toFixed(2).replace(/\.?0+$/, "")}`;
   }
+}
+
+// Playtime card price that always fits the narrow card, in any
+// currency (owner order 2026-12-02 — currency overflow): same
+// length-adaptive sizing as Money, but over the trimmed card price.
+function CardMoney({ cents }: { cents: number }) {
+  const s = fmtCardPrice(cents);
+  return (
+    <span
+      className={`${moneyFitClass(s, "card")} block break-words font-display font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]`}
+    >
+      {s}
+    </span>
+  );
 }
 
 // Gem Block Puzzle (owner order 2026-11-30): the supplier's own icon
@@ -2084,8 +2142,8 @@ function GameCard({
         <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
           {item.title}
         </span>
-        <span className="mt-2 block font-display text-[19px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[24px]">
-          {fmtCardPrice(total)}
+        <span className="mt-2 block">
+          <CardMoney cents={total} />
         </span>
       </span>
     </button>
@@ -2148,8 +2206,8 @@ function FeedGameCard({
         <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
           {title}
         </span>
-        <span className="mt-2 block font-display text-[19px] font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)] sm:text-[24px]">
-          {fmtCardPrice(game.payoutCents)}
+        <span className="mt-2 block">
+          <CardMoney cents={game.payoutCents} />
         </span>
       </span>
     </button>
@@ -2240,7 +2298,7 @@ function GamePopup({
                     <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
                       {m.event}
                     </td>
-                    <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                    <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                       {fmt(m.amountCents)}
                     </td>
                   </tr>
@@ -2251,7 +2309,7 @@ function GamePopup({
                   <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
                     {t("Total")}
                   </td>
-                  <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                  <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                     {fmt(total)}
                   </td>
                 </tr>
@@ -2427,7 +2485,7 @@ function FeedGamePopup({
                         </span>
                       )}
                     </td>
-                    <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                    <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                       {fmt(m.amountCents)}
                     </td>
                   </tr>
@@ -2439,7 +2497,7 @@ function FeedGamePopup({
                   <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
                     {t("Total")}
                   </td>
-                  <td className="py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                  <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
                     {fmt(total)}
                   </td>
                 </tr>
@@ -2691,8 +2749,8 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
 
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
         <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display text-4xl font-extrabold text-[var(--text)]">
-          {info.data ? fmt(info.data.balanceCents) : "…"}
+        <p className="mt-1 font-display font-extrabold text-[var(--text)]">
+          {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
         </p>
       </section>
 
@@ -2826,7 +2884,11 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
             {info.data.withdrawals.map((w) => (
               <li key={w.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-display text-lg font-extrabold">{fmt(w.amountCents)}</span>
+                  <Money
+                    cents={w.amountCents}
+                    size="lg"
+                    className="font-display font-extrabold"
+                  />
                   <StatusChip status={w.status} />
                 </div>
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--dim)]">
@@ -2892,12 +2954,16 @@ function HistoryTab({ token }: { token: string }) {
                 </p>
               </div>
               <span
-                className={`font-display text-base font-bold ${
+                className={`shrink-0 ${
                   t.amountCents >= 0 ? "text-[var(--brand-deep)] dark:text-[var(--brand)]" : "text-[var(--dim)]"
                 }`}
               >
                 {t.amountCents >= 0 ? "+" : ""}
-                {fmt(t.amountCents)}
+                <Money
+                  cents={t.amountCents}
+                  size="base"
+                  className="font-display font-bold"
+                />
               </span>
             </li>
           ))}
@@ -2973,10 +3039,10 @@ function contestTicketCls(rank: number): string {
 function PrizeTicket({ rank, prizeCents }: { rank: number; prizeCents: number }) {
   return (
     <span
-      className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-display text-base font-extrabold tabular-nums ${contestTicketCls(rank)}`}
+      className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-display font-extrabold tabular-nums ${contestTicketCls(rank)}`}
     >
       <span aria-hidden className="h-4 border-l border-dashed border-current opacity-40" />
-      {fmt(prizeCents)}
+      <Money cents={prizeCents} size="base" className="tabular-nums" />
     </span>
   );
 }
@@ -3019,8 +3085,8 @@ function ContestBanner({ totalCents, period }: { totalCents: number; period: str
     >
       <ContestLaurel />
       <ContestLaurel flip />
-      <p className="font-display text-4xl font-extrabold tabular-nums text-[#f38e3f]">
-        {fmt(totalCents)}
+      <p className="font-display font-extrabold tabular-nums text-[#f38e3f]">
+        <Money cents={totalCents} size="4xl" />
       </p>
       <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
         {period}
@@ -3133,9 +3199,11 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   letterAvatar={s.letterAvatar}
                   isMe={s.isMe}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
-                      {fmt(s.earnedCents)}
-                    </span>
+                    <Money
+                      cents={s.earnedCents}
+                      size="lg"
+                      className="font-display font-bold tabular-nums text-[#626262]"
+                    />
                   }
                   prizeCents={s.prizeCents}
                 />
@@ -3157,9 +3225,11 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   flagEmoji={user.flagEmoji}
                   letterAvatar={user.letterAvatar}
                   stat={
-                    <span className="font-display text-lg font-bold tabular-nums text-[#626262]">
-                      {fmt(d.myEarnedCents)}
-                    </span>
+                    <Money
+                      cents={d.myEarnedCents}
+                      size="lg"
+                      className="font-display font-bold tabular-nums text-[#626262]"
+                    />
                   }
                   prizeCents={d.myPrizeCents}
                 />
@@ -3839,10 +3909,18 @@ function ProfileTab({
   });
   // The Offer Token IS shown: it is this user's own unique token —
   // every TapOne user has a different one.
-  const countryLabel = user.countryName
-    ? `${user.flagEmoji ? `${user.flagEmoji} ` : ""}${user.countryName}`
-    : "—";
-  const rows: [string, string][] = [
+  // Country row flag is a real IMAGE (FlagImg), not the emoji:
+  // Windows browsers do not render flag emoji at all, so on the
+  // owner's laptop this row showed no flag (owner order 2026-12-02).
+  const countryLabel = user.countryName ? (
+    <span className="inline-flex items-center gap-1.5">
+      <FlagImg flagEmoji={user.flagEmoji} />
+      {user.countryName}
+    </span>
+  ) : (
+    "—"
+  );
+  const rows: [string, ReactNode][] = [
     ["Email", user.email],
     ["Offer Token", user.offerToken],
     ["Member since", fmtDate(user.createdAt)],
@@ -4012,9 +4090,11 @@ function ProfileTab({
                 {Icons.piggy("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold text-[#626262]">
-                  {fmt(user.balanceCents)}
-                </span>
+                <Money
+                  cents={user.balanceCents}
+                  size="2xl"
+                  className="block font-display font-extrabold text-[#626262]"
+                />
                 <span className="block text-sm font-semibold text-[var(--dim)]">
                   {t("Main Balance")}
                 </span>
@@ -4032,9 +4112,15 @@ function ProfileTab({
                 {Icons.wallet("h-7 w-7")}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-2xl font-extrabold text-[#626262]">
-                  {stats.data ? fmt(stats.data.totalCashoutCents) : "…"}
-                </span>
+                {stats.data ? (
+                  <Money
+                    cents={stats.data.totalCashoutCents}
+                    size="2xl"
+                    className="block font-display font-extrabold text-[#626262]"
+                  />
+                ) : (
+                  <span className="block font-display text-2xl font-extrabold text-[#626262]">…</span>
+                )}
                 <span className="block text-sm font-semibold text-[var(--dim)]">
                   {t("Total Cashout")}
                 </span>
@@ -4065,7 +4151,7 @@ function ProfileTab({
                       type="button"
                       aria-label="Copy your Offer Token"
                       onClick={() => {
-                        void navigator.clipboard?.writeText(value).then(() => {
+                        void navigator.clipboard?.writeText(user.offerToken).then(() => {
                           setTokenCopied(true);
                           window.setTimeout(() => setTokenCopied(false), 2000);
                         });
@@ -4107,7 +4193,7 @@ function ProfileTab({
                 onClick={() => setLangOpen((v) => !v)}
                 className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
-                <span aria-hidden="true">{currentLangOption?.flag ?? "🇺🇸"}</span>
+                <FlagImg flagEmoji={currentLangOption?.flag ?? "🇺🇸"} />
                 <span>{LANGUAGE_META[normalizeLang(currentLangOption?.code)].name}</span>
                 {Icons.chevronDown("h-4 w-4")}
               </button>
@@ -4138,7 +4224,7 @@ function ProfileTab({
                           lang === opt.code ? "text-[var(--brand-deep)]" : ""
                         }`}
                       >
-                        <span aria-hidden="true">{opt.flag}</span>
+                        <FlagImg flagEmoji={opt.flag} />
                         <span className="flex-1 text-left">{LANGUAGE_META[normalizeLang(opt.code)].name}</span>
                         {lang === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
@@ -4175,7 +4261,7 @@ function ProfileTab({
                 onClick={() => setCurOpen((v) => !v)}
                 className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
-                <span aria-hidden="true">{currentCurrencyOption?.flag ?? "🇺🇸"}</span>
+                <FlagImg flagEmoji={currentCurrencyOption?.flag ?? "🇺🇸"} />
                 <span>{currentCurrencyOption?.code ?? "USD"}</span>
                 <span className="font-semibold text-[var(--dim)]">{currentCurrencyOption?.name ?? ""}</span>
                 {Icons.chevronDown("h-4 w-4")}
@@ -4207,7 +4293,7 @@ function ProfileTab({
                           currency === opt.code ? "text-[var(--brand-deep)]" : ""
                         }`}
                       >
-                        <span aria-hidden="true">{opt.flag}</span>
+                        <FlagImg flagEmoji={opt.flag} />
                         <span className="font-bold">{opt.code}</span>
                         <span className="flex-1 text-left font-normal text-[var(--dim)]">{opt.name}</span>
                         {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
