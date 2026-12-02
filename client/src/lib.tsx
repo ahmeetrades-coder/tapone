@@ -58,7 +58,17 @@ export function fmtIn(cents: number, currency: string, rate: number): string {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: code,
-    }).format(value);
+    })
+      .format(value)
+      // Intl puts a NON-BREAKING space between the code and the
+      // number ("PKR\u00A026,844.77"), so the whole amount is ONE
+      // unbreakable token: in a narrow slot (e.g. the Profile
+      // Performance row, ~128px at 390px wide) it cannot wrap and
+      // paints over the neighbouring button. A normal space lets it
+      // wrap cleanly after the code ("PKR" / "26,844.77"). The
+      // visible text is identical; only the break behaviour changes.
+      // USD ("$97.00") has no space at all, so it is untouched.
+      .replace(/ /g, " ");
   } catch {
     return `${code} ${value.toFixed(2)}`;
   }
@@ -74,6 +84,85 @@ export function fromDisplayAmount(amount: number, rate: number): number {
 
 export function fmt(cents: number): string {
   return fmtIn(cents, displayCurrency, displayRate);
+}
+
+// Length-adaptive money sizing (owner order 2026-12-02 — currency
+// amounts overflow): a converted amount is much longer than its USD
+// form ("PKR 26,844.77" is 14 chars vs "$97.00" at 6), and the
+// big display slots (hero, Performance rows, contest banner) were
+// sized for USD, so long currencies painted over neighbouring
+// buttons ("PKR 26,844.77" is 13 chars vs "$97.00" at 6). The
+// thresholds below are measured against the real slots at 390px
+// wide (Sora extrabold): USD strings keep their EXACT current
+// classes, longer strings step down one size at a time so they fit
+// the same slot. `break-words` on the Money span is the safety net:
+// a single token that is still too long breaks instead of
+// overlapping anything.
+export type MoneySize = "4xl" | "2xl" | "xl" | "lg" | "base" | "card";
+export function moneyFitClass(text: string, size: MoneySize): string {
+  const n = text.length;
+  switch (size) {
+    case "4xl": // hero balance, Withdraw hero, contest pool banner
+      if (n <= 14) return "text-4xl sm:text-5xl";
+      if (n <= 16) return "text-3xl sm:text-4xl";
+      if (n <= 20) return "text-2xl sm:text-3xl";
+      return "text-xl sm:text-2xl";
+    case "2xl": // Performance rows, survey payout
+      // Thresholds from exact Sora-800 widths measured at 390px (the
+      // Performance amount box is only ~126px wide beside the Cashout
+      // button): "PKR 26,844.77" (13) is 121px at 16px but 136px at
+      // 18px, so 13 chars drop to text-base; "IDR 300,600.00" (14) is
+      // 137px at 16px, so 14–16 chars need text-sm ("IDR 1,619,900.00"
+      // is 125px at 14px); 17+ chars need text-xs. "$97.00" (6) keeps
+      // text-2xl, "$1,234.56" (9) keeps text-xl, 12-char USD keeps
+      // text-lg — USD unchanged for realistic amounts.
+      if (n <= 8) return "text-2xl";
+      if (n <= 11) return "text-xl";
+      if (n <= 12) return "text-lg";
+      if (n <= 13) return "text-base";
+      if (n <= 16) return "text-sm";
+      return "text-xs";
+    case "xl": // quick-stat amounts (cell inner width only ~70px, so
+      // anything over 8 chars wraps — the tier only keeps the wrap to
+      // two clean lines: "PKR 2,767.50" is 2 lines at text-sm but 3 at
+      // text-lg; "$234.75" keeps text-xl, wrapping to 2 lines exactly
+      // as it does live today in USD).
+      if (n <= 8) return "text-xl";
+      if (n <= 10) return "text-lg";
+      if (n <= 11) return "text-base";
+      if (n <= 12) return "text-sm";
+      return "text-xs";
+    case "lg": // withdraw requests, contest stats, section totals
+      if (n <= 10) return "text-lg";
+      if (n <= 14) return "text-base";
+      return "text-sm";
+    case "base": // history rows, prize tickets
+      if (n <= 12) return "text-base";
+      return "text-sm";
+    case "card": // Playtime card price (was 19px / sm 24px)
+      if (n <= 8) return "text-[19px] sm:text-[24px]";
+      if (n <= 12) return "text-[17px] sm:text-[20px]";
+      if (n <= 15) return "text-base sm:text-lg";
+      return "text-sm sm:text-base";
+  }
+}
+
+/** A money amount that always fits its slot, in any currency. */
+export function Money({
+  cents,
+  size,
+  className,
+}: {
+  cents: number;
+  size: MoneySize;
+  className?: string;
+}) {
+  const s = fmt(cents);
+  return (
+    <span className={`${moneyFitClass(s, size)} break-words ${className ?? ""}`}>
+      {s}
+    </span>
+  );
 }
 
 export function fmtDate(iso: string): string {
@@ -230,6 +319,43 @@ export function FlagBadge({
         className={`block rounded-[1px] object-cover ${dims}`}
       />
     </span>
+  );
+}
+
+// Inline flag IMAGE for rows (owner order 2026-12-02 — flags missing
+// on laptop): the Profile Country, Language and Currency rows rendered
+// the flag as an EMOJI, and Windows browsers do not render
+// regional-indicator emoji as flags at all — on the owner's laptop
+// those rows showed NO flag, while his phone showed them fine. This
+// renders the same flat flagcdn PNG FlagBadge already uses on
+// avatars, sized for a text row, so the flag shows on laptop AND
+// mobile. Same source of truth (the emoji string) — the ISO code is
+// derived from it, so every country works. If the image ever fails
+// to load, the raw emoji shows as a last resort.
+export function FlagImg({
+  flagEmoji,
+  className,
+}: {
+  flagEmoji: string | null | undefined;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const code = flagEmoji ? flagEmojiToCode(flagEmoji) : null;
+  if (!code || failed) {
+    return flagEmoji ? <span aria-hidden="true">{flagEmoji}</span> : null;
+  }
+  return (
+    <img
+      src={`https://flagcdn.com/w40/${code}.png`}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={
+        className ??
+        "inline-block h-[14px] w-[19px] shrink-0 rounded-[2px] object-cover"
+      }
+    />
   );
 }
 
