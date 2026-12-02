@@ -492,12 +492,20 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
 // This catches the EXACT same picture file sent again — it does NOT
 // detect the same face in a different photo; that stays the owner's
 // visual check.
+//
+// photos_json (added 2026-12-02, migration 0041) holds FOUR photos —
+// one per direction step (left, right, up, down) — as a JSON array of
+// { direction, imageUrl, imageHash, duplicateOfUserId,
+// duplicateOfUsername, duplicateOfEmail, duplicateOfImageUrl }.
+// The legacy image_url / image_hash / duplicate_of_* columns mirror
+// the FIRST photo (left) so rows written before 0041 still display.
 export const faceVerifications = sqliteTable("face_verifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   withdrawalId: integer("withdrawal_id"),
   imageUrl: text("image_url").notNull(),
   imageHash: text("image_hash"),
+  photosJson: text("photos_json"),
   status: text("status", {
     enum: ["pending", "approved", "rejected"],
   })
