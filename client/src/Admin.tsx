@@ -4532,6 +4532,15 @@ function SurveysInventoryTab({ token }: { token: string }) {
     queryKey: ["admin-inventory", token],
     queryFn: () => api.adminListInventory({ adminToken: token }),
   });
+  // One box per survey partner (owner order 2026-12-03): clicking a
+  // partner opens ONLY that partner's per-country list; the other
+  // partners stay hidden until their own box is clicked. Mirrors the
+  // Games inventory tab — same buttons, same per-country list, same
+  // country drill-down (only where that partner has individual
+  // surveys to show; TheoremReach aggregates have counts + totals
+  // only, so its country rows are not clickable).
+  const [sourceKey, setSourceKey] = useState<string | null>(null);
+  const [countryCode, setCountryCode] = useState<string | null>(null);
   if (q.isPending)
     return (
       <div>
@@ -4547,13 +4556,18 @@ function SurveysInventoryTab({ token }: { token: string }) {
       </div>
     );
   const data = q.data;
+  const sources = data.surveys.sources;
+  const active = sources.find((s) => s.key === sourceKey) ?? sources[0];
+  const activeCountry =
+    active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Which surveys are available right now, per country — how many, which ones, and the total
-        price for one user — from the live feeds only. A source with no per-country feed shows an
-        honest note instead of invented numbers.
+        price for one user — from the live feeds only. Each survey partner has its own view —
+        pick one to see its countries. A source with no per-country feed shows an honest note
+        instead of invented numbers.
       </p>
       <button
         type="button"
@@ -4563,36 +4577,87 @@ function SurveysInventoryTab({ token }: { token: string }) {
       >
         Refresh
       </button>
-      {data.surveys.byCountry.length > 0 && (
-        <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Surveys per country">
-          <h2 className="font-display text-lg font-bold">Per country</h2>
-          <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
-            {data.surveys.byCountry.map((c) => (
-              <li key={c.countryCode} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-                <span className="text-sm font-bold">
-                  {inventoryCountryName(c.countryCode)} ({c.countryCode})
-                </span>
-                <span className="text-sm text-[var(--dim)]">
-                  {c.count} surveys · {fmt(c.totalCents)} total for one user
-                </span>
-              </li>
-            ))}
-          </ul>
+      {sources.length === 0 && (
+        <p className="mt-6 text-sm text-[var(--dim)]">No survey partner is set up in Admin → Content yet.</p>
+      )}
+      {sources.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {sources.map((src) => (
+            <button
+              key={src.key}
+              type="button"
+              onClick={() => {
+                setSourceKey(src.key);
+                setCountryCode(null);
+              }}
+              className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                active?.key === src.key
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--surface-2)] text-[var(--dim)] ring-1 ring-[var(--border)] hover:text-[var(--text)]"
+              }`}
+            >
+              {src.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {active && !active.hasFeed && (
+        <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
+          <h2 className="font-display text-lg font-bold">{active.name}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
         </section>
       )}
-      {data.surveys.sources.map((src) => (
-        <section key={src.key} className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={src.name}>
-          <h2 className="font-display text-lg font-bold">{src.name}</h2>
-          {src.hasFeed ? (
-            <>
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                {src.count} surveys · {fmt(src.totalCents)} total for one user ·{" "}
-                {src.countries.length >= data.countriesTotal
-                  ? "all countries"
-                  : `${src.countries.length} ${src.countries.length === 1 ? "country" : "countries"}`}
-              </p>
+      {active && active.hasFeed && (
+        <>
+          <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
+            <h2 className="font-display text-lg font-bold">{active.name} — per country</h2>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              {active.count} surveys · {fmt(active.totalCents)} total for one user ·{" "}
+              {active.countries.length >= data.countriesTotal
+                ? "all countries"
+                : `${active.countries.length} ${active.countries.length === 1 ? "country" : "countries"}`}
+            </p>
+            <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+              {active.byCountry.map((c) => (
+                <li key={c.countryCode}>
+                  {c.items.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setCountryCode(c.countryCode)}
+                      className={`flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left ring-1 ring-[var(--border)] ${
+                        activeCountry?.countryCode === c.countryCode
+                          ? "bg-[var(--brand)]/10 font-bold"
+                          : "bg-[var(--surface-2)]"
+                      }`}
+                    >
+                      <span className="text-sm font-bold">
+                        {inventoryCountryName(c.countryCode)} ({c.countryCode})
+                      </span>
+                      <span className="text-sm text-[var(--dim)]">
+                        {c.count} surveys · {fmt(c.totalCents)} total for one user
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+                      <span className="text-sm font-bold">
+                        {inventoryCountryName(c.countryCode)} ({c.countryCode})
+                      </span>
+                      <span className="text-sm text-[var(--dim)]">
+                        {c.count} surveys · {fmt(c.totalCents)} total for one user
+                      </span>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+          {activeCountry && activeCountry.items.length > 0 && (
+            <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} surveys`}>
+              <h2 className="font-display text-lg font-bold">
+                {inventoryCountryName(activeCountry.countryCode)} — {activeCountry.count} surveys, {fmt(activeCountry.totalCents)} total
+              </h2>
               <ul className="mt-3 space-y-2">
-                {src.items.map((it) => (
+                {activeCountry.items.map((it) => (
                   <li key={it.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
                     {it.imageUrl ? (
                       <img src={it.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
@@ -4606,14 +4671,9 @@ function SurveysInventoryTab({ token }: { token: string }) {
                   </li>
                 ))}
               </ul>
-            </>
-          ) : (
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{src.note}</p>
+            </section>
           )}
-        </section>
-      ))}
-      {data.surveys.sources.length === 0 && (
-        <p className="mt-6 text-sm text-[var(--dim)]">No survey partner is set up in Admin → Content yet.</p>
+        </>
       )}
     </div>
   );
