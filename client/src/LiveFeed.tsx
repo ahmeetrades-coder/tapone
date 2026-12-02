@@ -125,7 +125,7 @@ export function LiveCompletionsFeed() {
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 font-display text-base font-bold text-[var(--brand)]">
+              <span className="shrink-0 break-words font-display text-base font-bold text-[var(--brand)]">
                 +{fmt(i.creditedCents)}
               </span>
             </li>
@@ -169,7 +169,7 @@ export function TopEarnersList() {
                 {u.name}
               </span>
               <span className="shrink-0 text-right">
-                <span className="block font-display text-sm font-bold text-[var(--brand)]">
+                <span className="block break-words font-display text-sm font-bold text-[var(--brand)]">
                   {fmt(u.totalEarnedCents)}
                 </span>
                 <span className="block text-xs text-[var(--dim)]">
