@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, getThemeMode, isAuthError, letterAvatarBg, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import { FlagBadge, Icons, MethodLogo, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -624,6 +624,17 @@ export function Dashboard({
 
   const user = me.data?.user;
 
+  // Display currency (owner order 2026-12-02): the user's saved
+  // choice from getMe (user.currency + the top-level currencyRate).
+  // Set synchronously during render — every fmt() call in the
+  // signed-in dashboard below (balance, contests, levels, Top 100,
+  // Live Cashout, Withdraw, History) converts through it. The
+  // cleanup resets to USD when this dashboard unmounts (sign-out,
+  // or leaving for #/admin), so the pre-login homepage and the Admin
+  // panel always stay in USD.
+  if (user) setDisplayMoney(user.currency, me.data?.currencyRate ?? 1);
+  useEffect(() => () => resetDisplayMoney(), []);
+
   // App language (owner order 2026-11-30): the user's saved
   // language from getMe — "en" until they pick their country's
   // main language in Profile → Language. The whole signed-in
@@ -866,7 +877,7 @@ export function Dashboard({
                       </button>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
                         <span className="text-sm font-semibold">{translate(lang, "Currency")}</span>
-                        <span className="font-display text-sm font-bold">$ USD</span>
+                        <span className="font-display text-sm font-bold">{user?.currency ?? "USD"}</span>
                       </span>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
                         <span className="text-sm font-semibold">{translate(lang, "Theme")}</span>
@@ -972,7 +983,7 @@ export function Dashboard({
           </div>
           <span className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
             <FooterThemePill token={token} />
-            <span>© 2026 TapOne. All rights reserved. · Launched 19 November 2026 · All amounts in USD.</span>
+            <span>© 2026 TapOne. All rights reserved. · Launched 19 November 2026 · All amounts in {user?.currency ?? "USD"}.</span>
           </span>
         </footer>
 
@@ -1341,7 +1352,7 @@ function CheckinBonus({ token }: { token: string }) {
             📅 {t("Weekly Check-in")}{d ? ` — ${tf("earn up to {0} per 7-day streak", fmt(d.weekTotalCents))}` : ""}
           </h2>
           <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            Earn {d ? fmt(d.goalCents) : "$1.00"} in 24 hours to complete
+            Earn {d ? fmt(d.goalCents) : fmt(100)} in 24 hours to complete
             today.
           </p>
         </div>
@@ -1956,8 +1967,22 @@ function LoopRow<T,>({
 // the price the way the reference card does — trailing zeros trimmed,
 // so $20.80 -> $20.8, $3.00 -> $3, $2.45 stays $2.45. Only the card
 // price uses this; popups, balances and everything else keep fmt().
+// Display currency (owner order 2026-12-02): the card price converts
+// too, in the user's chosen currency (Intl with 0–2 decimals keeps
+// the trailing-zero trim: PKR 1,383.75, $20.8).
 function fmtCardPrice(cents: number): string {
-  return `$${(cents / 100).toFixed(2).replace(/\.?0+$/, "")}`;
+  const { currency, rate } = getDisplayMoney();
+  const value = (cents / 100) * rate;
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `$${value.toFixed(2).replace(/\.?0+$/, "")}`;
+  }
 }
 
 // Gem Block Puzzle (owner order 2026-11-30): the supplier's own icon
@@ -2615,15 +2640,25 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
   const methods = info.data?.methods ?? [];
   const selected = methods.find((m) => m.id === methodId) ?? methods[0];
 
+  // Display currency for this tab (from getWithdrawInfo): the amount
+  // is typed in the SHOWN currency and converted back to USD cents
+  // before it is sent — the server always stores USD cents, and its
+  // $5 minimum / balance checks run on those USD cents.
+  const cur = info.data?.currency ?? "USD";
+  const curRate = info.data?.currencyRate ?? 1;
+  const enteredAmount = Number.parseFloat(amount);
+  const enteredUsdCents = Number.isFinite(enteredAmount)
+    ? Math.round(fromDisplayAmount(enteredAmount, curRate) * 100)
+    : null;
+
   const request = useMutation({
     mutationFn: async () => {
       if (!selected) throw new Error("No payment method is available.");
-      const dollars = Number.parseFloat(amount);
-      if (!Number.isFinite(dollars) || dollars <= 0)
+      if (!Number.isFinite(enteredAmount) || enteredAmount <= 0)
         throw new Error("Enter a valid amount.");
       return api.requestWithdrawal({
         token,
-        amountCents: Math.round(dollars * 100),
+        amountCents: Math.round(fromDisplayAmount(enteredAmount, curRate) * 100),
         method: selected.id,
         details,
       });
@@ -2744,16 +2779,21 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
             ))}
             <div>
               <label htmlFor="wd-amount" className="text-sm font-semibold">
-                {t("Amount (USD)")}
+                {t("Amount")} ({cur})
               </label>
               <input
                 id="wd-amount"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 inputMode="decimal"
-                placeholder="10.00"
+                placeholder={cur === "USD" ? "10.00" : "1000.00"}
                 className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
               />
+              {cur !== "USD" && enteredUsdCents != null && enteredUsdCents > 0 && (
+                <p className="mt-1 text-xs text-[var(--dim)]">
+                  ≈ {fmtIn(enteredUsdCents, "USD", 1)}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -3770,6 +3810,33 @@ function ProfileTab({
     },
     onError: (e) => setLangError(t(e.message)),
   });
+  // Display currency: the user's saved choice ("USD" until they
+  // pick their account country's currency from Profile → Currency).
+  // Options come from user.currencyOptions — server-computed from
+  // the locked signup-IP country: USD always (US flag), plus the
+  // country's currency with that country's flag when it is not USD
+  // (owner order 2026-12-02, flag correction the same day). A US
+  // user sees USD only. Each option carries its flag — USD → US
+  // flag, the second currency → the user's stored flagEmoji (the
+  // SAME value the Country row shows), so the flags always match.
+  const currency = /^[A-Z]{3}$/.test(user.currency ?? "")
+    ? (user.currency as string).toUpperCase()
+    : "USD";
+  const currencyOptions = user.currencyOptions ?? [
+    { code: "USD", name: "US Dollar", flag: "🇺🇸" },
+  ];
+  const currentCurrencyOption =
+    currencyOptions.find((o) => o.code === currency) ?? currencyOptions[0];
+  const [curOpen, setCurOpen] = useState(false);
+  const [curError, setCurError] = useState<string | null>(null);
+  const setCurrency = useMutation({
+    mutationFn: async (code: string) => api.setCurrency({ token, currency: code }),
+    onSuccess: () => {
+      setCurError(null);
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+    },
+    onError: (e) => setCurError(t(e.message)),
+  });
   // The Offer Token IS shown: it is this user's own unique token —
   // every TapOne user has a different one.
   const countryLabel = user.countryName
@@ -4082,6 +4149,76 @@ function ProfileTab({
               {langError && (
                 <p role="alert" className="mt-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
                   {langError}
+                </p>
+              )}
+            </dd>
+          </div>
+          {/* Currency (owner order 2026-12-02): the dropdown exactly
+              like the Language row above — a pill with the selected
+              currency's flag + code + name + chevron; the open menu
+              lists USD (US flag) and the account country's currency
+              (that country's flag), with a checkmark on the selected
+              one. When the country's currency IS USD there is only
+              the USD option. The choice is saved per user and only
+              changes how amounts are DISPLAYED — balances, earnings
+              and withdrawals stay stored in USD cents. */}
+          <div className="flex items-center justify-between gap-4 py-3">
+            <dt className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]">
+              {Icons.dollar("h-5 w-5 text-[#c1ae9f]")}
+              {t("Currency")}
+            </dt>
+            <dd className="relative">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={curOpen}
+                onClick={() => setCurOpen((v) => !v)}
+                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+              >
+                <span aria-hidden="true">{currentCurrencyOption?.flag ?? "🇺🇸"}</span>
+                <span>{currentCurrencyOption?.code ?? "USD"}</span>
+                <span className="font-semibold text-[var(--dim)]">{currentCurrencyOption?.name ?? ""}</span>
+                {Icons.chevronDown("h-4 w-4")}
+              </button>
+              {curOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close currency menu"
+                    className="fixed inset-0 z-10 cursor-default"
+                    onClick={() => setCurOpen(false)}
+                  />
+                  <span
+                    role="listbox"
+                    className="absolute right-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+                  >
+                    {currencyOptions.map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        role="option"
+                        aria-selected={currency === opt.code}
+                        disabled={setCurrency.isPending}
+                        onClick={() => {
+                          setCurOpen(false);
+                          if (opt.code !== currency) setCurrency.mutate(opt.code);
+                        }}
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
+                          currency === opt.code ? "text-[var(--brand-deep)]" : ""
+                        }`}
+                      >
+                        <span aria-hidden="true">{opt.flag}</span>
+                        <span className="font-bold">{opt.code}</span>
+                        <span className="flex-1 text-left font-normal text-[var(--dim)]">{opt.name}</span>
+                        {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
+                      </button>
+                    ))}
+                  </span>
+                </>
+              )}
+              {curError && (
+                <p role="alert" className="mt-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
+                  {curError}
                 </p>
               )}
             </dd>

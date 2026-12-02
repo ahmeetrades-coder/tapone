@@ -10,8 +10,70 @@ import bankLogo from "./assets/logo-bank.png";
 
 // ------------------------------------------------------------------ money
 
+// Display currency (owner order 2026-12-02): amounts are always
+// STORED in USD cents — only how they are SHOWN changes. The
+// signed-in Dashboard sets the display currency from the user's
+// saved choice (getMe: user.currency + currencyRate) and resets it
+// to USD when it unmounts, so the pre-login homepage, the Live
+// Cashout feed there, and the Admin panel always stay in USD.
+// fmt() is the ONE money formatter every user-facing amount goes
+// through, so converting here converts the balance, earnings,
+// contests, levels, Top 100, Live Cashout, Withdraw and History
+// together — no call site needs to change, and Admin (which never
+// mounts the Dashboard) can never inherit a user's currency.
+// Rounding/decimals come from Intl per currency, so zero-decimal
+// currencies (JPY, KRW, …) correctly show 0 decimals and the rest
+// show 2. USD output is unchanged: "$5.00".
+let displayCurrency = "USD";
+let displayRate = 1;
+
+/** Called by the signed-in Dashboard from the user's saved choice. */
+export function setDisplayMoney(currency: string, rate: number): void {
+  const code = /^[A-Z]{3}$/.test((currency ?? "").toUpperCase())
+    ? currency.toUpperCase()
+    : "USD";
+  displayCurrency = code;
+  displayRate = Number.isFinite(rate) && rate > 0 ? rate : 1;
+}
+
+/** Back to plain USD (Dashboard unmount, Admin mount, sign-out). */
+export function resetDisplayMoney(): void {
+  displayCurrency = "USD";
+  displayRate = 1;
+}
+
+export function getDisplayMoney(): { currency: string; rate: number } {
+  return { currency: displayCurrency, rate: displayRate };
+}
+
+/** Format USD cents in a chosen currency (explicit form, for tests
+ *  and one-off call sites). */
+export function fmtIn(cents: number, currency: string, rate: number): string {
+  const code = /^[A-Z]{3}$/.test((currency ?? "").toUpperCase())
+    ? currency.toUpperCase()
+    : "USD";
+  const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
+  const value = (cents / 100) * r;
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code,
+    }).format(value);
+  } catch {
+    return `${code} ${value.toFixed(2)}`;
+  }
+}
+
+/** Convert USD cents back to a display-currency amount (what the
+ *  user typed in that currency, in that currency's units). Used by
+ *  the Withdraw tab before sending USD cents to the server. */
+export function fromDisplayAmount(amount: number, rate: number): number {
+  const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
+  return amount / r;
+}
+
 export function fmt(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
+  return fmtIn(cents, displayCurrency, displayRate);
 }
 
 export function fmtDate(iso: string): string {

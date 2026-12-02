@@ -14,6 +14,7 @@ fmtDateTime,
 getAdminToken,
 getGoogleRedirectUri,
 getSiteOrigin,
+resetDisplayMoney,
 setAdminToken,
 } from "./lib";
 import { Wordmark, goHome } from "./App";
@@ -153,6 +154,14 @@ function affiliateContestLadderPreview(totalCents: number): number[] {
 export function Admin() {
   const [token, setToken] = useState<string | null>(() => getAdminToken());
   const [tab, setTab] = useState<AdminTab>("overview");
+
+  // Admin stays in USD (owner order 2026-12-02): the display
+  // currency is a per-USER choice for the signed-in dashboard only.
+  // Reset on mount so a user who just came from their dashboard
+  // (PKR/INR/…) never sees converted amounts here.
+  useEffect(() => {
+    resetDisplayMoney();
+  }, []);
 
   if (!token) {
     return (
