@@ -21,6 +21,13 @@ import {
   normalizeLanguage,
   type LanguageCode,
 } from "./languages";
+import {
+  allowedCurrenciesForCountry,
+  currencyOptionsForUser,
+  FALLBACK_RATES,
+  normalizeCurrency,
+  rateForCurrency,
+} from "./currencies";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
@@ -164,6 +171,79 @@ async function getSettings(db: DB): Promise<Record<string, string>> {
   const out: Record<string, string> = { ...DEFAULT_SETTINGS };
   for (const row of rows) out[row.key] = row.value;
   return out;
+}
+
+// ------------------------------------------------------- exchange rates
+//
+// Display currency (owner order 2026-12-02): amounts are stored in
+// USD cents and only DISPLAYED in the user's chosen currency. Rates
+// are per 1 USD from ExchangeRate-API's free endpoint
+// (https://open.er-api.com/v6/latest/USD), cached in the settings
+// table for 12 hours so a dashboard load never waits on the network.
+// When the fetch fails (offline, blocked, bad response) the static
+// snapshot in server/src/currencies.ts (FALLBACK_RATES, taken
+// 2026-12-02 00:02 UTC from that same endpoint) is used instead —
+// rates are NEVER invented, and a failed refresh never breaks the
+// page: the last good rates (or the snapshot) keep serving.
+const FX_RATES_URL = "https://open.er-api.com/v6/latest/USD";
+const FX_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+async function saveSetting(db: DB, key: string, value: string): Promise<void> {
+  await db
+    .insert(schema.settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+}
+
+/** Live rates map (per 1 USD), from cache, from a fresh fetch, or
+ *  from the static snapshot — in that order. Never throws. */
+async function getFxRates(
+  db: DB,
+  settings: Record<string, string>,
+): Promise<Record<string, number>> {
+  const cachedAt = Number.parseInt(settings["fx_rates_fetched_at"] ?? "0", 10);
+  const cachedRaw = (settings["fx_rates_json"] ?? "").trim();
+  if (cachedRaw && Number.isFinite(cachedAt) && Date.now() - cachedAt < FX_CACHE_TTL_MS) {
+    try {
+      const parsed = JSON.parse(cachedRaw) as Record<string, number>;
+      if (parsed && typeof parsed === "object" && typeof parsed["PKR"] === "number") {
+        return parsed;
+      }
+    } catch {
+      /* stale/corrupt cache — fall through to a refresh */
+    }
+  }
+  try {
+    const res = await fetch(FX_RATES_URL, {
+      signal: AbortSignal.timeout(5000),
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`rates fetch failed: ${res.status}`);
+    const data = (await res.json()) as { result?: string; rates?: Record<string, number> };
+    if (data.result !== "success" || !data.rates || typeof data.rates["PKR"] !== "number") {
+      throw new Error("rates response was not usable");
+    }
+    const rates = data.rates;
+    try {
+      await saveSetting(db, "fx_rates_json", JSON.stringify(rates));
+      await saveSetting(db, "fx_rates_fetched_at", String(Date.now()));
+    } catch {
+      /* cache write is best-effort — the fresh rates still serve */
+    }
+    return rates;
+  } catch {
+    if (cachedRaw) {
+      try {
+        const parsed = JSON.parse(cachedRaw) as Record<string, number>;
+        if (parsed && typeof parsed === "object" && typeof parsed["PKR"] === "number") {
+          return parsed;
+        }
+      } catch {
+        /* fall through to the snapshot */
+      }
+    }
+    return FALLBACK_RATES;
+  }
 }
 
 // Social links — the owner's social channels, shown with their logo
@@ -599,6 +679,20 @@ function publicUser(
     // match. Computed server-side from the locked signup-IP country.
     language: normalizeLanguage(u.language),
     languageOptions: languageOptionsForUser(u.countryCode, u.flagEmoji),
+    // Display currency (owner order 2026-12-02): "USD" unless the
+    // user picked their account country's currency from Profile →
+    // Currency. Anything stored that is not USD or that country's
+    // currency reads back as "USD". currencyOptions is the dropdown
+    // for this user: USD always (US flag), plus the country's
+    // currency with that country's flag when it is not USD — so a
+    // US user sees USD only. Options are computed server-side from
+    // the locked signup-IP country, exactly like the Language row.
+    // The per-USD exchange rate for the chosen currency is NOT here
+    // (this function has no DB access): getMe / getDashboard /
+    // getWithdrawInfo return it as a top-level currencyRate, and the
+    // client falls back to 1 (USD) anywhere else.
+    currency: normalizeCurrency(u.currency),
+    currencyOptions: currencyOptionsForUser(u.countryCode, u.flagEmoji),
     referralCode: u.referralCode,
     blocked: u.blocked === 1,
     // Welcome bonus popup (owner order 2026-12-02, corrected
@@ -3849,6 +3943,14 @@ const userShape = z.object({
   languageOptions: z.array(
     z.object({ code: z.string(), flag: z.string() }),
   ),
+  // Display currency ("USD" unless the user picked their account
+  // country's currency) + the dropdown options for this user. Each
+  // option is { code, name, flag }: USD → US flag, the country's
+  // currency → that country's flag. See server/src/currencies.ts.
+  currency: z.string(),
+  currencyOptions: z.array(
+    z.object({ code: z.string(), name: z.string(), flag: z.string() }),
+  ),
   referralCode: z.string(),
   blocked: z.boolean(),
   // Welcome bonus popup (owner order 2026-12-02, corrected
@@ -6047,6 +6149,9 @@ export const Actions = {
     response: z.object({
       user: userShape,
       unreadMessages: z.number(),
+      // Per-USD exchange rate for the user's chosen display currency
+      // (1 for USD). The client converts every shown amount with it.
+      currencyRate: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -6062,6 +6167,7 @@ export const Actions = {
           ),
         );
       const settings = await getSettings(db);
+      const fxRates = await getFxRates(db, settings);
       return {
         user: publicUser(
           user,
@@ -6071,6 +6177,7 @@ export const Actions = {
           faceVerificationEnabledFrom(settings),
         ),
         unreadMessages: unread.length,
+        currencyRate: rateForCurrency(fxRates, normalizeCurrency(user.currency)),
       };
     },
   }),
@@ -6629,6 +6736,9 @@ export const Actions = {
       pendingWithdrawals: z.number(),
       referralCount: z.number(),
       affiliateEarnedCents: z.number(),
+      // Per-USD exchange rate for the user's chosen display currency
+      // (1 for USD). The client converts every shown amount with it.
+      currencyRate: z.number(),
       recent: z.array(
         z.object({
           id: z.number(),
@@ -6692,6 +6802,7 @@ export const Actions = {
       // goal or either contest.
       const manualAffiliate = await manualAffiliateEarnedCents(db, user.id);
       const dashSettings = await getSettings(db);
+      const dashFxRates = await getFxRates(db, dashSettings);
       return {
         user: publicUser(
           user,
@@ -6705,6 +6816,7 @@ export const Actions = {
         affiliateEarnedCents:
           (allAffiliate.reduce((sum, t) => sum + t.amountCents, 0) ||
             affiliateEarned) + manualAffiliate,
+        currencyRate: rateForCurrency(dashFxRates, normalizeCurrency(user.currency)),
         recent: txns.map((t) => ({
           id: t.id,
           kind: t.kind,
@@ -6723,6 +6835,12 @@ export const Actions = {
     response: z.object({
       balanceCents: z.number(),
       minWithdrawCents: z.number(),
+      // The user's chosen display currency + its per-USD rate, so the
+      // Withdraw tab shows the minimum, the balance and past requests
+      // in that currency — and converts an amount typed in that
+      // currency back to USD cents before sending the request.
+      currency: z.string(),
+      currencyRate: z.number(),
       methods: z.array(
         z.object({
           id: z.string(),
@@ -6746,9 +6864,12 @@ export const Actions = {
         .orderBy(desc(schema.withdrawals.id))
         .limit(50);
       const customLabels = await customMethodLabels(db);
+      const fxRates = await getFxRates(db, settings);
       return {
         balanceCents: user.balanceCents,
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+        currency: normalizeCurrency(user.currency),
+        currencyRate: rateForCurrency(fxRates, normalizeCurrency(user.currency)),
         methods: await methodsForCountryWithCustom(db, user.countryCode),
         withdrawals: rows.map((r) => publicWithdrawal(r, customLabels)),
         // Face verification state for the Withdraw tab (owner order
@@ -8161,6 +8282,36 @@ export const Actions = {
     },
   }),
 
+  setCurrency: defineAction({
+    description: "Saves the signed-in user's display currency on their account so it persists across devices and reloads. USD is always allowed; the account country's currency only when it is that country's currency. Amounts stay stored in USD cents — only the display converts.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      currency: z.string().trim().min(3).max(3),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      currency: z.string(),
+    }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<{ ok: true; currency: string }> {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const code = normalizeCurrency(args.currency);
+      const allowed = allowedCurrenciesForCountry(user.countryCode);
+      if (!allowed.includes(code)) {
+        throw new Error("That currency is not available for your country.");
+      }
+      await db
+        .update(schema.users)
+        .set({ currency: code })
+        .where(eq(schema.users.id, user.id));
+      ctx.invalidateQueries();
+      return { ok: true, currency: code };
+    },
+  }),
+
   // NOTE: there is deliberately NO delete-account action. Users can
   // never delete their own (or any) account from the user side — the
   // owner removed that option entirely (2026-11-19). The admin's Block
@@ -8977,7 +9128,19 @@ export const Actions = {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
-      const allUsers = await db.select().from(schema.users);
+      // Verified-only counts (owner order 2026-12-02): the Admin →
+      // Users list hides unverified email signups (adminListUsers
+      // filters emailVerified = 1), so the Overview total must count
+      // the same base — an email signup that never entered its code
+      // (emailVerified = 0, dashboard never opened) is NOT a user
+      // yet and must not inflate the total. Google accounts are
+      // created verified (default 1), so they are unaffected.
+      // blockedUsers follows the same verified-only base: a blocked
+      // unverified row must not count either. Rows are NOT deleted.
+      const allUsers = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.emailVerified, 1));
       const pending = await db
         .select()
         .from(schema.withdrawals)
@@ -11709,7 +11872,14 @@ export const Actions = {
         .from(schema.bannedCountries)
         .orderBy(schema.bannedCountries.countryName);
       const bannedSet = new Set(bannedRows.map((b) => b.countryCode.toUpperCase()));
-      const allUsers = await db.select().from(schema.users);
+      // Verified-only per-country counts (owner order 2026-12-02):
+      // same base as the Overview total and the Users list — an
+      // unverified email signup (emailVerified = 0) must not inflate
+      // its country's userCount. Rows are NOT deleted.
+      const allUsers = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.emailVerified, 1));
       const map = new Map<
         string,
         { countryCode: string; countryName: string; flagEmoji: string | null; userCount: number }
