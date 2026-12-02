@@ -1033,7 +1033,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
     title: "About Us",
     body: [
       "TapOne is a rewards website. Members play games, complete offers and answer surveys from our partner networks, and earn real dollars for every completed task.",
-      "Earnings are tracked in dollars only, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
+      "Earnings are shown in your own currency, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
       "New offerwalls, surveys and games are added as our partners approve them, so the catalogue keeps growing over time.",
     ],
   },
@@ -1417,7 +1417,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             real users
           </p>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)] lg:mx-0">
-            You keep your earnings in <strong className="text-[var(--text)]">dollars only</strong> — no coins, no confusing points.
+            You keep your earnings in <strong className="text-[var(--text)]">your own currency</strong> — no coins, no confusing points.
           </p>
           <a
             href="#signup"
