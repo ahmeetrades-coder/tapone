@@ -12,7 +12,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import {
@@ -92,6 +92,21 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // reward policy-compliant. The owner runs this with eyes open.
   facebook_proof_amount_cents: "10",
   trustpilot_proof_amount_cents: "10",
+  // Welcome bonus popup (owner order 2026-12-02, Admin → Settings →
+  // Money): the one-time amount a NEW user gets when they click
+  // Continue on the welcome popup right after signup + login.
+  // Default $0.50 (owner corrected $1.00 back to $0.50, 2026-12-02).
+  // The owner can raise or lower it in Admin; the popup text and
+  // the claim credit both read this value live, so a change applies
+  // to every bonus still waiting — never to one already paid.
+  welcome_bonus_amount_cents: "50",
+  // Welcome bonus ON/OFF (owner order 2026-12-02): the owner turns
+  // the popup on or off himself in Admin. "1" = ON (default): new
+  // users see the popup and can claim. "0" = OFF: no new user sees
+  // the popup at all, and claimWelcomeBonus refuses. The pending
+  // flag on the user row is NOT cleared by turning it off — if the
+  // owner turns it back ON, users still waiting see the popup then.
+  welcome_bonus_enabled: "1",
   // One-time proof rewards INVITE notification (owner order
   // 2026-11-28, title-only since fix round 2, 2026-11-29): the
   // notification is ONLY the title "Two quick tasks — earn $0.20"
@@ -128,6 +143,20 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // what they are called, and the owner's custom menu links. Empty =
   // everything visible with its built-in name (see parseSiteControls).
   site_controls_json: "",
+  // Admin section badges (owner order 2026-12-02): the highest
+  // chat-message / postback id the owner has already seen in the
+  // Admin panel. The Live Chat badge counts user/manager messages
+  // above this id; the Postbacks badge counts "unknown_user"
+  // postbacks above its id. 0 = nothing seen yet. Written by
+  // adminMarkLiveChatRead / adminMarkPostbacksReviewed when the
+  // owner opens that Admin section; read by adminGetOverview.
+  admin_livechat_last_read_id: "0",
+  admin_postbacks_last_reviewed_id: "0",
+  // Face verification at withdrawal (owner order 2026-12-02;
+  // DEFAULT changed 2026-12-02 ~01:45 PST — the owner said "on kar
+  // dena": the toggle is ON when it goes live, and he turns it OFF
+  // from Admin any time he wants): "1" = ON (default), "0" = OFF.
+  face_verification_enabled: "1",
 };
 
 async function getSettings(db: DB): Promise<Record<string, string>> {
@@ -359,6 +388,23 @@ function settingInt(settings: Record<string, string>, key: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+// Welcome bonus amount in force (owner order 2026-12-02): the Admin
+// setting, default $0.50. A missing or non-positive stored value
+// falls back to the $0.50 default — the popup never offers $0.00.
+function welcomeBonusAmountFrom(settings: Record<string, string>): number {
+  const n = settingInt(settings, "welcome_bonus_amount_cents");
+  return n > 0 ? n : 50;
+}
+
+// Welcome bonus ON/OFF in force (owner order 2026-12-02): the Admin
+// toggle. Default ON — a missing setting means ON, so the popup
+// works until the owner turns it off himself. Only an explicit "0"
+// (or "false") turns it off.
+function welcomeBonusEnabledFrom(settings: Record<string, string>): boolean {
+  const v = (settings["welcome_bonus_enabled"] ?? "").trim().toLowerCase();
+  return v !== "0" && v !== "false";
+}
+
 // ---------------------------------------------------------------- helpers
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -455,7 +501,21 @@ export function letterAvatarFor(u: {
   return { letter: first.toUpperCase(), colorIndex: letterAvatarColorIndex(u.email) };
 }
 
-function publicUser(u: UserRow, titles: readonly TitleDef[] = DEFAULT_TITLES) {
+// Face verification toggle (owner order 2026-12-02; DEFAULT changed
+// 2026-12-02 ~01:45 PST — the owner said "on kar dena": ON when it
+// goes live). Enabled by default: only the exact string "0" turns it
+// OFF (set from Admin). A missing key means ON.
+export function faceVerificationEnabledFrom(settings: Record<string, string>) {
+  return settings.face_verification_enabled !== "0";
+}
+
+function publicUser(
+  u: UserRow,
+  titles: readonly TitleDef[] = DEFAULT_TITLES,
+  welcomeBonusAmountCents = 50,
+  welcomeBonusEnabled = true,
+  faceVerificationEnabled = false,
+) {
   return {
     id: u.id,
     userCode: u.userCode,
@@ -496,6 +556,26 @@ function publicUser(u: UserRow, titles: readonly TitleDef[] = DEFAULT_TITLES) {
     languageOptions: languageOptionsForUser(u.countryCode, u.flagEmoji),
     referralCode: u.referralCode,
     blocked: u.blocked === 1,
+    // Welcome bonus popup (owner order 2026-12-02, corrected
+    // 2026-12-02: default $0.50, separate Admin section with an
+    // ON/OFF toggle): see userShape. The amount is passed in by the
+    // callers that load settings (getMe / getDashboard); every other
+    // caller gets the $0.50 default, which is what the popup offers.
+    // The pending flag is exposed ONLY while the Admin toggle is ON
+    // — when OFF, no user sees the popup at all, even if their row
+    // still says pending (the row flag is kept, so turning it back
+    // ON shows the popup to users still waiting).
+    welcomeBonusPending: welcomeBonusEnabled && u.welcomeBonusPending === 1,
+    welcomeBonusAmountCents,
+    // Face verification (owner order 2026-12-02): whether this user is
+    // verified forever, and whether a scan is owed right now. While the
+    // Admin toggle is OFF the status is always reported as "none" —
+    // the whole scene is completely inactive and nothing leaks to the
+    // client before the user clicks Continue on a withdrawal.
+    faceVerified: u.faceVerified === 1,
+    faceVerificationStatus: faceVerificationEnabled
+      ? (u.faceVerificationStatus as "none" | "required" | "pending")
+      : "none",
     createdAt: u.createdAt.toISOString(),
   };
 }
@@ -914,6 +994,42 @@ export function brandUserEmail(args: {
  *  purpose), so the two flows never overwrite each other's codes. */
 type EmailCodePurpose = "signup" | "reset";
 
+// Face verification emails (owner order 2026-12-02): the user is told
+// by email AND by bell notification at each step — when the scan is
+// first required, and when the owner approves or rejects it. Branded
+// like every other user email (logo + Hi {first name} + Start Earning
+// Now button). Best-effort: sendResendEmail returns false (no throw)
+// when no Resend key is set, so a missing key never breaks the flow.
+async function sendFaceVerificationEmail(
+  user: UserRow,
+  stage: "required" | "approved" | "rejected",
+): Promise<boolean> {
+  const subject =
+    stage === "required"
+      ? "Verify your identity to withdraw — TapOne"
+      : stage === "approved"
+        ? "Your TapOne verification was approved"
+        : "Your TapOne verification was rejected";
+  const bodyText =
+    stage === "required"
+      ? "Before your withdrawal can be sent, please complete a quick face scan. Open TapOne and tap the notification to start the scan. Your withdrawal is waiting until the review is done — usually within 24 hours."
+      : stage === "approved"
+        ? "Your face verification was approved — you are verified and can withdraw anytime now. Your withdrawal is now in the queue."
+        : "Your face verification was rejected. The withdrawal amount has been returned to your balance. Please complete the face scan again and request your withdrawal.";
+  const bodyHtml = "<p>" + escapeHtml(bodyText) + "</p>";
+  const branded = brandUserEmail({
+    firstName: firstNameOf(user.name),
+    bodyText,
+    bodyHtml,
+  });
+  return sendResendEmail({
+    to: user.email,
+    subject,
+    text: branded.text,
+    html: branded.html,
+  });
+}
+
 function sendVerificationCodeEmail(
   email: string,
   code: string,
@@ -1107,7 +1223,13 @@ async function issueSession(
   return {
     status: "ok",
     token,
-    user: publicUser(user, levelConfigFrom(settings).titles),
+    user: publicUser(
+          user,
+          levelConfigFrom(settings).titles,
+          welcomeBonusAmountFrom(settings),
+          welcomeBonusEnabledFrom(settings),
+          faceVerificationEnabledFrom(settings),
+        ),
   };
 }
 
@@ -3684,6 +3806,19 @@ const userShape = z.object({
   ),
   referralCode: z.string(),
   blocked: z.boolean(),
+  // Welcome bonus popup (owner order 2026-12-02, corrected
+  // 2026-12-02: $0.50 default + separate Admin section with an ON/OFF
+  // toggle): true while this NEW user's one-time bonus is still
+  // waiting to be claimed — the dashboard shows the centre popup
+  // until they click Continue. False for old users (never had one),
+  // after the claim, and while the Admin toggle is OFF (the server
+  // hides the flag then, so no popup renders at all).
+  // welcomeBonusAmountCents is the Admin-configured amount in force
+  // (default $0.50) — the popup text and the credit both use it.
+  welcomeBonusPending: z.boolean(),
+  welcomeBonusAmountCents: z.number(),
+  faceVerified: z.boolean(),
+  faceVerificationStatus: z.enum(["none", "required", "pending"]),
   createdAt: z.string(),
 });
 
@@ -4938,7 +5073,7 @@ const withdrawalShape = z.object({
   method: z.string(),
   methodLabel: z.string(),
   details: z.record(z.string(), z.string()),
-  status: z.enum(["pending", "approved", "rejected"]),
+  status: z.enum(["pending", "approved", "rejected", "awaiting_verification"]),
   adminNote: z.string(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
@@ -5375,6 +5510,13 @@ export const Actions = {
             email,
             pictureUrl: pictureUrl ?? null,
             loginMethod: "google",
+            // Welcome bonus popup (owner order 2026-12-02, OFF rule
+            // 2026-12-02): a NEW account starts with its one-time
+            // bonus waiting ONLY while the Admin toggle is ON. If the
+            // owner has it OFF, pending stays 0 — that user never
+            // gets the popup, not even after the toggle is turned
+            // back ON. Old rows keep the 0 default.
+            welcomeBonusPending: welcomeBonusEnabledFrom(settings) ? 1 : 0,
             ip: geo.ip,
             countryCode: geo.countryCode,
             countryName: geo.countryName,
@@ -5446,7 +5588,13 @@ export const Actions = {
       return {
         status: "ok",
         token,
-        user: publicUser(user, levelConfigFrom(settings).titles),
+        user: publicUser(
+          user,
+          levelConfigFrom(settings).titles,
+          welcomeBonusAmountFrom(settings),
+          welcomeBonusEnabledFrom(settings),
+          faceVerificationEnabledFrom(settings),
+        ),
       };
     },
   }),
@@ -5574,6 +5722,9 @@ export const Actions = {
         if (!clash[0]) break;
         userCode = `TO-${randomCode(6)}`;
       }
+      // Welcome bonus OFF rule (owner order 2026-12-02): the toggle
+      // is read at signup — pending is set only while it is ON.
+      const settings = await getSettings(db);
       const inserted = await db
         .insert(schema.users)
         .values({
@@ -5584,6 +5735,12 @@ export const Actions = {
           emailVerified: 0,
           pictureUrl: null,
           loginMethod: "email",
+          // Welcome bonus popup (owner order 2026-12-02, OFF rule
+          // 2026-12-02): same as Google sign-up — a NEW account
+          // starts with its one-time bonus waiting ONLY while the
+          // Admin toggle is ON. The popup shows after the account
+          // is verified and the user signs in for the first time.
+          welcomeBonusPending: welcomeBonusEnabledFrom(settings) ? 1 : 0,
           ip: geo.ip,
           countryCode: geo.countryCode,
           countryName: geo.countryName,
@@ -5861,7 +6018,13 @@ export const Actions = {
         );
       const settings = await getSettings(db);
       return {
-        user: publicUser(user, levelConfigFrom(settings).titles),
+        user: publicUser(
+          user,
+          levelConfigFrom(settings).titles,
+          welcomeBonusAmountFrom(settings),
+          welcomeBonusEnabledFrom(settings),
+          faceVerificationEnabledFrom(settings),
+        ),
         unreadMessages: unread.length,
       };
     },
@@ -6485,7 +6648,13 @@ export const Actions = {
       const manualAffiliate = await manualAffiliateEarnedCents(db, user.id);
       const dashSettings = await getSettings(db);
       return {
-        user: publicUser(user, levelConfigFrom(dashSettings).titles),
+        user: publicUser(
+          user,
+          levelConfigFrom(dashSettings).titles,
+          welcomeBonusAmountFrom(dashSettings),
+          welcomeBonusEnabledFrom(dashSettings),
+          faceVerificationEnabledFrom(dashSettings),
+        ),
         pendingWithdrawals: pending.length,
         referralCount: referrals.length,
         affiliateEarnedCents:
@@ -6518,6 +6687,8 @@ export const Actions = {
         }),
       ),
       withdrawals: z.array(withdrawalShape),
+      faceVerified: z.boolean(),
+      faceVerificationStatus: z.enum(["none", "required", "pending"]),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -6535,6 +6706,12 @@ export const Actions = {
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
         methods: await methodsForCountryWithCustom(db, user.countryCode),
         withdrawals: rows.map((r) => publicWithdrawal(r, customLabels)),
+        // Face verification state for the Withdraw tab (owner order
+        // 2026-12-02): hidden as "none" while the Admin toggle is OFF.
+        faceVerified: user.faceVerified === 1,
+        faceVerificationStatus: faceVerificationEnabledFrom(settings)
+          ? (user.faceVerificationStatus as "none" | "required" | "pending")
+          : "none",
       };
     },
   }),
@@ -6548,7 +6725,7 @@ export const Actions = {
       method: z.string().min(1).max(40),
       details: z.record(z.string().max(60), z.string().trim().min(1).max(200)),
     }),
-    response: z.object({ withdrawal: withdrawalShape }),
+    response: z.object({ withdrawal: withdrawalShape, verificationRequired: z.boolean() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
@@ -6568,6 +6745,40 @@ export const Actions = {
         if (!args.details[field.key]?.trim())
           throw new Error(`Please fill in: ${field.label}.`);
       }
+      // A withdrawal already held for a face scan: return it instead
+      // of creating a second one, and do not notify again. The scan
+      // state on the user row decides whether the Verify screen opens.
+      const [existingHeld] = await db
+        .select()
+        .from(schema.withdrawals)
+        .where(
+          and(
+            eq(schema.withdrawals.userId, user.id),
+            eq(schema.withdrawals.status, "awaiting_verification"),
+          ),
+        )
+        .orderBy(desc(schema.withdrawals.id))
+        .limit(1);
+      if (existingHeld) {
+        return {
+          withdrawal: publicWithdrawal(existingHeld, await customMethodLabels(db)),
+          verificationRequired: user.faceVerificationStatus === "required",
+        };
+      }
+      // Face verification at withdrawal (owner order 2026-12-02, scope
+      // corrected the same day; DEFAULT changed 2026-12-02 ~01:45 PST
+      // — the toggle is ON when it goes live, the owner turns it OFF
+      // from Admin any time): when ON, EVERY unverified user — old or
+      // new, first withdrawal or any later one — must complete a face
+      // scan before their withdrawal can go through. The trigger is
+      // ONLY this Continue click, after the user entered payment
+      // details + amount: nothing about verification exists anywhere
+      // before it. The scan is owed exactly once per user: once the
+      // owner approves, face_verified = 1 and this gate never fires
+      // again. While the toggle is OFF the gate is completely inactive.
+      const faceOn = faceVerificationEnabledFrom(settings);
+      const needsFaceVerification = faceOn && user.faceVerified !== 1;
+      const withdrawalStatus = needsFaceVerification ? "awaiting_verification" : "pending";
       const statements: BatchItem<"sqlite">[] = [
         db
           .update(schema.users)
@@ -6578,7 +6789,7 @@ export const Actions = {
           amountCents: args.amountCents,
           method: method.id,
           detailsJson: JSON.stringify(args.details),
-          status: "pending",
+          status: withdrawalStatus,
         }),
         db.insert(schema.transactions).values({
           userId: user.id,
@@ -6597,8 +6808,30 @@ export const Actions = {
         .limit(1);
       const created = rows[0];
       if (!created) throw new Error("Withdrawal could not be saved.");
+      if (needsFaceVerification) {
+        // The scan is now owed: mark it on the user row and tell the
+        // user at once — bell notification (tapping it opens the
+        // face-scan screen directly) AND an email. The withdrawal
+        // itself stays held as "awaiting_verification" until the owner
+        // decides, so it can never be paid out unverified.
+        await db
+          .update(schema.users)
+          .set({ faceVerificationStatus: "required" })
+          .where(eq(schema.users.id, user.id));
+        await db.insert(schema.announcements).values({
+          kind: "face_verification",
+          userId: user.id,
+          title: "Verify your identity",
+          body: "Your withdrawal needs a quick face scan. Tap here to start the scan.",
+          target: "face-verification",
+        });
+        await sendFaceVerificationEmail(user, "required");
+      }
       ctx.invalidateQueries();
-      return { withdrawal: publicWithdrawal(created, await customMethodLabels(db)) };
+      return {
+        withdrawal: publicWithdrawal(created, await customMethodLabels(db)),
+        verificationRequired: needsFaceVerification,
+      };
     },
   }),
 
@@ -8628,6 +8861,14 @@ export const Actions = {
         bannedCountries: z.number(),
         unreadNotifications: z.number(),
         totalNotifications: z.number(),
+        // Admin section badges (owner order 2026-12-02): live
+        // pending/unread counts for the nav pills — pending proof
+        // submissions; Live Chat messages from users/managers the
+        // owner has not opened yet; "unknown_user" postbacks the
+        // owner has not reviewed yet.
+        pendingProofs: z.number(),
+        unreadChatMessages: z.number(),
+        unreviewedUnknownPostbacks: z.number(),
       }),
       settings: z.object({
         googleClientId: z.string(),
@@ -8646,6 +8887,10 @@ export const Actions = {
         affiliateContestTotalCents: z.number(),
         facebookProofAmountCents: z.number(),
         trustpilotProofAmountCents: z.number(),
+        // Welcome bonus popup (owner order 2026-12-02): the one-time
+        // amount new users get for clicking Continue (default $0.50).
+        welcomeBonusAmountCents: z.number(),
+        welcomeBonusEnabled: z.boolean(),
         // The English invite message for the one-time proof rewards
         // (Admin → Settings → Money): sent once per user in their
         // notification bell. {facebook_amount} / {trustpilot_amount}
@@ -8680,6 +8925,7 @@ export const Actions = {
         // Site Controls (Admin → Site Controls): the dashboard layout
         // config — section visibility, names, custom menu links.
         siteControls: siteControlsShape,
+        faceVerificationEnabled: z.boolean(),
       }),
     }),
     async handler(ctx, args) {
@@ -8711,6 +8957,45 @@ export const Actions = {
       const content = await db.select().from(schema.contentItems);
       const bannedRows = await db.select().from(schema.bannedCountries);
       const notifRows = await db.select().from(schema.adminNotifications);
+      // Admin section badges (owner order 2026-12-02): all counts
+      // are read live from the DB — nothing is hardcoded.
+      const pendingProofs = await db
+        .select()
+        .from(schema.proofSubmissions)
+        .where(eq(schema.proofSubmissions.status, "pending"));
+      // Live Chat: only messages FROM users/managers count — the
+      // owner's own replies never do. A message counts as unread
+      // until the owner opens the Admin → Live Chat section, which
+      // records the newest message id seen (see
+      // adminMarkLiveChatRead).
+      const chatLastReadId = settingInt(settings, "admin_livechat_last_read_id");
+      const unreadChat = await db
+        .select()
+        .from(schema.chatMessages)
+        .where(
+          and(
+            inArray(schema.chatMessages.role, ["user", "manager"]),
+            gt(schema.chatMessages.id, chatLastReadId),
+          ),
+        );
+      // Postbacks: only "unknown_user" rows need the owner's
+      // attention (a conversion arrived but matched no user, so
+      // nothing was credited). A row counts until the owner opens
+      // the Admin → Postbacks section (see
+      // adminMarkPostbacksReviewed).
+      const postbacksLastReviewedId = settingInt(
+        settings,
+        "admin_postbacks_last_reviewed_id",
+      );
+      const unreviewedUnknown = await db
+        .select()
+        .from(schema.postbacks)
+        .where(
+          and(
+            eq(schema.postbacks.status, "unknown_user"),
+            gt(schema.postbacks.id, postbacksLastReviewedId),
+          ),
+        );
       return {
         stats: {
           users: allUsers.length,
@@ -8724,6 +9009,9 @@ export const Actions = {
           bannedCountries: bannedRows.length,
           unreadNotifications: notifRows.filter((n) => n.read === 0).length,
           totalNotifications: notifRows.length,
+          pendingProofs: pendingProofs.length,
+          unreadChatMessages: unreadChat.length,
+          unreviewedUnknownPostbacks: unreviewedUnknown.length,
         },
         settings: {
           googleClientId: settings["google_client_id"] ?? "",
@@ -8742,6 +9030,8 @@ export const Actions = {
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
           facebookProofAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
           trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
+          welcomeBonusAmountCents: welcomeBonusAmountFrom(settings),
+          welcomeBonusEnabled: welcomeBonusEnabledFrom(settings),
           proofNotificationMessage: effectiveProofInviteMessage(settings),
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
@@ -8758,6 +9048,7 @@ export const Actions = {
           ),
           socialLinksList: parseSocialLinks(settings),
           siteControls: parseSiteControls(settings),
+          faceVerificationEnabled: faceVerificationEnabledFrom(settings),
         },
       };
     },
@@ -8804,7 +9095,13 @@ export const Actions = {
       const titles = levelConfigFrom(settings).titles;
       return {
         users: rows.map((u) => ({
-          ...publicUser(u, titles),
+          ...publicUser(
+            u,
+            titles,
+            welcomeBonusAmountFrom(settings),
+            welcomeBonusEnabledFrom(settings),
+            faceVerificationEnabledFrom(settings),
+          ),
           ip: u.ip ?? null,
           isp: u.isp ?? null,
           countryCode: u.countryCode ?? null,
@@ -10786,6 +11083,32 @@ export const Actions = {
     },
   }),
 
+  adminMarkLiveChatRead: defineAction({
+    description:
+      "Admin section badges (owner order 2026-12-02): marks every Live Chat message up to now as seen by the owner. The Admin → Live Chat tab calls this when it opens, so the Live Chat nav badge clears — a user/manager message sent after this call counts as unread again. The owner's own replies never counted in the first place.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true), lastReadId: z.number() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const newest = await db
+        .select({ id: schema.chatMessages.id })
+        .from(schema.chatMessages)
+        .orderBy(desc(schema.chatMessages.id))
+        .limit(1);
+      const lastReadId = newest[0]?.id ?? 0;
+      await db
+        .insert(schema.settings)
+        .values({ key: "admin_livechat_last_read_id", value: String(lastReadId) })
+        .onConflictDoUpdate({
+          target: schema.settings.key,
+          set: { value: String(lastReadId) },
+        });
+      ctx.invalidateQueries();
+      return { ok: true as const, lastReadId };
+    },
+  }),
+
   adminSendChatMessage: defineAction({
     description:
       "The owner replies in Live Chat from the Admin panel. Every user sees it as Official TapOne with a verified tick.",
@@ -10933,6 +11256,32 @@ export const Actions = {
           createdAt: r.p.createdAt.toISOString(),
         })),
       };
+    },
+  }),
+
+  adminMarkPostbacksReviewed: defineAction({
+    description:
+      "Admin section badges (owner order 2026-12-02): marks every postback up to now as reviewed by the owner. The Admin → Postbacks tab calls this when it opens, so the Postbacks nav badge (unreviewed \"unknown_user\" postbacks — conversions that arrived but matched no user, so nothing was credited) clears — an \"unknown_user\" postback arriving after this call counts again.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true), lastReviewedId: z.number() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const newest = await db
+        .select({ id: schema.postbacks.id })
+        .from(schema.postbacks)
+        .orderBy(desc(schema.postbacks.id))
+        .limit(1);
+      const lastReviewedId = newest[0]?.id ?? 0;
+      await db
+        .insert(schema.settings)
+        .values({ key: "admin_postbacks_last_reviewed_id", value: String(lastReviewedId) })
+        .onConflictDoUpdate({
+          target: schema.settings.key,
+          set: { value: String(lastReviewedId) },
+        });
+      ctx.invalidateQueries();
+      return { ok: true as const, lastReviewedId };
     },
   }),
 
@@ -11506,7 +11855,7 @@ export const Actions = {
           // messages (kind "message", no target) — without it the
           // bell would fail validation on a message row and show
           // nothing at all.
-          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message"]),
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message", "face_verification"]),
           title: z.string(),
           body: z.string(),
           // Deep-link target: the dashboard tab id the bell opens on
@@ -11604,7 +11953,7 @@ export const Actions = {
           // per-user rows too, created server-side only). "message"
           // added the same way (admin-to-one-user messages are
           // per-user rows too, created server-side only).
-          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message"]),
+          kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message", "face_verification"]),
           title: z.string(),
           body: z.string(),
           createdAt: z.string(),
@@ -11722,7 +12071,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -11731,6 +12080,17 @@ export const Actions = {
       affiliateContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
       facebookProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
       trustpilotProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
+      // Welcome bonus popup (owner order 2026-12-02, corrected
+      // 2026-12-02: default $0.50 + separate Admin section with an
+      // ON/OFF toggle): the one-time amount a NEW user gets for
+      // clicking Continue on the welcome popup. The owner raises or
+      // lowers it here and the popup + credit read it live. Must be
+      // above $0 — a $0 "bonus" would show a $0.00 popup.
+      // welcomeBonusEnabled is the toggle in the same Admin section:
+      // ON (default) the popup works; OFF no new user sees the popup
+      // at all and claimWelcomeBonus refuses.
+      welcomeBonusAmountCents: z.number().int().min(1).max(100_000_000).optional(),
+      welcomeBonusEnabled: z.boolean().optional(),
       // The English invite message for the one-time proof rewards
       // (sent once per user in their notification bell). Use
       // {facebook_amount} and {trustpilot_amount} in the text — they
@@ -11790,6 +12150,7 @@ export const Actions = {
       siteControlsJson: z.string().max(20000).optional(),
       adminUsername: z.string().trim().min(3).max(80).optional(),
       adminPassword: z.string().min(6).max(200).optional(),
+      faceVerificationEnabled: z.boolean().optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
@@ -11829,6 +12190,10 @@ export const Actions = {
         updates.push(["facebook_proof_amount_cents", String(args.facebookProofAmountCents)]);
       if (args.trustpilotProofAmountCents !== undefined)
         updates.push(["trustpilot_proof_amount_cents", String(args.trustpilotProofAmountCents)]);
+      if (args.welcomeBonusAmountCents !== undefined)
+        updates.push(["welcome_bonus_amount_cents", String(args.welcomeBonusAmountCents)]);
+      if (args.welcomeBonusEnabled !== undefined)
+        updates.push(["welcome_bonus_enabled", args.welcomeBonusEnabled ? "1" : "0"]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
       if (args.affiliateEarningPct !== undefined)
@@ -11939,6 +12304,8 @@ export const Actions = {
         updates.push(["admin_username", args.adminUsername]);
       if (args.adminPassword !== undefined)
         updates.push(["admin_password", args.adminPassword]);
+      if (args.faceVerificationEnabled !== undefined)
+        updates.push(["face_verification_enabled", args.faceVerificationEnabled ? "1" : "0"]);
       for (const [key, value] of updates) {
         await db
           .insert(schema.settings)
@@ -11947,6 +12314,33 @@ export const Actions = {
             target: schema.settings.key,
             set: { value },
           });
+      }
+      // Turning the toggle OFF (owner order 2026-12-02) releases any
+      // withdrawal held for a face scan: it goes back to "pending"
+      // (the normal admin queue) and the owed scan is cleared, so
+      // nobody is stuck waiting while the scene is off. Face scans
+      // already submitted stay visible in the Face verification queue
+      // for the owner to clear; they block nothing while OFF.
+      if (args.faceVerificationEnabled === false) {
+        const held = await db
+          .select()
+          .from(schema.withdrawals)
+          .where(eq(schema.withdrawals.status, "awaiting_verification"));
+        for (const w of held) {
+          await db
+            .update(schema.withdrawals)
+            .set({ status: "pending" })
+            .where(eq(schema.withdrawals.id, w.id));
+          await db
+            .update(schema.users)
+            .set({ faceVerificationStatus: "none" })
+            .where(
+              and(
+                eq(schema.users.id, w.userId),
+                ne(schema.users.faceVerificationStatus, "none"),
+              ),
+            );
+        }
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -12042,6 +12436,94 @@ export const Actions = {
       await checkLevelUps(db, user.id);
       await syncWeeklyCheckin(db, user.id);
       return { ok: true as const, code: row.code, amountCents: row.amountCents };
+    },
+  }),
+
+  // ------------------------------------------------------- welcome bonus
+  //
+  // One-time welcome bonus popup (owner order 2026-12-02, corrected
+  // 2026-12-02: default $0.50, separate Admin section with an ON/OFF
+  // toggle): every NEW user gets a centre popup right after signup +
+  // login offering the Admin-configured amount (default $0.50) — but
+  // ONLY while the Admin toggle is ON. When OFF, no new user sees
+  // the popup at all (getMe hides the pending flag) and the claim
+  // below refuses, so no credit path runs. The amount is added to
+  // the user's BALANCE ONLY when they click Continue — never to
+  // total lifetime earnings (no Top 100 move, no level, no $1
+  // contest-unlock effect), never to Daily Contest standings, never
+  // to Weekly Check-in progress: totalEarnedCents is NOT touched,
+  // checkLevelUps / syncWeeklyCheckin are NOT run, and the
+  // "welcome_bonus" transaction kind is in neither
+  // CHECKIN_EARNING_KINDS nor DAILY_CONTEST_EARNING_KINDS. The
+  // credit IS recorded as a "welcome_bonus" transaction so the user
+  // sees it in History. IDEMPOTENT: the credit happens in a single
+  // conditional UPDATE that only matches while
+  // welcome_bonus_pending = 1, so a double-click, reload or replayed
+  // request can never credit twice — a repeat call returns
+  // alreadyClaimed with no credit. Old users (never pending) are
+  // refused with an error and get nothing.
+  claimWelcomeBonus: defineAction({
+    description:
+      "Claims the one-time welcome bonus: adds the Admin-configured amount (default $0.50) to the signed-in NEW user's balance only, when they click Continue on the welcome popup. Refuses while the Admin welcome-bonus toggle is OFF. Idempotent — a repeat claim returns alreadyClaimed and credits nothing.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      ok: z.literal(true),
+      amountCents: z.number(),
+      alreadyClaimed: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const user = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      // ON/OFF gate (owner order 2026-12-02): while the Admin toggle
+      // is OFF, no credit path runs at all — not even for a user whose
+      // row is still pending. The popup cannot be showing then either
+      // (getMe hides the flag while OFF), so this only ever fires on
+      // a replayed or hand-crafted request.
+      if (!welcomeBonusEnabledFrom(settings))
+        throw new Error("The welcome bonus is turned off.");
+      const amountCents = welcomeBonusAmountFrom(settings);
+      // Atomic claim: one UPDATE that only matches while the bonus is
+      // still pending. Two racing claims cannot both match — the
+      // second sees zero rows. The balance is raised with a SQL
+      // increment (never a stale read-modify-write) and only the
+      // balance moves — totalEarnedCents stays exactly as it was.
+      const claimed = await db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${amountCents}`,
+          welcomeBonusPending: 0,
+          welcomeBonusClaimed: 1,
+        })
+        .where(
+          and(
+            eq(schema.users.id, user.id),
+            eq(schema.users.welcomeBonusPending, 1),
+          ),
+        )
+        .returning({ id: schema.users.id });
+      if (claimed.length === 0) {
+        // No pending bonus. If this user already claimed it (a
+        // double-click that lost the race, or a replayed request),
+        // say so WITHOUT crediting again. Otherwise (old user, never
+        // had one) refuse — there is nothing to claim.
+        const fresh = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, user.id))
+          .limit(1);
+        if (fresh[0]?.welcomeBonusClaimed === 1)
+          return { ok: true as const, amountCents: 0, alreadyClaimed: true };
+        throw new Error("There is no welcome bonus waiting for you.");
+      }
+      await db.insert(schema.transactions).values({
+        userId: user.id,
+        kind: "welcome_bonus",
+        amountCents,
+        note: "Welcome bonus",
+      });
+      ctx.invalidateQueries();
+      return { ok: true as const, amountCents, alreadyClaimed: false };
     },
   }),
 
@@ -12496,6 +12978,323 @@ export const Actions = {
       await syncWeeklyCheckin(db, target.id);
       ctx.invalidateQueries();
       return { ok: true as const, amountCents };
+    },
+  }),
+
+  // ------------------------------------------------ face verification
+  //
+  // Face verification at withdrawal (owner order 2026-12-02, scope
+  // corrected the same day; DEFAULT changed 2026-12-02 ~01:45 PST —
+  // the toggle is ON when it goes live, the owner turns it OFF from
+  // Admin any time): when ON, EVERY unverified user — old or new,
+  // first withdrawal or any later one — must complete a face scan
+  // before their withdrawal can go through. The trigger is ONLY the
+  // Continue click in Withdraw (see requestWithdrawal): nothing about
+  // verification exists anywhere before it. The scan is TapOne's own
+  // camera capture — NO third-party face-scan service and NO automatic
+  // face-match verdict: the owner reviews each picture in Admin and
+  // decides. Approve = verified forever; reject = the user can send a
+  // new scan. The duplicate-picture check below catches the EXACT
+  // same picture file sent from another account (SHA-256 of the file);
+  // the same face in a different photo is NOT auto-detected — that
+  // stays the owner's visual check in Admin.
+  submitFaceVerification: defineAction({
+    description:
+      "Sends the user's face scan for the withdrawal check: a camera photo (or an uploaded picture when the camera is unavailable). Only when the Admin toggle is ON and this user currently owes a scan. The picture is hashed (SHA-256) and compared with every earlier scan — an exact match from another account is flagged for the owner in Admin. The scan auto-submits from the guided capture screen; the verdict is the owner's manual review in Admin.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      imageDataBase64: z.string().min(1).max(3_000_000),
+      imageMimeType: z.string().min(1).max(60),
+    }),
+    response: z.object({ ok: z.literal(true), duplicate: z.boolean() }),
+    async handler(ctx, args) {
+      const user = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      if (!faceVerificationEnabledFrom(settings))
+        throw new Error("Face verification is currently off.");
+      if (user.faceVerified === 1)
+        throw new Error("You are already verified.");
+      if (user.faceVerificationStatus !== "required")
+        throw new Error("No face verification is needed right now.");
+      if (!["image/png", "image/jpeg", "image/webp"].includes(args.imageMimeType))
+        throw new Error("Please choose a PNG, JPG or WebP image.");
+      const bytes = Buffer.from(args.imageDataBase64, "base64");
+      if (bytes.length === 0 || bytes.length > 2_200_000)
+        throw new Error("That image is too large — please pick one under 2 MB.");
+      // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST):
+      // the SHA-256 of these exact bytes, compared with every scan
+      // submitted before from ANOTHER account (pending, approved or
+      // rejected — all of them). The earliest match wins. The SAME
+      // account re-sending its own picture after a reject is NOT a
+      // duplicate: it is the same account, and the owner expects the
+      // user to be able to try again.
+      const imageHash = createHash("sha256").update(bytes).digest("hex");
+      const [dup] = await db
+        .select({
+          userId: schema.faceVerifications.userId,
+          userName: schema.users.name,
+          email: schema.users.email,
+          imageUrl: schema.faceVerifications.imageUrl,
+        })
+        .from(schema.faceVerifications)
+        .innerJoin(schema.users, eq(schema.users.id, schema.faceVerifications.userId))
+        .where(
+          and(
+            eq(schema.faceVerifications.imageHash, imageHash),
+            ne(schema.faceVerifications.userId, user.id),
+          ),
+        )
+        .orderBy(asc(schema.faceVerifications.createdAt))
+        .limit(1);
+      const [held] = await db
+        .select()
+        .from(schema.withdrawals)
+        .where(
+          and(
+            eq(schema.withdrawals.userId, user.id),
+            eq(schema.withdrawals.status, "awaiting_verification"),
+          ),
+        )
+        .orderBy(desc(schema.withdrawals.id))
+        .limit(1);
+      const key = `face-verification/user-${user.id}-${Date.now()}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
+      const imageUrl = await ctx.blobs.getUrl(key);
+      const statements: BatchItem<"sqlite">[] = [
+        db.insert(schema.faceVerifications).values({
+          userId: user.id,
+          withdrawalId: held?.id ?? null,
+          imageUrl,
+          imageHash,
+          status: "pending",
+          duplicateOfUserId: dup?.userId ?? null,
+          duplicateOfUsername: dup?.userName ?? null,
+          duplicateOfEmail: dup?.email ?? null,
+          duplicateOfImageUrl: dup?.imageUrl ?? null,
+        }),
+        db
+          .update(schema.users)
+          .set({ faceVerificationStatus: "pending" })
+          .where(eq(schema.users.id, user.id)),
+        // Admin notification for the owner (owner order 2026-12-02):
+        // every face submission lands in Admin → Notifications at
+        // once, with the user's name and email, so he sees it without
+        // opening the Face verification tab. A duplicate picture is
+        // called out in the queue itself (the tab shows the warning +
+        // both pictures).
+        db.insert(schema.adminNotifications).values({
+          type: "face_verification",
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          userCode: user.userCode,
+          countryCode: user.countryCode,
+          countryName: user.countryName,
+          flagEmoji: user.flagEmoji ?? flagFromCountryCode(user.countryCode),
+          ip: user.ip,
+          read: 0,
+        }),
+      ];
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return { ok: true as const, duplicate: dup !== undefined };
+    },
+  }),
+
+  adminListFaceVerifications: defineAction({
+    description:
+      "Admin face-verification queue: every scan submitted, pending first then newest, with the user's name, picture and withdrawal amount, plus the duplicate-picture flag (the earlier account's name, email and picture) when the exact same picture was sent from another account.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      items: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number(),
+          userName: z.string(),
+          userEmail: z.string(),
+          userPictureUrl: z.string().nullable(),
+          imageUrl: z.string(),
+          imageHash: z.string().nullable(),
+          status: z.enum(["pending", "approved", "rejected"]),
+          duplicateOfUserId: z.number().nullable(),
+          duplicateOfUsername: z.string().nullable(),
+          duplicateOfEmail: z.string().nullable(),
+          duplicateOfImageUrl: z.string().nullable(),
+          withdrawalAmountCents: z.number().nullable(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.faceVerifications)
+        .orderBy(desc(schema.faceVerifications.id));
+      // Pending first, then newest — sorted here (the queue is small)
+      // so the order never depends on SQL dialect details.
+      rows.sort(
+        (a, b) =>
+          (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1),
+      );
+      const userIds = [...new Set(rows.map((r) => r.userId))];
+      const usersArr = userIds.length
+        ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds))
+        : [];
+      const byId = new Map(usersArr.map((u) => [u.id, u]));
+      const withdrawalIds = rows
+        .map((r) => r.withdrawalId)
+        .filter((id): id is number => id != null);
+      const wRows = withdrawalIds.length
+        ? await db
+            .select()
+            .from(schema.withdrawals)
+            .where(inArray(schema.withdrawals.id, withdrawalIds))
+        : [];
+      const wById = new Map(wRows.map((w) => [w.id, w]));
+      return {
+        items: rows.map((r) => {
+          const u = byId.get(r.userId);
+          return {
+            id: r.id,
+            userId: r.userId,
+            userName: u?.name ?? "TapOne user",
+            userEmail: u?.email ?? "",
+            userPictureUrl: u?.pictureUrl ?? null,
+            imageUrl: r.imageUrl,
+            imageHash: r.imageHash ?? null,
+            status: r.status as "pending" | "approved" | "rejected",
+            duplicateOfUserId: r.duplicateOfUserId ?? null,
+            duplicateOfUsername: r.duplicateOfUsername ?? null,
+            duplicateOfEmail: r.duplicateOfEmail ?? null,
+            duplicateOfImageUrl: r.duplicateOfImageUrl ?? null,
+            withdrawalAmountCents:
+              r.withdrawalId != null
+                ? (wById.get(r.withdrawalId)?.amountCents ?? null)
+                : null,
+            createdAt: r.createdAt.toISOString(),
+          };
+        }),
+      };
+    },
+  }),
+
+  adminDecideFaceVerification: defineAction({
+    description:
+      "Admin decision on a face scan: Approve = the user is verified forever and their held withdrawal moves to the normal pending queue; Reject = the held withdrawal is refunded to the balance and the user can send a new scan. The user is told by bell notification AND email either way. The duplicate-face check is the owner's own review in Admin — there is no automatic face-match verdict.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      id: z.number().int().positive(),
+      decision: z.enum(["approved", "rejected"]),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.faceVerifications)
+        .where(eq(schema.faceVerifications.id, args.id))
+        .limit(1);
+      if (!row) throw new Error("That verification was not found.");
+      if (row.status !== "pending")
+        throw new Error("That verification was already decided.");
+      const [target] = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, row.userId))
+        .limit(1);
+      if (!target) throw new Error("That user was not found.");
+      const [held] =
+        row.withdrawalId != null
+          ? await db
+              .select()
+              .from(schema.withdrawals)
+              .where(eq(schema.withdrawals.id, row.withdrawalId))
+              .limit(1)
+          : [];
+      const now = new Date();
+      const statements: BatchItem<"sqlite">[] = [
+        db
+          .update(schema.faceVerifications)
+          .set({ status: args.decision, decidedAt: now })
+          .where(eq(schema.faceVerifications.id, row.id)),
+      ];
+      if (args.decision === "approved") {
+        // Verified FOREVER: the flag stays 1 and requestWithdrawal's
+        // gate never fires for this user again.
+        statements.push(
+          db
+            .update(schema.users)
+            .set({ faceVerified: 1, faceVerificationStatus: "none" })
+            .where(eq(schema.users.id, target.id)),
+        );
+        if (held && held.status === "awaiting_verification") {
+          statements.push(
+            db
+              .update(schema.withdrawals)
+              .set({ status: "pending" })
+              .where(eq(schema.withdrawals.id, held.id)),
+          );
+        }
+      } else {
+        statements.push(
+          db
+            .update(schema.users)
+            .set({ faceVerificationStatus: "none" })
+            .where(eq(schema.users.id, target.id)),
+        );
+        if (held && held.status === "awaiting_verification") {
+          // Refund the held amount (same pattern as a rejected
+          // withdrawal in adminDecideWithdrawal): balance back, the
+          // withdrawal marked rejected, one refund row in History.
+          statements.push(
+            db
+              .update(schema.users)
+              .set({ balanceCents: target.balanceCents + held.amountCents })
+              .where(eq(schema.users.id, target.id)),
+            db
+              .update(schema.withdrawals)
+              .set({
+                status: "rejected",
+                decidedAt: now,
+                adminNote: "Face verification rejected — please verify again.",
+              })
+              .where(eq(schema.withdrawals.id, held.id)),
+            db.insert(schema.transactions).values({
+              userId: target.id,
+              kind: "withdrawal_refund",
+              amountCents: held.amountCents,
+              note: `Withdrawal refunded — face verification rejected (${held.id})`,
+            }),
+          );
+        }
+      }
+      // Bell notification for THAT user only, in the same batch as the
+      // decision — the user is never decided without being told.
+      statements.push(
+        db.insert(schema.announcements).values({
+          kind: "face_verification",
+          userId: target.id,
+          title:
+            args.decision === "approved"
+              ? "Identity verified"
+              : "Verification rejected",
+          body:
+            args.decision === "approved"
+              ? "Your face verification was approved — you can withdraw anytime now. Your withdrawal is now in the queue."
+              : "Your face verification was rejected. The withdrawal amount has been returned to your balance — please verify again and request your withdrawal.",
+          target: "withdraw",
+        }),
+      );
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      await sendFaceVerificationEmail(target, args.decision);
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 
