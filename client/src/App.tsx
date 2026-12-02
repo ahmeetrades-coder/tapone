@@ -500,7 +500,7 @@ export function SignInCard({
       {!compact && (
         <>
           <p className="text-center font-display text-[28px] font-extrabold leading-tight text-[var(--text)]">
-            Start earning in seconds
+            Start earning now
           </p>
           <p className="mt-2 text-center text-sm text-[var(--dim)] sm:text-base">
             {showEmail
@@ -1032,8 +1032,8 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   about: {
     title: "About Us",
     body: [
-      "TapOne is a rewards website. Members play games, complete offers and answer surveys from our partner networks, and earn real dollars for every completed task.",
-      "Earnings are tracked in dollars only, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
+      "TapOne is a rewards website. Members play games, complete offers and answer surveys from our partner networks, and earn real money for every completed task.",
+      "Earnings are shown in your own currency, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
       "New offerwalls, surveys and games are added as our partners approve them, so the catalogue keeps growing over time.",
     ],
   },
@@ -1157,7 +1157,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   terms: {
     title: "Terms of Service",
     body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real dollars for every completed task. All amounts are in US dollars (USD) only — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in dollars.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
+      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
       { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Easypaisa and JazzCash in Pakistan, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
       { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
        
@@ -1166,7 +1166,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   faq: {
     title: "FAQ",
     body: [
-      "How do I earn? Sign in, complete offers, surveys and games from our partners, and your earnings land in your TapOne balance in dollars.",
+      "How do I earn? Sign in, complete offers, surveys and games from our partners, and your earnings land in your TapOne balance in your own currency.",
       "How do I withdraw? Reach the minimum withdrawal and request a payout to one of the payment methods shown in your account. Requests are reviewed and paid manually.",
       "Why do I see these payment methods? Offers and payment methods are matched to your account from your sign-in connection, so what you see is picked for you automatically.",
     ],
@@ -1417,7 +1417,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             real users
           </p>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)] lg:mx-0">
-            You keep your earnings in <strong className="text-[var(--text)]">dollars only</strong> — no coins, no confusing points.
+            You keep your earnings in <strong className="text-[var(--text)]">your own currency</strong> — no coins, no confusing points.
           </p>
           <a
             href="#signup"
@@ -1499,8 +1499,8 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                   },
                   {
                     n: "3",
-                    title: "Withdraw your dollars",
-                    text: "Reach the minimum and cash out to Easypaisa, JazzCash, PayPal, bank, Wise, Payoneer, UPI or Binance USDT — whichever one you use.",
+                    title: "Withdraw your earnings",
+                    text: "Reach the minimum and cash out to Airtm, PayPal, bank, Wise, Payoneer, UPI or Binance USDT — whichever one you use.",
                   },
                 ].map((step) => (
                   <div key={step.n} className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
@@ -1523,7 +1523,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                   },
                   {
                     q: "How are payouts paid?",
-                    a: "Offer, survey and game payouts are paid to you in dollars.",
+                    a: "Offer, survey and game payouts are paid to you in your own currency.",
                   },
                   {
                     q: "When can I withdraw?",
@@ -1603,7 +1603,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             <Wordmark light />
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-white/65">
               Play games, complete offers and surveys, and withdraw real
-              dollars. No deposits, no gambling — you only ever cash out what
+              money. No deposits, no gambling — you only ever cash out what
               you earned.
             </p>
           </div>
