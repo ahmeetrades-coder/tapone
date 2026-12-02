@@ -771,62 +771,47 @@ export function FooterThemePill({ token }: { token?: string | null }) {
 
 // --------------------------------------------------------- owner entry
 
-// THE hidden owner entry (owner decision 2026-11-19): the small
-// RSS/WiFi icon at the end of the footer's Follow Us row — and nothing
-// else. The old 5-tap-on-the-logo/mascot gesture is REMOVED at the
-// owner's explicit order. The icon looks like an ordinary feed icon
-// among the social links — no label, no tooltip, nothing that hints at
-// admin — but a single tap on it opens the admin login (#/admin). It is
-// a real <button> with a full-size touch target: the previous version
-// was a bare 16px <span aria-hidden onClick>, which is why the owner's
-// taps "did nothing" on his phone. Rendered ONLY in the pre-login
-// homepage footer (owner order 2026-11-20): the signed-in dashboard
-// footer must NOT carry it — once a user is inside their account there
-// is no Wi-Fi/RSS admin entry anywhere. #/admin keeps working for
-// anyone who can type it.
-export const OPEN_ADMIN_EVENT = "tapone:open-admin";
-
-/** Opens the admin login: updates the address AND notifies the app
-    shell directly. Navigation must never rely on the `hashchange`
-    event alone — the webview can swallow it (see `navigate` in App),
-    which is exactly what made this entry look dead. */
-export function openAdminLogin(): void {
-  if (window.location.hash !== "#/admin") {
-    window.location.hash = "#/admin";
-  }
-  window.dispatchEvent(new Event(OPEN_ADMIN_EVENT));
-}
+// The small RSS/WiFi icon at the end of the footer's Follow Us row
+// (owner decision 2026-11-19) stays visible exactly as it is — but
+// clicking it does NOTHING (owner order 2026-12-02, corrected the
+// same day: do NOT remove the icon, only disable its click). It used
+// to open the admin login (#/admin) on tap; that navigation is gone.
+// The #/admin route itself is untouched (see the hash check in App
+// below): the owner still reaches the Owner sign-in panel by typing
+// https://www.tapone.store/#/admin directly.
 
 export const GO_HOME_EVENT = "tapone:go-home";
 
-/** Returns to the public homepage (the pre-login page with "Start
-    earning now" / "Sign in"). Used when the owner logs out of the
-    admin panel: logout must land on the homepage, NOT drop straight
-    back onto the admin login screen (owner order 2026-11-20). Like
-    openAdminLogin, it notifies the shell directly instead of relying
-    on a `hashchange` the webview might swallow. */
-export function goHome(): void {
-  if (window.location.hash !== "") {
-    window.location.hash = "";
-  }
-  window.dispatchEvent(new Event(GO_HOME_EVENT));
-}
-
+/** The footer RSS/WiFi icon — visible, but inert. Same look as
+    before (same size, same styling, same spot at the end of the
+    Follow Us row); deliberately NO onClick, so a tap opens nothing:
+    no admin login, no navigation, no popup. */
 export function FollowRssIcon() {
   return (
-    <button
-      type="button"
-      aria-label="RSS feed"
-      onClick={openAdminLogin}
-      className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-white/50 transition hover:text-white"
+    <span
+      aria-hidden="true"
+      className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-white/50"
     >
       <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" focusable="false" aria-hidden="true">
         <circle cx="5" cy="19" r="2" />
         <path d="M4 4v3c6.6 0 12 5.4 12 12h3C19 10.7 12.3 4 4 4z" />
         <path d="M4 10v3c3.3 0 6 2.7 6 6h3c0-5-4-9-9-9z" />
       </svg>
-    </button>
+    </span>
   );
+}
+
+/** Returns to the public homepage (the pre-login page with "Start
+    earning now" / "Sign in"). Used when the owner logs out of the
+    admin panel: logout must land on the homepage, NOT drop straight
+    back onto the admin login screen (owner order 2026-11-20). It
+    notifies the shell directly instead of relying on a `hashchange`
+    the webview might swallow. */
+export function goHome(): void {
+  if (window.location.hash !== "") {
+    window.location.hash = "";
+  }
+  window.dispatchEvent(new Event(GO_HOME_EVENT));
 }
 
 // --------------------------------------------------------------- wordmark
@@ -1133,17 +1118,11 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     captureReferralCode(); if (window.location.pathname === "/terms" || window.location.pathname === "/privacy") { navigate(`#${window.location.pathname}`); }
     const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
-    // The footer's Wi-Fi/RSS owner entry notifies the shell directly —
-    // the route state is set here, in the same tap, never left waiting
-    // on a `hashchange` the webview might swallow.
-    const onOpenAdmin = () => setHash("#/admin");
-    window.addEventListener(OPEN_ADMIN_EVENT, onOpenAdmin);
     // Admin logout lands here: back on the public homepage.
     const onGoHome = () => setHash("");
     window.addEventListener(GO_HOME_EVENT, onGoHome);
     return () => {
       window.removeEventListener("hashchange", onHash);
-      window.removeEventListener(OPEN_ADMIN_EVENT, onOpenAdmin);
       window.removeEventListener(GO_HOME_EVENT, onGoHome);
     };
   }, []);
@@ -1514,8 +1493,9 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         </div>
         {/* Follow Us row — always rendered (like the TapOne blog) so
             the small RSS icon at its end is always present, with or
-            without social links set. That icon is the ONLY hidden
-            owner entry (see FollowRssIcon in App.tsx). */}
+            without social links set. The icon is VISIBLE but its
+            click does nothing (owner order 2026-12-02) — it no
+            longer opens the admin login (see FollowRssIcon). */}
         <div className="border-t border-white/10 px-4 py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2" aria-label="Follow us">
             <span className="font-display text-sm font-bold text-white">Follow us</span>

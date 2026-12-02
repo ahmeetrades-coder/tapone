@@ -120,6 +120,14 @@ export const users = sqliteTable("users", {
   // (server/src/languages.ts) are ever honoured; anything else
   // reads back as "en".
   language: text("language").notNull().default("en"),
+  // Display currency, saved per user so it persists across devices
+  // and sessions. Default "USD" — every account opens in USD until
+  // the user picks their account country's currency from Profile →
+  // Currency (owner order 2026-12-02). Only "USD" or the locked
+  // signup-country currency (server/src/currencies.ts) is ever
+  // honoured; anything else reads back as "USD". Amounts are always
+  // STORED in USD cents — this only changes how they are DISPLAYED.
+  currency: text("currency").notNull().default("USD"),
   referralCode: text("referral_code").notNull().unique(),
   // Offer Token shown on the user's own Profile. Every user gets their
   // OWN unique token (generated at sign-up, unique in the DB) — no two
