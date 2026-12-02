@@ -5740,6 +5740,7 @@ function manyWaysStartSweepTimer(db: DB): void {
     manyWaysSweepTimer = setInterval(() => {
       void manyWaysRefreshSlice(db);
       void manyWaysRefreshSurveyCatalog(db);
+      void manyWaysRefreshTheoremReachInventory(db);
     }, MANY_WAYS_SWEEP_INTERVAL_MS);
     (manyWaysSweepTimer as unknown as { unref?: () => void }).unref?.();
   } catch {
@@ -5804,17 +5805,25 @@ async function manyWaysPruneCatalog(
 //     is country-agnostic);
 //   - CPX: its dedicated adapter needs only the app_id from the row's
 //     URL, so it enumerates too.
+//   - TheoremReach: NOT enumerable as individual survey rows — but it
+//     IS enumerable as per-country AGGREGATES (see
+//     manyWaysRefreshTheoremReachInventory): GET /countries seeds the
+//     country list and GET /all_surveys per country gives the project
+//     count + total payout per country, stored as aggregates only.
+//     `aggregate: true` marks that path; the per-user Surveys tab list
+//     still comes from the dedicated adapter, untouched.
 // NOT enumerable, and recorded as such in the inventory instead of
 // faked:
 //   - Offerwall.GG surveys: GET /api/v1/surveys is 422 without the
 //     user's own IP + country — TapOne has no real user IP in each
 //     country, so no per-country list exists;
-//   - TheoremReach surveys: they open through the TheoremReach wall
-//     link; no per-country survey list is available in TapOne;
 //   - any survey row with no feed URL saved.
 function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
   enumerable: boolean;
   reason: string | null;
+  // True when the source feeds the inventory through per-country
+  // aggregates instead of individual survey rows (TheoremReach).
+  aggregate: boolean;
 } {
   const key = partnerKeyOf(row.provider, row.title);
   if (key.includes("theoremreach") || key.includes("theorem reach"))
@@ -5822,20 +5831,23 @@ function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
       enumerable: false,
       reason:
         "No per-country feed available — TheoremReach surveys open through the TheoremReach wall link; TapOne has no per-country survey list for them.",
+      aggregate: true,
     };
   if (key.includes("offerwall.gg") || key.includes("offerwallgg"))
     return {
       enumerable: false,
       reason:
         "No per-country feed available — Offerwall.GG surveys need a real user IP in each country, and TapOne has none to list them from.",
+      aggregate: false,
     };
   if (!row.feedUrl)
     return {
       enumerable: false,
       reason:
         "No per-country feed available — no feed URL is saved for this partner in Admin → Content.",
+      aggregate: false,
     };
-  return { enumerable: true, reason: null };
+  return { enumerable: true, reason: null, aggregate: false };
 }
 
 async function manyWaysRefreshSurveyCatalog(db: DB): Promise<void> {
@@ -5907,6 +5919,365 @@ async function manyWaysRefreshSurveyCatalog(db: DB): Promise<void> {
     await manyWaysPruneCatalog(db, "survey", "surveys_catalog_json");
   } catch {
     // Best-effort background work — never break the Admin call.
+  }
+}
+
+// --- TheoremReach per-country survey inventory (Admin inventory,
+// owner order 2026-12-03)
+//
+// TheoremReach's Publisher API (theoremreach.com/docs/surveys_api)
+// has two endpoints the per-user Surveys tab never uses:
+//   GET /api/publishers/v1/countries?api_key=… — [{id, name, code}]
+//     (id = numeric country_id, code = alpha-2; 55 countries live,
+//     Pakistan id 157, US id 1 — verified 2026-12-03);
+//   GET /api/publishers/v1/all_surveys?api_key=…&country_id=X
+//     &all_surveys=true — the whole per-country PROJECT list
+//     (capped at 100 without the flag; US alone is 37,332 projects).
+// Both calls are signed exactly like the per-user Surveys API, with
+// theoremReachSignature (HMAC-SHA1 over the raw binary digest).
+//
+// What is stored: ONLY the aggregate per country — alpha-2 code,
+// country name, TheoremReach country id, survey count and the
+// USER-SHARE total in cents (user_share_pct read fresh, default 70,
+// same per-survey rounding as mapFeedSurvey). Individual survey rows
+// are NEVER stored: the US alone would be 37,332 rows per refresh.
+// Every seeded country lists in Admin even with 0 surveys, so the
+// owner sees all 55 country names from the first seed.
+//
+// The numbers are the per-country PROJECT catalogue, not the
+// per-user matched list: one user only matches a fraction of a
+// country's projects. The Admin UI shows counts + totals per
+// country; it must never present the catalogue total as what one
+// user can earn. The per-user matched list stays in the Surveys tab
+// (theoremReachSurveys), untouched by this sweep.
+//
+// Sweep: background slices, same pattern as the games sweep. One
+// slice covers 10 countries, fetched 5 at a time; progress (cursor
+// into the seeded country list) persists in settings, so the sweep
+// resumes where it stopped and never blocks a request. The timer
+// (15 min) and every Admin inventory open each advance one slice;
+// a full pass is 6 slices. At the start of each pass the country
+// list is re-fetched so new TheoremReach countries join on their
+// own. A country's fetch failing keeps its old aggregate — never a
+// fake zero. Removing the TheoremReach row in Admin stops the sweep
+// and hides its inventory on its own.
+const THEOREMREACH_INVENTORY_SLICE = 10;
+const THEOREMREACH_INVENTORY_CONCURRENCY = 5;
+const THEOREMREACH_INVENTORY_FETCH_TIMEOUT_MS = 60_000;
+let theoremReachInventoryRunning = false;
+
+const theoremReachInventoryCountryShape = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  code: z.string(),
+});
+type TheoremReachInventoryCountry = z.infer<
+  typeof theoremReachInventoryCountryShape
+>;
+
+const theoremReachInventoryAggregateShape = z.object({
+  countryId: z.number().int().positive(),
+  countryCode: z.string(),
+  countryName: z.string(),
+  count: z.number().int().nonnegative(),
+  totalCents: z.number().int().nonnegative(),
+  updatedAt: z.string(),
+});
+type TheoremReachInventoryAggregate = z.infer<
+  typeof theoremReachInventoryAggregateShape
+>;
+
+function parseTheoremReachInventoryCountries(
+  raw: string | undefined,
+): TheoremReachInventoryCountry[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((v) => theoremReachInventoryCountryShape.safeParse(v))
+      .filter((r) => r.success)
+      .map((r) => (r as { data: TheoremReachInventoryCountry }).data)
+      .filter((c) => /^[A-Z]{2}$/.test(c.code) && c.name.trim() !== "");
+  } catch {
+    return [];
+  }
+}
+
+function parseTheoremReachInventory(
+  raw: string | undefined,
+): TheoremReachInventoryAggregate[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((v) => theoremReachInventoryAggregateShape.safeParse(v))
+      .filter((r) => r.success)
+      .map((r) => (r as { data: TheoremReachInventoryAggregate }).data)
+      .filter((a) => /^[A-Z]{2}$/.test(a.countryCode));
+  } catch {
+    return [];
+  }
+}
+
+function theoremReachInventoryCursorFrom(
+  settings: Record<string, string>,
+): number {
+  const n = Number.parseInt(
+    settings["theoremreach_inventory_cursor"] ?? "",
+    10,
+  );
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+// Same logging discipline as fetchFeedJson — host + status + the
+// API's own error text only. Never the URL (it carries the API key
+// and the signature) and never any header/key. The 8s timeout of
+// fetchFeedJson would abort a big all_surveys call (the US alone
+// took ~15s live), so this fetch has its own 60s timeout.
+async function theoremReachFetchJson(
+  url: string,
+): Promise<unknown | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(
+    () => ctl.abort(),
+    THEOREMREACH_INVENTORY_FETCH_TIMEOUT_MS,
+  );
+  let host = "feed";
+  try {
+    host = new URL(url).host;
+  } catch {
+    // keep the fallback
+  }
+  try {
+    const res = await fetch(url, {
+      headers: { accept: "application/json" },
+      signal: ctl.signal,
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        detail = (await res.text()).slice(0, 200);
+      } catch {
+        // ignore — the status alone is still useful
+      }
+      console.warn(
+        `[feed] ${host} HTTP ${res.status}${detail ? `: ${detail}` : ""}`,
+      );
+      return null;
+    }
+    return (await res.json()) as unknown;
+  } catch (err) {
+    console.warn(
+      `[feed] ${host} request failed: ${err instanceof Error ? err.message : "unknown error"}`,
+    );
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function theoremReachFetchCountries(
+  secret: string,
+  apiKey: string,
+): Promise<TheoremReachInventoryCountry[] | null> {
+  const base =
+    `https://api.theoremreach.com/api/publishers/v1/countries` +
+    `?api_key=${encodeURIComponent(apiKey)}`;
+  const hash = await theoremReachSignature(secret, base);
+  const json = await theoremReachFetchJson(`${base}&hash=${hash}`);
+  if (json == null) return null;
+  const list = Array.isArray(json)
+    ? json
+    : (() => {
+        const rec = feedRecord(json);
+        if (!rec) return null;
+        for (const k of ["countries", "data", "results"]) {
+          const v = rec[k];
+          if (Array.isArray(v)) return v;
+        }
+        return null;
+      })();
+  if (!list) return null;
+  const parsed = list
+    .map((v) => theoremReachInventoryCountryShape.safeParse(v))
+    .filter((r) => r.success)
+    .map((r) => (r as { data: TheoremReachInventoryCountry }).data)
+    .filter((c) => /^[A-Z]{2}$/.test(c.code) && c.name.trim() !== "");
+  return parsed.length > 0 ? parsed : null;
+}
+
+// One country's aggregate: count + user-share total, with the same
+// per-survey rounding as mapFeedSurvey (gross cents from cpi, then
+// the user's share, minimum 1 cent). Only surveys with a positive
+// payout count — a zero-payout project is not an available survey.
+// Returns null when the call fails, so the caller keeps the old
+// aggregate for that country.
+async function theoremReachFetchCountryAggregate(
+  secret: string,
+  apiKey: string,
+  countryId: number,
+  sharePct: number,
+): Promise<{ count: number; totalCents: number } | null> {
+  const base =
+    `https://api.theoremreach.com/api/publishers/v1/all_surveys` +
+    `?api_key=${encodeURIComponent(apiKey)}&country_id=${countryId}&all_surveys=true`;
+  const hash = await theoremReachSignature(secret, base);
+  const json = await theoremReachFetchJson(`${base}&hash=${hash}`);
+  if (json == null) return null;
+  const list = feedList(json);
+  if (!list) return null;
+  let count = 0;
+  let totalCents = 0;
+  for (const raw of list) {
+    const rec = feedRecord(raw);
+    if (!rec) continue;
+    const dollars = feedNum(rec, ["cpi", "payout", "reward", "amount", "price"]);
+    if (dollars == null) continue;
+    const grossCents = Math.round(dollars * 100);
+    if (grossCents <= 0) continue;
+    count += 1;
+    totalCents += Math.max(1, Math.round((grossCents * sharePct) / 100));
+  }
+  return { count, totalCents };
+}
+
+async function manyWaysRefreshTheoremReachInventory(db: DB): Promise<void> {
+  if (theoremReachInventoryRunning) return;
+  theoremReachInventoryRunning = true;
+  try {
+    const settings = await getSettings(db);
+    const secret = settings["theoremreach_secret"] ?? "";
+    if (!secret) return;
+    const rows = await db
+      .select()
+      .from(schema.contentItems)
+      .where(
+        and(
+          eq(schema.contentItems.kind, "survey"),
+          eq(schema.contentItems.active, 1),
+        ),
+      );
+    const row = rows.find((r) => {
+      const key = partnerKeyOf(r.provider, r.title);
+      return key.includes("theoremreach") || key.includes("theorem reach");
+    });
+    if (!row) return;
+    let apiKey = "";
+    try {
+      apiKey = new URL(row.url).searchParams.get("api_key") ?? "";
+    } catch {
+      apiKey = "";
+    }
+    if (!apiKey) return;
+    const sharePct = settingInt(settings, "user_share_pct") || 70;
+    let countries = parseTheoremReachInventoryCountries(
+      settings["theoremreach_inventory_countries_json"],
+    );
+    let inventory = parseTheoremReachInventory(
+      settings["theoremreach_inventory_json"],
+    );
+    let cursor = theoremReachInventoryCursorFrom(settings);
+    if (countries.length > 0) cursor %= countries.length;
+    // Start of a pass (or first ever run): refresh the country list
+    // so new TheoremReach countries join on their own. On failure the
+    // old list stays — unless nothing was ever seeded, in which case
+    // there is nothing to sweep yet and the next tick retries.
+    if (countries.length === 0 || cursor === 0) {
+      const fresh = await theoremReachFetchCountries(secret, apiKey);
+      if (fresh && fresh.length > 0) {
+        countries = fresh;
+        await saveSetting(
+          db,
+          "theoremreach_inventory_countries_json",
+          JSON.stringify(countries),
+        );
+        const kept = new Map(inventory.map((a) => [a.countryCode, a]));
+        const now = new Date().toISOString();
+        inventory = countries.map(
+          (c) =>
+            kept.get(c.code) ?? {
+              countryId: c.id,
+              countryCode: c.code,
+              countryName: c.name,
+              count: 0,
+              totalCents: 0,
+              updatedAt: now,
+            },
+        );
+        await saveSetting(
+          db,
+          "theoremreach_inventory_json",
+          JSON.stringify(inventory),
+        );
+      } else if (countries.length === 0) {
+        return;
+      }
+    }
+    if (countries.length === 0) return;
+    cursor %= countries.length;
+    const slice: TheoremReachInventoryCountry[] = [];
+    for (let i = 0; i < THEOREMREACH_INVENTORY_SLICE; i++) {
+      const c = countries[(cursor + i) % countries.length];
+      if (c) slice.push(c);
+    }
+    const nextCursor =
+      (cursor + THEOREMREACH_INVENTORY_SLICE) % countries.length;
+    for (
+      let i = 0;
+      i < slice.length;
+      i += THEOREMREACH_INVENTORY_CONCURRENCY
+    ) {
+      const batch = slice.slice(i, i + THEOREMREACH_INVENTORY_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map((c) =>
+          theoremReachFetchCountryAggregate(
+            secret,
+            apiKey,
+            c.id,
+            sharePct,
+          ).catch(() => null),
+        ),
+      );
+      const now = new Date().toISOString();
+      for (let k = 0; k < batch.length; k++) {
+        const res = results[k];
+        const c = batch[k];
+        if (!res || !c) continue;
+        const next = {
+          countryId: c.id,
+          countryCode: c.code,
+          countryName: c.name,
+          count: res.count,
+          totalCents: res.totalCents,
+          updatedAt: now,
+        };
+        const idx = inventory.findIndex((a) => a.countryCode === c.code);
+        if (idx >= 0) inventory[idx] = next;
+        else inventory.push(next);
+      }
+    }
+    await saveSetting(
+      db,
+      "theoremreach_inventory_json",
+      JSON.stringify(inventory),
+    );
+    await saveSetting(
+      db,
+      "theoremreach_inventory_cursor",
+      String(nextCursor),
+    );
+    if (nextCursor === 0)
+      await saveSetting(
+        db,
+        "theoremreach_inventory_at",
+        new Date().toISOString(),
+      );
+  } catch {
+    // Best-effort background work — never break the Admin call.
+  } finally {
+    theoremReachInventoryRunning = false;
   }
 }
 
@@ -9882,6 +10253,12 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({
       surveys: z.object({
+        // One box per survey partner (owner order 2026-12-03): each
+        // partner's own per-country list lives inside its own box —
+        // there is no shared "Per country" section any more. A
+        // partner's byCountry entry carries its own surveys for that
+        // country (catalogue sources); TheoremReach entries carry
+        // counts + totals only, no individual rows (aggregates).
         sources: z.array(
           z.object({
             key: z.string(),
@@ -9891,14 +10268,14 @@ export const Actions = {
             countries: z.array(z.string()),
             count: z.number(),
             totalCents: z.number(),
-            items: z.array(manyWaysGameShape),
-          }),
-        ),
-        byCountry: z.array(
-          z.object({
-            countryCode: z.string(),
-            count: z.number(),
-            totalCents: z.number(),
+            byCountry: z.array(
+              z.object({
+                countryCode: z.string(),
+                count: z.number(),
+                totalCents: z.number(),
+                items: z.array(manyWaysGameShape),
+              }),
+            ),
           }),
         ),
       }),
@@ -9927,14 +10304,23 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireAdmin(ctx, args.adminToken);
       // Fresh survey catalogue on open (one call per enumerable row —
-      // right now there are none, so this is instant); games keep
-      // sweeping in the background.
+      // right now there are none, so this is instant); games and the
+      // TheoremReach per-country inventory keep sweeping in the
+      // background.
       await manyWaysRefreshSurveyCatalog(db);
       void manyWaysRefreshSlice(db);
+      void manyWaysRefreshTheoremReachInventory(db);
       manyWaysStartSweepTimer(db);
       const fresh = await getSettings(db);
       const gameCatalog = manyWaysCatalogFrom(fresh);
       const surveyCatalog = parseManyWaysCatalog(fresh["surveys_catalog_json"]);
+      // TheoremReach per-country aggregates (one row per country —
+      // counts + user-share totals only, never individual surveys).
+      // They only show while a live TheoremReach survey row exists
+      // in Admin: removing the row hides its inventory on its own.
+      const trInventory = parseTheoremReachInventory(
+        fresh["theoremreach_inventory_json"],
+      );
       const allCountries = Object.keys(COUNTRY_MAIN_CURRENCY).sort();
       const codesOf = (countries: string): string[] =>
         countries === "ALL"
@@ -9944,7 +10330,13 @@ export const Actions = {
               .map((c) => c.trim().toUpperCase())
               .filter((c) => c !== "");
 
-      // ---- Surveys: one source per live survey row ----
+      // ---- Surveys: one source per live survey row, each with its
+      // OWN per-country list inside its own box (owner order
+      // 2026-12-03 — no shared "Per country" section any more).
+      // Catalogue sources contribute their items per country
+      // (price = that country's own price, as in the games views);
+      // TheoremReach contributes its aggregates (counts + totals
+      // only — a country with 0 surveys still lists, with its name).
       const surveyRows = await db
         .select()
         .from(schema.contentItems)
@@ -9958,35 +10350,69 @@ export const Actions = {
       const surveySources = surveyRows.map((row) => {
         const kind = surveySourceKind(row);
         const name = row.provider || row.title;
+        const rowKey = partnerKeyOf(row.provider, row.title);
+        const isTR =
+          rowKey.includes("theoremreach") || rowKey.includes("theorem reach");
+        const trAgg = isTR ? trInventory : [];
         const items = surveyCatalog.filter((g) => g.provider === name);
-        const countries = [...new Set(items.flatMap((g) => g.countries))].sort();
+        const perCountry = new Map<
+          string,
+          { count: number; totalCents: number; items: ManyWaysGame[] }
+        >();
+        for (const g of items)
+          for (const cc of Object.keys(g.prices)) {
+            const price = g.prices[cc] ?? 0;
+            const e = perCountry.get(cc) ?? { count: 0, totalCents: 0, items: [] };
+            e.count += 1;
+            e.totalCents += price;
+            e.items.push({ ...g, payoutCents: price, priceCountry: cc });
+            perCountry.set(cc, e);
+          }
+        for (const a of trAgg) {
+          const e = perCountry.get(a.countryCode) ?? {
+            count: 0,
+            totalCents: 0,
+            items: [],
+          };
+          e.count += a.count;
+          e.totalCents += a.totalCents;
+          perCountry.set(a.countryCode, e);
+        }
+        const byCountry = [...perCountry.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([countryCode, e]) => ({ countryCode, ...e }));
+        // Header roll-up counts DISTINCT surveys (a catalogue survey
+        // stamped onto several countries counts once here, even
+        // though it appears in each of those countries' lists below);
+        // TheoremReach aggregates have no distinct rows, so their
+        // per-country counts add up as-is.
+        const distinctCount =
+          items.length + trAgg.reduce((sum, a) => sum + a.count, 0);
+        const distinctTotal =
+          items.reduce((sum, g) => sum + g.payoutCents, 0) +
+          trAgg.reduce((sum, a) => sum + a.totalCents, 0);
+        // hasFeed is true when the source feeds the inventory at
+        // all — individual rows (catalogue) or aggregates
+        // (TheoremReach). While TheoremReach aggregates are still
+        // being collected, the box says so instead of showing the
+        // old wall-link note.
+        const hasFeed = kind.enumerable || trAgg.length > 0;
+        const note = hasFeed
+          ? null
+          : kind.aggregate
+            ? "TheoremReach per-country inventory is still being collected in the background — check back soon."
+            : kind.reason;
         return {
-          key: partnerKeyOf(row.provider, row.title),
+          key: rowKey,
           name,
-          hasFeed: kind.enumerable,
-          note: kind.reason,
-          countries,
-          count: items.length,
-          totalCents: items.reduce((sum, g) => sum + g.payoutCents, 0),
-          items: items.map((g) => ({
-            key: g.key,
-            offerId: g.offerId,
-            provider: g.provider,
-            title: g.title,
-            imageUrl: g.imageUrl,
-            payoutCents: g.payoutCents,
-            priceCountry: g.priceCountry,
-          })),
+          hasFeed,
+          note,
+          countries: byCountry.map((c) => c.countryCode),
+          count: distinctCount,
+          totalCents: distinctTotal,
+          byCountry,
         };
       });
-      const surveyByCountry = new Map<string, { count: number; totalCents: number }>();
-      for (const g of surveyCatalog)
-        for (const cc of Object.keys(g.prices)) {
-          const e = surveyByCountry.get(cc) ?? { count: 0, totalCents: 0 };
-          e.count += 1;
-          e.totalCents += g.prices[cc] ?? 0;
-          surveyByCountry.set(cc, e);
-        }
 
       // ---- Games: one view per live game partner ----
       const gameRows = await db
@@ -10105,9 +10531,6 @@ export const Actions = {
       return {
         surveys: {
           sources: surveySources,
-          byCountry: [...surveyByCountry.entries()]
-            .sort((a, b) => a[0].localeCompare(b[0]))
-            .map(([countryCode, e]) => ({ countryCode, ...e })),
         },
         games: { partners: gamePartners },
         catalogAt:
