@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
@@ -23,7 +23,6 @@ type NetworkInfo,
 } from "./lib";
 import { Dashboard, type DashboardTab } from "./Dashboard";
 import { Admin } from "./Admin";
-import squirrelMascotHero from "./assets/squirrel-mascot-hero.webp";
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
 
 
@@ -32,16 +31,120 @@ type ContentItem = HomeData["featuredGames"][number];
 
 export type StaticPage = "about" | "privacy" | "terms" | "contact" | "faq" | "cookies" | "forum" | "testimonials" | "careers";
 
+// Pre-login amounts are always USD (owner order 2026-12-02) — the
+// carousel shows dollars like the RewardJoy video, with trailing zeros
+// trimmed the way Playtime card prices are shown ($10, $2.45).
+function fmtGamePrice(cents: number): string {
+  const v = (cents / 100).toFixed(2);
+  return "$" + v.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
+type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number];
+
+// Sign-in page games carousel (owner order 2026-12-02): the landing page's game
+// carousel, modelled on RewardJoy's — a card with the game picture, the
+// name below it, and the payout below the name, same look and box size.
+// It AUTO-ADVANCES on its own (one card every 2.5s, wrapping to the
+// start) AND the user can swipe/scroll it manually — touching it pauses
+// the auto-advance for 6s. Tapping a game takes the user to sign-in:
+// earning needs an account.
+function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const resumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopAuto = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (resumeRef.current) {
+      clearTimeout(resumeRef.current);
+      resumeRef.current = null;
+    }
+  }, []);
+  const startAuto = useCallback(() => {
+    stopAuto();
+    timerRef.current = setInterval(() => {
+      const track = trackRef.current;
+      if (!track || document.hidden) return;
+      if (track.scrollWidth <= track.clientWidth + 4) return;
+      const first = track.firstElementChild as HTMLElement | null;
+      const step = (first?.offsetWidth ?? 110) + 12;
+      if (track.scrollLeft + track.clientWidth >= track.scrollWidth - 4) {
+        track.scrollTo({ left: 0, behavior: "smooth" });
+      } else {
+        track.scrollBy({ left: step, behavior: "smooth" });
+      }
+    }, 2500);
+  }, [stopAuto]);
+  useEffect(() => {
+    if (games.length === 0) return;
+    startAuto();
+    return stopAuto;
+  }, [games.length, startAuto, stopAuto]);
+  const pauseForUser = useCallback(() => {
+    stopAuto();
+    resumeRef.current = setTimeout(startAuto, 6000);
+  }, [startAuto, stopAuto]);
+  const goSignup = useCallback(() => {
+    document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
+  }, []);
+  // NO heading on this section (owner correction 2026-12-02): the
+  // carousel shows with no title text at all above it.
+  return (
+    <div>
+      <div
+        ref={trackRef}
+        onPointerDown={pauseForUser}
+        onTouchStart={pauseForUser}
+        className="mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {games.map((g) => (
+          <button
+            key={g.key}
+            type="button"
+            onClick={goSignup}
+            className="w-[110px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)]"
+          >
+            {g.imageUrl ? (
+              <img
+                src={g.imageUrl}
+                alt={g.title}
+                loading="lazy"
+                className="aspect-square w-full rounded-xl object-cover"
+              />
+            ) : (
+              <div className="aspect-square w-full rounded-xl bg-[var(--surface-2)]" />
+            )}
+            <p className="mt-2 truncate text-[13px] font-semibold leading-snug text-[var(--text)]">
+              {g.title}
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--brand)]">
+              {fmtGamePrice(g.payoutCents)}
+            </p>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------- sign-in card
 
 export function SignInCard({
   googleClientId,
   onSignedIn,
   compact, onOpenLegal,
+  signupCount24h,
 }: {
   googleClientId: string;
   onSignedIn: (token: string) => void;
   compact?: boolean; onOpenLegal?: (page: "terms" | "privacy") => void;
+  // "Sign ups in the past 24 hours" (owner order 2026-12-02): the
+  // REAL count of verified signups in the last 24 hours, from
+  // getPublicHome — null when the Admin toggle is OFF, so the line
+  // shows nowhere at all. Exact number, never "+" and never rounded.
+  signupCount24h?: number | null;
 }) {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -393,13 +496,13 @@ export function SignInCard({
   }
 
   return (
-    <div className={compact ? "" : "rounded-3xl bg-[var(--surface)] p-5 shadow-xl shadow-black/5 ring-1 ring-[var(--border)] sm:p-6"}>
+    <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_12px_40px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
       {!compact && (
         <>
-          <p className="font-display text-lg font-bold text-[var(--text)]">
+          <p className="text-center font-display text-[28px] font-extrabold leading-tight text-[var(--text)]">
             Start earning in seconds
           </p>
-          <p className="mt-1 text-sm text-[var(--dim)]">
+          <p className="mt-2 text-center text-sm text-[var(--dim)] sm:text-base">
             {showEmail
               ? "Sign up or log in with your email and a password. Email sign-up needs a 6-digit code we send you."
               : "Sign up or log in with Google, or with your email and a password. Email sign-up needs a 6-digit code we send you."}
@@ -411,6 +514,13 @@ export function SignInCard({
         <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
           {formError}
         </p>
+      )}
+      {!showEmail && (
+        <div className="mt-4 flex items-center gap-3" aria-hidden="true">
+          <span className="h-px flex-1 bg-[var(--border)]" />
+          <span className="text-sm text-[var(--dim)]">or</span>
+          <span className="h-px flex-1 bg-[var(--border)]" />
+        </div>
       )}
       {!showEmail ? (
         <button
@@ -425,7 +535,7 @@ export function SignInCard({
             setEmailView("main");
             setShowEmail(true);
           }}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
         >
           {Icons.mail("h-5 w-5")} Continue with email
         </button>
@@ -482,16 +592,16 @@ export function SignInCard({
             {emailMode === "signup" && (
               <div>
                 <label htmlFor="email-username" className="text-sm font-semibold">Username</label>
-                <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value)} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]" />
+                <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value)} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
               <label htmlFor="email-addr" className="text-sm font-semibold">Email</label>
-              <input id="email-addr" type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]" />
+              <input id="email-addr" type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
             </div>
             <div>
               <label htmlFor="email-pass" className="text-sm font-semibold">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span>}</label>
-              <input id="email-pass" type="password" value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]" />
+              <input id="email-pass" type="password" value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               {emailMode === "signup" && (
                 <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
@@ -502,7 +612,7 @@ export function SignInCard({
               type="button"
               onClick={submitEmailMain}
               disabled={emailSignUp.isPending || emailSignIn.isPending}
-              className="w-full rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+              className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
             >
               {emailSignUp.isPending || emailSignIn.isPending
                 ? "Please wait…"
@@ -547,7 +657,7 @@ export function SignInCard({
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
               placeholder="123456"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-center text-lg font-bold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-bold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
             />
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
               Check your inbox or spam folder.
@@ -556,7 +666,7 @@ export function SignInCard({
           {codePurpose === "reset" && (
             <div>
               <label htmlFor="email-newpass" className="text-sm font-semibold">New password <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span></label>
-              <input id="email-newpass" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]" />
+              <input id="email-newpass" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
               </p>
@@ -566,7 +676,7 @@ export function SignInCard({
             type="button"
             onClick={submitCode}
             disabled={verifyCode.isPending || resetPass.isPending}
-            className="w-full rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
             {verifyCode.isPending || resetPass.isPending
               ? "Please wait…"
@@ -624,7 +734,7 @@ export function SignInCard({
           </p>
           <div>
             <label htmlFor="forgot-email" className="text-sm font-semibold">Email</label>
-            <input id="forgot-email" type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]" />
+            <input id="forgot-email" type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
           </div>
           <button
             type="button"
@@ -638,7 +748,7 @@ export function SignInCard({
               forgotRequest.mutate();
             }}
             disabled={forgotRequest.isPending}
-            className="w-full rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
             {forgotRequest.isPending ? "Please wait…" : "Send reset code"}
           </button>
@@ -701,6 +811,11 @@ export function SignInCard({
             </button>
           </div>
         </div>
+      )}
+      {!showEmail && signupCount24h != null && (
+        <p className="mt-4 text-center text-sm text-[var(--dim)]">
+          {signupCount24h} sign ups in the past 24 hours
+        </p>
       )}
       <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
         {showEmail
@@ -918,7 +1033,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
     title: "About Us",
     body: [
       "TapOne is a rewards website. Members play games, complete offers and answer surveys from our partner networks, and earn real dollars for every completed task.",
-      "You keep 70% of every offer payout — TapOne keeps 30%. Earnings are tracked in dollars only, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
+      "Earnings are tracked in dollars only, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
       "New offerwalls, surveys and games are added as our partners approve them, so the catalogue keeps growing over time.",
     ],
   },
@@ -1042,7 +1157,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   terms: {
     title: "Terms of Service",
     body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real dollars for every completed task. All amounts are in US dollars (USD) only — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "You keep 70% of every offer, survey and game payout, in dollars. TapOne keeps 30%.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
+      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real dollars for every completed task. All amounts are in US dollars (USD) only — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in dollars.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
       { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Easypaisa and JazzCash in Pakistan, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
       { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
        
@@ -1051,7 +1166,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   faq: {
     title: "FAQ",
     body: [
-      "How do I earn? Sign in, complete offers, surveys and games from our partners, and 70% of every payout lands in your TapOne balance in dollars.",
+      "How do I earn? Sign in, complete offers, surveys and games from our partners, and your earnings land in your TapOne balance in dollars.",
       "How do I withdraw? Reach the minimum withdrawal and request a payout to one of the payment methods shown in your account. Requests are reviewed and paid manually.",
       "Why do I see these payment methods? Offers and payment methods are matched to your account from your sign-in connection, so what you see is picked for you automatically.",
     ],
@@ -1165,9 +1280,34 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     };
   }, [token]);
 
+  // The visitor's own country (same browser lookup SignInCard uses)
+  // — only so the DEFAULT carousel (before the owner picks 7) shows
+  // Playtime games for their country. Picks need no country at all.
+  const [landingNetwork, setLandingNetwork] = useState<NetworkInfo | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void detectNetworkClient().then((info) => {
+      if (alive) setLandingNetwork(info);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const home = useQuery({
     queryKey: ["public-home"],
     queryFn: () => api.getPublicHome({}),
+  });
+
+  // Sign-in page games carousel (owner order 2026-12-02): the owner's
+  // Admin picks when he has picked 7, else any 7 live Playtime games
+  // for the visitor's own country. Refetches once the visitor's
+  // country is known (detectNetworkClient above) so the default 7
+  // match their country.
+  const manyWays = useQuery({
+    queryKey: ["many-ways", landingNetwork?.countryCode ?? ""],
+    queryFn: () =>
+      api.getManyWaysGames({ countryCode: landingNetwork?.countryCode ?? undefined }),
   });
 
   if (hash.startsWith("#/admin")) {
@@ -1189,6 +1329,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             </button>
             <SignInCard
               googleClientId={home.data?.googleClientId ?? ""}
+              signupCount24h={home.data?.signupCount24h ?? null}
               onSignedIn={(t) => setToken(t)} onOpenLegal={openLegal}
             />
           </main>
@@ -1230,8 +1371,11 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="#ffffff" />
 
-      {/* header — white, like RewardJoy */}
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
+      {/* header — white, like RewardJoy; STICKY (owner order
+          2026-12-02, modelled on RewardJoy): the logo + Sign in /
+          Start earning now stay pinned at the top no matter how far
+          the user scrolls down the login page. */}
+      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3">
           <Wordmark />
           {memberChrome ? (
@@ -1262,7 +1406,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
       </header>
 
       {/* hero — centred Earn Smarter, mascot, sign-up / login right here */}
-      <section className="mx-auto grid w-full max-w-6xl gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-2 lg:items-center" aria-label="Earn Smarter">
+      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-2 lg:items-center" aria-label="Earn Smarter">
         <div className="text-center lg:col-start-2 lg:text-left">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
           <h1 className="mt-2 font-display text-[40px] font-extrabold leading-[1.05] text-[var(--ink)] sm:text-6xl">
@@ -1273,8 +1417,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             real users
           </p>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)] lg:mx-0">
-            You keep <strong className="text-[var(--text)]">70% of every payout</strong>,
-            in dollars only — no coins, no confusing points.
+            You keep your earnings in <strong className="text-[var(--text)]">dollars only</strong> — no coins, no confusing points.
           </p>
           <a
             href="#signup"
@@ -1288,29 +1431,28 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             </span>
           </div>
         </div>
-        <div id="signup" className="lg:col-start-2">
+        <div id="signup" className="scroll-mt-24 lg:col-start-2">
           <p className="mb-2 text-center font-display text-sm font-bold uppercase tracking-wide text-[var(--dim)] lg:text-left">
             Sign up / Log in
           </p>
           <SignInCard
             googleClientId={home.data?.googleClientId ?? ""}
+            signupCount24h={home.data?.signupCount24h ?? null}
             onOpenLegal={openLegal} onSignedIn={(t) => {
               setToken(t);
               goApp();
             }}
           />
         </div>
-        <div className="lg:col-start-1 lg:row-start-1 lg:row-span-2">
-          <img
-            src={squirrelMascotHero}
-            alt="TapOne squirrel mascot waving, with gold coins floating around it"
-            width={448}
-            height={448}
-            fetchPriority="high"
-            loading="eager"
-            decoding="async"
-            className="mx-auto w-full max-w-sm rounded-3xl lg:max-w-md"
-          />
+        {/* Sign-in page games carousel (owner order 2026-12-02): the big squirrel
+            hero picture stood here — it is gone, replaced by the game
+            carousel. The header squirrel logo and the favicon are NOT
+            touched. When the feed has no games yet, this cell stays
+            empty rather than showing a broken section. */}
+        <div className="mx-auto w-full max-w-sm lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:max-w-none">
+          {manyWays.data && manyWays.data.games.length > 0 && (
+            <ManyWaysToEarn games={manyWays.data.games} />
+          )}
         </div>
       </section>
 
@@ -1353,7 +1495,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                   {
                     n: "2",
                     title: "Complete offers & play",
-                    text: "Pick an offerwall, survey or game and finish the task. When the partner confirms, 70% of the payout lands in your balance.",
+                    text: "Pick an offerwall, survey or game and finish the task. When the partner confirms, your payout lands in your balance.",
                   },
                   {
                     n: "3",
@@ -1380,8 +1522,8 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                     a: "With the Google button at the top of this page, or with your email and a password — email sign-up needs a 6-digit code we send you.",
                   },
                   {
-                    q: "How much of each payout do I keep?",
-                    a: "You keep 70% of every offer, survey and game payout, in dollars. TapOne keeps 30%.",
+                    q: "How are payouts paid?",
+                    a: "Offer, survey and game payouts are paid to you in dollars.",
                   },
                   {
                     q: "When can I withdraw?",
