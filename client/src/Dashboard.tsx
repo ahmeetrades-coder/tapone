@@ -16,6 +16,17 @@ import {
 import { CONTEST_UNLOCK_CENTS, contestUnlockProgress, isContestUnlocked } from "./contestGate";
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
 import { fileToBase64 } from "@hatch/space-sdk/client";
+import {
+  checkFaceStep,
+  computeBaseline,
+  isHoldComplete,
+  isTooDark,
+  measureFacePose,
+  sampleVideoBrightness,
+  FACE_STEP_IDS,
+  type FacePose,
+  type PoseBaseline,
+} from "./facePose";
 import { FooterThemePill, Wordmark } from "./App";
 import gemBlockPuzzleClean from "./assets/gem-block-puzzle-clean.webp";
 import affiliateContestIcon from "./assets/affiliate-contest-icon.png";
@@ -96,11 +107,24 @@ function StatusChip({ status }: { status: "pending" | "approved" | "rejected" | 
 // Face verification scan screen (owner order 2026-12-02): TapOne's own
 // camera capture — NO third-party face-scan service and NO automatic
 // face-match verdict. A round-circle overlay guides the user: bring
-// the face closer, then turn left, right, up, down. When the steps
-// finish the photo is taken and sent automatically — there is no
-// submit button. The owner reviews the picture in Admin and decides;
-// the user sees a blue tick + "review within 24 hours" right after
-// sending. A photo upload is offered when the camera is unavailable.
+// the face closer, then turn left, right, up, down. Each step advances
+// ONLY when the real head movement is measured live from the camera
+// (on-device MediaPipe Face Landmarker — no video is sent anywhere
+// for the check; see facePose.ts). There is NO timer advance: if the
+// movement is not done, the step waits. FACE-ONLY (owner order
+// 2026-12-02 ~02:42 PST): anything other than the user's own live
+// face — an object, a photo held up, no face at all — never advances
+// a step, because no face landmarks means no step check can pass.
+// LIGHTING (same order): while the face is too dark to see clearly,
+// the screen says to move somewhere brighter and nothing advances
+// until the light is good again (frame luminance check, facePose.ts).
+// One photo is captured at the end of EACH direction step (left,
+// right, up, down — the closer step takes no photo) and all four are
+// sent together at the end.
+// The owner reviews the four pictures in Admin and decides; the user
+// sees a blue tick + "review within 24 hours" right after sending.
+// There is no photo-upload option — only the camera face scan.
+// If the camera cannot start, the user can only retry "Start face scan".
 const FACE_SCAN_STEPS = [
   "Bring your face closer",
   "Slowly turn your head left",
@@ -109,26 +133,124 @@ const FACE_SCAN_STEPS = [
   "Slowly tilt your head down",
 ] as const;
 
+// On-device face detection for the liveness check (MediaPipe Face
+// Landmarker). Loaded at runtime from the MediaPipe CDN — NO new npm
+// dependency, nothing is bundled. The check runs ON THE PHONE ITSELF:
+// no video is sent anywhere for it. Only the four still photos are
+// sent to TapOne Admin at the end, exactly as before, and the verdict
+// stays the owner's manual Admin review — there is no automatic
+// face-match verdict. The model is cached after the first load, so a
+// retry does not download it again. If the model cannot load (no
+// connection, CDN blocked), the scan shows an error + retry and NEVER
+// advances a step.
+type FaceLandmarkerLike = {
+  detectForVideo: (
+    video: HTMLVideoElement,
+    timestamp: number,
+  ) => { faceLandmarks?: Array<Array<{ x: number; y: number; z?: number }>> };
+  close: () => void;
+};
+
+type TasksVisionModule = {
+  FilesetResolver: {
+    forVisionTasks: (wasmPath: string) => Promise<unknown>;
+  };
+  FaceLandmarker: {
+    createFromOptions: (
+      vision: unknown,
+      options: Record<string, unknown>,
+    ) => Promise<FaceLandmarkerLike>;
+  };
+};
+
+let cachedLandmarker: FaceLandmarkerLike | null = null;
+let landmarkerLoading: Promise<FaceLandmarkerLike> | null = null;
+
+async function loadFaceLandmarker(): Promise<FaceLandmarkerLike> {
+  if (cachedLandmarker) return cachedLandmarker;
+  if (landmarkerLoading) return landmarkerLoading;
+  landmarkerLoading = (async () => {
+    // The URLs are built at runtime (not a static import) so the
+    // bundler leaves them alone — the phone's browser fetches them
+    // on demand.
+    const cdnBase = ["https://cdn.jsdelivr.net", "npm/@mediapipe/tasks-vision@0.10.14"].join("/");
+    const tasksVision = (await import([cdnBase, "vision_bundle.mjs"].join("/"))) as unknown as TasksVisionModule;
+    const wasmPath = [cdnBase, "wasm"].join("/");
+    const modelPath =
+      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+    const vision = await tasksVision.FilesetResolver.forVisionTasks(wasmPath);
+    const options = (delegate: string) => ({
+      baseOptions: { modelAssetPath: modelPath, delegate },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+    try {
+      cachedLandmarker = await tasksVision.FaceLandmarker.createFromOptions(vision, options("GPU"));
+    } catch {
+      // Some phones/browsers cannot run the GPU delegate — CPU works
+      // everywhere, just a little slower.
+      cachedLandmarker = await tasksVision.FaceLandmarker.createFromOptions(vision, options("CPU"));
+    }
+    return cachedLandmarker;
+  })();
+  try {
+    return await landmarkerLoading;
+  } catch (e) {
+    landmarkerLoading = null;
+    throw e;
+  }
+}
+
 function FaceVerificationScreen({ token, onClose }: { token: string; onClose: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const timerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const landmarkerRef = useRef<FaceLandmarkerLike | null>(null);
+  const baselineRef = useRef<PoseBaseline | null>(null);
+  const baselineSamplesRef = useRef<FacePose[]>([]);
+  const holdSinceRef = useRef<number | null>(null);
+  const stepRef = useRef(0);
+  const finishedRef = useRef(false);
+  const lastDetectRef = useRef(0);
+  // Lighting check (owner order 2026-12-02 ~02:42 PST): a scratch
+  // canvas for sampling the video frame's brightness, the last
+  // sample time, and the last result (mirrored in state for the
+  // message — the ref is what the loop reads every frame).
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastBrightnessRef = useRef(0);
+  const tooDarkRef = useRef(false);
+  // Captured direction photos, in step order (left, right, up, down).
+  // The closer step takes no photo. Sent together at the end.
+  const photosRef = useRef<{ direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string }[]>([]);
   const [step, setStep] = useState(0);
   const [started, setStarted] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [faceFound, setFaceFound] = useState(true);
+  const [tooDark, setTooDark] = useState(false);
+  const [stepHint, setStepHint] = useState<string | null>(null);
+  const [sendFailed, setSendFailed] = useState(false);
 
   const stopCamera = () => {
-    if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    timerRef.current = null;
+    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    landmarkerRef.current = null;
+    baselineRef.current = null;
+    baselineSamplesRef.current = [];
+    holdSinceRef.current = null;
+    finishedRef.current = false;
+    photosRef.current = [];
   };
   useEffect(() => stopCamera, []);
 
@@ -140,23 +262,9 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     }
   }, [started]);
 
-  const sendPhoto = async (dataBase64: string, mimeType: string) => {
-    setSending(true);
-    setError(null);
-    try {
-      await api.submitFaceVerification({ token, imageDataBase64: dataBase64, imageMimeType: mimeType });
-      stopCamera();
-      setSent(true);
-      void queryClient.invalidateQueries({ queryKey: ["withdraw-info", token] });
-      void queryClient.invalidateQueries({ queryKey: ["me", token] });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send the photo — please try again.");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const captureFromCamera = async () => {
+  // Takes ONE still photo from the live camera (no submit). Used at the
+  // end of each direction step, once that step's movement is verified.
+  const capturePhoto = async (): Promise<{ dataBase64: string; mimeType: string }> => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.videoWidth === 0)
@@ -173,45 +281,190 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     const base64 = dataUrl.split(",")[1] ?? "";
     if (!base64) throw new Error("Could not take the photo — please try again.");
-    await sendPhoto(base64, "image/jpeg");
+    return { dataBase64: base64, mimeType: "image/jpeg" };
+  };
+
+  // Sends all four direction photos together. On failure the photos
+  // are kept, so "Try sending again" re-sends them without re-doing
+  // the scan.
+  const submitPhotos = async (
+    photos: { direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string }[],
+  ) => {
+    setSending(true);
+    setError(null);
+    setSendFailed(false);
+    try {
+      await api.submitFaceVerification({
+        token,
+        photos: photos.map((p) => ({ direction: p.direction, imageDataBase64: p.dataBase64, imageMimeType: p.mimeType })),
+      });
+      stopCamera();
+      setSent(true);
+      void queryClient.invalidateQueries({ queryKey: ["withdraw-info", token] });
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+    } catch (e) {
+      setSendFailed(true);
+      setError(e instanceof Error ? e.message : "Could not send the photos — please try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const goToStep = (i: number) => {
+    stepRef.current = i;
+    setStep(i);
+    holdSinceRef.current = null;
+  };
+
+  // All steps genuinely done: submit the four captured photos.
+  const finishScan = () => {
+    if (finishedRef.current || sending) return;
+    finishedRef.current = true;
+    void submitPhotos(photosRef.current);
+  };
+
+  // The liveness loop: runs on the live video, ~10 checks a second.
+  // A step advances ONLY when its real movement is measured AND held
+  // for HOLD_MS. On any failure — no face, model error, detection
+  // error — the step simply waits; NOTHING here auto-advances.
+  const tick = () => {
+    rafRef.current = requestAnimationFrame(tick);
+    const video = videoRef.current;
+    const landmarker = landmarkerRef.current;
+    if (!streamRef.current || !video || !landmarker || video.readyState < 2 || video.videoWidth === 0) return;
+    const now = performance.now();
+    // Lighting check (owner order 2026-12-02 ~02:42 PST): the face
+    // must be clearly visible. Re-checked twice a second; while it
+    // is too dark NOTHING advances — no step, no capture, no submit —
+    // and the screen tells the user to move somewhere brighter. The
+    // message clears on its own as soon as the light is good. A
+    // sampling failure (null) never blocks: the face detection below
+    // still gates the steps.
+    if (now - lastBrightnessRef.current >= 500) {
+      lastBrightnessRef.current = now;
+      if (!sampleCanvasRef.current) sampleCanvasRef.current = document.createElement("canvas");
+      const mean = sampleVideoBrightness(video, sampleCanvasRef.current);
+      const dark = mean !== null && isTooDark(mean);
+      if (tooDarkRef.current !== dark) {
+        tooDarkRef.current = dark;
+        setTooDark(dark);
+      }
+    }
+    if (tooDarkRef.current) {
+      holdSinceRef.current = null;
+      return;
+    }
+    if (now - lastDetectRef.current < 100) return;
+    lastDetectRef.current = now;
+    let landmarks: Array<{ x: number; y: number; z?: number }> | null = null;
+    try {
+      const res = landmarker.detectForVideo(video, now);
+      landmarks = res.faceLandmarks?.[0] ?? null;
+    } catch {
+      return; // Detection hiccup: keep waiting, never advance.
+    }
+    const pose = landmarks ? measureFacePose(landmarks) : null;
+    if (!pose) {
+      setFaceFound(false);
+      holdSinceRef.current = null;
+      return;
+    }
+    setFaceFound(true);
+    // Calibrate a per-user baseline from the first steady frames.
+    if (!baselineRef.current) {
+      baselineSamplesRef.current.push(pose);
+      if (baselineSamplesRef.current.length >= 8) {
+        baselineRef.current = computeBaseline(baselineSamplesRef.current);
+      }
+      return;
+    }
+    const stepId = FACE_STEP_IDS[stepRef.current] ?? FACE_STEP_IDS[0]!;
+    const check = checkFaceStep(stepId, pose, baselineRef.current);
+    if (check !== "ok") {
+      // "too-far" (face too small for a turn) gets a hint; anything
+      // else just waits with no progress.
+      setStepHint((prev) => {
+        const hint = check === "too-far" ? "Move a little closer." : null;
+        return prev === hint ? prev : hint;
+      });
+      holdSinceRef.current = null;
+      return;
+    }
+    setStepHint((prev) => (prev === null ? prev : null));
+    if (holdSinceRef.current == null) holdSinceRef.current = now;
+    if (!isHoldComplete(holdSinceRef.current, now)) return;
+    holdSinceRef.current = null;
+    // Movement verified + held: for a direction step, capture its
+    // photo now; the closer step takes no photo.
+    if (stepId !== "closer") {
+      void capturePhoto()
+        .then((photo) => {
+          photosRef.current.push({ direction: stepId, ...photo });
+          const next = stepRef.current + 1;
+          if (next >= FACE_SCAN_STEPS.length) finishScan();
+          else goToStep(next);
+        })
+        .catch((e) => {
+          // Photo failed: stay on this step — the movement is still
+          // verified, so the loop re-holds and re-tries the capture
+          // on its own.
+          setError(e instanceof Error ? e.message : "Could not take the photo — please try again.");
+        });
+      return;
+    }
+    const next = stepRef.current + 1;
+    if (next >= FACE_SCAN_STEPS.length) finishScan();
+    else goToStep(next);
+  };
+
+  const startLoop = () => {
+    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    lastDetectRef.current = 0;
+    rafRef.current = requestAnimationFrame(tick);
   };
 
   const startCamera = async () => {
+    stopCamera();
     setError(null);
     setCameraError(null);
+    setSendFailed(false);
+    setModelState("idle");
+    setFaceFound(true);
+    setTooDark(false);
+    setStepHint(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
         audio: false,
       });
       streamRef.current = stream;
-      setStarted(true);
+      baselineRef.current = null;
+      baselineSamplesRef.current = [];
+      holdSinceRef.current = null;
+      finishedRef.current = false;
+      tooDarkRef.current = false;
+      lastBrightnessRef.current = 0;
+      photosRef.current = [];
+      stepRef.current = 0;
       setStep(0);
-      // One guided step every ~2.5 seconds; after the last step the
-      // photo is taken and sent automatically.
-      const advance = (i: number) => {
-        if (i >= FACE_SCAN_STEPS.length) {
-          void captureFromCamera().catch((e) => {
-            setError(e instanceof Error ? e.message : "Could not take the photo — please try again.");
-          });
-          return;
-        }
-        setStep(i);
-        timerRef.current = window.setTimeout(() => advance(i + 1), 2500);
-      };
-      timerRef.current = window.setTimeout(() => advance(1), 2500);
+      setStarted(true);
+      // Load the on-device face model, then start the liveness loop.
+      // If the model cannot load, the scan shows an error + retry and
+      // NEVER advances a step.
+      setModelState("loading");
+      try {
+        const landmarker = await loadFaceLandmarker();
+        if (!streamRef.current) return; // user closed the screen while loading
+        landmarkerRef.current = landmarker;
+        setModelState("ready");
+        startLoop();
+      } catch {
+        landmarkerRef.current = null;
+        setModelState("error");
+        setError("Face detection could not load. Please check your connection and try again.");
+      }
     } catch {
-      setCameraError("Camera is not available on this device or browser. You can upload a clear photo of your face instead.");
-    }
-  };
-
-  const uploadPhoto = async (file: File) => {
-    setError(null);
-    try {
-      const { dataBase64, mimeType } = await fileToBase64(file);
-      await sendPhoto(dataBase64, mimeType);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send the photo — please try again.");
+      setCameraError("Camera is not available on this device or browser. Please allow camera access and try again.");
     }
   };
 
@@ -257,38 +510,61 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
             {cameraError && (
               <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{cameraError}</p>
             )}
-            <div className="mt-4">
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void uploadPhoto(file);
-                  e.target.value = "";
-                }}
-              />
-              <button type="button" onClick={() => fileRef.current?.click()} className="text-sm font-bold text-[var(--brand-deep)] underline">
-                {t("Upload a photo instead")}
-              </button>
-            </div>
           </>
         ) : (
           <>
+            {/* Mirrored preview (like a mirror): turning right looks
+                right on screen. Detection uses the raw camera frame. */}
             <div className="relative mx-auto mt-5 aspect-square w-64 overflow-hidden rounded-full bg-black ring-4 ring-[var(--brand)]">
-              <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+              <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" style={{ transform: "scaleX(-1)" }} />
               <canvas ref={canvasRef} className="hidden" />
             </div>
             <p className="mt-4 font-display text-base font-bold">
-              {sending ? t("Sending…") : t(FACE_SCAN_STEPS[step] ?? FACE_SCAN_STEPS[0])}
+              {sending
+                ? t("Sending…")
+                : modelState === "loading"
+                  ? t("Loading face detection…")
+                  : modelState === "error"
+                    ? t("Face detection could not load.")
+                    : t(FACE_SCAN_STEPS[step] ?? FACE_SCAN_STEPS[0])}
             </p>
+            {modelState === "ready" && !faceFound && !tooDark && (
+              <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
+                {t("Face not found — centre your face in the circle.")}
+              </p>
+            )}
+            {modelState === "ready" && tooDark && (
+              <p role="alert" className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-300">
+                {t("Please move to a brighter place so your face is clearly visible.")}
+              </p>
+            )}
+            {modelState === "ready" && faceFound && stepHint && (
+              <p className="mt-2 text-sm font-medium text-[var(--dim)]">{t(stepHint)}</p>
+            )}
             <div className="mt-3 flex items-center justify-center gap-1.5">
               {FACE_SCAN_STEPS.map((_, i) => (
                 <span key={i} className={`h-2 w-2 rounded-full ${i <= step ? "bg-[var(--brand)]" : "bg-[var(--border)]"}`} />
               ))}
             </div>
-            <p className="mt-3 text-xs text-[var(--dim)]">{t("Keep your face inside the circle. The photo is taken automatically when the steps finish.")}</p>
+            <p className="mt-3 text-xs text-[var(--dim)]">{t("Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.")}</p>
+            {modelState === "error" && (
+              <button
+                type="button"
+                onClick={() => void startCamera()}
+                className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+              >
+                {t("Try again")}
+              </button>
+            )}
+            {sendFailed && !sending && (
+              <button
+                type="button"
+                onClick={() => void submitPhotos(photosRef.current)}
+                className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+              >
+                {t("Try sending again")}
+              </button>
+            )}
           </>
         )}
         {error && (
