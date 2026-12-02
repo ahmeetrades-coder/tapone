@@ -27,7 +27,7 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "deploy";
+type AdminTab = "overview" | "users" | "stats" | "withdrawals" | "methods" | "content" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -47,6 +47,7 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "sitecontrols", label: "Site Controls" },
   { id: "redeem", label: "Redeem Codes" },
   { id: "proof", label: "Proof Rewards" },
+  { id: "face", label: "Face verification" },
   { id: "deploy", label: "GitHub & Deploy" },
 ];
 
@@ -59,6 +60,42 @@ function NotifBadge({ token }: { token: string }) {
   return (
     <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">
       {q.data.unreadCount}
+    </span>
+  );
+}
+
+// Admin section badges (owner order 2026-12-02): the gold pill next
+// to a section shows how many new/pending items are waiting there —
+// pending withdrawals, unread help messages, unread Live Chat
+// messages, pending proof submissions, unreviewed "unknown_user"
+// postbacks. The count is read live from the DB via adminGetOverview
+// (same queryKey as the Overview tab, so nav + Overview share one
+// cached fetch; it also refreshes every 30s while the panel is open
+// and whenever an admin action invalidates queries). 0 = no pill.
+function AdminSectionBadge({ token, tab }: { token: string; tab: AdminTab }) {
+  const q = useQuery({
+    queryKey: ["admin-overview", token],
+    queryFn: () => api.adminGetOverview({ adminToken: token }),
+    refetchInterval: 30000,
+  });
+  const stats = q.data?.stats;
+  if (!stats) return null;
+  const count =
+    tab === "withdrawals"
+      ? stats.pendingWithdrawals
+      : tab === "inbox"
+        ? stats.unreadMessages
+        : tab === "livechat"
+          ? stats.unreadChatMessages
+          : tab === "proof"
+            ? stats.pendingProofs
+            : tab === "postbacks"
+              ? stats.unreviewedUnknownPostbacks
+              : 0;
+  if (count === 0) return null;
+  return (
+    <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">
+      {count}
     </span>
   );
 }
@@ -169,6 +206,11 @@ export function Admin() {
             >
               {t.label}
               {t.id === "notifications" && <NotifBadge token={token} />}
+              {(t.id === "withdrawals" ||
+                t.id === "inbox" ||
+                t.id === "livechat" ||
+                t.id === "proof" ||
+                t.id === "postbacks") && <AdminSectionBadge token={token} tab={t.id} />}
             </button>
           ))}
         </nav>
@@ -183,7 +225,7 @@ export function Admin() {
         {tab === "content" && <ContentTab token={token} />}
         {tab === "inbox" && <InboxTab token={token} />}
         {tab === "livechat" && <LiveChatTab token={token} />}
-        {tab === "notifications" && <NotificationsTab token={token} />}
+        {tab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
         {tab === "announcements" && <AnnouncementsTab token={token} />}
         {tab === "countries" && <CountriesTab token={token} />}
         {tab === "postbacks" && <PostbacksTab token={token} />}
@@ -192,6 +234,7 @@ export function Admin() {
         {tab === "sitecontrols" && <SiteControlsTab token={token} />}
         {tab === "redeem" && <RedeemCodesTab token={token} />}
         {tab === "proof" && <ProofRewardsTab token={token} />}
+        {tab === "face" && <FaceVerificationTab token={token} />}
         {tab === "deploy" && <DeployTab token={token} />}
 
         <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
@@ -3296,6 +3339,23 @@ function LiveChatTab({ token }: { token: string }) {
   const refresh = () =>
     void queryClient.invalidateQueries({ queryKey: ["admin-live-chat", token] });
 
+  // Admin section badges (owner order 2026-12-02): opening this
+  // section marks every chat message up to now as seen, so the Live
+  // Chat nav badge clears. A message sent after this moment counts
+  // as unread again. Runs once per visit — the tab unmounts when the
+  // owner switches sections, so each return marks the new messages
+  // read. The call is idempotent (it just records the newest id).
+  const markRead = useMutation({
+    mutationFn: async () => api.adminMarkLiveChatRead({ adminToken: token }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+    },
+  });
+  useEffect(() => {
+    markRead.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const send = useMutation({
     mutationFn: async () =>
       api.adminSendChatMessage({ adminToken: token, body: reply.trim() }),
@@ -3921,7 +3981,7 @@ function CountriesTab({ token }: { token: string }) {
 
 // ---------------------------------------------------------- notifications
 
-function NotificationsTab({ token }: { token: string }) {
+function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab?: () => void }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const list = useQuery({
@@ -3950,7 +4010,8 @@ function NotificationsTab({ token }: { token: string }) {
       </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Every new registration lands here the moment the account is created — with the
-        user&apos;s name, email, country, flag and IP address.
+        user&apos;s name, email, country, flag and IP address. Face verification scans
+        land here too, with a Review button that opens the Face verification tab.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -3968,24 +4029,31 @@ function NotificationsTab({ token }: { token: string }) {
                   </span>
                   <div className="min-w-0">
                     <p className="font-display font-bold">
-                      New registration — {n.userName}{" "}
+                      {n.type === "face_verification" ? <>Face verification — {n.userName}</> : <>New registration — {n.userName}</>}{" "}
                       {!n.read && <span className="ml-1 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">NEW</span>}
                     </p>
                     <p className="break-all text-sm text-[var(--dim)]">{n.userEmail}</p>
                   </div>
                 </div>
-                {!n.read && (
-                  <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(n.id); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold disabled:opacity-60">
-                    Mark read
-                  </button>
-                )}
+                <span className="flex gap-2">
+                  {n.type === "face_verification" && onOpenFaceTab && (
+                    <button type="button" onClick={() => { setError(null); mark.mutate(n.id); onOpenFaceTab(); }} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+                      Review
+                    </button>
+                  )}
+                  {!n.read && (
+                    <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(n.id); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold disabled:opacity-60">
+                      Mark read
+                    </button>
+                  )}
+                </span>
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
                 {[
                   ["User ID", n.userCode || "—"],
                   ["Country", `${n.flagEmoji ?? "🌍"} ${n.countryName ?? "—"}${n.countryCode ? ` (${n.countryCode})` : ""}`],
                   ["IP address", n.ip ?? "—"],
-                  ["Registered", fmtDateTime(n.createdAt)],
+                  [n.type === "face_verification" ? "Submitted" : "Registered", fmtDateTime(n.createdAt)],
                 ].map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-semibold uppercase tracking-wide text-[var(--dim)]">{k}</dt>
@@ -3998,8 +4066,7 @@ function NotificationsTab({ token }: { token: string }) {
         </ul>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No registrations yet. As soon as someone creates an account, their details
-          will appear here.
+          No notifications yet. New registrations and face verifications will appear here.
         </p>
       )}
     </div>
@@ -4322,10 +4389,29 @@ function partnerCallbackUrl(origin: string, p: {
 // -------------------------------------------------------------- postbacks
 
 function PostbacksTab({ token }: { token: string }) {
+  const queryClient = useQueryClient();
   const list = useQuery({
     queryKey: ["admin-postbacks", token],
     queryFn: () => api.adminListPostbacks({ adminToken: token, limit: 100 }),
   });
+
+  // Admin section badges (owner order 2026-12-02): opening this
+  // section marks every postback up to now as reviewed, so the
+  // Postbacks nav badge (unreviewed "unknown_user" postbacks) clears.
+  // An "unknown_user" postback arriving after this moment counts
+  // again. Runs once per visit — the tab unmounts when the owner
+  // switches sections. The call is idempotent (it just records the
+  // newest id).
+  const markReviewed = useMutation({
+    mutationFn: async () => api.adminMarkPostbacksReviewed({ adminToken: token }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+    },
+  });
+  useEffect(() => {
+    markReviewed.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold">Postbacks</h1>
@@ -5039,6 +5125,206 @@ function ProofRewardsTab({ token }: { token: string }) {
   );
 }
 
+// ------------------------------------------------------- face verification
+//
+// Face verification queue (owner order 2026-12-02): every face scan a
+// user sends for the withdrawal check, with the user's picture and the
+// Approve/Reject decision. The ON/OFF toggle lives here too — ON when
+// it goes live (owner: "on kar dena"), and the owner turns it OFF any
+// time he wants. A duplicate-picture flag (exact same picture file
+// sent from another account, SHA-256 match) shows the owner's own
+// words — "Ye picture pehle bhi aa chuki hai, is account se" — with
+// that account's name + email and BOTH pictures side by side. This
+// catches the exact same file only; the same face in a different
+// photo is NOT auto-detected and stays the owner's visual check.
+function FaceVerificationTab({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const overview = useQuery({
+    queryKey: ["admin-overview", token],
+    queryFn: () => api.adminGetOverview({ adminToken: token }),
+  });
+  const list = useQuery({
+    queryKey: ["admin-face-verifications", token],
+    queryFn: () => api.adminListFaceVerifications({ adminToken: token }),
+    refetchInterval: 5000,
+  });
+  const items = list.data?.items ?? [];
+  const enabled = overview.data?.settings.faceVerificationEnabled ?? true;
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
+  const shownEnabled = pendingEnabled ?? enabled;
+
+  const saveToggle = useMutation({
+    mutationFn: async (next: boolean) =>
+      api.adminUpdateSettings({ adminToken: token, faceVerificationEnabled: next }),
+    onSuccess: () => {
+      setPendingEnabled(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-face-verifications", token] });
+    },
+    onError: (e) => {
+      setPendingEnabled(null);
+      setError(e.message);
+    },
+  });
+
+  const decide = useMutation({
+    mutationFn: async (args: { id: number; decision: "approved" | "rejected" }) =>
+      api.adminDecideFaceVerification({
+        adminToken: token,
+        id: args.id,
+        decision: args.decision,
+      }),
+    onSuccess: () => {
+      setBusyId(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-face-verifications", token] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-notifications", token] });
+    },
+    onError: (e) => {
+      setBusyId(null);
+      setError(e.message);
+    },
+  });
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-extrabold">Face verification</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        Face scans for the withdrawal check. Approve once and that user is
+        verified forever; Reject sends the withdrawal amount back to their
+        balance and they can send a new scan. The check is the picture
+        itself — the same face in a different photo is not auto-detected,
+        so compare the pictures yourself when a warning shows.
+      </p>
+
+      <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]" aria-label="Face verification on/off">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-display font-bold">Face verification</p>
+            <p className="text-sm text-[var(--dim)]">
+              {shownEnabled
+                ? "ON — every unverified user must complete a face scan at their next withdrawal."
+                : "OFF — no user is asked for a face scan. Withdrawals held for a scan go back to the normal queue."}
+            </p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-bold">
+            <input
+              type="checkbox"
+              checked={shownEnabled}
+              disabled={saveToggle.isPending || overview.isPending}
+              onChange={(e) => {
+                setPendingEnabled(e.target.checked);
+                saveToggle.mutate(e.target.checked);
+              }}
+              className="h-5 w-5 accent-[var(--brand)]"
+            />
+            {shownEnabled ? "On" : "Off"}
+          </label>
+        </div>
+      </section>
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+      )}
+
+      {list.isPending ? (
+        <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
+      ) : list.isError ? (
+        <p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">{list.error.message}</p>
+      ) : items.length === 0 ? (
+        <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+          No face verifications yet.
+        </p>
+      ) : (
+        <section className="mt-5 space-y-3" aria-label="Face verification submissions">
+          {items.map((item) => (
+            <div key={item.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  {item.userPictureUrl ? (
+                    <img src={item.userPictureUrl} alt="" className="h-11 w-11 rounded-full object-cover" />
+                  ) : (
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] text-lg font-extrabold text-white">
+                      {item.userName.charAt(0).toUpperCase() || "?"}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-display font-bold">{item.userName}</p>
+                    <p className="break-all text-sm text-[var(--dim)]">{item.userEmail}</p>
+                    <p className="text-xs text-[var(--dim)]">
+                      {item.withdrawalAmountCents != null ? `Withdrawal ${fmt(item.withdrawalAmountCents)} · ` : ""}
+                      Submitted {fmtDateTime(item.createdAt)}
+                    </p>
+                  </div>
+                </div>
+                <span className={item.status === "approved" ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]" : item.status === "rejected" ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-600 dark:text-red-400" : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-bold text-[#9a6200] dark:text-[var(--gold)]"}>
+                  {item.status === "approved" ? "Approved" : item.status === "rejected" ? "Rejected" : "Pending"}
+                </span>
+              </div>
+
+              {item.duplicateOfUsername && (
+                <div className="mt-4 rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
+                  <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                    Ye picture pehle bhi aa chuki hai, is account se — {item.duplicateOfUsername}
+                    {item.duplicateOfEmail ? ` (${item.duplicateOfEmail})` : ""}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--dim)]">
+                    The exact same picture file was already submitted from another account. Compare both pictures below — the same face in a different photo is not auto-detected.
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <figure>
+                      <img src={item.imageUrl} alt="This submission" className="w-full rounded-xl object-cover" />
+                      <figcaption className="mt-1 text-xs font-semibold">This submission — {item.userName}</figcaption>
+                    </figure>
+                    {item.duplicateOfImageUrl && (
+                      <figure>
+                        <img src={item.duplicateOfImageUrl} alt="Earlier submission" className="w-full rounded-xl object-cover" />
+                        <figcaption className="mt-1 text-xs font-semibold">Earlier — {item.duplicateOfUsername}</figcaption>
+                      </figure>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!item.duplicateOfUsername && (
+                <div className="mt-4">
+                  <img src={item.imageUrl} alt="Face verification photo" className="max-h-80 w-auto rounded-xl object-cover" />
+                </div>
+              )}
+
+              {item.status === "pending" && (
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === item.id || decide.isPending}
+                    onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
+                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === item.id || decide.isPending}
+                    onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
+                    className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)] disabled:opacity-60"
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+
 // Admin → Redeem Codes (owner order 2026-11-27): the owner creates a
 // code — the code text is typed by the owner (TAPONE10, EID2026, any
 // text), plus the dollar amount and the max number of uses. A code
@@ -5312,6 +5598,14 @@ function SettingsTab({ token }: { token: string }) {
   // Default $0.10 each; 0 = Approve pays nothing.
   const [facebookProofAmount, setFacebookProofAmount] = useState("");
   const [trustpilotProofAmount, setTrustpilotProofAmount] = useState("");
+  // Welcome bonus popup (owner order 2026-12-02, corrected
+  // 2026-12-02: default $0.50 + separate Admin section with an
+  // ON/OFF toggle): the one-time amount a NEW user gets for clicking
+  // Continue on the welcome popup, and whether the popup shows at
+  // all. Default $0.50, ON. The owner raises/lowers the amount and
+  // flips the toggle here.
+  const [welcomeBonusAmount, setWelcomeBonusAmount] = useState("");
+  const [welcomeBonusEnabled, setWelcomeBonusEnabled] = useState(true);
   // One-time proof rewards INVITE message (owner order 2026-11-28):
   // the English text every user sees once in their notification bell
   // when they sign up / log in and still have a proof task to
@@ -5361,6 +5655,8 @@ function SettingsTab({ token }: { token: string }) {
       setAffiliateContestTotal((s.affiliateContestTotalCents / 100).toFixed(2));
       setFacebookProofAmount((s.facebookProofAmountCents / 100).toFixed(2));
       setTrustpilotProofAmount((s.trustpilotProofAmountCents / 100).toFixed(2));
+      setWelcomeBonusAmount((s.welcomeBonusAmountCents / 100).toFixed(2));
+      setWelcomeBonusEnabled(s.welcomeBonusEnabled !== false);
       setProofNotificationMessage(s.proofNotificationMessage);
       setUserSharePct(String(s.userSharePct));
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
@@ -5403,6 +5699,12 @@ function SettingsTab({ token }: { token: string }) {
       const trustpilotProofAmountCents = toCents(trustpilotProofAmount);
       if (trustpilotProofAmountCents === null)
         throw new Error("Trustpilot review reward must be a valid dollar amount (0 = no reward).");
+      // One-time welcome bonus for NEW users: what clicking Continue
+      // on the welcome popup pays. Must be above $0 — a $0 "bonus"
+      // would show a $0.00 popup.
+      const welcomeBonusAmountCents = toCents(welcomeBonusAmount);
+      if (welcomeBonusAmountCents === null || welcomeBonusAmountCents < 1)
+        throw new Error("The welcome bonus must be a valid amount above $0.");
       // Proof tasks invite message: the English description line sent
       // once to every user in their notification bell. It MAY be
       // empty (fix round 2, 2026-11-29): empty means the notification
@@ -5482,6 +5784,8 @@ function SettingsTab({ token }: { token: string }) {
         affiliateContestTotalCents,
         facebookProofAmountCents,
         trustpilotProofAmountCents,
+        welcomeBonusAmountCents,
+        welcomeBonusEnabled,
         proofNotificationMessage: proofNotificationMessage.trim(),
         userSharePct: pct(userSharePct, "User share"),
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
@@ -5832,6 +6136,47 @@ function SettingsTab({ token }: { token: string }) {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
+
+        {/* Welcome bonus — SEPARATE section (owner order 2026-12-02,
+            corrected 2026-12-02): the one-time popup every NEW user
+            gets right after signup + login. The toggle is the
+            owner's own switch — OFF means no new user sees the popup
+            at all and no bonus can be claimed; ON means it works as
+            specified. The amount is what clicking Continue pays.
+            Both save with the rest of Settings below. */}
+        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Welcome bonus">
+          <h2 className="font-display text-lg font-bold">Welcome bonus</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            One-time popup for every NEW user right after signup + login. The user clicks Continue and the amount
+            below is added to their balance only — never to contests or check-in. If they leave without clicking
+            Continue, the popup comes back on every return until they do. After claiming, it never shows again.
+            Old users never get it.
+          </p>
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+            <label htmlFor="set-welcome-bonus-enabled" className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                id="set-welcome-bonus-enabled"
+                type="checkbox"
+                checked={welcomeBonusEnabled}
+                onChange={(e) => setWelcomeBonusEnabled(e.target.checked)}
+                className="h-5 w-5 accent-[var(--brand)]"
+              />
+              Welcome bonus {welcomeBonusEnabled ? "ON" : "OFF"}
+            </label>
+            <span className="shrink-0 text-xs text-[var(--dim)]">
+              {welcomeBonusEnabled
+                ? "New users see the popup."
+                : "No new user sees the popup at all."}
+            </span>
+          </div>
+          <div className="mt-4 max-w-xs">
+            <label htmlFor="set-welcome-bonus" className="text-sm font-semibold">Welcome bonus for new users ($)</label>
+            <input id="set-welcome-bonus" value={welcomeBonusAmount} onChange={(e) => setWelcomeBonusAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              Default $0.50. Applies to bonuses still waiting — a bonus already paid never changes.
+            </p>
           </div>
         </section>
 

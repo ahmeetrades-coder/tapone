@@ -74,20 +74,235 @@ const KIND_LABELS: Record<string, string> = {
   level_reward: "Level reward",
   redeem_code: "Redeem code reward",
   proof_reward: "Proof reward",
+  welcome_bonus: "Welcome bonus",
 };
 
-function StatusChip({ status }: { status: "pending" | "approved" | "rejected" }) {
+function StatusChip({ status }: { status: "pending" | "approved" | "rejected" | "awaiting_verification" }) {
   const t = useT();
   const styles = {
     pending: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
     approved: "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]",
     rejected: "bg-red-500/10 text-red-600 dark:text-red-400",
+    awaiting_verification: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
   } as const;
-  const labels = { pending: "Pending", approved: "Approved", rejected: "Rejected" } as const;
+  const labels = { pending: "Pending", approved: "Approved", rejected: "Rejected", awaiting_verification: "Waiting for verification" } as const;
   return (
     <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${styles[status]}`}>
       {t(labels[status])}
     </span>
+  );
+}
+
+// Face verification scan screen (owner order 2026-12-02): TapOne's own
+// camera capture — NO third-party face-scan service and NO automatic
+// face-match verdict. A round-circle overlay guides the user: bring
+// the face closer, then turn left, right, up, down. When the steps
+// finish the photo is taken and sent automatically — there is no
+// submit button. The owner reviews the picture in Admin and decides;
+// the user sees a blue tick + "review within 24 hours" right after
+// sending. A photo upload is offered when the camera is unavailable.
+const FACE_SCAN_STEPS = [
+  "Bring your face closer",
+  "Slowly turn your head left",
+  "Slowly turn your head right",
+  "Slowly tilt your head up",
+  "Slowly tilt your head down",
+] as const;
+
+function FaceVerificationScreen({ token, onClose }: { token: string; onClose: () => void }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const [step, setStep] = useState(0);
+  const [started, setStarted] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const stopCamera = () => {
+    if (timerRef.current != null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  };
+  useEffect(() => stopCamera, []);
+
+  // Attach the camera stream once the video element is on screen.
+  useEffect(() => {
+    if (started && streamRef.current && videoRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => undefined);
+    }
+  }, [started]);
+
+  const sendPhoto = async (dataBase64: string, mimeType: string) => {
+    setSending(true);
+    setError(null);
+    try {
+      await api.submitFaceVerification({ token, imageDataBase64: dataBase64, imageMimeType: mimeType });
+      stopCamera();
+      setSent(true);
+      void queryClient.invalidateQueries({ queryKey: ["withdraw-info", token] });
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send the photo — please try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const captureFromCamera = async () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || video.videoWidth === 0)
+      throw new Error("Could not take the photo — please try again.");
+    const size = 640;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx2d = canvas.getContext("2d");
+    if (!ctx2d) throw new Error("Could not take the photo — please try again.");
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const side = Math.min(vw, vh);
+    ctx2d.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, size, size);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    const base64 = dataUrl.split(",")[1] ?? "";
+    if (!base64) throw new Error("Could not take the photo — please try again.");
+    await sendPhoto(base64, "image/jpeg");
+  };
+
+  const startCamera = async () => {
+    setError(null);
+    setCameraError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setStarted(true);
+      setStep(0);
+      // One guided step every ~2.5 seconds; after the last step the
+      // photo is taken and sent automatically.
+      const advance = (i: number) => {
+        if (i >= FACE_SCAN_STEPS.length) {
+          void captureFromCamera().catch((e) => {
+            setError(e instanceof Error ? e.message : "Could not take the photo — please try again.");
+          });
+          return;
+        }
+        setStep(i);
+        timerRef.current = window.setTimeout(() => advance(i + 1), 2500);
+      };
+      timerRef.current = window.setTimeout(() => advance(1), 2500);
+    } catch {
+      setCameraError("Camera is not available on this device or browser. You can upload a clear photo of your face instead.");
+    }
+  };
+
+  const uploadPhoto = async (file: File) => {
+    setError(null);
+    try {
+      const { dataBase64, mimeType } = await fileToBase64(file);
+      await sendPhoto(dataBase64, mimeType);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send the photo — please try again.");
+    }
+  };
+
+  if (sent) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Face verification sent">
+        <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl">
+          <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-blue-600 text-white">
+            {Icons.check("h-10 w-10")}
+          </span>
+          <p className="mt-4 font-display text-xl font-extrabold">{t("Request sent")}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            {t("Your face verification request has been sent. The TapOne team will review it within 24 hours.")}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+          >
+            {t("Done")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Face verification">
+      <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl">
+        <p className="font-display text-xl font-extrabold">{t("Verify your identity")}</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          {t("A quick face scan is needed before your withdrawal can be sent. No ID card is needed — just your face.")}
+        </p>
+        {!started ? (
+          <>
+            <button
+              type="button"
+              onClick={() => void startCamera()}
+              className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+            >
+              {t("Start face scan")}
+            </button>
+            {cameraError && (
+              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{cameraError}</p>
+            )}
+            <div className="mt-4">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void uploadPhoto(file);
+                  e.target.value = "";
+                }}
+              />
+              <button type="button" onClick={() => fileRef.current?.click()} className="text-sm font-bold text-[var(--brand-deep)] underline">
+                {t("Upload a photo instead")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="relative mx-auto mt-5 aspect-square w-64 overflow-hidden rounded-full bg-black ring-4 ring-[var(--brand)]">
+              <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+              <canvas ref={canvasRef} className="hidden" />
+            </div>
+            <p className="mt-4 font-display text-base font-bold">
+              {sending ? t("Sending…") : t(FACE_SCAN_STEPS[step] ?? FACE_SCAN_STEPS[0])}
+            </p>
+            <div className="mt-3 flex items-center justify-center gap-1.5">
+              {FACE_SCAN_STEPS.map((_, i) => (
+                <span key={i} className={`h-2 w-2 rounded-full ${i <= step ? "bg-[var(--brand)]" : "bg-[var(--border)]"}`} />
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-[var(--dim)]">{t("Keep your face inside the circle. The photo is taken automatically when the steps finish.")}</p>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+        )}
+        <button
+          type="button"
+          onClick={() => { stopCamera(); onClose(); }}
+          className="mt-5 text-sm font-bold text-[var(--dim)] underline"
+        >
+          {t("Not now")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -108,6 +323,7 @@ export function Dashboard({
     return "dashboard";
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [faceScanOpen, setFaceScanOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">(() => getThemeMode());
   const queryClient = useQueryClient();
@@ -321,7 +537,7 @@ export function Dashboard({
                 {translate(lang, "Balance")} {fmt(user.balanceCents)}
               </span>
             )}
-            {user && <NotificationBell token={token} onOpenTab={pick} />}
+            {user && <NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
             {user && (
               <span className="relative">
                 <button
@@ -444,7 +660,7 @@ export function Dashboard({
               {effectiveTab === "cashout" && <LiveCashoutTab onWithdraw={() => pick("withdraw")} />}
               {effectiveTab === "contest" && <DailyContestTab token={token} user={user} />}
               {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} user={user} />}
-              {effectiveTab === "withdraw" && <WithdrawTab token={token} />}
+              {effectiveTab === "withdraw" && <WithdrawTab token={token} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
               {effectiveTab === "history" && <HistoryTab token={token} />}
               {effectiveTab === "level" && <LevelTab token={token} go={pick} />}
               {effectiveTab === "invite" && <AffiliateTab token={token} />}
@@ -454,6 +670,10 @@ export function Dashboard({
             </>
           )}
         </main>
+
+        {faceScanOpen && user && (
+          <FaceVerificationScreen token={token} onClose={() => setFaceScanOpen(false)} />
+        )}
 
         <footer className="bg-[var(--ink-soft)] px-4 py-5 pb-24 text-center text-xs text-white/60 lg:pb-5">
           {/* Follow Us row — social links only. NO RSS/WiFi icon
@@ -570,9 +790,81 @@ export function Dashboard({
             </div>
           </div>
         )}
+        {/* One-time welcome bonus (owner order 2026-12-02): driven
+            purely by the server-side flag on getMe — it shows on
+            every dashboard visit until the user clicks Continue. */}
+        {user?.welcomeBonusPending ? <WelcomeBonusPopup token={token} user={user} /> : null}
       </div>
     </div>
     </LangContext.Provider>
+  );
+}
+
+// ------------------------------------------------------- welcome bonus popup
+//
+// One-time welcome bonus (owner order 2026-12-02): every NEW user gets
+// a centre popup right after signup + login offering the Admin-set
+// amount (default $0.50). The popup has ONLY a Continue button — no
+// cross/close, no backdrop click, no Escape key — and the amount is
+// added to the BALANCE ONLY when Continue is clicked (see
+// claimWelcomeBonus in server/src/actions.ts). Until then the popup
+// comes back on every dashboard visit: it is driven purely by the
+// server-side welcomeBonusPending flag on getMe, never by browser
+// storage, so closing the site or switching device cannot lose it.
+// After the claim the flag is 0 and the popup never shows again.
+// The text is the owner's exact English wording (with emojis) and is
+// deliberately NOT translated — like the check-in one-liner, it stays
+// English on every language. The VIP look is the site's own gold +
+// TapOne orange.
+function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
+  const queryClient = useQueryClient();
+  const [claimed, setClaimed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const claim = useMutation({
+    mutationFn: async () => api.claimWelcomeBonus({ token }),
+    onSuccess: () => {
+      // Claimed (or already claimed by an earlier tap that lost the
+      // race) — hide the popup for good and refresh the balance.
+      setClaimed(true);
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", token] });
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof Error ? err.message : "Something went wrong — please try again.");
+    },
+  });
+  if (claimed) return null;
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Welcome bonus"
+    >
+      <div className="w-full max-w-sm overflow-hidden rounded-3xl bg-[var(--surface)] text-center shadow-2xl ring-2 ring-[var(--gold)]">
+        <div className="bg-gradient-to-r from-[#f7cb05] via-[#ff8d32] to-[#f7cb05] px-6 py-5">
+          <div className="text-4xl" aria-hidden="true">🎁</div>
+          <p className="mt-2 font-display text-xl font-extrabold leading-snug text-white">
+            🎉 {user.name}, welcome to TapOne, your bonus has been added {fmt(user.welcomeBonusAmountCents)} 🎉
+          </p>
+        </div>
+        <div className="px-6 py-5">
+          <p className="font-display text-4xl font-extrabold text-[var(--brand)]">{fmt(user.welcomeBonusAmountCents)}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">Added to your balance when you continue — one time only.</p>
+          {error && (
+            <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+          )}
+          <button
+            type="button"
+            disabled={claim.isPending}
+            onClick={() => { setError(null); claim.mutate(); }}
+            className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          >
+            {claim.isPending ? "Adding…" : "Continue"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2030,7 +2322,7 @@ function GamesSection({ token }: { token: string }) {
 
 // ------------------------------------------------------------- withdraw tab
 
-function WithdrawTab({ token }: { token: string }) {
+function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenFaceVerification?: () => void }) {
   const t = useT();
   const tf = useTf();
   const queryClient = useQueryClient();
@@ -2060,8 +2352,16 @@ function WithdrawTab({ token }: { token: string }) {
         details,
       });
     },
-    onSuccess: () => {
-      setSuccess(t("Request sent. You will receive your withdrawal within 5 days."));
+    onSuccess: (data) => {
+      // Face verification (owner order 2026-12-02): when the Continue
+      // click held the withdrawal for a scan, open the scan screen
+      // right away instead of the usual "request sent" line.
+      if (data.verificationRequired) {
+        setSuccess(t("Your withdrawal is waiting for face verification. Please complete the scan."));
+        onOpenFaceVerification?.();
+      } else {
+        setSuccess(t("Request sent. You will receive your withdrawal within 5 days."));
+      }
       setAmount("");
       setDetails({});
       void queryClient.invalidateQueries({ queryKey: ["withdraw-info", token] });
@@ -2084,6 +2384,26 @@ function WithdrawTab({ token }: { token: string }) {
           {info.data ? fmt(info.data.balanceCents) : "…"}
         </p>
       </section>
+
+      {info.data?.faceVerificationStatus === "required" && (
+        <section className="mt-5 rounded-3xl bg-[var(--gold)]/15 p-5 ring-1 ring-[var(--gold)]/40" aria-label="Face verification required">
+          <p className="font-display text-base font-bold">{t("Verify your identity")}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t("Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.")}</p>
+          <button
+            type="button"
+            onClick={() => onOpenFaceVerification?.()}
+            className="mt-3 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+          >
+            {t("Verify now")}
+          </button>
+        </section>
+      )}
+      {info.data?.faceVerificationStatus === "pending" && (
+        <section className="mt-5 rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)]" aria-label="Face verification pending">
+          <p className="font-display text-base font-bold">{t("Verification under review")}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t("Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.")}</p>
+        </section>
+      )}
 
       <form
         className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
@@ -2207,6 +2527,11 @@ function WithdrawTab({ token }: { token: string }) {
                 {w.status === "pending" && (
                   <p className="mt-1.5 text-sm text-[var(--dim)]">
                     {t("You will receive your withdrawal within 5 days.")}
+                  </p>
+                )}
+                {w.status === "awaiting_verification" && (
+                  <p className="mt-1.5 text-sm text-[var(--dim)]">
+                    {t("Waiting for face verification — your withdrawal will proceed once it is approved.")}
                   </p>
                 )}
                 {w.adminNote && (
@@ -4025,6 +4350,7 @@ function RedeemTab({ token }: { token: string }) {
 function NotificationBell({
   token,
   onOpenTab,
+  onOpenFaceVerification,
 }: {
   token: string;
   // Deep-link: when a notification carries a target tab, tapping it
@@ -4033,6 +4359,10 @@ function NotificationBell({
   // opens Withdraw ("withdraw"). The Dashboard passes `pick`, which
   // also respects Site Controls (a hidden section cannot be opened).
   onOpenTab?: (tab: DashboardTab) => void;
+  // Face verification (owner order 2026-12-02): a verification
+  // notification opens the face-scan screen directly — it is not a
+  // dashboard tab, so it gets its own handler.
+  onOpenFaceVerification?: () => void;
 }) {
   const t = useT();
   const queryClient = useQueryClient();
@@ -4118,7 +4448,12 @@ function NotificationBell({
                       // before. The target is validated against the
                       // known tabs, so a stale value can never open
                       // anything strange.
-                      if (a.target && onOpenTab && TABS.some((t) => t.id === a.target)) {
+                      // Face verification opens the scan screen directly
+                      // (not a tab); every other target opens its tab.
+                      if (a.target === "face-verification" && onOpenFaceVerification) {
+                        setOpen(false);
+                        onOpenFaceVerification();
+                      } else if (a.target && onOpenTab && TABS.some((t) => t.id === a.target)) {
                         setOpen(false);
                         onOpenTab(a.target as DashboardTab);
                       }
@@ -4132,7 +4467,7 @@ function NotificationBell({
                         className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
                           a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
-                            : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message"
+                            : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message" || a.kind === "face_verification"
                               ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
@@ -4147,7 +4482,9 @@ function NotificationBell({
                                 ? "Help"
                                 : a.kind === "message"
                                   ? "Message"
-                                  : "Announcement")}
+                                  : a.kind === "face_verification"
+                                    ? "Verification"
+                                    : "Announcement")}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
