@@ -1,0 +1,26 @@
+-- Four photos per face verification submission (owner order
+-- 2026-12-02 ~02:32 PST): one photo for each direction step
+-- (left, right, up, down). The "bring face closer" step takes no
+-- photo — it is the starting position.
+--
+-- 0040 is ALREADY LIVE on the production DB (applied in the 02:24
+-- redeploy), so 0040 is NOT touched — this migration only ADDS one
+-- column on top of it and applies cleanly on a DB that already has
+-- 0040's table.
+--
+-- photos_json is a JSON array of four objects, one per direction:
+--   { direction: "left"|"right"|"up"|"down", imageUrl, imageHash,
+--     duplicateOfUserId, duplicateOfUsername, duplicateOfEmail,
+--     duplicateOfImageUrl }
+-- The duplicate fields are per photo: each of the four hashes is
+-- checked against every earlier scan from another account, so a
+-- match on ANY photo is flagged with that account's name + email
+-- and the matching pair side by side in Admin.
+--
+-- The legacy columns (image_url / image_hash / duplicate_of_*) keep
+-- the FIRST photo (left) so rows written before this change — and
+-- any reader of the old columns — keep working. Rows written before
+-- this change have photos_json NULL and still display via the legacy
+-- single-photo columns.
+ALTER TABLE face_verifications ADD COLUMN photos_json TEXT;
+--> statement-breakpoint
