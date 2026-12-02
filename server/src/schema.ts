@@ -103,6 +103,14 @@ export const users = sqliteTable("users", {
   // at most once per user, ever — checkLevelUps in actions.ts is the
   // only writer.
   titleRewardsPaidJson: text("title_rewards_paid_json").notNull().default("[]"),
+  // Welcome bonus popup (owner order 2026-12-02): 1 while a NEW
+  // user's one-time bonus is still waiting to be claimed — set at
+  // account creation by both signup paths (Google + email). Old rows
+  // default to 0, so old users never see the popup. claimWelcomeBonus
+  // flips pending to 0 and claimed to 1 in the same atomic UPDATE, so
+  // the bonus can never be credited twice.
+  welcomeBonusPending: integer("welcome_bonus_pending").notNull().default(0),
+  welcomeBonusClaimed: integer("welcome_bonus_claimed").notNull().default(0),
   // Dark/light choice, saved per user so it persists across devices.
   theme: text("theme").notNull().default("light"),
   // App language, saved per user so it persists across devices and
@@ -120,6 +128,15 @@ export const users = sqliteTable("users", {
   offerToken: text("offer_token").unique(),
   referredById: integer("referred_by_id"),
   blocked: integer("blocked").notNull().default(0),
+  // Face verification at withdrawal (owner order 2026-12-02): 1 once
+  // the owner approves a face scan — then the user is verified forever
+  // and never asked again. faceVerificationStatus is 'none' |
+  // 'required' (Continue clicked, scan owed) | 'pending' (scan sent,
+  // waiting for the owner).
+  faceVerified: integer("face_verified").notNull().default(0),
+  faceVerificationStatus: text("face_verification_status")
+    .notNull()
+    .default("none"),
   // Live Chat manager: the owner can make a user a chat manager from the
   // Admin panel. A manager's chat messages carry a Manager tick, and a
   // manager can also block / unblock chat users. Only the owner can
@@ -238,6 +255,11 @@ export const transactions = sqliteTable("transactions", {
       "level_reward",
       "redeem_code",
       "proof_reward",
+      // Welcome bonus popup (owner order 2026-12-02): the one-time
+      // new-user bonus. Deliberately NOT in CHECKIN_EARNING_KINDS or
+      // DAILY_CONTEST_EARNING_KINDS — it never counts toward
+      // check-in or Daily Contest.
+      "welcome_bonus",
     ],
   }).notNull(),
   amountCents: integer("amount_cents").notNull(),
@@ -254,7 +276,7 @@ export const withdrawals = sqliteTable("withdrawals", {
   amountCents: integer("amount_cents").notNull(),
   method: text("method").notNull(),
   detailsJson: text("details_json").notNull().default("{}"),
-  status: text("status", { enum: ["pending", "approved", "rejected"] })
+  status: text("status", { enum: ["pending", "approved", "rejected", "awaiting_verification"] })
     .notNull()
     .default("pending"),
   adminNote: text("admin_note").notNull().default(""),
@@ -344,7 +366,7 @@ export const chatBlocks = sqliteTable("chat_blocks", {
 export const announcements = sqliteTable("announcements", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   kind: text("kind", {
-    enum: ["announcement", "event", "withdrawal", "contest", "help", "message"],
+    enum: ["announcement", "event", "withdrawal", "contest", "help", "message", "face_verification"],
   })
     .notNull()
     .default("announcement"),
@@ -460,6 +482,37 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
     .$defaultFn(() => new Date()),
 });
 
+// face_verifications — one row per face scan submitted for the
+// withdrawal check (owner order 2026-12-02). The owner reviews each
+// scan in Admin and approves (user verified forever) or rejects (user
+// can send a new scan). image_hash is the SHA-256 of the uploaded
+// picture bytes: when it matches a scan from ANOTHER account, the new
+// row carries that account's name + email + picture in
+// duplicate_of_* so Admin can compare both pictures side by side.
+// This catches the EXACT same picture file sent again — it does NOT
+// detect the same face in a different photo; that stays the owner's
+// visual check.
+export const faceVerifications = sqliteTable("face_verifications", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  withdrawalId: integer("withdrawal_id"),
+  imageUrl: text("image_url").notNull(),
+  imageHash: text("image_hash"),
+  status: text("status", {
+    enum: ["pending", "approved", "rejected"],
+  })
+    .notNull()
+    .default("pending"),
+  duplicateOfUserId: integer("duplicate_of_user_id"),
+  duplicateOfUsername: text("duplicate_of_username"),
+  duplicateOfEmail: text("duplicate_of_email"),
+  duplicateOfImageUrl: text("duplicate_of_image_url"),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // proof_notification_sends — once-only delivery record for the
 // one-time-rewards invite notification (owner order 2026-11-28): one
 // row per (user, message version). A user gets the invite bell
@@ -554,7 +607,7 @@ export const checkins = sqliteTable("checkins", {
 
 export const adminNotifications = sqliteTable("admin_notifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  type: text("type", { enum: ["registration"] }).notNull().default("registration"),
+  type: text("type", { enum: ["registration", "face_verification"] }).notNull().default("registration"),
   userId: integer("user_id"),
   userName: text("user_name").notNull().default(""),
   userEmail: text("user_email").notNull().default(""),
