@@ -46,12 +46,19 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // name below it, and the payout below the name, same look and box size.
 // It AUTO-ADVANCES on its own (one card every 2.5s, wrapping to the
 // start) AND the user can swipe/scroll it manually — touching it pauses
-// the auto-advance for 6s. Tapping a game takes the user to sign-in:
-// earning needs an account.
+// the auto-advance, and it resumes a few seconds after the user lets go.
+// Tapping a game takes the user to sign-in: earning needs an account.
+// FIX 2026-12-03 (owner-reported): the old auto-advance used relative
+// scrollBy + snap-mandatory, which mobile Safari fights — the carousel
+// barely moved on phones and never resumed after a swipe. Now it scrolls
+// to an exact card position (index-based scrollTo) with snap-proximity,
+// and the index re-syncs from where the user stopped swiping, so the
+// next auto step continues from there instead of jumping back.
 function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const resumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const indexRef = useRef(0);
   const stopAuto = useCallback(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -69,16 +76,18 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       if (!track || document.hidden) return;
       if (track.scrollWidth <= track.clientWidth + 4) return;
       const first = track.firstElementChild as HTMLElement | null;
-      const step = (first?.offsetWidth ?? 110) + 12;
-      if (track.scrollLeft + track.clientWidth >= track.scrollWidth - 4) {
-        track.scrollTo({ left: 0, behavior: "smooth" });
-      } else {
-        track.scrollBy({ left: step, behavior: "smooth" });
-      }
+      const step = (first?.offsetWidth ?? 170) + 12;
+      const maxIndex = Math.max(
+        0,
+        games.length - Math.max(1, Math.floor(track.clientWidth / step)),
+      );
+      indexRef.current = indexRef.current >= maxIndex ? 0 : indexRef.current + 1;
+      track.scrollTo({ left: indexRef.current * step, behavior: "smooth" });
     }, 2500);
-  }, [stopAuto]);
+  }, [stopAuto, games.length]);
   useEffect(() => {
     if (games.length === 0) return;
+    indexRef.current = 0;
     startAuto();
     return stopAuto;
   }, [games.length, startAuto, stopAuto]);
@@ -86,6 +95,20 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     stopAuto();
     resumeRef.current = setTimeout(startAuto, 6000);
   }, [startAuto, stopAuto]);
+  // The user lifted their finger / released the mouse after swiping:
+  // remember where they stopped, then restart the auto-advance at once
+  // (500ms only, so the swipe's momentum settles first) so it keeps
+  // moving on its own instead of staying still.
+  const resumeSoon = useCallback(() => {
+    const track = trackRef.current;
+    if (track) {
+      const first = track.firstElementChild as HTMLElement | null;
+      const step = (first?.offsetWidth ?? 170) + 12;
+      indexRef.current = Math.round(track.scrollLeft / step);
+    }
+    if (resumeRef.current) clearTimeout(resumeRef.current);
+    resumeRef.current = setTimeout(startAuto, 500);
+  }, [startAuto]);
   const goSignup = useCallback(() => {
     document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
   }, []);
@@ -97,14 +120,16 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
         ref={trackRef}
         onPointerDown={pauseForUser}
         onTouchStart={pauseForUser}
-        className="mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onPointerUp={resumeSoon}
+        onTouchEnd={resumeSoon}
+        className="mt-4 flex snap-x snap-proximity gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {games.map((g) => (
           <button
             key={g.key}
             type="button"
             onClick={goSignup}
-            className="w-[110px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)]"
+            className="w-[170px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] sm:w-[190px]"
           >
             {g.imageUrl ? (
               <img
