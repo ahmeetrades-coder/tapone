@@ -1406,17 +1406,17 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
       </header>
 
       {/* hero — centred Earn Smarter, mascot, sign-up / login right here */}
-      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-2 lg:items-center" aria-label="Earn Smarter">
-        <div className="text-center lg:col-start-2 lg:text-left">
+      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12" aria-label="Earn Smarter">
+        <div className="text-center">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
           <h1 className="mt-2 font-display text-[40px] font-extrabold leading-[1.05] text-[var(--ink)] sm:text-6xl">
             Earn Smarter
           </h1>
-          <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)] lg:mx-0">
+          <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)]">
             Earn more with high-paying games, apps, and surveys — built for
             real users
           </p>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)] lg:mx-0">
+          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
             You keep your earnings in <strong className="text-[var(--text)]">your own currency</strong> — no coins, no confusing points.
           </p>
           <a
@@ -1425,14 +1425,14 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           >
             Start earning now
           </a>
-          <div className="mt-6 flex flex-wrap justify-center gap-2 text-[13px] font-semibold lg:justify-start">
+          <div className="mt-6 flex flex-wrap justify-center gap-2 text-[13px] font-semibold">
             <span className="rounded-full bg-[var(--pill)] px-3 py-1.5 text-[var(--text)] ring-1 ring-[var(--border)]">
               💵 Min. withdrawal {home.data ? fmt(home.data.minWithdrawCents) : "…"}
             </span>
           </div>
         </div>
-        <div id="signup" className="scroll-mt-24 lg:col-start-2">
-          <p className="mb-2 text-center font-display text-sm font-bold uppercase tracking-wide text-[var(--dim)] lg:text-left">
+        <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24">
+          <p className="mb-2 text-center font-display text-sm font-bold uppercase tracking-wide text-[var(--dim)]">
             Sign up / Log in
           </p>
           <SignInCard
@@ -1449,7 +1449,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             carousel. The header squirrel logo and the favicon are NOT
             touched. When the feed has no games yet, this cell stays
             empty rather than showing a broken section. */}
-        <div className="mx-auto w-full max-w-sm lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:max-w-none">
+        <div className="mx-auto w-full max-w-sm">
           {manyWays.data && manyWays.data.games.length > 0 && (
             <ManyWaysToEarn games={manyWays.data.games} />
           )}
