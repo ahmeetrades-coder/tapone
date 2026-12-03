@@ -76,7 +76,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       if (!track || document.hidden) return;
       if (track.scrollWidth <= track.clientWidth + 4) return;
       const first = track.firstElementChild as HTMLElement | null;
-      const step = (first?.offsetWidth ?? 170) + 12;
+      const step = (first?.offsetWidth ?? 120) + 12;
       const maxIndex = Math.max(
         0,
         games.length - Math.max(1, Math.floor(track.clientWidth / step)),
@@ -103,7 +103,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     const track = trackRef.current;
     if (track) {
       const first = track.firstElementChild as HTMLElement | null;
-      const step = (first?.offsetWidth ?? 170) + 12;
+      const step = (first?.offsetWidth ?? 120) + 12;
       indexRef.current = Math.round(track.scrollLeft / step);
     }
     if (resumeRef.current) clearTimeout(resumeRef.current);
@@ -129,7 +129,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
             key={g.key}
             type="button"
             onClick={goSignup}
-            className="w-[170px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] sm:w-[190px]"
+            className="w-[120px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)]"
           >
             {g.imageUrl ? (
               <img
