@@ -5717,35 +5717,52 @@ async function manyWaysFeedForVisitor(
 // Merge feed items for one country into the persisted catalogue:
 // first-seen price wins (with its country recorded); later sightings
 // only add their country to the entry's list.
-async function manyWaysMergeCatalog(
+//
+// BATCHED version: merge several (items, country) batches with ONE
+// read + ONE save of the whole catalogue JSON. The old per-call merge
+// re-parsed and re-saved the catalogue (hundreds of KB) for every
+// feed call in a sweep slice — 48 times per slice — which kept the
+// single-threaded Bun server busy and stalled Admin + the site
+// (owner-reported 2026-12-04: Inventory/Inbox/Live Chat slow to open,
+// website late right after). Same merge rules, just one round-trip.
+async function manyWaysMergeCatalogBatch(
   db: DB,
-  items: SurveyFeedItem[],
-  countryCode: string,
+  batches: { items: SurveyFeedItem[]; countryCode: string }[],
 ): Promise<ManyWaysCatalogGame[]> {
   const settings = await getSettings(db);
   const catalog = manyWaysCatalogFrom(settings);
   const byKey = new Map(catalog.map((g) => [g.key, g]));
-  for (const item of items) {
-    const game = manyWaysFromFeedItem(item, countryCode);
-    if (!game) continue;
-    const existing = byKey.get(game.key);
-    if (existing) {
-      if (!existing.countries.includes(countryCode))
-        existing.countries = [...existing.countries, countryCode].sort();
-      // The price IN this country (first-seen reference price never moves).
-      existing.prices = { ...existing.prices, [countryCode]: game.payoutCents };
-    } else {
-      byKey.set(game.key, {
-        ...game,
-        countries: [countryCode],
-        prices: { [countryCode]: game.payoutCents },
-      });
+  for (const { items, countryCode } of batches) {
+    for (const item of items) {
+      const game = manyWaysFromFeedItem(item, countryCode);
+      if (!game) continue;
+      const existing = byKey.get(game.key);
+      if (existing) {
+        if (!existing.countries.includes(countryCode))
+          existing.countries = [...existing.countries, countryCode].sort();
+        // The price IN this country (first-seen reference price never moves).
+        existing.prices = { ...existing.prices, [countryCode]: game.payoutCents };
+      } else {
+        byKey.set(game.key, {
+          ...game,
+          countries: [countryCode],
+          prices: { [countryCode]: game.payoutCents },
+        });
+      }
     }
   }
   const merged = [...byKey.values()];
   await saveSetting(db, "many_ways_catalog_json", JSON.stringify(merged));
   await saveSetting(db, "many_ways_catalog_at", new Date().toISOString());
   return merged;
+}
+
+async function manyWaysMergeCatalog(
+  db: DB,
+  items: SurveyFeedItem[],
+  countryCode: string,
+): Promise<ManyWaysCatalogGame[]> {
+  return manyWaysMergeCatalogBatch(db, [{ items, countryCode }]);
 }
 
 const MANY_WAYS_SWEEP_SLICE = 24;
@@ -5787,11 +5804,16 @@ async function manyWaysRefreshSlice(db: DB): Promise<void> {
         }
       }
       const results = await Promise.all(jobs.map((j) => j.items));
+      // One merge per chunk, not one per feed call (see
+      // manyWaysMergeCatalogBatch): 48 re-parses + re-saves of the
+      // whole catalogue per slice used to stall the server.
+      const batches: { items: SurveyFeedItem[]; countryCode: string }[] = [];
       for (let k = 0; k < jobs.length; k++) {
         const job = jobs[k];
         const items = results[k];
-        if (job && items) await manyWaysMergeCatalog(db, items, job.country);
+        if (job && items) batches.push({ items, countryCode: job.country });
       }
+      if (batches.length > 0) await manyWaysMergeCatalogBatch(db, batches);
     }
     // Follow the live setup: a partner removed in Admin drops out of
     // the catalogue (and the inventory) on its own.
@@ -10459,7 +10481,21 @@ export const Actions = {
             const e = perCountry.get(cc) ?? { count: 0, totalCents: 0, items: [] };
             e.count += 1;
             e.totalCents += price;
-            e.items.push({ ...g, payoutCents: price, priceCountry: cc });
+            // Slim item: the Admin UI only reads key/title/imageUrl/
+            // payoutCents — spreading the whole catalogue entry
+            // carried the full 248-country `prices` map + `countries`
+            // list on EVERY item, which made this response MBs.
+            // manyWaysGameShape has no prices/countries fields, and
+            // the stored catalogue is untouched by this.
+            e.items.push({
+              key: g.key,
+              offerId: g.offerId,
+              provider: g.provider,
+              title: g.title,
+              imageUrl: g.imageUrl,
+              payoutCents: price,
+              priceCountry: cc,
+            });
             perCountry.set(cc, e);
           }
         for (const a of trAgg) {
@@ -10573,7 +10609,18 @@ export const Actions = {
             const price = g.prices[cc] ?? 0;
             const e = perCountry.get(cc) ?? { totalCents: 0, items: [] };
             e.totalCents += price;
-            e.items.push({ ...g, payoutCents: price, priceCountry: cc });
+            // Slim item — see the surveys loop above: only the
+            // manyWaysGameShape fields go over the wire, never the
+            // full 248-country `prices` map + `countries` list.
+            e.items.push({
+              key: g.key,
+              offerId: g.offerId,
+              provider: g.provider,
+              title: g.title,
+              imageUrl: g.imageUrl,
+              payoutCents: price,
+              priceCountry: cc,
+            });
             perCountry.set(cc, e);
           }
         for (const m of manual)
