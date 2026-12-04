@@ -56,6 +56,14 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // next auto step continues from there instead of jumping back.
 // SPEED 2026-12-04 (owner order): 2.5s per card felt too slow on mobile
 // and laptop — first step after 1s, then one card every 1.5s.
+// FIX 2026-12-04 (owner-reported, mobile only): two defects. (1) The
+// 6th/7th games never came forward — the last auto step aimed past the
+// end of the track and snap dragged it back to the 5th card; now the
+// last step lands exactly at the end with snap off. (2) Mobile felt
+// slow — every touch paused auto-play for 6s, and a page scroll on a
+// phone fires touchcancel, not touchend, so it never resumed early;
+// a cancelled touch now resumes in 500ms too. Laptop was fine because
+// it has no touch, so nothing paused it.
 function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -77,12 +85,17 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     if (track.scrollWidth <= track.clientWidth + 4) return;
     const first = track.firstElementChild as HTMLElement | null;
     const step = (first?.offsetWidth ?? 120) + 12;
-    const maxIndex = Math.max(
-      0,
-      games.length - Math.max(1, Math.floor(track.clientWidth / step)),
-    );
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    const maxIndex = Math.max(0, Math.ceil(maxScroll / step));
     indexRef.current = indexRef.current >= maxIndex ? 0 : indexRef.current + 1;
-    track.scrollTo({ left: indexRef.current * step, behavior: "smooth" });
+    // Last step must land exactly at the end (maxScroll): index*step
+    // overshoots the track and snap drags it back to the 5th card, so
+    // games 6 and 7 never come forward on mobile. Snap stays off
+    // while auto-play scrolls and comes back when the user touches.
+    const target =
+      indexRef.current === 0 ? 0 : Math.min(indexRef.current * step, maxScroll);
+    track.style.scrollSnapType = "none";
+    track.scrollTo({ left: target, behavior: "smooth" });
   }, [games.length]);
   const startAuto = useCallback(() => {
     stopAuto();
@@ -101,6 +114,8 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   }, [games.length, startAuto, stopAuto]);
   const pauseForUser = useCallback(() => {
     stopAuto();
+    // Finger swipes need snap again — auto-play switches it off.
+    if (trackRef.current) trackRef.current.style.scrollSnapType = "";
     resumeRef.current = setTimeout(startAuto, 6000);
   }, [startAuto, stopAuto]);
   // The user lifted their finger / released the mouse after swiping:
@@ -130,6 +145,8 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
         onTouchStart={pauseForUser}
         onPointerUp={resumeSoon}
         onTouchEnd={resumeSoon}
+        onPointerCancel={resumeSoon}
+        onTouchCancel={resumeSoon}
         className="mt-4 flex snap-x snap-proximity gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {games.map((g) => (
