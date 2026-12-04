@@ -89,6 +89,16 @@ export const users = sqliteTable("users", {
   isp: text("isp"),
   balanceCents: integer("balance_cents").notNull().default(0),
   totalEarnedCents: integer("total_earned_cents").notNull().default(0),
+  // Contest unlock gate (owner order 2026-12-04): 1 once the user has
+  // unlocked the Daily + Affiliate contests by reaching the Admin-set
+  // lifetime amount (default $1.00). Stays 1 forever — raising the
+  // gate later never re-locks a user who already unlocked. Set by
+  // checkLevelUps at crossing time, lazily by getDailyContest /
+  // getAffiliateContest, and once by migration 0043 for users whose
+  // lifetime already reached $1.00. Never cleared, not even by a
+  // chargeback. The welcome bonus does NOT set it — it only raises
+  // the balance, never lifetime earnings.
+  contestUnlocked: integer("contest_unlocked").notNull().default(0),
   // Current level: every $1 of lifetime earnings = 1 level (RewardJoy
   // rule). One-time per-title Level Rewards are paid by checkLevelUps
   // in actions.ts.

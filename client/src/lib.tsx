@@ -833,6 +833,14 @@ export const Icons = {
       <path d="m6 9 6 6 6-6" />
     </Icon>
   ),
+  // Admin search bar (owner order 2026-12-04): magnifier, same
+  // feather outline style as the other icons.
+  search: (c?: string) => (
+    <Icon className={c}>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </Icon>
+  ),
   wallet: (c?: string) => (
     <Icon className={c}>
       <path d="M20 7H4a2 2 0 0 1 0-4h14v4" />

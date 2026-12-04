@@ -192,7 +192,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "Is hafte valid invites ke hisaab se top 30. Invite sirf tab gina jayega jab aap ka bulaya hua dost apni pehli withdrawal le — sirf signup ginna nahi. Inaam winners ke balance mein poora mil jayega jab hafta Peer 00:00 UTC par khatam hoga — phir naya muqabla shuru hoga.",
     "Could not load the contest — pull to retry.":
       "Muqabla load nahi ho saka — dobara koshish karein.",
-    "Earn $1 to unlock": "$1 kama kar unlock karein",
+    "Earn {0} to unlock": "{0} kama kar unlock karein",
     "{0} earned — {1} left": "{0} kamaya — {1} baaki hai",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} kholne ke liye offers, surveys aur games se kul {0} kamayein. Aap ki kamai is mein gini jayegi chahe jitna waqt lage — ek minute ya das din.",
@@ -621,7 +621,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "इस सप्ताह मान्य इन्वाइट के हिसाब से शीर्ष 30। इन्वाइट तभी गिना जाएगा जब आपके बुलाए दोस्त ने अपनी पहली निकासी ली हो — सिर्फ़ साइनअप गिनती नहीं। सप्ताह सोमवार 00:00 UTC पर समाप्त होने पर विजेताओं को पूरा इनाम उनके बैलेंस में मिल जाएगा — फिर नई प्रतियोगिता शुरू होगी।",
     "Could not load the contest — pull to retry.":
       "प्रतियोगिता लोड नहीं हो सकी — फिर से कोशिश करें।",
-    "Earn $1 to unlock": "$1 कमा कर अनलॉक करें",
+    "Earn {0} to unlock": "{0} कमा कर अनलॉक करें",
     "{0} earned — {1} left": "{0} कमाया — {1} बाकी है",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} खोलने के लिए ऑफर, सर्वे और गेम्स से कुल {0} कमाएँ। आपकी कमाई इसमें गिनी जाएगी चाहे कितना भी समय लगे — एक मिनट या दस दिन।",
@@ -1050,7 +1050,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "यस हप्ता मान्य निम्तोअनुसार शीर्ष ३०। निम्तो तब मात्र गनिन्छ जब तपाईंले बोलाउनुभएको साथीले आफ्नो पहिलो निकासी लिन्छ — साइनअप मात्र गनिँदैन। हप्ता सोमबार ००:०० UTC मा सकिएपछि विजेताहरूलाई पूरा पुरस्कार उनीहरूको ब्यालेन्समा दिइनेछ — त्यसपछि नयाँ प्रतियोगिता सुरु हुनेछ।",
     "Could not load the contest — pull to retry.":
       "प्रतियोगिता लोड हुन सकेन — फेरि प्रयास गर्नुहोस्।",
-    "Earn $1 to unlock": "$१ कमाएर अनलक गर्नुहोस्",
+    "Earn {0} to unlock": "{0} कमाएर अनलक गर्नुहोस्",
     "{0} earned — {1} left": "{0} कमाइयो — {1} बाँकी छ",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} खोल्न अफर, सर्वे र खेलहरूबाट कुल {0} कमाउनुहोस्। तपाईंको कमाइ त्यसमा गनिनेछ जति समय लागे पनि — एक मिनेट वा दस दिन।",
@@ -1479,7 +1479,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "এই সপ্তাহে বৈধ আমন্ত্রণের ভিত্তিতে শীর্ষ ৩০। আমন্ত্রণ তখনই গণনা করা হবে যখন আপনার আমন্ত্রিত বন্ধু তার প্রথম উত্তোলন নেবে — শুধু সাইনআপ গণনা হবে না। সপ্তাহ সোমবার ০০:০০ UTC-তে শেষ হলে বিজয়ীদের পুরো পুরস্কার তাদের ব্যালেন্সে দেওয়া হবে — তারপর নতুন প্রতিযোগিতা শুরু হবে।",
     "Could not load the contest — pull to retry.":
       "প্রতিযোগিতা লোড করা যায়নি — আবার চেষ্টা করুন।",
-    "Earn $1 to unlock": "$১ আয় করে আনলক করুন",
+    "Earn {0} to unlock": "{0} আয় করে আনলক করুন",
     "{0} earned — {1} left": "{0} আয় হয়েছে — {1} বাকি",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} খুলতে অফার, সার্ভে ও গেমস থেকে মোট {0} আয় করুন। আপনার আয় এতে গণনা হবে যত সময়ই লাগুক না কেন — এক মিনিট বা দশ দিন।",

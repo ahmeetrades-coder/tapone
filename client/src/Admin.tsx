@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
+import { searchAdmin, type AdminSearchEntry } from "./adminSearch";
 import type { Actions } from "../../server/src/actions";
 import {
 COUNTRIES,
@@ -109,6 +110,125 @@ function toCents(dollars: string): number | null {
   return Math.round(n * 100);
 }
 
+// Admin search (owner order 2026-12-04): the panel has 21 tabs and
+// the owner had to open each one to find things. This bar sits at
+// the top of the panel; typing filters the static index in
+// adminSearch.ts, and picking a result jumps straight to that tab
+// (and scrolls to the field or section when one is given).
+
+// Briefly ring the element a search result jumped to, so the owner
+// sees exactly where he landed. Restores the element's own style.
+function flashAdminTarget(el: HTMLElement): void {
+  const prevOutline = el.style.outline;
+  const prevBoxShadow = el.style.boxShadow;
+  el.style.outline = "3px solid var(--gold)";
+  el.style.boxShadow = "0 0 0 6px rgba(247, 203, 5, 0.25)";
+  window.setTimeout(() => {
+    el.style.outline = prevOutline;
+    el.style.boxShadow = prevBoxShadow;
+  }, 2200);
+}
+
+function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const results = searchAdmin(query);
+
+  // Close the dropdown when the owner clicks anywhere else.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open ]);
+
+  const pick = (entry: AdminSearchEntry) => {
+    setQuery("");
+    setOpen(false);
+    setActive(0);
+    onNavigate(entry.tab as AdminTab, entry.anchor);
+  };
+
+  const tabLabel = (tab: string) => ADMIN_TABS.find((t) => t.id === tab)?.label ?? tab;
+
+  return (
+    <div ref={boxRef} className="relative">
+      <div className="flex items-center gap-2 rounded-full bg-[var(--surface-2)] px-4 py-2.5 ring-1 ring-[var(--border)] focus-within:ring-[var(--brand)]">
+        {Icons.search("h-4 w-4 shrink-0 text-[var(--dim)]")}
+        <input
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+            setActive(0);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setQuery("");
+              setOpen(false);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActive((a) => Math.min(results.length - 1, a + 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((a) => Math.max(0, a - 1));
+            } else if (e.key === "Enter") {
+              const entry = results[active];
+              if (entry) pick(entry);
+            }
+          }}
+          placeholder="Search settings, sections…"
+          aria-label="Search the owner panel"
+          className="w-full bg-transparent text-sm font-semibold outline-none placeholder:text-[var(--dim)]"
+        />
+        {query !== "" && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setOpen(false);
+            }}
+            aria-label="Clear search"
+            className="shrink-0 rounded-full px-2 text-sm font-bold text-[var(--dim)] hover:text-[var(--text)]"
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {open && query.trim() !== "" && (
+        <div className="absolute left-0 right-0 z-30 mt-2 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-lg ring-1 ring-[var(--border)]">
+          {results.length === 0 ? (
+            <p className="px-4 py-3 text-sm text-[var(--dim)]">No matches — try another word.</p>
+          ) : (
+            <ul>
+              {results.map((r, i) => (
+                <li key={`${r.tab}-${r.label}`}>
+                  <button
+                    type="button"
+                    onClick={() => pick(r)}
+                    onMouseEnter={() => setActive(i)}
+                    className={`flex w-full flex-col items-start px-4 py-2.5 text-left ${
+                      i === active ? "bg-[var(--surface-2)]" : ""
+                    }`}
+                  >
+                    <span className="text-sm font-bold">{r.label}</span>
+                    <span className="text-xs text-[var(--dim)]">{tabLabel(r.tab)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Daily Contest ladder at the $20.00 default total (rank 1..30, cents).
 // Mirrors dailyContestLadder in server/src/actions.ts: scale each rung
 // to the given total, round to cents, put the rounding drift on rank 1
@@ -157,6 +277,29 @@ export function Admin() {
   const [token, setToken] = useState<string | null>(() => getAdminToken());
   const [tab, setTab] = useState<AdminTab>("overview");
 
+  // Admin search (owner order 2026-12-04): jump to a tab, then to
+  // the field/section the result points at. The tab's content
+  // renders after the switch (and its queries load), so retry until
+  // the element exists. No anchor = just open the tab, scrolled up.
+  const goTo = useCallback((next: AdminTab, anchor?: string) => {
+    setTab(next);
+    if (!anchor) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    let tries = 0;
+    const tick = () => {
+      const el = document.getElementById(anchor);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        flashAdminTarget(el);
+        return;
+      }
+      if (++tries < 15) window.setTimeout(tick, 150);
+    };
+    window.setTimeout(tick, 50);
+  }, []);
+
   // Admin stays in USD (owner order 2026-12-02): the display
   // currency is a per-USER choice for the signed-in dashboard only.
   // Reset on mount so a user who just came from their dashboard
@@ -203,6 +346,9 @@ export function Admin() {
           >
             {Icons.logout("h-4 w-4")} Logout
           </button>
+        </div>
+        <div className="mx-auto max-w-6xl px-4 pb-3">
+          <AdminSearchBar onNavigate={goTo} />
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-4 pb-3" aria-label="Admin">
           {ADMIN_TABS.map((t) => (
@@ -487,7 +633,7 @@ function DailyContestOverview({ token }: { token: string }) {
   });
   const d = contest.data;
   return (
-    <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Daily Contest">
+    <section id="ov-daily-contest" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Daily Contest">
       <h2 className="font-display text-lg font-bold">Daily Contest</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Top 30 by everything each user earns that day — offers, surveys, games, invites, check-in, levels,
@@ -549,7 +695,7 @@ function AffiliateContestOverview({ token }: { token: string }) {
   });
   const d = contest.data;
   return (
-    <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Affiliate Contest">
+    <section id="ov-affiliate-contest" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Affiliate Contest">
       <h2 className="font-display text-lg font-bold">Affiliate Contest</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Top 30 by valid invites each week — an invite counts only when the invited user&apos;s first withdrawal is
@@ -721,7 +867,7 @@ function DeployTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Files to push">
-        <h2 className="font-display text-lg font-bold">Step 1 — Files to push</h2>
+        <h2 id="deploy-files" className="font-display text-lg font-bold">Step 1 — Files to push</h2>
         <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
           {pushFiles.map(([k, v]) => (
             <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
@@ -742,7 +888,7 @@ function DeployTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Commands">
-        <h2 className="font-display text-lg font-bold">Step 2 — Commands</h2>
+        <h2 id="deploy-commands" className="font-display text-lg font-bold">Step 2 — Commands</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
           Push from a computer signed in to GitHub as the repo owner:
         </p>
@@ -825,7 +971,7 @@ function DeployTab({ token }: { token: string }) {
       )}
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Custom domain">
-        <h2 className="font-display text-lg font-bold">Step 4 — Custom domain: tapone.store</h2>
+        <h2 id="deploy-domain" className="font-display text-lg font-bold">Step 4 — Custom domain: tapone.store</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           The published site opens on your own domain <strong className="text-[var(--text)]">tapone.store</strong>{" "}
           (registered at Hostinger), not on the host's default address. Three pieces:
@@ -877,7 +1023,7 @@ function DeployTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="After deploy">
-        <h2 className="font-display text-lg font-bold">Step 5 — After deploy</h2>
+        <h2 id="deploy-after" className="font-display text-lg font-bold">Step 5 — After deploy</h2>
         <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[var(--dim)]">
           <li>Attach <strong className="text-[var(--text)]">tapone.store</strong> (Step 4) and confirm the site opens at <strong className="text-[var(--text)]">https://tapone.store</strong>.</li>
           <li>Register <strong className="text-[var(--text)]">https://tapone.store</strong> in Google Cloud Console (origin + redirect URI) and publish the OAuth app.</li>
@@ -3903,7 +4049,7 @@ function CountriesTab({ token }: { token: string }) {
       {/* countries seen from users */}
       {known.length > 0 && (
         <section className="mt-6" aria-label="Countries from your users">
-          <h2 className="font-display text-lg font-bold">Countries your users come from</h2>
+          <h2 id="countries-list" className="font-display text-lg font-bold">Countries your users come from</h2>
           <ul className="mt-3 space-y-2.5">
             {known.map((k) => (
               <li key={k.countryCode} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -5768,7 +5914,7 @@ function RedeemCodesTab({ token }: { token: string }) {
       )}
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">Create a code</h2>
+        <h2 id="redeem-create" className="font-display text-lg font-bold">Create a code</h2>
         <form
           className="mt-3 grid gap-4 sm:grid-cols-3"
           onSubmit={(e) => {
@@ -5826,7 +5972,7 @@ function RedeemCodesTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">All codes</h2>
+        <h2 id="redeem-codes" className="font-display text-lg font-bold">All codes</h2>
         {list.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : list.isError ? (
@@ -5890,7 +6036,7 @@ function RedeemCodesTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">Redemptions</h2>
+        <h2 id="redeem-redemptions" className="font-display text-lg font-bold">Redemptions</h2>
         {redemptions.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
             No one has redeemed a code yet.
@@ -5933,6 +6079,11 @@ function SettingsTab({ token }: { token: string }) {
   const [minWithdraw, setMinWithdraw] = useState("");
   const [dailyContestTotal, setDailyContestTotal] = useState("");
   const [affiliateContestTotal, setAffiliateContestTotal] = useState("");
+  // Contest unlock gate (owner order 2026-12-04): the lifetime
+  // earnings that unlock the Daily + Affiliate contests. Default
+  // $1.00. The owner raises/lowers it here; never $0 (no zero /
+  // disable for this gate).
+  const [contestUnlockAmount, setContestUnlockAmount] = useState("");
   // One-time proof rewards (owner order 2026-11-28): what Approve pays
   // for a Facebook follow proof and for a Trustpilot review proof.
   // Default $0.10 each; 0 = Approve pays nothing.
@@ -6009,6 +6160,7 @@ function SettingsTab({ token }: { token: string }) {
       setMinWithdraw((s.minWithdrawCents / 100).toFixed(2));
       setDailyContestTotal((s.dailyContestTotalCents / 100).toFixed(2));
       setAffiliateContestTotal((s.affiliateContestTotalCents / 100).toFixed(2));
+      setContestUnlockAmount((s.contestUnlockCents / 100).toFixed(2));
       setFacebookProofAmount((s.facebookProofAmountCents / 100).toFixed(2));
       setTrustpilotProofAmount((s.trustpilotProofAmountCents / 100).toFixed(2));
       setWelcomeBonusAmount((s.welcomeBonusAmountCents / 100).toFixed(2));
@@ -6050,6 +6202,12 @@ function SettingsTab({ token }: { token: string }) {
       const affiliateContestTotalCents = toCents(affiliateContestTotal);
       if (affiliateContestTotalCents === null)
         throw new Error("Affiliate Contest total must be a valid dollar amount (0 = no contest prizes).");
+      // Contest unlock gate: the lifetime earnings that unlock the
+      // Daily + Affiliate contests. Must be above $0 — the owner
+      // ordered no zero/disable for this gate.
+      const contestUnlockCents = toCents(contestUnlockAmount);
+      if (contestUnlockCents === null || contestUnlockCents < 1)
+        throw new Error("The contest unlock amount must be a valid amount above $0.");
       // One-time proof rewards: what Approve pays for each task.
       const facebookProofAmountCents = toCents(facebookProofAmount);
       if (facebookProofAmountCents === null)
@@ -6140,6 +6298,7 @@ function SettingsTab({ token }: { token: string }) {
         minWithdrawCents,
         dailyContestTotalCents,
         affiliateContestTotalCents,
+        contestUnlockCents,
         facebookProofAmountCents,
         trustpilotProofAmountCents,
         welcomeBonusAmountCents,
@@ -6370,7 +6529,7 @@ function SettingsTab({ token }: { token: string }) {
           </button>
         </section>
 
-        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+        <section id="set-money" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-bold">Money</h2>
           <div className="mt-3 grid gap-4 sm:grid-cols-3">
             <div>
@@ -6403,6 +6562,15 @@ function SettingsTab({ token }: { token: string }) {
                   const ladder = affiliateContestLadderPreview(total);
                   return ` Top 3 win ${fmt(ladder[0] ?? 0)} / ${fmt(ladder[1] ?? 0)} / ${fmt(ladder[2] ?? 0)}.`;
                 })()}
+              </p>
+            </div>
+            <div id="set-contest-unlock">
+              <label htmlFor="set-contest-unlock-amount" className="text-sm font-semibold">Contest unlock amount ($)</label>
+              <input id="set-contest-unlock-amount" value={contestUnlockAmount} onChange={(e) => setContestUnlockAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                Lifetime earnings a user must reach before the Daily Contest and the Affiliate Contest unlock for
+                them. One amount for both contests. Users who already unlocked stay unlocked even if you raise it
+                later. Must be above $0 — there is no way to turn this gate off.
               </p>
             </div>
             <div>
@@ -6582,7 +6750,7 @@ function SettingsTab({ token }: { token: string }) {
             never types prices. New Playtime games appear in the list
             automatically. Picks save with the rest of Settings below,
             no deploy, no code change. */}
-        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
+        <section id="set-many-ways" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
           <h2 className="font-display text-lg font-bold">Sign-in page games</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country
@@ -6712,7 +6880,7 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Levels &amp; Title Rewards</h2>
+          <h2 id="set-levels" className="font-display text-lg font-bold">Levels &amp; Title Rewards</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             A user's level is their lifetime earnings divided by the amount
             per level. The moment a user reaches a title, that title's
@@ -7078,7 +7246,7 @@ function SiteControlsTab({ token }: { token: string }) {
       )}
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">Dashboard sections</h2>
+        <h2 id="sc-sections" className="font-display text-lg font-bold">Dashboard sections</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           The name is what users see in the menu and at the top of the page.
           The Dashboard itself can be renamed but never hidden.
@@ -7120,7 +7288,7 @@ function SiteControlsTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">Dashboard home blocks</h2>
+        <h2 id="sc-blocks" className="font-display text-lg font-bold">Dashboard home blocks</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           The blocks on the Dashboard home tab. Weekly check-in sits at the
           top of the Surveys tabs.
@@ -7148,7 +7316,7 @@ function SiteControlsTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 className="font-display text-lg font-bold">Custom menu links</h2>
+        <h2 id="sc-links" className="font-display text-lg font-bold">Custom menu links</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           Your own links in the menu — they open in a new tab for every
           user, on desktop in the sidebar and on phones in All sections.
