@@ -54,6 +54,8 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // to an exact card position (index-based scrollTo) with snap-proximity,
 // and the index re-syncs from where the user stopped swiping, so the
 // next auto step continues from there instead of jumping back.
+// SPEED 2026-12-04 (owner order): 2.5s per card felt too slow on mobile
+// and laptop — first step after 1s, then one card every 1.5s.
 function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -69,22 +71,28 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       resumeRef.current = null;
     }
   }, []);
+  const stepOnce = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || document.hidden) return;
+    if (track.scrollWidth <= track.clientWidth + 4) return;
+    const first = track.firstElementChild as HTMLElement | null;
+    const step = (first?.offsetWidth ?? 120) + 12;
+    const maxIndex = Math.max(
+      0,
+      games.length - Math.max(1, Math.floor(track.clientWidth / step)),
+    );
+    indexRef.current = indexRef.current >= maxIndex ? 0 : indexRef.current + 1;
+    track.scrollTo({ left: indexRef.current * step, behavior: "smooth" });
+  }, [games.length]);
   const startAuto = useCallback(() => {
     stopAuto();
-    timerRef.current = setInterval(() => {
-      const track = trackRef.current;
-      if (!track || document.hidden) return;
-      if (track.scrollWidth <= track.clientWidth + 4) return;
-      const first = track.firstElementChild as HTMLElement | null;
-      const step = (first?.offsetWidth ?? 120) + 12;
-      const maxIndex = Math.max(
-        0,
-        games.length - Math.max(1, Math.floor(track.clientWidth / step)),
-      );
-      indexRef.current = indexRef.current >= maxIndex ? 0 : indexRef.current + 1;
-      track.scrollTo({ left: indexRef.current * step, behavior: "smooth" });
-    }, 2500);
-  }, [stopAuto, games.length]);
+    // First step after 1s so the carousel starts moving at once, then
+    // one card every 1.5s.
+    resumeRef.current = setTimeout(() => {
+      stepOnce();
+      timerRef.current = setInterval(stepOnce, 1500);
+    }, 1000);
+  }, [stopAuto, stepOnce]);
   useEffect(() => {
     if (games.length === 0) return;
     indexRef.current = 0;
