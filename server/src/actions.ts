@@ -144,6 +144,16 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Default $50.00. The owner can lower or raise it; the ladder
   // below rescales proportionally (affiliateContestLadder).
   affiliate_contest_total_cents: "5000",
+  // Contest unlock gate (owner order 2026-12-04, Admin → Settings →
+  // Money): the LIFETIME earnings a user must reach before the Daily
+  // Contest and the Affiliate Contest unlock for them, in cents.
+  // Default $1.00 (100). ONE setting controls BOTH contests. The
+  // owner can raise or lower it; it is never 0 — the owner ordered
+  // no zero/disable for this gate ("zero wala nahi karna scene"),
+  // so the Admin form and adminUpdateSettings both reject $0.
+  // contestUnlockAmountFrom() reads this live; a bad stored value
+  // falls back to $1.00.
+  contest_unlock_cents: "100",
   // Built-in withdraw methods per country, as JSON
   // { "PK": ["easypaisa", ...], "DEFAULT": [...] } written from
   // Admin → Withdraw Methods. Empty = the built-in table in code
@@ -2046,7 +2056,10 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
   // Level pace + title table come from the owner's settings (Admin →
   // Settings → Levels & Title Rewards), defaulting to $1 per level and
   // the built-in table with the $1,000 reward split.
-  const levelCfg = levelConfigFrom(await getSettings(db));
+  const settings = await getSettings(db);
+  const levelCfg = levelConfigFrom(settings);
+  // Contest unlock gate amount in force (owner order 2026-12-04).
+  const unlockCents = contestUnlockAmountFrom(settings);
   const paid = paidTitleRewards(user);
   // Belt-and-braces duplicate guard: titles already present in the
   // ledger as a Level Reward count as paid even if the row's paid set
@@ -2088,10 +2101,18 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
   }
   const newLevel = levelForEarned(totalEarned, levelCfg.centsPerLevel);
   const paidJson = JSON.stringify([...paid]);
+  // Contest unlock gate (owner order 2026-12-04): the moment the
+  // user's FINAL lifetime (after any level reward above) reaches the
+  // Admin-set gate amount, the unlock becomes permanent — set the
+  // stored flag so raising the gate later never re-locks them. The
+  // flag is never cleared, not even by a chargeback.
+  const contestUnlocked =
+    user.contestUnlocked === 1 || totalEarned >= unlockCents ? 1 : 0;
   if (
     newLevel === user.level &&
     rewardRows.length === 0 &&
-    paidJson === (user.titleRewardsPaidJson || "[]")
+    paidJson === (user.titleRewardsPaidJson || "[]") &&
+    contestUnlocked === user.contestUnlocked
   ) {
     return;
   }
@@ -2103,6 +2124,7 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
         titleRewardsPaidJson: paidJson,
         balanceCents: balance,
         totalEarnedCents: totalEarned,
+        contestUnlocked,
       })
       .where(eq(schema.users.id, user.id)),
   ];
@@ -2762,15 +2784,28 @@ async function affiliateEarnedTotalCents(
 
 const DAILY_CONTEST_MAX_RANK = 30;
 
-// $1 contest unlock (owner order 2026-11-28) — the SAME gate the client
-// reads in client/src/contestGate.ts (CONTEST_UNLOCK_CENTS = 100). A user
-// is "unlocked" once their LIFETIME total earnings reach $1.00. The
-// standings below show ONLY unlocked users (owner order 2026-12-01):
-// until a user unlocks they do not appear in the Daily or Affiliate
-// Contest boards at all — no matter how much they earned that day or how
-// many valid invites they have — and they cannot win a prize, because
+// Contest unlock gate (owner orders 2026-11-28 + 2026-12-04) — the
+// SAME gate the client reads from getDailyContest /
+// getAffiliateContest (unlockCents + contestUnlocked in the
+// response; see client/src/contestGate.ts). A user is "unlocked"
+// once their LIFETIME total earnings reach the Admin-set amount
+// (default $1.00), OR once their stored contest_unlocked flag is 1
+// — the flag is set the moment they first cross the amount in
+// force, and it NEVER clears, so a user who unlocked at $1 stays
+// unlocked forever even if the owner later raises the gate to
+// $2/$3 (owner order 2026-12-04). The standings below show ONLY
+// unlocked users (owner order 2026-12-01): until a user unlocks
+// they do not appear in the Daily or Affiliate Contest boards at
+// all — no matter how much they earned that day or how many valid
+// invites they have — and they cannot win a prize, because
 // settlement pays winners from these same standings functions.
-const CONTEST_UNLOCK_CENTS = 100;
+const CONTEST_UNLOCK_DEFAULT_CENTS = 100;
+
+/** The contest unlock amount in force, in cents (default $1.00). */
+function contestUnlockAmountFrom(settings: Record<string, string>): number {
+  const n = settingInt(settings, "contest_unlock_cents");
+  return n >= 1 && n <= 100_000_000 ? n : CONTEST_UNLOCK_DEFAULT_CENTS;
+}
 const DAILY_CONTEST_DEFAULT_TOTAL_CENTS = 2000;
 
 // Owner-approved ladder at the $20.00 default total, rank 1..30 in
@@ -2947,27 +2982,59 @@ async function dailyContestTotals(
 }
 
 /**
- * The subset of `ids` whose lifetime total earnings have reached the
- * $1 contest unlock (users.totalEarnedCents >= CONTEST_UNLOCK_CENTS).
- * Read fresh on every call — a new earning (or an admin lifetime add)
- * unlocks a user immediately, and a chargeback dropping lifetime below
- * $1 locks them again until it is back (no sticky flag — owner did
- * not order one). Empty input → empty set, no query.
+ * The subset of `ids` who are unlocked for the contests: EITHER
+ * their stored contest_unlocked flag is 1 (set the moment they
+ * first reached the gate amount in force — never cleared, owner
+ * order 2026-12-04, so raising the gate never re-locks them) OR
+ * their lifetime total earnings have reached the CURRENT gate
+ * amount (unlockCents, from contestUnlockAmountFrom). Read fresh
+ * on every call — a new earning (or an admin lifetime add) unlocks
+ * a user immediately. Empty input → empty set, no query.
  */
-async function unlockedUserIds(db: DB, ids: number[]): Promise<Set<number>> {
+async function unlockedUserIds(
+  db: DB,
+  ids: number[],
+  unlockCents: number,
+): Promise<Set<number>> {
   if (ids.length === 0) return new Set<number>();
   const rows = await db
     .select({
       id: schema.users.id,
       totalEarnedCents: schema.users.totalEarnedCents,
+      contestUnlocked: schema.users.contestUnlocked,
     })
     .from(schema.users)
     .where(inArray(schema.users.id, ids));
   return new Set(
     rows
-      .filter((r) => r.totalEarnedCents >= CONTEST_UNLOCK_CENTS)
+      .filter(
+        (r) => r.contestUnlocked === 1 || r.totalEarnedCents >= unlockCents,
+      )
       .map((r) => r.id),
   );
+}
+
+/**
+ * Lazy unlock for one viewer (owner order 2026-12-04): if the
+ * user's lifetime already reaches the gate amount in force, set
+ * their permanent contest_unlocked flag now. Returns whether the
+ * user is unlocked (flag OR lifetime at/above the amount). The
+ * flag is never cleared.
+ */
+async function ensureContestUnlocked(
+  db: DB,
+  user: { id: number; totalEarnedCents: number; contestUnlocked: number },
+  unlockCents: number,
+): Promise<boolean> {
+  const unlocked =
+    user.contestUnlocked === 1 || user.totalEarnedCents >= unlockCents;
+  if (unlocked && user.contestUnlocked !== 1) {
+    await db
+      .update(schema.users)
+      .set({ contestUnlocked: 1 })
+      .where(eq(schema.users.id, user.id));
+  }
+  return unlocked;
 }
 
 /**
@@ -2976,7 +3043,7 @@ async function unlockedUserIds(db: DB, ids: number[]): Promise<Set<number>> {
  * adjustments for that day, highest first. Only users with earnings
  * > $0 appear (the site-wide rule: $0 never shows) — so a user the
  * admin zeroed drops off the board. Owner order 2026-12-01: only
- * $1-UNLOCKED users appear at all — a locked user never shows,
+ * UNLOCKED users appear at all — a locked user never shows,
  * whatever they earned today, and cannot win a prize (settlement
  * settles from this same function, so the filter covers prizes too).
  * A manual boost on a locked user stays hidden until they unlock.
@@ -2986,7 +3053,8 @@ async function dailyContestStandings(
   dayKey: string,
 ): Promise<{ userId: number; earnedCents: number }[]> {
   const totals = await dailyContestTotals(db, dayKey);
-  const unlocked = await unlockedUserIds(db, [...totals.keys()]);
+  const unlockCents = contestUnlockAmountFrom(await getSettings(db));
+  const unlocked = await unlockedUserIds(db, [...totals.keys()], unlockCents);
   return [...totals.entries()]
     .filter(([userId]) => unlocked.has(userId))
     .map(([userId, earnedCents]) => ({
@@ -3423,7 +3491,7 @@ async function affiliateContestTotals(
  * decided inside that week, PLUS the admin's manual invites for
  * that week. Only users with at least one valid invite appear — so
  * a user the admin zeroed drops off the board. Owner order
- * 2026-12-01: only $1-UNLOCKED users appear at all — a locked user
+ * 2026-12-01: only UNLOCKED users appear at all — a locked user
  * never shows, however many valid invites they have (even one), and
  * cannot win a prize (settlement settles from this same function,
  * so the filter covers prizes too). A manual boost on a locked user
@@ -3434,7 +3502,8 @@ async function affiliateContestStandings(
   weekKey: string,
 ): Promise<{ userId: number; validInvites: number }[]> {
   const totals = await affiliateContestTotals(db, weekKey);
-  const unlocked = await unlockedUserIds(db, [...totals.keys()]);
+  const unlockCents = contestUnlockAmountFrom(await getSettings(db));
+  const unlocked = await unlockedUserIds(db, [...totals.keys()], unlockCents);
   return [...totals.entries()]
     .filter(([userId]) => unlocked.has(userId))
     .map(([userId, validInvites]) => ({
@@ -8464,9 +8533,15 @@ export const Actions = {
       myRank: z.number().nullable(),
       myEarnedCents: z.number(),
       myPrizeCents: z.number(),
-      // Lifetime total earnings of the viewer — the $1 contest unlock
+      // Lifetime total earnings of the viewer — the contest unlock
       // gate reads this (see contestGate.ts). NOT today's earnings.
       myLifetimeEarnedCents: z.number(),
+      // The contest unlock amount in force (Admin setting, default
+      // $1.00) and whether the viewer is unlocked (stored flag OR
+      // lifetime at/above the amount) — the client lock card reads
+      // these, never a hardcoded $1 (owner order 2026-12-04).
+      unlockCents: z.number(),
+      contestUnlocked: z.boolean(),
       lastSettlement: z
         .object({
           dayKey: z.string(),
@@ -8482,6 +8557,7 @@ export const Actions = {
       await settleDueDailyContestsBestEffort(db);
       const settings = await getSettings(db);
       const totalCents = dailyContestTotalFrom(settings);
+      const unlockCents = contestUnlockAmountFrom(settings);
       const dayKey = utcDayKeyOf(new Date());
       const standings = await dailyContestStandings(db, dayKey);
       const ladder = dailyContestLadder(totalCents);
@@ -8525,6 +8601,7 @@ export const Actions = {
           totalPaidCents: winners.reduce((s, w) => s + w.prizeCents, 0),
         };
       }
+      const contestUnlocked = await ensureContestUnlocked(db, user, unlockCents);
       return {
         dayKey,
         endsAt: new Date(nextUtcMidnightMs()).toISOString(),
@@ -8535,6 +8612,8 @@ export const Actions = {
         myEarnedCents: mine?.earnedCents ?? 0,
         myPrizeCents: mine?.prizeCents ?? 0,
         myLifetimeEarnedCents: user.totalEarnedCents,
+        unlockCents,
+        contestUnlocked,
         lastSettlement,
       };
     },
@@ -8671,9 +8750,15 @@ export const Actions = {
       myRank: z.number().nullable(),
       myValidInvites: z.number(),
       myPrizeCents: z.number(),
-      // Lifetime total earnings of the viewer — the $1 contest unlock
+      // Lifetime total earnings of the viewer — the contest unlock
       // gate reads this (see contestGate.ts).
       myLifetimeEarnedCents: z.number(),
+      // The contest unlock amount in force (Admin setting, default
+      // $1.00) and whether the viewer is unlocked (stored flag OR
+      // lifetime at/above the amount) — the client lock card reads
+      // these, never a hardcoded $1 (owner order 2026-12-04).
+      unlockCents: z.number(),
+      contestUnlocked: z.boolean(),
       lastSettlement: z
         .object({
           weekKey: z.string(),
@@ -8689,6 +8774,7 @@ export const Actions = {
       await settleDueAffiliateContestsBestEffort(db);
       const settings = await getSettings(db);
       const totalCents = affiliateContestTotalFrom(settings);
+      const unlockCents = contestUnlockAmountFrom(settings);
       const weekKey = utcWeekKeyOf(new Date());
       const standings = await affiliateContestStandings(db, weekKey);
       const ladder = affiliateContestLadder(totalCents);
@@ -8732,6 +8818,7 @@ export const Actions = {
           totalPaidCents: winners.reduce((s, w) => s + w.prizeCents, 0),
         };
       }
+      const contestUnlocked = await ensureContestUnlocked(db, user, unlockCents);
       return {
         weekKey,
         endsAt: new Date(nextUtcMondayMs()).toISOString(),
@@ -8742,6 +8829,8 @@ export const Actions = {
         myValidInvites: mine?.validInvites ?? 0,
         myPrizeCents: mine?.prizeCents ?? 0,
         myLifetimeEarnedCents: user.totalEarnedCents,
+        unlockCents,
+        contestUnlocked,
         lastSettlement,
       };
     },
@@ -10008,6 +10097,10 @@ export const Actions = {
         levelRewardCents: z.number(),
         dailyContestTotalCents: z.number(),
         affiliateContestTotalCents: z.number(),
+        // Contest unlock gate (owner order 2026-12-04): the lifetime
+        // earnings that unlock the Daily + Affiliate contests.
+        // Always above $0 — never 0, never disabled.
+        contestUnlockCents: z.number(),
         facebookProofAmountCents: z.number(),
         trustpilotProofAmountCents: z.number(),
         // Welcome bonus popup (owner order 2026-12-02): the one-time
@@ -10169,6 +10262,7 @@ export const Actions = {
           levelRewardCents: settingInt(settings, "level_reward_cents"),
           dailyContestTotalCents: dailyContestTotalFrom(settings),
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
+          contestUnlockCents: contestUnlockAmountFrom(settings),
           facebookProofAmountCents: settingInt(settings, "facebook_proof_amount_cents"),
           trustpilotProofAmountCents: settingInt(settings, "trustpilot_proof_amount_cents"),
           welcomeBonusAmountCents: welcomeBonusAmountFrom(settings),
@@ -13575,13 +13669,18 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), and the 7 picked games for the sign-in page games carousel.",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), and the 7 picked games for the sign-in page games carousel.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
       minWithdrawCents: z.number().int().nonnegative().max(100_000_000).optional(),
       dailyContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
       affiliateContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
+      // Contest unlock gate (owner order 2026-12-04): the lifetime
+      // earnings that unlock the Daily + Affiliate contests. Must be
+      // above $0 — the owner ordered no zero/disable for this gate
+      // ("zero wala nahi karna scene"). One setting for both contests.
+      contestUnlockCents: z.number().int().min(1).max(100_000_000).optional(),
       facebookProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
       trustpilotProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
       // Welcome bonus popup (owner order 2026-12-02, corrected
@@ -13699,6 +13798,8 @@ export const Actions = {
         updates.push(["daily_contest_total_cents", String(args.dailyContestTotalCents)]);
       if (args.affiliateContestTotalCents !== undefined)
         updates.push(["affiliate_contest_total_cents", String(args.affiliateContestTotalCents)]);
+      if (args.contestUnlockCents !== undefined)
+        updates.push(["contest_unlock_cents", String(args.contestUnlockCents)]);
       if (args.facebookProofAmountCents !== undefined)
         updates.push(["facebook_proof_amount_cents", String(args.facebookProofAmountCents)]);
       if (args.trustpilotProofAmountCents !== undefined)
