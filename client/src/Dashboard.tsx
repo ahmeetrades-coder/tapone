@@ -13,7 +13,7 @@ import {
   useTf,
   type Lang,
 } from "./i18n";
-import { CONTEST_UNLOCK_CENTS, contestUnlockProgress, isContestUnlocked } from "./contestGate";
+import { contestUnlockProgress, isContestUnlocked } from "./contestGate";
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import {
@@ -2979,26 +2979,28 @@ function HistoryTab({ token }: { token: string }) {
 
 // --------------------------------------------------------------- daily contest
 
-// $1 unlock gate, shared by the Daily Contest and the Affiliate Contest
-// (owner order 2026-11-28). Shown while the viewer's LIFETIME total
-// earnings are under $1.00. The unlock is permanent — lifetime earnings
-// never reset — so a user who reaches $1 never sees this card again.
-function ContestLockedCard({ earnedCents, contestName }: { earnedCents: number; contestName: string }) {
+// Contest unlock gate, shared by the Daily Contest and the Affiliate Contest
+// (owner orders 2026-11-28 + 2026-12-04). Shown while the viewer's LIFETIME
+// total earnings are under the Admin-set amount (default $1.00). The unlock
+// is permanent — the server stores a flag once a user crosses the amount —
+// so a user who unlocked never sees this card again, even if the owner
+// later raises the amount. The progress bar is earned ÷ amount, so it stays
+// right when the amount changes ($0.50 of $2.00 = 25%).
+function ContestLockedCard({ earnedCents, unlockCents, contestName }: { earnedCents: number; unlockCents: number; contestName: string }) {
   const t = useT();
   const tf = useTf();
-  const { remainingCents } = contestUnlockProgress(earnedCents);
-  const pct = Math.min(100, Math.max(0, earnedCents));
+  const { remainingCents, percent } = contestUnlockProgress(earnedCents, unlockCents);
   return (
     <div className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
-      <p className="font-display text-lg font-extrabold">{t("Earn $1 to unlock")}</p>
+      <p className="font-display text-lg font-extrabold">{tf("Earn {0} to unlock", fmt(unlockCents))}</p>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {tf("{0} earned — {1} left", fmt(earnedCents), fmt(remainingCents))}
       </p>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--border)]">
-        <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${pct}%` }} />
+        <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${percent}%` }} />
       </div>
       <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-        {tf("Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.", fmt(CONTEST_UNLOCK_CENTS), t(contestName))}
+        {tf("Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.", fmt(unlockCents), t(contestName))}
       </p>
     </div>
   );
@@ -3009,7 +3011,7 @@ function ContestLockedCard({ earnedCents, contestName }: { earnedCents: number; 
 // (owner order 2026-11-30): cream banner with the pool in big orange
 // type, a clock + countdown row, two-digit ranks, avatar over name, and
 // an orange prize ticket on the right. TapOne's own system is untouched
-// — same pools, same ladder, same top 30, same $1 gate, same auto-settle.
+// — same pools, same ladder, same top 30, same contest unlock gate, same auto-settle.
 // Deliberately NOT in the look: no stars, no country flags, no Guide
 // link, no Warning badges, no copied artwork (no laurels, no logo).
 
@@ -3177,8 +3179,8 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
-      ) : !isContestUnlocked(d.myLifetimeEarnedCents) ? (
-        <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} contestName="Daily Contest" />
+      ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
+        <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Daily Contest" />
       ) : (
         <>
           <ContestBanner totalCents={d.totalCents} period="DAILY" />
@@ -3278,8 +3280,8 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
-      ) : !isContestUnlocked(d.myLifetimeEarnedCents) ? (
-        <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} contestName="Affiliate Contest" />
+      ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
+        <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Affiliate Contest" />
       ) : (
         <>
           <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
