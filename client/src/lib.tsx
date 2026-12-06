@@ -98,10 +98,25 @@ export function fmt(cents: number): string {
 // the same slot. `break-words` on the Money span is the safety net:
 // a single token that is still too long breaks instead of
 // overlapping anything.
-export type MoneySize = "4xl" | "2xl" | "xl" | "lg" | "base" | "card";
+export type MoneySize = "4xl" | "2xl" | "xl" | "lg" | "base" | "card" | "checkin";
 export function moneyFitClass(text: string, size: MoneySize): string {
   const n = text.length;
   switch (size) {
+    case "checkin": // Weekly check-in day boxes: ~40px wide on phones.
+      // The longest word decides: "PKR 276.75" wraps at the space, so
+      // only "276.75" (6) has to fit on one line; symbol currencies
+      // ("₹277.78") have no space, so the whole string must fit.
+      // Widths are real Sora-800 advances measured with fontkit (see
+      // VERIFY.md): a 6-char word is at most 35.4px at 9px, a 7-char
+      // word at most 36.2px at 8px, an 8-char word at most 35.2px at
+      // 8px — all inside the ~36px box content on a 360px phone. USD
+      // strings (5 chars) keep today's exact classes, so USD is
+      // byte-identical.
+      const longest = Math.max(...text.split(" ").map((w) => w.length), 0);
+      if (longest <= 5) return "text-[11px] sm:text-[13px]";
+      if (longest === 6) return "text-[9px] sm:text-[12px]";
+      if (longest === 7) return "text-[8px] sm:text-[11px]";
+      return "text-[8px] sm:text-[10px]";
     case "4xl": // hero balance, Withdraw hero, contest pool banner
       if (n <= 14) return "text-4xl sm:text-5xl";
       if (n <= 16) return "text-3xl sm:text-4xl";
