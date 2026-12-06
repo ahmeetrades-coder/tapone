@@ -1,4 +1,4 @@
-// Public live feed + Top 100 earners (RewardJoy model, TapOne data only).
+// Public live feed + Top 100 earners (TapOne data only).
 // Used on the pre-login homepage (App.tsx) and inside the signed-in
 // dashboard (Dashboard.tsx). No login needed, no token is sent, and the
 // server returns first names + pictures + country flags only — never
@@ -11,7 +11,7 @@ import { FlagBadge, fmt, letterAvatarBg, type LetterAvatar } from "./lib";
 import { useT, useTf } from "./i18n";
 
 // Relative time ("28m ago") — Latest completed rows ONLY, matching the
-// owner's RewardJoy reference (2026-12-06). Local to this file on purpose:
+// owner's reference screenshots (2026-12-06). Local to this file on purpose:
 // fmtTime in lib.tsx still shows clock time ("7:15 AM") and must keep
 // working wherever it is used. English units, exactly like the reference.
 function fmtTimeAgo(iso: string): string {
@@ -77,7 +77,7 @@ function Avatar({
   );
 }
 
-// Big RewardJoy-style square item image (owner order 2026-12-06).
+// Big square item image (owner order 2026-12-06).
 // Measured from the owner's reference screenshots (828px wide phone):
 // the item box is ~137px = ~16.7% of screen width. TapOne's card inner
 // width on a 390px phone is ~326px, so h-14 w-14 (56px, ~17%) matches
@@ -133,7 +133,7 @@ export function LiveCompletionsFeed() {
           {items.map((i) => (
             // Display-only row (owner order 2026-12-06): NO Start button,
             // NO onClick, NO link — clicking opens nothing. Layout matches
-            // the RewardJoy reference: big item image left, title middle,
+            // the reference screenshots: big item image left, title middle,
             // orange amount + relative time ("28m ago") on the right.
             // The user's avatar + flag + first name stay in the row —
             // TapOne's live social proof, never ordered removed.
