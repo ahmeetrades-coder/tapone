@@ -7,8 +7,23 @@
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, fmt, fmtTime, letterAvatarBg, type LetterAvatar } from "./lib";
+import { FlagBadge, fmt, letterAvatarBg, type LetterAvatar } from "./lib";
 import { useT, useTf } from "./i18n";
+
+// Relative time ("28m ago") — Latest completed rows ONLY, matching the
+// owner's RewardJoy reference (2026-12-06). Local to this file on purpose:
+// fmtTime in lib.tsx still shows clock time ("7:15 AM") and must keep
+// working wherever it is used. English units, exactly like the reference.
+function fmtTimeAgo(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
 
 type LiveItem = ApiResponse<typeof api, "getLiveCompletions">["items"][number];
 type TopItem = ApiResponse<typeof api, "getTopEarners">["items"][number];
@@ -62,6 +77,11 @@ function Avatar({
   );
 }
 
+// Big RewardJoy-style square item image (owner order 2026-12-06).
+// Measured from the owner's reference screenshots (828px wide phone):
+// the item box is ~137px = ~16.7% of screen width. TapOne's card inner
+// width on a 390px phone is ~326px, so h-14 w-14 (56px, ~17%) matches
+// the reference proportion. Rounded corners + ring kept, same as before.
 function OfferThumb({
   imageUrl,
   name,
@@ -74,14 +94,14 @@ function OfferThumb({
       <img
         src={imageUrl}
         alt={name}
-        className="h-10 w-10 shrink-0 rounded-xl object-contain bg-[var(--surface-2)] ring-1 ring-[var(--border)]"
+        className="h-14 w-14 shrink-0 rounded-xl object-contain bg-[var(--surface-2)] ring-1 ring-[var(--border)]"
         loading="lazy"
       />
     );
   }
   return (
     <span
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] font-display text-base font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]"
+      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] font-display text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]"
       aria-hidden="true"
     >
       {(name || "?").slice(0, 1).toUpperCase()}
@@ -111,6 +131,12 @@ export function LiveCompletionsFeed() {
       ) : items.length > 0 ? (
         <ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {items.map((i) => (
+            // Display-only row (owner order 2026-12-06): NO Start button,
+            // NO onClick, NO link — clicking opens nothing. Layout matches
+            // the RewardJoy reference: big item image left, title middle,
+            // orange amount + relative time ("28m ago") on the right.
+            // The user's avatar + flag + first name stay in the row —
+            // TapOne's live social proof, never ordered removed.
             <li key={i.id} className="flex items-center justify-between gap-3 py-3">
               <span className="flex min-w-0 items-center gap-3">
                 <Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} letterAvatar={i.letterAvatar} />
@@ -119,14 +145,18 @@ export function LiveCompletionsFeed() {
                   <span className="block truncate text-sm font-semibold">
                     {tf("{0} completed {1}", i.userName, i.title)}
                   </span>
-                  <span className="block text-xs text-[var(--dim)]">
-                    {i.network} · {t(i.kind === "survey" ? "Survey" : "Offer")} ·{" "}
-                    {fmtTime(i.createdAt)}
+                  <span className="block truncate text-xs text-[var(--dim)]">
+                    {i.network} · {t(i.kind === "survey" ? "Survey" : "Offer")}
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 break-words font-display text-base font-bold text-[var(--brand)]">
-                +{fmt(i.creditedCents)}
+              <span className="shrink-0 text-right">
+                <span className="block break-words font-display text-base font-bold text-[var(--brand)]">
+                  +{fmt(i.creditedCents)}
+                </span>
+                <span className="block text-xs text-[var(--dim)]">
+                  {fmtTimeAgo(i.createdAt)}
+                </span>
               </span>
             </li>
           ))}
