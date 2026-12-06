@@ -69,6 +69,11 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // signature on PubScale reward callbacks; empty = PubScale callbacks
   // are refused (never credited unverified).
   pubscale_secret_key: "",
+  // GemiAd Secret Key (GemiAd publisher dashboard → Profile Settings).
+  // Used ONLY to verify the plain SHA256(userId + offerId + txId +
+  // secretKey) signature on GemiAd reward + reversal callbacks;
+  // empty = GemiAd callbacks are refused (never credited unverified).
+  gemiad_secret_key: "",
   checkin_bonus_cents: "5",
   level_reward_cents: "50",
   // Weekly check-in (owner-editable in Admin → Settings → Money): the
@@ -9855,6 +9860,301 @@ export const Actions = {
     },
   }),
 
+  gemiadCallback: defineAction({
+    description:
+      "GemiAd (GemiWall) server-to-server reward + reversal callback: verifies the plain SHA256 signature with the Secret Key (Admin → Settings), then credits the user — found by the Offer Token GemiAd sends back as userId — the configured user share of the payout. Idempotent per GemiAd txid; reversals (status rejected) deduct only what the matching conversion credited, never more. The generic partner callback cannot verify GemiAd: its signature is plain SHA256(userId + offerId + txId + secretKey), while the generic handler only does HMAC-SHA1/SHA-256 — hence this dedicated action, mirroring pubscaleCallback.",
+    request: z.object({
+      // All values are strings on purpose: they arrive as URL query
+      // parameters and the exact text is part of the signed string.
+      userId: z.string().trim().min(1).max(64),
+      offerId: z.string().trim().min(1).max(120),
+      offerName: z.string().trim().max(200).optional(),
+      eventId: z.string().trim().max(120).optional(),
+      eventName: z.string().trim().max(200).optional(),
+      payout: z.string().trim().max(32),
+      reward: z.string().trim().max(32).optional(),
+      txid: z.string().trim().min(1).max(120),
+      status: z.string().trim().max(32).optional(),
+      ip: z.string().trim().max(64).optional(),
+      sub1: z.string().trim().max(120).optional(),
+      sub2: z.string().trim().max(120).optional(),
+      hash: z.string().trim().max(128).optional(),
+    }),
+    response: z.object({
+      status: z.enum([
+        "credited",
+        "duplicate",
+        "unknown_user",
+        "rejected",
+        "reversed",
+        "mismatched_user",
+        "no_original_credit",
+      ]),
+      creditedCents: z.number(),
+      deductedCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+
+      // Signature verification (GemiAd Postbacks docs): the callback
+      // is signed with the placement's Secret Key as
+      //   hash = hex(SHA256(userId + offerId + txId + secretKey))
+      // — a PLAIN hash, not an HMAC, over the three values exactly
+      // as received, concatenated with no separators. Enforced
+      // always: with no secret stored, callbacks are refused, never
+      // waved through (same policy as PubScale).
+      const secret = settings["gemiad_secret_key"] ?? "";
+      if (!secret)
+        throw new Error(
+          "GemiAd callback secret is not set in Admin → Settings.",
+        );
+      if (!args.hash) throw new Error("Missing callback signature.");
+      const expected = createHash("sha256")
+        .update(`${args.userId}${args.offerId}${args.txid}${secret}`)
+        .digest("hex");
+      if (!secretsEqual(args.hash.toLowerCase(), expected))
+        throw new Error("Invalid callback signature.");
+
+      const payoutNumber = Number.parseFloat(args.payout);
+      if (!Number.isFinite(payoutNumber))
+        throw new Error("Invalid payout amount.");
+
+      // The transaction key, namespaced so it can never collide with
+      // another network's transaction IDs. One key covers the
+      // conversion AND its reversal: GemiAd sends both to this same
+      // URL, the reversal with the same txid.
+      const txnKey = `gemiad:${args.txid}`;
+
+      // Reversals: GemiAd sends status "rejected" with a negative
+      // payout/reward and the SAME txid as the original conversion.
+      // They never credit — they deduct only what the matching
+      // conversion credited (below), exactly like pubscaleChargeback,
+      // except on this same endpoint.
+      if ((args.status ?? "").trim().toLowerCase() === "rejected") {
+        const original = await db
+          .select()
+          .from(schema.postbacks)
+          .where(eq(schema.postbacks.txnId, txnKey))
+          .limit(1);
+        const originalRow = original[0];
+        if (
+          !originalRow ||
+          originalRow.status !== "credited" ||
+          originalRow.creditedCents <= 0
+        ) {
+          return {
+            status: "no_original_credit" as const,
+            creditedCents: 0,
+            deductedCents: 0,
+          };
+        }
+
+        // userId is the Offer Token GemiAd sends back; fall back to
+        // the user code — same lookup as the credit path below.
+        let revUserRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.offerToken, args.userId))
+          .limit(1);
+        if (!revUserRows[0]) {
+          revUserRows = await db
+            .select()
+            .from(schema.users)
+            .where(eq(schema.users.userCode, args.userId))
+            .limit(1);
+        }
+        const revUser = revUserRows[0];
+        if (!revUser) {
+          return {
+            status: "unknown_user" as const,
+            creditedCents: 0,
+            deductedCents: 0,
+          };
+        }
+        if (originalRow.userId !== revUser.id) {
+          return {
+            status: "mismatched_user" as const,
+            creditedCents: 0,
+            deductedCents: 0,
+          };
+        }
+
+        // Idempotent per txid: the reversal is one negative
+        // admin_adjust transaction whose note carries the txid, so a
+        // retried reversal (GemiAd retries 3 times) finds its own
+        // row and deducts nothing a second time. The note contains
+        // "chargeback", which is exactly what chargebackRatePct
+        // counts.
+        const note = `GemiAd chargeback (txid ${args.txid})`;
+        const prior = await db
+          .select()
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.userId, revUser.id),
+              eq(schema.transactions.kind, "admin_adjust"),
+              eq(schema.transactions.note, note),
+            ),
+          )
+          .limit(1);
+        if (prior[0]) {
+          return {
+            status: "duplicate" as const,
+            creditedCents: 0,
+            deductedCents: -prior[0].amountCents,
+          };
+        }
+
+        // Deduct only what was credited, capped at what the user
+        // still holds: if they already withdrew or spent the credit,
+        // the balance is never driven below $0.00 and the shortfall
+        // is not chased. Lifetime earnings fall by the same amount
+        // (the level derives from them — checkLevelUps below lowers
+        // the level if needed, but a title reward already paid is
+        // never taken back).
+        const deductCents = Math.min(
+          originalRow.creditedCents,
+          revUser.balanceCents,
+        );
+        if (deductCents <= 0) {
+          return {
+            status: "reversed" as const,
+            creditedCents: 0,
+            deductedCents: 0,
+          };
+        }
+        const statements: BatchItem<"sqlite">[] = [
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: revUser.balanceCents - deductCents,
+              totalEarnedCents: Math.max(
+                0,
+                revUser.totalEarnedCents - deductCents,
+              ),
+            })
+            .where(eq(schema.users.id, revUser.id)),
+          db.insert(schema.transactions).values({
+            userId: revUser.id,
+            kind: "admin_adjust",
+            amountCents: -deductCents,
+            note,
+          }),
+        ];
+        const [first, ...rest] = statements;
+        if (first) await db.batch([first, ...rest]);
+        await checkLevelUps(db, revUser.id);
+        ctx.invalidateQueries();
+        return {
+          status: "reversed" as const,
+          creditedCents: 0,
+          deductedCents: deductCents,
+        };
+      }
+
+      // Conversions: negative or zero payouts never credit and never
+      // debit automatically — same rule as TheoremReach and the
+      // generic partner callback.
+      if (payoutNumber <= 0) {
+        return {
+          status: "rejected" as const,
+          creditedCents: 0,
+          deductedCents: 0,
+        };
+      }
+
+      // Idempotent per GemiAd transaction ID.
+      const existing = await db
+        .select()
+        .from(schema.postbacks)
+        .where(eq(schema.postbacks.txnId, txnKey))
+        .limit(1);
+      if (existing[0]) {
+        return {
+          status: "duplicate" as const,
+          creditedCents: existing[0].creditedCents,
+          deductedCents: 0,
+        };
+      }
+
+      // userId is the publisher user ID from the entry link = the
+      // user's Offer Token (OT-…); fall back to the user code.
+      let userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.offerToken, args.userId))
+        .limit(1);
+      if (!userRows[0]) {
+        userRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.userCode, args.userId))
+          .limit(1);
+      }
+      const user = userRows[0];
+      // offer_name / offer_title aliases: offerInfoFromRaw (used by
+      // applyRewardCredit and the feeds) reads snake_case keys, while
+      // GemiAd sends camelCase — store both so the completed offer
+      // shows its real name instead of just "GemiAd".
+      const rawJson = JSON.stringify({
+        network: "GemiAd",
+        userId: args.userId,
+        offerId: args.offerId,
+        offerName: args.offerName ?? null,
+        offer_name: args.offerName ?? null,
+        offer_title: args.offerName ?? null,
+        eventId: args.eventId ?? null,
+        eventName: args.eventName ?? null,
+        event_name: args.eventName ?? null,
+        payout: args.payout,
+        reward: args.reward ?? null,
+        txid: args.txid,
+        status: args.status ?? null,
+        ip: args.ip ?? null,
+        sub1: args.sub1 ?? null,
+        sub2: args.sub2 ?? null,
+      });
+      if (!user) {
+        await db.insert(schema.postbacks).values({
+          txnId: txnKey,
+          network: "GemiAd",
+          userId: null,
+          payout: payoutNumber,
+          creditedCents: 0,
+          status: "unknown_user",
+          rawJson,
+        });
+        return {
+          status: "unknown_user" as const,
+          creditedCents: 0,
+          deductedCents: 0,
+        };
+      }
+
+      const creditedCents = await applyRewardCredit(db, settings, user, {
+        network: "GemiAd",
+        txnId: txnKey,
+        payout: payoutNumber,
+        note: "GemiAd offer completed",
+        rawJson,
+      });
+      ctx.invalidateQueries();
+      if (creditedCents <= 0) {
+        return {
+          status: "rejected" as const,
+          creditedCents: 0,
+          deductedCents: 0,
+        };
+      }
+      return {
+        status: "credited" as const,
+        creditedCents,
+        deductedCents: 0,
+      };
+    },
+  }),
+
   partnerCallback: defineAction({
     description:
       "Reward callback for an owner-configured partner (Admin → Partner Callbacks): reads the user ID, transaction ID and payout from the parameter names the owner set for that partner, checks the secret/signature the owner configured (none / secret parameter / HMAC-SHA1 / HMAC-SHA256), then credits the user the configured user share through the same path as the built-in postbacks — referrer commission, level-ups and weekly check-in included. Idempotent per partner + transaction ID.",
@@ -10115,6 +10415,7 @@ export const Actions = {
         theoremReachSecretSet: z.boolean(),
         offerwallggApiKeySet: z.boolean(),
         pubscaleSecretSet: z.boolean(),
+        gemiadSecretSet: z.boolean(),
         checkinBonusCents: z.number(),
         levelRewardCents: z.number(),
         dailyContestTotalCents: z.number(),
@@ -10280,6 +10581,7 @@ export const Actions = {
           theoremReachSecretSet: (settings["theoremreach_secret"] ?? "") !== "",
           offerwallggApiKeySet: (settings["offerwallgg_api_key"] ?? "") !== "",
           pubscaleSecretSet: (settings["pubscale_secret_key"] ?? "") !== "",
+          gemiadSecretSet: (settings["gemiad_secret_key"] ?? "") !== "",
           checkinBonusCents: settingInt(settings, "checkin_bonus_cents"),
           levelRewardCents: settingInt(settings, "level_reward_cents"),
           dailyContestTotalCents: dailyContestTotalFrom(settings),
@@ -13766,6 +14068,7 @@ export const Actions = {
       theoremReachSecret: z.string().max(200).optional(),
       offerwallggApiKey: z.string().max(200).optional(),
       pubscaleSecretKey: z.string().max(200).optional(),
+      gemiadSecretKey: z.string().max(200).optional(),
       checkinBonusCents: z.number().int().min(0).max(100000).optional(),
       levelRewardCents: z.number().int().min(0).max(100000).optional(),
       checkinGoalCents: z.number().int().min(1).max(1_000_000).optional(),
@@ -13873,6 +14176,8 @@ export const Actions = {
         updates.push(["offerwallgg_api_key", args.offerwallggApiKey]);
       if (args.pubscaleSecretKey !== undefined)
         updates.push(["pubscale_secret_key", args.pubscaleSecretKey]);
+      if (args.gemiadSecretKey !== undefined)
+        updates.push(["gemiad_secret_key", args.gemiadSecretKey]);
       if (args.checkinBonusCents !== undefined)
         updates.push(["checkin_bonus_cents", String(args.checkinBonusCents)]);
       if (args.levelRewardCents !== undefined)

@@ -27,6 +27,11 @@
 //   GET  /pubscale-chargeback?…    — PubScale's chargeback/reversal
 //     callback; dispatched to the pubscaleChargeback action, which
 //     deducts only what the matching reward callback credited.
+//   GET  /partner-callback/gemiad?… — GemiAd (GemiWall) server-to-server
+//     reward + reversal callback; dispatched to the gemiadCallback
+//     action, which verifies the plain SHA256(userId + offerId + txId
+//     + secretKey) signature. Must stay above the generic
+//     /partner-callback/<key> branch below.
 //   GET|POST /partner-callback/<key>?… — reward callback for any
 //     partner the owner configured in Admin → Partner Callbacks;
 //     dispatched to the partnerCallback action with every query
@@ -491,6 +496,46 @@ const server = Bun.serve({
           value: q.get("value") ?? "",
           token: q.get("token") ?? "",
           signature: q.get("signature") ?? undefined,
+        });
+        return Response.json(data ?? { status: "ok" });
+      } catch (err) {
+        return errorResponse(err);
+      }
+    }
+    if (url.pathname === "/partner-callback/gemiad") {
+      // GemiAd (GemiWall) server-to-server reward + reversal callback
+      // (GET, query params userId/offerId/offerName/eventId/eventName/
+      // payout/reward/txid/status/ip/sub1/sub2/hash). GemiAd signs
+      // with plain SHA256(userId + offerId + txId + secretKey), which
+      // the generic /partner-callback/ handler cannot verify (HMAC
+      // only) — hence this dedicated route + action, mirroring
+      // /pubscale-callback. Reversals come to this SAME URL with
+      // status=rejected and the same txid; the action deducts only
+      // what the matching conversion credited. This branch must stay
+      // ABOVE the generic /partner-callback/<key> branch below, or
+      // "gemiad" would be treated as an owner-configured partner key.
+      if (req.method !== "GET") {
+        return Response.json(
+          { error: { message: "Callback is called with GET." } },
+          { status: 405 },
+        );
+      }
+      const q = url.searchParams;
+      try {
+        const data = await dispatch("gemiadCallback", {
+          userId: q.get("userId") ?? "",
+          offerId: q.get("offerId") ?? "",
+          offerName: q.get("offerName") ?? undefined,
+          eventId: q.get("eventId") ?? undefined,
+          eventName: q.get("eventName") ?? undefined,
+          payout: q.get("payout") ?? "",
+          reward: q.get("reward") ?? undefined,
+          txid: q.get("txid") ?? "",
+          status: q.get("status") ?? undefined,
+          ip: q.get("ip") ?? undefined,
+          sub1: q.get("sub1") ?? undefined,
+          sub2: q.get("sub2") ?? undefined,
+          hash: q.get("hash") ?? undefined,
         });
         return Response.json(data ?? { status: "ok" });
       } catch (err) {

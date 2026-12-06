@@ -581,6 +581,27 @@ function Overview({
               theoremreach-callback?user_id={"{user_id}"}&amp;tx_id={"{tx_id}"}&amp;reward={"{reward}"}&amp;reward_amount_in_dollars={"{reward_amount_in_dollars}"}&amp;external_transaction_id={"{external_transaction_id}"}
             </p>
 
+            <h3 className="mt-6 font-display text-base font-bold">GemiAd callback — paste this into the GemiAd placement</h3>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+              In the GemiAd publisher dashboard, open the TapOne placement and
+              set its Server Postback URL to your site address plus
+              this path (for example{" "}
+              <code className="font-semibold break-all text-[var(--text)]">https://www.tapone.store/partner-callback/gemiad?...</code>).
+              When a user finishes an offer, GemiAd calls it, TapOne
+              checks the signature with the Secret Key from Settings →
+              Postback security, and credits the user —
+              the <code className="font-semibold text-[var(--text)]">{"{userId}"}</code> that
+              comes back is the Offer Token from the user&apos;s wall link,
+              so the money lands on the right account. Each{" "}
+              <code className="font-semibold text-[var(--text)]">{"{txid}"}</code> credits
+              only once. A reversal comes to the same address with
+              status=rejected and the same txid, and deducts only what
+              that offer credited.
+            </p>
+            <p className="mt-4 overflow-x-auto rounded-xl bg-[var(--ink)] px-4 py-3 font-mono text-xs leading-relaxed whitespace-nowrap text-[#7ee2b8]">
+              partner-callback/gemiad?userId={"{USER_ID}"}&amp;offerId={"{OFFER_ID}"}&amp;offerName={"{OFFER_NAME}"}&amp;eventId={"{EVENT_ID}"}&amp;eventName={"{EVENT_NAME}"}&amp;payout={"{PAYOUT}"}&amp;reward={"{REWARD}"}&amp;txid={"{TXID}"}&amp;status={"{STATUS}"}&amp;ip={"{IPADDR}"}&amp;sub1={"{SUB1}"}&amp;sub2={"{SUB2}"}&amp;hash={"{HASH}"}
+            </p>
+
             <h3 className="mt-6 font-display text-base font-bold">Partner callbacks — one address per partner you add</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               Every partner you set up in the{" "}
@@ -6132,6 +6153,7 @@ function SettingsTab({ token }: { token: string }) {
   const [theoremReachSecret, setTheoremReachSecret] = useState("");
   const [offerwallggApiKey, setOfferwallggApiKey] = useState("");
   const [pubscaleSecretKey, setPubscaleSecretKey] = useState("");
+  const [gemiadSecretKey, setGemiadSecretKey] = useState("");
   const [checkinGoal, setCheckinGoal] = useState("");
   const [checkinDays, setCheckinDays] = useState<string[]>(["", "", "", "", "", "", ""]);
   const [centsPerLevel, setCentsPerLevel] = useState("");
@@ -6313,6 +6335,7 @@ function SettingsTab({ token }: { token: string }) {
         theoremReachSecret: theoremReachSecret.trim() === "" ? undefined : theoremReachSecret.trim(),
         offerwallggApiKey: offerwallggApiKey.trim() === "" ? undefined : offerwallggApiKey.trim(),
         pubscaleSecretKey: pubscaleSecretKey.trim() === "" ? undefined : pubscaleSecretKey.trim(),
+        gemiadSecretKey: gemiadSecretKey.trim() === "" ? undefined : gemiadSecretKey.trim(),
         checkinGoalCents,
         checkinRewardsCents: checkinRewardsCents as number[],
         levelCentsPerLevel,
@@ -7041,6 +7064,21 @@ function SettingsTab({ token }: { token: string }) {
               with the App API key. The PubScale wall card also needs the
               S2S Callback URL set in the PubScale dashboard to
               https://www.tapone.store/pubscale-callback — without it,
+              wall completions never reach TapOne.
+            </p>
+          </div>
+          <div className="mt-5">
+            <label htmlFor="set-gm-secret" className="text-sm font-semibold">
+              GemiAd secret key {s?.gemiadSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — GemiAd callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — GemiAd callbacks are refused, nothing credits)</span>}
+            </label>
+            <input id="set-gm-secret" value={gemiadSecretKey} onChange={(e) => setGemiadSecretKey(e.target.value)} placeholder="Paste the Secret Key from your GemiAd dashboard (Profile Settings)" className={fieldCls} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+              Server-only — TapOne uses it to verify the SHA256 signature on
+              every GemiAd reward and reversal callback, and it is never shown to
+              users. Find it in the GemiAd publisher dashboard, in Profile
+              Settings. The GemiAd wall card also needs the Server Postback URL set in the
+              GemiAd placement settings to
+              https://www.tapone.store/partner-callback/gemiad — without it,
               wall completions never reach TapOne.
             </p>
           </div>
