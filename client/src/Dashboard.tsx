@@ -756,7 +756,7 @@ export function Dashboard({
       aria-current={tab === t.id ? "page" : undefined}
       className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition ${
         tab === t.id
-          ? "bg-[var(--brand)] text-white shadow-md shadow-[var(--brand)]/25"
+          ? "bg-[var(--brand)] text-white"
           : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
       }`}
     >
@@ -1384,7 +1384,14 @@ function CheckinBonus({ token }: { token: string }) {
           only gives the row ~296px. min-w-0 lets every box shrink below
           its content width, and the smaller mobile sizes keep "$0.65" /
           "Missed" inside the box down to a 320px screen. Laptop
-          (sm: and up) is unchanged. */}
+          (sm: and up) is unchanged.
+          Currency fix (2026-12-06): the amount used raw fmt() inside a
+          truncate span, so any currency longer than USD ("PKR 276.75",
+          "₹277.78") clipped to a fragment in the ~40px box. It now
+          uses the length-adaptive Money component (size "checkin"):
+          code currencies wrap after the code ("PKR" / "276.75") and
+          symbol currencies step down, so the full amount shows in
+          every currency. USD strings keep the exact classes they had. */}
       <div className="mt-4 flex gap-1 sm:gap-2" aria-label="Your check-in streak, Day 1 to Day 7">
         {(d?.days ?? []).map((day) => (
           <span
@@ -1400,9 +1407,7 @@ function CheckinBonus({ token }: { token: string }) {
             }`}
           >
             <span className="max-w-full truncate text-xs font-extrabold tracking-wide">{day.label}</span>
-            <span className="max-w-full truncate font-display text-[11px] font-extrabold leading-none sm:text-[13px]">
-              {fmt(day.rewardCents)}
-            </span>
+            <Money cents={day.rewardCents} size="checkin" className="max-w-full font-display font-extrabold leading-none" />
             <span className="max-w-full truncate text-[9px] font-bold leading-none sm:text-[10px]" aria-hidden="true">
               {day.completed
                 ? t("✓ Done")
@@ -3762,21 +3767,35 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         </p>
       </section>
 
+      {/* Level reward history (2026-12-06, Demo 3 round): each reward is
+          its own premium card with the title's own hexagon badge — the
+          section's own language, not a copy of History (no day
+          grouping, no per-type icons). Note text, date and amount are
+          unchanged; the amount keeps its brand-orange text and only
+          gains the section's peach pill background. */}
       <section className="mt-6" aria-label="Level reward history">
         <h2 className="font-display text-lg font-bold">{t("Level Rewards you received")}</h2>
         {lvl.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : d && d.rewardHistory.length > 0 ? (
-          <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
-            {d.rewardHistory.map((h) => (
-              <li key={h.id} className="flex items-center justify-between gap-3 py-3">
-                <span>
-                  <span className="block text-sm font-semibold">{h.note}</span>
-                  <span className="block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
-                </span>
-                <span className="font-display text-base font-bold text-[var(--brand)]">+{fmt(h.amountCents)}</span>
-              </li>
-            ))}
+          <ul className="mt-3 space-y-3">
+            {d.rewardHistory.map((h) => {
+              const titleName = d.titles.find((t) => h.note.includes(t.name))?.name ?? "";
+              return (
+                <li key={h.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <span className="shrink-0">
+                    <TitleBadge name={titleName} size={40} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-sm font-semibold">{h.note}</span>
+                    <span className="mt-0.5 block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
+                  </span>
+                  <span className="shrink-0 rounded-full bg-[var(--pill)] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
+                    +{fmt(h.amountCents)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
@@ -3811,9 +3830,21 @@ function AffiliateTab({ token }: { token: string }) {
         {tf("Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn {0}% of that withdrawal — once per friend. After that, you earn {1}% of every withdrawal they take — for life, paid in dollars.", aff.data?.firstWithdrawalPct ?? 8, aff.data?.lifetimePct ?? 5)}
       </p>
 
+      {/* Invite Friends premium look (2026-12-06, Demo 3 round): the
+          section's own design — referral-link hero card with its own
+          code strip, icon-tile stats, and one premium card per
+          referral instead of the cramped 4-column table. NOT a copy
+          of History (no day grouping, no per-type icons). Text,
+          colours, amounts, percentages and crediting rules are
+          unchanged — only spacing, rounding, pills and arrangement. */}
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Referral link">
-        <p className="text-sm font-semibold text-[var(--dim)]">{t("Your referral link")}</p>
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
+            {Icons.send("h-5 w-5")}
+          </span>
+          <p className="text-sm font-semibold text-[var(--dim)]">{t("Your referral link")}</p>
+        </div>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <code className="flex-1 truncate rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
             {link || "Loading…"}
           </code>
@@ -3831,18 +3862,25 @@ function AffiliateTab({ token }: { token: string }) {
             {copied ? t("Copied!") : t("Copy link")}
           </button>
         </div>
-        <p className="mt-3 text-sm text-[var(--dim)]">
-          {t("Your code:")} <span className="font-display font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
-        </p>
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+          <span className="text-sm text-[var(--dim)]">{t("Your code:")}</span>
+          <span className="font-display text-xl font-extrabold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+        </div>
       </section>
 
       <section className="mt-4 grid grid-cols-2 gap-3" aria-label="Affiliate stats">
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
-          <p className="font-display text-2xl font-extrabold">{aff.data?.referrals.length ?? "–"}</p>
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
+            {Icons.users("h-5 w-5")}
+          </span>
+          <p className="mt-3 font-display text-2xl font-extrabold">{aff.data?.referrals.length ?? "–"}</p>
           <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Total referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
-          <p className="font-display text-2xl font-extrabold">
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
+            {Icons.dollar("h-5 w-5")}
+          </span>
+          <p className="mt-3 font-display text-2xl font-extrabold">
             {aff.data ? fmt(aff.data.totalCommissionCents) : "–"}
           </p>
           <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Lifetime commission earned")}</p>
@@ -3857,48 +3895,45 @@ function AffiliateTab({ token }: { token: string }) {
         {aff.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : aff.data && aff.data.referrals.length > 0 ? (
-          <div className="mt-3 overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--dim)]">
-                  <th scope="col" className="px-3 py-3 font-bold sm:px-4">{t("Name")}</th>
-                  <th scope="col" className="px-2 py-3 font-bold">{t("Joined")}</th>
-                  <th scope="col" className="px-2 py-3 text-right font-bold">{t("They earned")}</th>
-                  <th scope="col" className="px-3 py-3 text-right font-bold sm:px-4">{t("Your commission")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {aff.data.referrals.map((r, i) => (
-                  <tr key={i}>
-                    <td className="break-words px-3 py-3 font-semibold sm:px-4">
-                      {r.name}
-                      <span className="block text-xs font-normal text-[var(--dim)]">
+          <>
+            <ul className="mt-3 space-y-3">
+              {aff.data.referrals.map((r, i) => (
+                <li key={i} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display text-lg font-extrabold text-[var(--brand)]" aria-hidden="true">
+                      {(r.name || "?").charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-sm font-semibold">{r.name}</p>
+                      <p className="mt-0.5 text-xs text-[var(--dim)]">{fmtDate(r.joinedAt)}</p>
+                      <span className="mt-2 inline-block rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-semibold text-[var(--dim)]">
                         {t("First withdrawal:")} {r.firstWithdrawalDone ? t("Done ✓") : t("Pending")}
                       </span>
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-3 text-xs text-[var(--dim)]">{fmtDate(r.joinedAt)}</td>
-                    <td className="px-2 py-3 text-right font-semibold">{fmt(r.totalEarnedCents)}</td>
-                    <td className="px-3 py-3 text-right font-display font-bold text-[var(--brand-deep)] dark:text-[var(--brand)] sm:px-4">
-                      +{fmt(r.earnedForYouCents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="border-t border-[var(--border)] bg-[var(--surface-2)] font-bold">
-                  <td className="px-3 py-3 sm:px-4" colSpan={2}>
-                    {tf("Total · {0} {1}", aff.data.referrals.length, t(aff.data.referrals.length === 1 ? "referral" : "referrals"))}
-                  </td>
-                  <td className="px-2 py-3 text-right">
-                    {fmt(aff.data.referrals.reduce((s, r) => s + r.totalEarnedCents, 0))}
-                  </td>
-                  <td className="px-3 py-3 text-right sm:px-4">
-                    +{fmt(aff.data.referrals.reduce((s, r) => s + r.earnedForYouCents, 0))}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[11px] font-semibold text-[var(--dim)]">{t("They earned")}</p>
+                      <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
+                      <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">{t("Your commission")}</p>
+                      <p className="mt-0.5 inline-block rounded-full bg-[var(--pill)] px-2.5 py-1 font-display text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                        +{fmt(r.earnedForYouCents)}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+              <p className="text-sm font-bold">
+                {tf("Total · {0} {1}", aff.data.referrals.length, t(aff.data.referrals.length === 1 ? "referral" : "referrals"))}
+              </p>
+              <p className="text-right text-sm font-bold">
+                {fmt(aff.data.referrals.reduce((s, r) => s + r.totalEarnedCents, 0))}
+                <span className="ml-2 font-display text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                  +{fmt(aff.data.referrals.reduce((s, r) => s + r.earnedForYouCents, 0))}
+                </span>
+              </p>
+            </div>
+          </>
         ) : (
           <p className="mt-3 text-sm text-[var(--dim)]">
             {t("No referrals yet. Share your link and start earning commission.")}

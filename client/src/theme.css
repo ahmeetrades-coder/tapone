@@ -26,6 +26,23 @@
   --font-sans: "Manrope", ui-sans-system, system-ui, sans-serif;
   --font-display: "Sora", "Manrope", ui-sans-system, system-ui, sans-serif;
 
+  /* Demo 3 "Clean White Premium" (owner-chosen 2026-12-06):
+     inner cards 20px, outer containers 32px. Inputs keep 12px
+     (Tailwind's default --radius-xl, already the demo's input radius),
+     buttons keep fully pill (rounded-full, already the demo's 999px). */
+  --radius-2xl: 20px;
+  --radius-3xl: 32px;
+
+  /* Demo 3 shadows: NO shadow on cards/buttons (sm ~ flat, a hair of
+     depth only), ONE big soft warm shadow on outer containers
+     (modals, popups, sign-in card). The 2xl second layer is the demo's
+     exact value: 0 30px 60px rgba(51,51,51,.10). */
+  --shadow-sm: 0 1px 2px rgb(51 51 51 / 0.04);
+  --shadow-md: 0 2px 6px rgb(51 51 51 / 0.05), 0 8px 20px rgb(51 51 51 / 0.05);
+  --shadow-lg: 0 4px 10px rgb(51 51 51 / 0.05), 0 16px 36px rgb(51 51 51 / 0.07);
+  --shadow-xl: 0 8px 18px rgb(51 51 51 / 0.06), 0 24px 48px rgb(51 51 51 / 0.08);
+  --shadow-2xl: 0 12px 24px rgb(51 51 51 / 0.06), 0 30px 60px rgb(51 51 51 / 0.10);
+
   /* Mirrors of the RewardJoy-verified palette in :root below. */
   --color-ink: #333333;
   --color-ink-soft: #3e342d;
@@ -119,4 +136,16 @@
    are untouched. */
 .avatar-letter {
   font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Demo 3 "Clean White Premium" heading treatment (owner-chosen 2026-12-06):
+   display headings keep Sora (TapOne's display font — the demo's
+   Manrope-only typography is a mockup choice, TapOne's body is already
+   Manrope) but take the demo's tight tracking (-0.02em). Plain class on
+   purpose, like .avatar-letter above: it only sets letter-spacing, so it
+   composes with the generated .font-display utility instead of
+   replacing it. Tightening only ever shortens text, so no layout can
+   overflow from this. */
+.font-display {
+  letter-spacing: -0.02em;
 }

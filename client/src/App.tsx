@@ -546,7 +546,7 @@ export function SignInCard({
   }
 
   return (
-    <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_12px_40px_rgba(0,0,0,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
+    <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_30px_60px_rgba(51,51,51,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
       {!compact && (
         <>
           <p className="text-center font-display text-[28px] font-extrabold leading-tight text-[var(--text)]">
@@ -1471,7 +1471,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           </p>
           <a
             href="#signup"
-            className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white shadow-lg shadow-[var(--brand)]/30 transition hover:bg-[var(--brand-deep)]"
+            className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
             Start earning now
           </a>
@@ -1592,7 +1592,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
               </div>
               <a
                 href="#signup"
-                className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white shadow-lg shadow-[var(--brand)]/30 transition hover:bg-[var(--brand-deep)]"
+                className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
               >
                 Start earning now
               </a>
