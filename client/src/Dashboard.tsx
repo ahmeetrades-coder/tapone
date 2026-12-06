@@ -2930,6 +2930,64 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
 
 // -------------------------------------------------------------- history tab
 
+// History row look (owner order 2026-12-06 — premium/"4K" redesign of
+// the plain divided list): one tinted icon per entry kind, the amount as
+// a soft pill (green for money in, grey for money out), entries grouped
+// by day (Today / Yesterday / date), and each row its own soft card.
+// Design only — the query, order, titles, dates and amounts are
+// untouched, and nothing is clickable.
+type HistoryKindStyle = {
+  renderIcon: (className: string) => ReactNode;
+  box: string;
+};
+
+// Medal for level rewards — original inline SVG in the same feather
+// outline style as Icons (24 viewBox, stroke 2, round caps).
+function MedalIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className ?? "h-5 w-5"}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="9" r="5" />
+      <path d="m8.5 13.5-1.5 7 5-2.5 5 2.5-1.5-7" />
+    </svg>
+  );
+}
+
+const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
+  offer_credit: { renderIcon: (c) => Icons.gift(c), box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]" },
+  affiliate_earning: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+  affiliate_spending: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+  withdrawal_hold: { renderIcon: (c) => Icons.wallet(c), box: "bg-[var(--surface-2)] text-[var(--dim)]" },
+  withdrawal_refund: { renderIcon: (c) => Icons.piggy(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
+  admin_adjust: { renderIcon: (c) => Icons.arrowUpRight(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
+  checkin_bonus: { renderIcon: (c) => Icons.calendar(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
+  contest_prize: { renderIcon: (c) => Icons.trophy(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
+  affiliate_contest_prize: { renderIcon: (c) => Icons.trophy(c), box: "bg-violet-500/10 text-violet-700 dark:text-violet-400" },
+  level_reward: { renderIcon: (c) => <MedalIcon className={c} />, box: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
+  redeem_code: { renderIcon: (c) => Icons.check(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
+  proof_reward: { renderIcon: (c) => Icons.shield(c), box: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
+  welcome_bonus: { renderIcon: (c) => Icons.gift(c), box: "bg-rose-500/10 text-rose-700 dark:text-rose-400" },
+};
+
+const HISTORY_KIND_FALLBACK: HistoryKindStyle = {
+  renderIcon: (c) => Icons.history(c),
+  box: "bg-[var(--surface-2)] text-[var(--dim)]",
+};
+
+// Local calendar-day key ("2026-12-6") for grouping history entries.
+function historyDayKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
 function HistoryTab({ token }: { token: string }) {
   // `tr`, not `t`: the entries map below uses `t` for the entry.
   const tr = useT();
@@ -2937,6 +2995,32 @@ function HistoryTab({ token }: { token: string }) {
     queryKey: ["history", token],
     queryFn: () => api.getHistory({ token, limit: 100 }),
   });
+  // Entries arrive newest-first, so grouping in order keeps every day's
+  // entries in their original order inside the group.
+  const groups = useMemo(() => {
+    const entries = history.data?.entries ?? [];
+    const out: { key: string; label: string; entries: typeof entries }[] = [];
+    const today = historyDayKey(new Date().toISOString());
+    const yesterdayDate = new Date();
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+    const yesterday = historyDayKey(yesterdayDate.toISOString());
+    for (const e of entries) {
+      const key = historyDayKey(e.createdAt);
+      const last = out[out.length - 1];
+      if (last && last.key === key) {
+        last.entries.push(e);
+        continue;
+      }
+      const label =
+        key === today
+          ? "Today"
+          : key === yesterday
+            ? "Yesterday"
+            : new Date(e.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      out.push({ key, label, entries: [e] });
+    }
+    return out;
+  }, [history.data]);
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{tr("History")}</h1>
@@ -2944,30 +3028,50 @@ function HistoryTab({ token }: { token: string }) {
       {history.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
       ) : history.data && history.data.entries.length > 0 ? (
-        <ul className="mt-5 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
-          {history.data.entries.map((t) => (
-            <li key={t.id} className="flex items-center justify-between gap-3 py-3.5">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">{t.note || tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
-                <p className="text-xs text-[var(--dim)]">
-                  {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
-                </p>
-              </div>
-              <span
-                className={`shrink-0 ${
-                  t.amountCents >= 0 ? "text-[var(--brand-deep)] dark:text-[var(--brand)]" : "text-[var(--dim)]"
-                }`}
-              >
-                {t.amountCents >= 0 ? "+" : ""}
-                <Money
-                  cents={t.amountCents}
-                  size="base"
-                  className="font-display font-bold"
-                />
-              </span>
-            </li>
+        <div className="mt-5 space-y-5">
+          {groups.map((g) => (
+            <section key={g.key}>
+              <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">
+                {tr(g.label)}
+              </h2>
+              <ul className="mt-2 space-y-2">
+                {g.entries.map((t) => {
+                  const style = HISTORY_KIND_STYLE[t.kind] ?? HISTORY_KIND_FALLBACK;
+                  return (
+                    <li
+                      key={t.id}
+                      className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 ring-1 ring-[var(--border)]"
+                    >
+                      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
+                        {style.renderIcon("h-5 w-5")}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{t.note || tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
+                        <p className="text-xs text-[var(--dim)]">
+                          {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-1 ${
+                          t.amountCents >= 0
+                            ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                            : "bg-[var(--surface-2)] text-[var(--dim)]"
+                        }`}
+                      >
+                        {t.amountCents >= 0 ? "+" : ""}
+                        <Money
+                          cents={t.amountCents}
+                          size="base"
+                          className="font-display font-bold"
+                        />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       ) : (
         <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
           {tr("No history yet — your earnings and withdrawals will appear here.")}
@@ -3007,7 +3111,7 @@ function ContestLockedCard({ earnedCents, unlockCents, contestName }: { earnedCe
 }
 
 // ------------------------------------------------------- contest board look
-// RewardJoy-style leaderboard look for the Daily + Affiliate contests
+// Leaderboard look for the Daily + Affiliate contests
 // (owner order 2026-11-30): cream banner with the pool in big orange
 // type, a clock + countdown row, two-digit ranks, avatar over name, and
 // an orange prize ticket on the right. TapOne's own system is untouched
@@ -3388,7 +3492,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
 
 // ------------------------------------------------------------ level titles
 // Title-card look (owner order 2026-11-30): the six Level & Privileges
-// titles render as RewardJoy-style cards — a gradient banner with the
+// titles render as cards — a gradient banner with the
 // title name, a hexagon badge with a gem, "Lv.{level}" + "Unlocks at
 // Level X", dots at the bottom — and a white card below with the
 // one-time reward and the user's progress toward that title. The
