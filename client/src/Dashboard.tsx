@@ -78,6 +78,7 @@ const KIND_LABELS: Record<string, string> = {
   affiliate_spending: "Affiliate spending commission",
   withdrawal_hold: "Withdrawal requested",
   withdrawal_refund: "Withdrawal refund",
+  withdrawal_approved: "Withdrawal approved",
   admin_adjust: "Adjustment",
   checkin_bonus: "Check-in bonus",
   contest_prize: "Daily contest prize",
@@ -87,22 +88,6 @@ const KIND_LABELS: Record<string, string> = {
   proof_reward: "Proof reward",
   welcome_bonus: "Welcome bonus",
 };
-
-function StatusChip({ status }: { status: "pending" | "approved" | "rejected" | "awaiting_verification" }) {
-  const t = useT();
-  const styles = {
-    pending: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
-    approved: "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]",
-    rejected: "bg-red-500/10 text-red-600 dark:text-red-400",
-    awaiting_verification: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
-  } as const;
-  const labels = { pending: "Pending", approved: "Approved", rejected: "Rejected", awaiting_verification: "Waiting for verification" } as const;
-  return (
-    <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${styles[status]}`}>
-      {t(labels[status])}
-    </span>
-  );
-}
 
 // Face verification scan screen (owner order 2026-12-02): TapOne's own
 // camera capture — NO third-party face-scan service and NO automatic
@@ -2749,7 +2734,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Withdraw")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("Payment methods available for your account.")}{" "}
-        {tf("Minimum withdrawal {0}. No fees taken by TapOne.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
+        {tf("Minimum withdrawal {0}.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
       </p>
 
       <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
@@ -2880,55 +2865,6 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         </button>
       </form>
 
-      <section className="mt-6" aria-label="My withdrawal requests">
-        <h2 className="font-display text-lg font-bold">{t("My requests")}</h2>
-        {info.isPending ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
-        ) : info.data && info.data.withdrawals.length > 0 ? (
-          <ul className="mt-3 space-y-3">
-            {info.data.withdrawals.map((w) => (
-              <li key={w.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Money
-                    cents={w.amountCents}
-                    size="lg"
-                    className="font-display font-extrabold"
-                  />
-                  <StatusChip status={w.status} />
-                </div>
-                <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--dim)]">
-                  <MethodLogo
-                    methodId={w.method}
-                    imageUrl={methods.find((m) => m.id === w.method)?.imageUrl}
-                    label={w.methodLabel}
-                  />
-                  <span>
-                    {w.methodLabel} · {tf("Requested {0}", fmtDateTime(w.createdAt))}
-                    {w.decidedAt ? ` · ${tf("Decided {0}", fmtDateTime(w.decidedAt))}` : ""}
-                  </span>
-                </p>
-                {w.status === "pending" && (
-                  <p className="mt-1.5 text-sm text-[var(--dim)]">
-                    {t("You will receive your withdrawal within 5 days.")}
-                  </p>
-                )}
-                {w.status === "awaiting_verification" && (
-                  <p className="mt-1.5 text-sm text-[var(--dim)]">
-                    {t("Waiting for face verification — your withdrawal will proceed once it is approved.")}
-                  </p>
-                )}
-                {w.adminNote && (
-                  <p className="mt-1.5 text-sm">
-                    <span className="font-semibold">{t("Note:")}</span> {w.adminNote}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-[var(--dim)]">{t("You have not requested a withdrawal yet.")}</p>
-        )}
-      </section>
     </div>
   );
 }
@@ -2972,6 +2908,7 @@ const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
   affiliate_spending: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
   withdrawal_hold: { renderIcon: (c) => Icons.wallet(c), box: "bg-[var(--surface-2)] text-[var(--dim)]" },
   withdrawal_refund: { renderIcon: (c) => Icons.piggy(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
+  withdrawal_approved: { renderIcon: (c) => Icons.check(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
   admin_adjust: { renderIcon: (c) => Icons.arrowUpRight(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
   checkin_bonus: { renderIcon: (c) => Icons.calendar(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
   contest_prize: { renderIcon: (c) => Icons.trophy(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
@@ -3056,20 +2993,22 @@ function HistoryTab({ token }: { token: string }) {
                           {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
                         </p>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-1 ${
-                          t.amountCents >= 0
-                            ? "bg-green-500/10 text-green-700 dark:text-green-400"
-                            : "bg-[var(--surface-2)] text-[var(--dim)]"
-                        }`}
-                      >
-                        {t.amountCents >= 0 ? "+" : ""}
-                        <Money
-                          cents={t.amountCents}
-                          size="base"
-                          className="font-display font-bold"
-                        />
-                      </span>
+                      {t.amountCents !== 0 && (
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 ${
+                            t.amountCents >= 0
+                              ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                              : "bg-[var(--surface-2)] text-[var(--dim)]"
+                          }`}
+                        >
+                          {t.amountCents >= 0 ? "+" : ""}
+                          <Money
+                            cents={t.amountCents}
+                            size="base"
+                            className="font-display font-bold"
+                          />
+                        </span>
+                      )}
                     </li>
                   );
                 })}
@@ -3900,8 +3839,14 @@ function AffiliateTab({ token }: { token: string }) {
               {aff.data.referrals.map((r, i) => (
                 <li key={i} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-display text-lg font-extrabold text-[var(--brand)]" aria-hidden="true">
-                      {(r.name || "?").charAt(0).toUpperCase()}
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-display text-lg font-extrabold text-white ${r.letterAvatar ? letterAvatarBg(r.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`} aria-hidden="true">
+                      {r.pictureUrl ? (
+                        <img src={r.pictureUrl} alt="" className="h-full w-full object-cover" />
+                      ) : r.letterAvatar ? (
+                        r.letterAvatar.letter
+                      ) : (
+                        (r.name || "?").charAt(0).toUpperCase()
+                      )}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-sm font-semibold">{r.name}</p>
@@ -3922,17 +3867,6 @@ function AffiliateTab({ token }: { token: string }) {
                 </li>
               ))}
             </ul>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-              <p className="text-sm font-bold">
-                {tf("Total · {0} {1}", aff.data.referrals.length, t(aff.data.referrals.length === 1 ? "referral" : "referrals"))}
-              </p>
-              <p className="text-right text-sm font-bold">
-                {fmt(aff.data.referrals.reduce((s, r) => s + r.totalEarnedCents, 0))}
-                <span className="ml-2 font-display text-[var(--brand-deep)] dark:text-[var(--brand)]">
-                  +{fmt(aff.data.referrals.reduce((s, r) => s + r.earnedForYouCents, 0))}
-                </span>
-              </p>
-            </div>
           </>
         ) : (
           <p className="mt-3 text-sm text-[var(--dim)]">
