@@ -266,6 +266,11 @@ export const transactions = sqliteTable("transactions", {
       "affiliate_spending",
       "withdrawal_hold",
       "withdrawal_refund",
+      // Withdrawal approved (owner order 2026-12-06): amount 0 by
+      // design — the money already left as the withdrawal_hold at
+      // request time. Shown in History via a targeted getHistory
+      // exception; never counts toward any total.
+      "withdrawal_approved",
       "admin_adjust",
       "checkin_bonus",
       "contest_prize",

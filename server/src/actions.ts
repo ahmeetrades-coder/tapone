@@ -7907,7 +7907,7 @@ export const Actions = {
 
   requestWithdrawal: defineAction({
     description:
-      "Creates a withdrawal request: validates the method against the user's country, holds the amount from the balance, and sends it to the admin queue.",
+      "Creates a withdrawal request: validates the method against the user's country, holds the amount from the balance, sends it to the admin queue, and tells the user by bell notification at once.",
     request: z.object({
       token: z.string().min(1).max(200),
       amountCents: z.number().int().positive().max(100_000_000),
@@ -8016,6 +8016,19 @@ export const Actions = {
         });
         await sendFaceVerificationEmail(user, "required");
       }
+      // Bell notification on EVERY successful submit: the user is told
+      // at once that the request is in and will arrive within 5 days
+      // (owner order 2026-12-06). This is separate from the
+      // face-verification bell above, which still fires when a scan is
+      // required. The early return for an already-held withdrawal does
+      // not reach here, so no duplicate bell is ever sent.
+      await db.insert(schema.announcements).values({
+        kind: "withdrawal",
+        userId: user.id,
+        title: "Withdrawal request submitted",
+        body: "Your withdrawal request has been submitted. You will receive your withdrawal within 5 days.",
+        target: "withdraw",
+      });
       ctx.invalidateQueries();
       return {
         withdrawal: publicWithdrawal(created, await customMethodLabels(db)),
@@ -8025,7 +8038,7 @@ export const Actions = {
   }),
 
   getHistory: defineAction({
-    description: "The signed-in user's full money history: earnings, commissions, withdrawal holds and refunds. Admin balance adjustments are NEVER listed here (owner order 2026-11-30): the user only sees the changed balance/total, never an 'admin adjusted' row. The one exception is the PubScale chargeback, which reuses the admin_adjust kind — its note always contains 'chargeback', so it stays visible, exactly as its own description promises.",
+    description: "The signed-in user's full money history: earnings, commissions, withdrawal holds, approvals and refunds. Admin balance adjustments are NEVER listed here (owner order 2026-11-30): the user only sees the changed balance/total, never an 'admin adjusted' row. The one exception is the PubScale chargeback, which reuses the admin_adjust kind — its note always contains 'chargeback', so it stays visible, exactly as its own description promises.",
     request: z.object({
       token: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(50),
@@ -8050,7 +8063,14 @@ export const Actions = {
         .where(
           and(
             eq(schema.transactions.userId, user.id),
-            ne(schema.transactions.amountCents, 0),
+            // Zero-amount rows are hidden — except the withdrawal
+            // approval row (kind "withdrawal_approved", owner order
+            // 2026-12-06): it carries amount 0 on purpose, because the
+            // money already left as the withdrawal_hold at request
+            // time, and approving must never double-count. Every other
+            // consumer sums by kind and/or amount > 0, so this row
+            // changes no totals anywhere.
+            sql`(${schema.transactions.amountCents} <> 0 OR ${schema.transactions.kind} = 'withdrawal_approved')`,
             // Admin balance adjustments are NEVER shown in the
             // user's History (owner order 2026-11-30): the user
             // only sees the changed balance/total. The one
@@ -8080,7 +8100,7 @@ export const Actions = {
 
   getAffiliate: defineAction({
     description:
-      "The user's referral code, the withdrawal commission rates (first withdrawal % / lifetime withdrawal %), and the COMPLETE referral table: every user who signed up with this user's invite link (no limit, nothing hidden — old and new signups), each with their name, signup date, whether they have taken their first withdrawal yet, their own total earnings, and the total commission this user earned from that referral.",
+      "The user's referral code, the withdrawal commission rates (first withdrawal % / lifetime withdrawal %), and the COMPLETE referral table: every user who signed up with this user's invite link (no limit, nothing hidden — old and new signups), each with their name, signup date, whether they have taken their first withdrawal yet, their own total earnings, and the total commission this user earned from that referral. Each referral also carries their live profile picture (pictureUrl, read from the users table so a changed photo shows) and a letterAvatar for email-signup users with no photo.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       referralCode: z.string(),
@@ -8094,6 +8114,8 @@ export const Actions = {
           firstWithdrawalDone: z.boolean(),
           totalEarnedCents: z.number(),
           earnedForYouCents: z.number(),
+          pictureUrl: z.string().nullable(),
+          letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(),
         }),
       ),
     }),
@@ -8160,6 +8182,8 @@ export const Actions = {
           firstWithdrawalDone: withdrawn.has(r.id),
           totalEarnedCents: r.totalEarnedCents,
           earnedForYouCents: perRef.get(r.id) ?? 0,
+          pictureUrl: r.pictureUrl ?? null,
+          letterAvatar: letterAvatarFor(r),
         })),
       };
     },
@@ -12113,9 +12137,10 @@ export const Actions = {
             args.decision === "approved"
               ? `Your withdrawal of ${amount} via ${methodLabel} was approved.${noteSuffix}`
               : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`,
-          // Tap → Withdraw ("withdraw"), where "My requests" shows
-          // this entry with its Approved / Rejected chip (owner
-          // order 2026-11-28).
+          // Tap → Withdraw ("withdraw"). The approval itself now
+          // also shows in History as a withdrawal_approved row (owner
+          // order 2026-12-06); the My Requests list on the Withdraw
+          // page was removed the same round.
           target: "withdraw",
         }),
       ];
@@ -12140,6 +12165,22 @@ export const Actions = {
             }),
           );
         }
+      }
+      if (args.decision === "approved") {
+        // History row for the approval (owner order 2026-12-06): the
+        // user sees "Withdrawal approved" in More → History. The
+        // amount is 0 — the money already left the balance as the
+        // withdrawal_hold at request time, so approving moves no money
+        // and must never double-count. getHistory has a targeted
+        // exception so this 0-amount row still displays (see getHistory).
+        statements.push(
+          db.insert(schema.transactions).values({
+            userId: w.userId,
+            kind: "withdrawal_approved",
+            amountCents: 0,
+            note: `Withdrawal approved via ${methodLabel}`,
+          }),
+        );
       }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
