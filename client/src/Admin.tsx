@@ -6152,6 +6152,7 @@ function SettingsTab({ token }: { token: string }) {
   const [postbackSecret, setPostbackSecret] = useState("");
   const [theoremReachSecret, setTheoremReachSecret] = useState("");
   const [pubscaleSecretKey, setPubscaleSecretKey] = useState("");
+  const [pubscalePubKey, setPubscalePubKey] = useState("");
   const [gemiadSecretKey, setGemiadSecretKey] = useState("");
   const [checkinGoal, setCheckinGoal] = useState("");
   const [checkinDays, setCheckinDays] = useState<string[]>(["", "", "", "", "", "", ""]);
@@ -6333,6 +6334,7 @@ function SettingsTab({ token }: { token: string }) {
         postbackSecret: postbackSecret.trim() === "" ? undefined : postbackSecret.trim(),
         theoremReachSecret: theoremReachSecret.trim() === "" ? undefined : theoremReachSecret.trim(),
         pubscaleSecretKey: pubscaleSecretKey.trim() === "" ? undefined : pubscaleSecretKey.trim(),
+        pubscalePubKey: pubscalePubKey.trim() === "" ? undefined : pubscalePubKey.trim(),
         gemiadSecretKey: gemiadSecretKey.trim() === "" ? undefined : gemiadSecretKey.trim(),
         checkinGoalCents,
         checkinRewardsCents: checkinRewardsCents as number[],
@@ -7049,6 +7051,19 @@ function SettingsTab({ token }: { token: string }) {
               S2S Callback URL set in the PubScale dashboard to
               https://www.tapone.store/pubscale-callback — without it,
               wall completions never reach TapOne.
+            </p>
+          </div>
+          <div className="mt-5">
+            <label htmlFor="set-ps-pubkey" className="text-sm font-semibold">
+              PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — PubScale games list in Playtime)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Playtime)</span>}
+            </label>
+            <input id="set-ps-pubkey" value={pubscalePubKey} onChange={(e) => setPubscalePubKey(e.target.value)} placeholder="Paste the Pub-Key from your PubScale dashboard (generated 7 Dec 2026)" className={fieldCls} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+              Server-only — TapOne uses it to fetch PubScale games from
+              the Offers API, and it is never shown to users. This is a
+              DIFFERENT key from the S2S secret key above: the Pub-Key
+              fetches the games list, the S2S secret verifies reward
+              callbacks. Without it, Playtime shows no PubScale games.
             </p>
           </div>
           <div className="mt-5">
