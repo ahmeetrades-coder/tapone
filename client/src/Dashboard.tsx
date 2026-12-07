@@ -567,7 +567,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
           <button
             type="button"
             onClick={() => { stopCamera(); onClose(); }}
-            className="mt-5 text-sm font-bold text-[var(--dim)] underline"
+            className="mx-auto mt-3 block text-xs font-semibold text-[var(--dim)] underline"
           >
             {t("Not now")}
           </button>
@@ -2714,11 +2714,6 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
   const [details, setDetails] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  // Face-verify notice dismiss (owner order 2026-12-07, Clean White
-  // redesign): "Not now" hides this notice for this visit only. It is
-  // local state, not persisted — the notice returns on next page load
-  // while verification is still required.
-  const [verifyNoticeDismissed, setVerifyNoticeDismissed] = useState(false);
 
   const methods = info.data?.methods ?? [];
   const selected = methods.find((m) => m.id === methodId) ?? methods[0];
@@ -2779,7 +2774,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         </p>
       </section>
 
-      {info.data?.faceVerificationStatus === "required" && !verifyNoticeDismissed && (
+      {info.data?.faceVerificationStatus === "required" && (
         <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]" aria-label="Face verification required">
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
@@ -2796,13 +2791,6 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
             className="mt-4 w-full rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {t("Verify now")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setVerifyNoticeDismissed(true)}
-            className="mx-auto mt-3 block text-xs font-semibold text-[var(--dim)] underline"
-          >
-            {t("Not now")}
           </button>
         </section>
       )}
@@ -2821,7 +2809,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       )}
 
       <form
-        className="mt-5 rounded-3xl bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)] sm:p-6"
+        className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
           setFormError(null);
@@ -2853,8 +2841,8 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
               }}
               className={`flex items-center gap-2.5 rounded-full py-1.5 pl-1.5 pr-4 text-sm font-bold ring-1 transition ${
                 selected?.id === m.id
-                  ? "bg-[var(--brand)] text-white shadow-sm ring-[var(--brand)]"
-                  : "bg-[var(--surface)] ring-[var(--border)] hover:bg-[var(--surface-2)] hover:ring-[var(--brand)]"
+                  ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
+                  : "bg-[var(--surface)] ring-[var(--border)] hover:ring-[var(--brand)]"
               }`}
             >
               <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={m.label} />
@@ -2877,7 +2865,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
                     setDetails((d) => ({ ...d, [field.key]: e.target.value }))
                   }
                   autoComplete="off"
-                  className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)] focus:ring-2 focus:ring-[var(--brand)]/20"
+                  className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
                 />
               </div>
             ))}
@@ -2891,7 +2879,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
                 onChange={(e) => setAmount(e.target.value)}
                 inputMode="decimal"
                 placeholder={cur === "USD" ? "10.00" : "1000.00"}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)] focus:ring-2 focus:ring-[var(--brand)]/20"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
               />
               {cur !== "USD" && enteredUsdCents != null && enteredUsdCents > 0 && (
                 <p className="mt-1 text-xs text-[var(--dim)]">
@@ -2902,29 +2890,20 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
           </div>
         )}
 
-        {/* Divider between the fields and the status / submit zone. */}
-        <div className="mt-5 border-t border-[var(--border)]" />
-
         {formError && (
-          <div role="alert" className="mt-4 flex items-start gap-2.5 rounded-2xl bg-red-500/10 px-3.5 py-3 text-sm font-medium text-red-700 ring-1 ring-red-500/20 dark:text-red-300">
-            <span className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-red-500 text-white">
-              {Icons.x("h-3 w-3")}
-            </span>
-            <span>{formError}</span>
-          </div>
+          <p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">
+            {formError}
+          </p>
         )}
         {success && (
-          <div role="status" className="mt-4 flex items-start gap-2.5 rounded-2xl bg-green-500/10 px-3.5 py-3 text-sm font-medium text-green-700 ring-1 ring-green-500/20 dark:text-green-300">
-            <span className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-[#22c55e] text-white">
-              {Icons.check("h-3 w-3")}
-            </span>
-            <span>{success}</span>
-          </div>
+          <p role="status" className="mt-4 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
+            {success}
+          </p>
         )}
         <button
           type="submit"
           disabled={request.isPending || !selected}
-          className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60 sm:w-auto"
         >
           {request.isPending ? t("Sending…") : t("Request withdrawal")}
         </button>
