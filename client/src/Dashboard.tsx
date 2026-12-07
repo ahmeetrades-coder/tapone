@@ -1330,7 +1330,7 @@ function DashboardHistorySection({
 }) {
   const t = useT();
   const history = useQuery({
-    queryKey: ["history", token],
+    queryKey: ["dashboard-history", token],
     queryFn: () => api.getHistory({ token, limit: 3 }),
   });
   // Real entries, newest first. A failed query falls back to [] so
