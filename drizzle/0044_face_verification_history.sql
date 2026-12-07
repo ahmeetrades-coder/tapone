@@ -1,0 +1,19 @@
+-- Face-verification approval in History (Demo 7 patch, owner order
+-- 2026-12-07): when Admin approves a face scan, the user sees an
+-- "Identity verified" row in History. The new kind is
+-- "face_verification" (see server/src/schema.ts transactions enum).
+--
+-- No DDL is needed here: the transactions.kind column is plain TEXT
+-- (see drizzle/0002_tapone_core_tables.sql) with no CHECK constraint
+-- — the kind list lives only in the TypeScript schema, so adding the
+-- kind there is the whole schema change. The row itself is inserted
+-- by adminDecideFaceVerification (amount 0 on purpose, same pattern
+-- as withdrawal_approved) and shown by a targeted getHistory
+-- exception. This file exists so the change is recorded in the
+-- migration sequence like every other schema change.
+--
+-- The statement below is intentionally a no-op: it only exists so
+-- the standalone server's migration runner (which skips empty
+-- chunks but rejects a comment-only chunk) can record this file as
+-- applied. It changes nothing in the database.
+SELECT 1;

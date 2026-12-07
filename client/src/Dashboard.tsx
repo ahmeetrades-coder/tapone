@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -87,6 +87,7 @@ const KIND_LABELS: Record<string, string> = {
   redeem_code: "Redeem code reward",
   proof_reward: "Proof reward",
   welcome_bonus: "Welcome bonus",
+  face_verification: "Identity verified",
 };
 
 // Face verification scan screen (owner order 2026-12-02): TapOne's own
@@ -457,8 +458,8 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   if (sent) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Face verification sent">
-        <div className="w-full max-w-sm rounded-3xl bg-[#f0fdf4] p-6 text-center shadow-xl ring-1 ring-[#bbf7d0] dark:bg-[#0f2e1d] dark:ring-[#22c55e55]">
-          <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#22c55e] text-white">
+        <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl ring-1 ring-[var(--border)]">
+          <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--brand)] text-white">
             {Icons.check("h-10 w-10")}
           </span>
           <p className="mt-4 font-display text-xl font-extrabold">{t("Verification sent")}</p>
@@ -1165,6 +1166,21 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
 
 // ------------------------------------------------------------ dashboard tab
 
+// Demo 7 patch — gold coins flanking the open balance (pure CSS, no
+// image files): gradient gold circles with a "$" glyph, like the
+// approved Demo 7 picture. Positioned absolutely around the amount.
+function Coin({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute flex items-center justify-center rounded-full font-display font-extrabold text-[#7a4d00] shadow-md ${className ?? ""}`}
+      style={{ background: "linear-gradient(135deg, #f7cb05 0%, #e8a90c 100%)" }}
+    >
+      $
+    </span>
+  );
+}
+
 function DashboardHome({
   token,
   user,
@@ -1201,17 +1217,22 @@ function DashboardHome({
         {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
       </h1>
 
-      {/* balance hero */}
+      {/* balance hero — Demo 7: open balance, no box, coins around it */}
       {homeVisible(controls, "balance") && (
-      <section className="mt-5 overflow-hidden rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)] sm:p-7" aria-label="Balance">
-        <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display font-extrabold tracking-tight text-[var(--text)]">
-          <Money cents={user.balanceCents} size="4xl" />
-        </p>
+      <section className="mt-5 text-center" aria-label="Balance">
+        <p className="text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <div className="relative mx-auto mt-1 w-fit">
+          <Coin className="left-[-3.5rem] top-1/2 h-11 w-11 -translate-y-1/2 text-xl" />
+          <Coin className="right-[-3.75rem] -top-6 h-8 w-8 text-sm" />
+          <Coin className="bottom-[-1rem] right-[-3rem] h-8 w-8 text-sm" />
+          <p className="font-display font-extrabold tracking-tight text-[var(--text)]">
+            <Money cents={user.balanceCents} size="4xl" />
+          </p>
+        </div>
         <p className="mt-2 text-sm text-[var(--dim)]">
           {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
         </p>
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-5 flex flex-wrap justify-center gap-3">
           <button
             type="button"
             onClick={() => go("withdraw")}
@@ -1227,6 +1248,26 @@ function DashboardHome({
             {t("Earn more")}
           </button>
         </div>
+      </section>
+      )}
+
+      {/* earn shortcuts — Demo 7 order: right after the balance hero,
+          peach tiles with white icon circles */}
+      {homeVisible(controls, "earn") && earnShortcuts.length > 0 && (
+      <section className="mt-4 grid grid-cols-3 gap-3" aria-label="Earn">
+        {earnShortcuts.map((s) => (
+          <button
+            key={s.tab}
+            type="button"
+            onClick={() => go(s.tab)}
+            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--pill)] px-3 py-5 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--brand)]">
+              {s.icon}
+            </span>
+            <span className="text-sm font-bold">{s.label}</span>
+          </button>
+        ))}
       </section>
       )}
 
@@ -1257,26 +1298,151 @@ function DashboardHome({
       </section>
       )}
 
-      {/* earn shortcuts */}
-      {homeVisible(controls, "earn") && earnShortcuts.length > 0 && (
-      <section className="mt-4 grid grid-cols-3 gap-3" aria-label="Earn">
-        {earnShortcuts.map((s) => (
-          <button
-            key={s.tab}
-            type="button"
-            onClick={() => go(s.tab)}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--surface)] px-3 py-5 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--pill)] text-[var(--brand)]">
-              {s.icon}
-            </span>
-            <span className="text-sm font-bold">{s.label}</span>
-          </button>
-        ))}
-      </section>
-      )}
+      {/* own history — Demo 7 patch: always shown, core dashboard */}
+      <DashboardHistorySection token={token} user={user} go={go} />
 
     </div>
+  );
+}
+
+// ------------------------------------------------------- dashboard history
+// Demo 7 patch (owner order 2026-12-07): the dashboard shows the
+// signed-in user's OWN History — max 3 rows, newest first, rolling.
+// Clicking ANY row opens the full History page. When the user has
+// fewer than 3 real entries, starter rows fill the rest (top to
+// bottom: Play surveys & games, Two quick tasks, Welcome bonus).
+// Starters are placeholders only — they never write transactions,
+// balances or totals. The Welcome bonus is always ON lifetime
+// (owner order 2026-12-07), so the Welcome starter always shows
+// per the fill rule. The Two-tasks row shows $0.20 exactly as in
+// the approved demo (owner order 2026-12-07); the Facebook /
+// Trustpilot task amounts in Admin are untouched.
+const TWO_TASKS_STARTER_CENTS = 20;
+
+function DashboardHistorySection({
+  token,
+  user,
+  go,
+}: {
+  token: string;
+  user: User;
+  go: (t: DashboardTab) => void;
+}) {
+  const t = useT();
+  const history = useQuery({
+    queryKey: ["history", token],
+    queryFn: () => api.getHistory({ token, limit: 3 }),
+  });
+  // Real entries, newest first. A failed query falls back to [] so
+  // the starters still show instead of a blank section.
+  const real = (history.data?.entries ?? []).slice(0, 3);
+  // Starter rows in the owner-ordered top-to-bottom order. They fill
+  // the slots left by real entries and drop off from the bottom
+  // first (Welcome, then Two tasks, then Play) as real entries arrive:
+  // 0 real → all 3 starters; 1 real → [real, Play, Two tasks];
+  // 2 real → [real, real, Play]; 3+ real → no starters.
+  const starterCount = Math.max(0, 3 - real.length);
+  const starters = [
+    {
+      key: "play",
+      title: t("Play surveys & games"),
+      subtitle: t("and earn money"),
+      icon: Icons.game,
+      box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]",
+      right: (
+        <span className="shrink-0 rounded-full bg-[var(--brand)] px-3 py-1 text-xs font-bold text-white">
+          {t("Start →")}
+        </span>
+      ),
+      onClick: () => go("surveys"),
+    },
+    {
+      key: "tasks",
+      title: t("Two quick tasks"),
+      subtitle: t("Complete both tasks"),
+      icon: Icons.checklist,
+      box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
+      right: (
+        <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
+          +{fmt(TWO_TASKS_STARTER_CENTS)}
+        </span>
+      ),
+      onClick: () => go("contact"),
+    },
+    {
+      key: "welcome",
+      title: t("Welcome bonus"),
+      subtitle: t("Account banane par mila"),
+      icon: Icons.gift,
+      box: "bg-rose-500/10 text-rose-700 dark:text-rose-400",
+      right: (
+        <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
+          +{fmt(user.welcomeBonusAmountCents)}
+        </span>
+      ),
+      onClick: () => go("history"),
+    },
+  ].slice(0, starterCount);
+  return (
+    <section className="mt-6" aria-label="History">
+      <h2 className="font-display text-lg font-extrabold">{t("History")}</h2>
+      {history.isPending && !history.data ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {real.map((e) => {
+            const style = HISTORY_KIND_STYLE[e.kind] ?? HISTORY_KIND_FALLBACK;
+            return (
+              <li key={`real-${e.id}`}>
+                <button
+                  type="button"
+                  onClick={() => go("history")}
+                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                >
+                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
+                    {style.renderIcon("h-5 w-5")}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {e.note || t(KIND_LABELS[e.kind] ?? e.kind)}
+                    </span>
+                    <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt)}</span>
+                  </span>
+                  {e.amountCents !== 0 && (
+                    <span
+                      className={`shrink-0 font-display text-base font-bold ${
+                        e.amountCents >= 0 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"
+                      }`}
+                    >
+                      {e.amountCents >= 0 ? "+" : ""}
+                      {fmt(e.amountCents)}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+          {starters.map((s) => (
+            <li key={`starter-${s.key}`}>
+              <button
+                type="button"
+                onClick={s.onClick}
+                className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+              >
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
+                  {s.icon("h-5 w-5")}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{s.title}</span>
+                  <span className="block text-xs text-[var(--dim)]">{s.subtitle}</span>
+                </span>
+                {s.right}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -2756,11 +2922,17 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         {tf("Minimum withdrawal {0}.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
       </p>
 
-      <section className="mt-5 rounded-3xl bg-[var(--pill)] p-6 ring-1 ring-[var(--border)]" aria-label="Balance">
-        <p className="text-sm font-semibold text-[var(--dim)]">{t("Available balance")}</p>
-        <p className="mt-1 font-display font-extrabold text-[var(--text)]">
-          {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
-        </p>
+      {/* Demo 7: open balance, no box, coins around it */}
+      <section className="mt-5 text-center" aria-label="Balance">
+        <p className="text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <div className="relative mx-auto mt-1 w-fit">
+          <Coin className="left-[-3.5rem] top-1/2 h-11 w-11 -translate-y-1/2 text-xl" />
+          <Coin className="right-[-3.75rem] -top-6 h-8 w-8 text-sm" />
+          <Coin className="bottom-[-1rem] right-[-3rem] h-8 w-8 text-sm" />
+          <p className="font-display font-extrabold text-[var(--text)]">
+            {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
+          </p>
+        </div>
       </section>
 
       {info.data?.faceVerificationStatus === "required" && (
@@ -2784,9 +2956,9 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         </section>
       )}
       {info.data?.faceVerificationStatus === "pending" && (
-        <section className="mt-5 rounded-3xl bg-[#f0fdf4] p-5 ring-1 ring-[#bbf7d0] dark:bg-[#0f2e1d] dark:ring-[#22c55e55]" aria-label="Face verification pending">
+        <section className="mt-5 rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)]" aria-label="Face verification pending">
           <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[#22c55e] text-white">
+            <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--brand)] text-white">
               {Icons.check("h-5 w-5")}
             </span>
             <div>
@@ -2894,7 +3066,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
           disabled={request.isPending || !selected}
           className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60 sm:w-auto"
         >
-          {request.isPending ? t("Sending…") : t("Request withdrawal")}
+          {request.isPending ? t("Sending…") : t("Withdraw")}
         </button>
       </form>
 
@@ -2950,6 +3122,9 @@ const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
   redeem_code: { renderIcon: (c) => Icons.check(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
   proof_reward: { renderIcon: (c) => Icons.shield(c), box: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
   welcome_bonus: { renderIcon: (c) => Icons.gift(c), box: "bg-rose-500/10 text-rose-700 dark:text-rose-400" },
+  // Demo 7 patch: face-verification approval now writes a 0-amount
+  // History row (see §3.5 of the Demo 7 spec) — orange tint, no green.
+  face_verification: { renderIcon: (c) => Icons.shield(c), box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]" },
 };
 
 const HISTORY_KIND_FALLBACK: HistoryKindStyle = {
@@ -3447,9 +3622,9 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="font-display text-base font-bold text-[#626262]">
+        <span className="font-display text-base font-bold text-[var(--text)]">
           ⭐ Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ml-2 text-base font-bold text-[#626262]">{d.title}</span>}
+          {d?.title && <span className="ml-2 text-base font-bold text-[var(--text)]">{d.title}</span>}
         </span>
         <span className="text-sm font-bold text-[var(--brand-deep)]">{t("Privileges →")}</span>
       </span>
