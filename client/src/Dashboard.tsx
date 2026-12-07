@@ -2034,7 +2034,7 @@ function CardMoney({ cents }: { cents: number }) {
 }
 
 // Gem Block Puzzle (owner order 2026-11-30): the supplier's own icon
-// file (api.lootably.com image 81-260071, via the Offerwall.GG feed)
+// file (api.lootably.com image 81-260071, via a wall feed)
 // has solid black corners baked in — verified pixel-by-pixel, all
 // four corners pure black and opaque — so the card showed black
 // triangles at all four corners. The cleaned local copy
@@ -2333,12 +2333,20 @@ function GamePopup({
 /**
  * Detail popup for a FEED game (listGameFeed): tapping a feed card no
  * longer jumps straight out to the game's link. It opens this popup
- * INSIDE TapOne first — the same green header / thumbnail / PLAY AND
- * EARN shell as GamePopup — with the payout ladder fetched live from
- * Offerwall.GG (getOfferwallGgGameDetail → goals): one row per step,
- * each with the dollars the user earns for it, and a Total row. A
- * single-step game has no goals, so the popup shows the total only —
- * no levels are ever invented. PLAY AND EARN opens the game's link.
+ * INSIDE TapOne first — the same green header / thumbnail shell as
+ * GamePopup — with the payout ladder straight from the feed item's
+ * goals (every wall's goals arrive the same way, in the feed), a
+ * Provider row (the wall's small logo + name, from its Admin row)
+ * and a Category row (TapOne's own gamepad icon), and a Rewards tab
+ * only — there is no Recent tab. Goal amounts sort ASCENDING,
+ * smallest first, in this shared popup, so the order is right for
+ * EVERY wall's games. A goal row ticks green ("✓ Done") only when
+ * that goal's amount was actually credited to this user
+ * (getCompletedGameGoals, matched by offer id + goal/event id
+ * against their credited postbacks, whichever wall paid it) — ticks
+ * are never shown from guesswork. A game with no goals shows the
+ * total only — no levels are ever invented. Start Offer opens the
+ * game's link.
  */
 function FeedGamePopup({
   game,
@@ -2352,19 +2360,28 @@ function FeedGamePopup({
   const t = useT();
   const tf = useTf();
   const title = game.title ?? game.provider;
-  const hasDetail = game.offerId != null;
-  const detail = useQuery({
-    queryKey: ["game-detail", game.key],
+  // Goals arrive with the feed item, already in the wall's own
+  // order — sort ASCENDING here, in the shared popup, so every
+  // wall's goals list smallest first.
+  const goals = useMemo(
+    () =>
+      [...(game.goals ?? [])].sort(
+        (a, b) => a.amountCents - b.amountCents,
+      ),
+    [game.goals],
+  );
+  // Steps this user already completed for this game (from their
+  // credited postbacks, whichever wall paid them): ticked in the
+  // table below. The set is empty until a goal actually pays.
+  const hasOfferId = game.offerId != null && game.offerId !== "";
+  const ticks = useQuery({
+    queryKey: ["game-completed-goals", game.key],
     queryFn: () =>
-      api.getOfferwallGgGameDetail({
+      api.getCompletedGameGoals({
         token,
         offerId: game.offerId ?? "",
-        // The card's own total: the server uses it as a last resort
-        // to recover the placement exchange rate, because the detail
-        // endpoint returns no currency block of its own.
-        totalCents: game.payoutCents,
       }),
-    enabled: hasDetail,
+    enabled: hasOfferId,
     staleTime: 60_000,
   });
   useEffect(() => {
@@ -2374,20 +2391,13 @@ function FeedGamePopup({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const d = detail.data;
-  const goals = d?.found ? d.goals : [];
-  // Steps this user already completed for this game (from their
-  // credited Offerwall.GG postbacks): ticked in the table below.
-  // The set is empty until a goal actually pays — ticks are never
-  // shown from guesswork. Requires the Offerwall.GG dashboard
-  // callback URL to carry &offerId={offerId}&goalId={goalId}.
-  const completed = new Set(d?.completedGoalIds ?? []);
-  const total = d?.found ? d.totalCents : game.payoutCents;
+  const completed = new Set(ticks.data?.completedGoalIds ?? []);
+  const total = game.payoutCents;
   const art = cleanedGameImageUrl(
-    d?.imageUrl ?? game.imageUrl ?? game.providerImageUrl,
+    game.imageUrl ?? game.providerImageUrl,
     title,
   );
-  const playUrl = d?.url ?? game.url;
+  const playUrl = game.url;
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
@@ -2421,33 +2431,43 @@ function FeedGamePopup({
           />
         )}
         <div className="px-5 py-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
-            {game.provider}
-          </p>
-          {d?.description && (
-            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-              {d.description}
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="min-w-0 truncate text-base font-extrabold text-[var(--text)]">
+              {title}
             </p>
-          )}
-          {d?.requirements && (
-            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-              <span className="font-bold text-[var(--text)]">
-                {t("Requirements:")}{" "}
+            <p className="flex-none font-display text-xl font-extrabold text-[var(--brand-deep)]">
+              {fmt(total)}
+            </p>
+          </div>
+          <div className="mt-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+            <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+                {t("Provider:")}
               </span>
-              {d.requirements}
+              {game.providerImageUrl && (
+                <img
+                  src={game.providerImageUrl}
+                  alt=""
+                  className="h-5 w-5 rounded object-contain"
+                />
+              )}
+              {game.provider}
             </p>
-          )}
-          {hasDetail && detail.isPending ? (
-            <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              {t("Loading payout steps…")}
+            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+                {t("Category:")}
+              </span>
+              {Icons.game("h-4 w-4 text-[var(--dim)]")}
+              {t("Game")}
             </p>
-          ) : hasDetail && (detail.isError || (d && !d.found)) ? (
-            <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
-              {t("Couldn't load the payout steps for this game — the total below is still what you can earn.")}
-            </p>
-          ) : null}
+          </div>
+          <div className="mt-4 border-b border-[var(--border)]">
+            <span className="inline-block border-b-2 border-[var(--brand)] pb-2 font-display text-sm font-extrabold uppercase tracking-wide text-[var(--brand-deep)]">
+              {t("Rewards")}
+            </span>
+          </div>
           {goals.length > 0 ? (
-            <table className="mt-4 w-full text-sm">
+            <table className="mt-2 w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-left text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
                   <th scope="col" className="py-2 pr-3">{t("Event")}</th>
@@ -2475,7 +2495,7 @@ function FeedGamePopup({
                         </span>
                       )}
                     </td>
-                    <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                    <td className="break-words py-2.5 text-right font-display font-extrabold text-[var(--brand-deep)]">
                       {fmt(m.amountCents)}
                     </td>
                   </tr>
@@ -2487,7 +2507,7 @@ function FeedGamePopup({
                   <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
                     {t("Total")}
                   </td>
-                  <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
+                  <td className="break-words py-2.5 text-right font-display font-extrabold text-[var(--brand-deep)]">
                     {fmt(total)}
                   </td>
                 </tr>
@@ -2502,9 +2522,9 @@ function FeedGamePopup({
             href={playUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-5 block rounded-full bg-green-600 px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-green-700"
+            className="mt-5 block rounded-full bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
           >
-            {t("Play and Earn")} {fmt(total)}
+            {t("Start Offer")}
           </a>
         </div>
       </div>
@@ -2535,7 +2555,7 @@ function GamesSection({ token }: { token: string }) {
     queryFn: () => api.listContent({ token, kind: "game" }),
   });
   // The toggle's platform is sent to the server so device-aware
-  // feeds (Offerwall.GG games) are asked for this device's games.
+  // feeds (GemiAd games) are asked for this device's games.
   const [platform, setPlatform] = useState<"android" | "ios">(() =>
     detectDevicePlatform(),
   );

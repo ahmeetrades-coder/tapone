@@ -3124,7 +3124,7 @@ function ContentTab({ token }: { token: string }) {
                 <label htmlFor="ct-feed" className="text-sm font-semibold">Items feed URL <span className="font-normal text-[var(--dim)]">(optional — the partner's JSON feed of individual {form.kind === "game" ? "games" : "surveys"}; they list automatically in the {form.kind === "game" ? "Games" : "Surveys"} tab, matched to each user)</span></label>
                 <input id="ct-feed" {...FIELDS.adminUpsertContent.feedUrl} value={form.feedUrl} onChange={(e) => setForm({ ...form, feedUrl: e.target.value })} placeholder="https://…?user_id={user_id}&ip={ip}&country={country}" className={fieldCls} />
                 <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                  Placeholders: {"{user_id}"} = the user's Offer Token, {"{ip}"} = their sign-in IP, {"{country}"} = their country code. Leave empty for partners TapOne already reads directly (TheoremReach, CPX Research, Offerwall.GG games).
+                  Placeholders: {"{user_id}"} = the user's Offer Token, {"{ip}"} = their sign-in IP, {"{country}"} = their country code. Leave empty for partners TapOne already reads directly (TheoremReach, CPX Research, GemiAd games).
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <div>
@@ -5133,8 +5133,8 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         partner link you add under Offerwalls / Surveys / Games). For an HMAC partner,
         the signature is the lowercase hex HMAC of every other parameter sorted by
         name and joined as <code className="font-semibold text-[var(--text)]">name=value&amp;name=value</code> —
-        unless the partner signs the <em>user:transaction:amount</em> format instead
-        (Offerwall.GG does), in which case pick that format when you add it.
+        unless the partner signs the <em>user:transaction:amount</em> format instead,
+        in which case pick that format when you add it.
       </p>
 
       {error && (
@@ -5269,10 +5269,10 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                       className={fieldCls}
                     >
                       <option value="params">Parameters — HMAC of sorted name=value&amp;name=value pairs</option>
-                      <option value="colon">User:transaction:amount — HMAC of &quot;{"{user}"}:{"{txn}"}:{"{payout}"}&quot; (Offerwall.GG)</option>
+                      <option value="colon">User:transaction:amount — HMAC of &quot;{"{user}"}:{"{txn}"}:{"{payout}"}&quot;</option>
                       <option value="custom">Custom template — HMAC of a template you type below</option>
                     </select>
-                    <p className="mt-1 text-xs text-[var(--dim)]">Pick the one the partner&apos;s docs describe — Offerwall.GG signs the three values joined with colons. A new partner with a different order uses Custom template below — no code change needed.</p>
+                    <p className="mt-1 text-xs text-[var(--dim)]">Pick the one the partner&apos;s docs describe — the colon format signs the three values joined with colons. A partner with a different order uses Custom template below — no code change needed.</p>
                     {form.sigFormat === "custom" && (
                       <div className="mt-3">
                         <label htmlFor="pc-sig-template" className="text-sm font-semibold">Signature template</label>
@@ -6151,7 +6151,6 @@ function SettingsTab({ token }: { token: string }) {
   const [affiliateLifetimePct, setAffiliateLifetimePct] = useState("");
   const [postbackSecret, setPostbackSecret] = useState("");
   const [theoremReachSecret, setTheoremReachSecret] = useState("");
-  const [offerwallggApiKey, setOfferwallggApiKey] = useState("");
   const [pubscaleSecretKey, setPubscaleSecretKey] = useState("");
   const [gemiadSecretKey, setGemiadSecretKey] = useState("");
   const [checkinGoal, setCheckinGoal] = useState("");
@@ -6333,7 +6332,6 @@ function SettingsTab({ token }: { token: string }) {
         affiliateSpendingPct: pct(affiliateLifetimePct, "Lifetime withdrawal commission"),
         postbackSecret: postbackSecret.trim() === "" ? undefined : postbackSecret.trim(),
         theoremReachSecret: theoremReachSecret.trim() === "" ? undefined : theoremReachSecret.trim(),
-        offerwallggApiKey: offerwallggApiKey.trim() === "" ? undefined : offerwallggApiKey.trim(),
         pubscaleSecretKey: pubscaleSecretKey.trim() === "" ? undefined : pubscaleSecretKey.trim(),
         gemiadSecretKey: gemiadSecretKey.trim() === "" ? undefined : gemiadSecretKey.trim(),
         checkinGoalCents,
@@ -6349,7 +6347,6 @@ function SettingsTab({ token }: { token: string }) {
       setOkMsg("Settings saved — they apply across the whole site right away.");
       setPostbackSecret("");
       setTheoremReachSecret("");
-      setOfferwallggApiKey("");
       setAdminPassword("");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
       void queryClient.invalidateQueries({ queryKey: ["public-home"] });
@@ -7040,19 +7037,6 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
           <div className="mt-5">
-            <label htmlFor="set-owgg-key" className="text-sm font-semibold">
-              Offerwall.GG API key {s?.offerwallggApiKeySet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — Offerwall.GG games can list in the Games tab)</span> : <span className="text-[var(--dim)]">(not set — no Offerwall.GG games will list)</span>}
-            </label>
-            <input id="set-owgg-key" value={offerwallggApiKey} onChange={(e) => setOfferwallggApiKey(e.target.value)} placeholder="Paste the secret key from your Offerwall.GG dashboard (API page)" className={fieldCls} />
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
-              Server-only — it is sent only as the X-Api-Key header when
-              TapOne fetches Offerwall.GG games for a user, and is never
-              shown to users. Find it in the Offerwall.GG publisher
-              dashboard. The Games tab also needs a Games Content row for
-              Offerwall.GG (Items feed URL: https://offerwall.gg/api/v1/offers).
-            </p>
-          </div>
-          <div className="mt-5">
             <label htmlFor="set-ps-secret" className="text-sm font-semibold">
               PubScale S2S secret key {s?.pubscaleSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — PubScale callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — PubScale callbacks are refused, nothing credits)</span>}
             </label>
@@ -7076,7 +7060,10 @@ function SettingsTab({ token }: { token: string }) {
               Server-only — TapOne uses it to verify the SHA256 signature on
               every GemiAd reward and reversal callback, and it is never shown to
               users. Find it in the GemiAd publisher dashboard, in Profile
-              Settings. The GemiAd wall card also needs the Server Postback URL set in the
+              Settings. The same key is also tried first as the GemiAd Offers
+              API key, so the Games tab can list GemiAd games (if the API
+              refuses it, the Games tab stays empty until a different key is
+              saved here). The GemiAd wall card also needs the Server Postback URL set in the
               GemiAd placement settings to
               https://www.tapone.store/partner-callback/gemiad — without it,
               wall completions never reach TapOne.

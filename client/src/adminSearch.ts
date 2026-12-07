@@ -93,8 +93,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Levels & Title Rewards", keywords: "settings levels titles rewards", tab: "settings", anchor: "set-levels" },
   { label: "Postback secret", keywords: "settings postback secret security", tab: "settings", anchor: "set-secret" },
   { label: "TheoremReach secret", keywords: "settings theoremreach secret api key", tab: "settings", anchor: "set-tr-secret" },
-  { label: "Offerwall.GG API key", keywords: "settings offerwall gg api key games", tab: "settings", anchor: "set-owgg-key" },
   { label: "PubScale secret", keywords: "settings pubscale secret key s2s", tab: "settings", anchor: "set-ps-secret" },
+  { label: "GemiAd secret key", keywords: "settings gemiad secret key games api", tab: "settings", anchor: "set-gm-secret" },
   { label: "Admin login username & password", keywords: "settings admin login username password change", tab: "settings", anchor: "set-admuser" },
 
   // ---- Site Controls ----
