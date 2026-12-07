@@ -7232,11 +7232,16 @@ export const Actions = {
         // Game rows were already dropped this way; survey rows follow
         // the same rule from 2026-11-30, when a survey feed row's
         // dead card in Survey Partners was removed.
+        // A row whose partner has its own dedicated adapter (GemiAd:
+        // its own Offers API is the feed, so no Items feed URL is
+        // saved) is a marker row too — drop it the same way, or it
+        // renders as a dead card in the Games tab.
         // Admin-added walls (no feed URL) are unaffected, and
         // listSurveyFeed / listGameFeed still read the marker rows
         // directly from the DB.
         if (
-          (r.feedUrl ?? "").trim() !== "" &&
+          ((r.feedUrl ?? "").trim() !== "" ||
+            hasDedicatedGameAdapter(partnerKeyOf(r.provider, r.title))) &&
           (r.kind === "survey" || r.kind === "game")
         )
           return false;
