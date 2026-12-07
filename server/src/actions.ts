@@ -4,7 +4,7 @@
 // users' offers themselves), content (offerwalls / surveys / games)
 // (offerwalls / surveys / games) managed by the admin and read by everyone,
 // dollar withdrawals by country, admin approve/reject, help + live chat,
-// affiliate commissions, and the offerwall postback endpoint.
+// affiliate commissions, and the partner offerwall callbacks.
 
 import {
 defineAction,
@@ -36,6 +36,41 @@ const scryptAsync = promisify(scrypt);
 
 type DB = ReturnType<Ctx["db"]>;
 
+// ------------------------------------------------- login brute-force lockout
+//
+// Password logins (email sign-in + admin login) lock for 15 minutes
+// after 5 failed attempts (audit fix 2026-12-07, B3). In-memory only:
+// a server restart / redeploy resets the counts — that is acceptable
+// because the lock is a rate limit, not an account state. A
+// successful login clears the count for that key. The key is the
+// login identity (email / admin username), so a lock never needs the
+// account to exist first.
+const LOGIN_LOCKOUT_MAX_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const loginFailures = new Map<string, { count: number; lockedUntil: number }>();
+
+function checkLoginLockout(key: string): void {
+  const rec = loginFailures.get(key);
+  if (rec && rec.lockedUntil > Date.now())
+    throw new Error("Too many wrong attempts — try again in 15 minutes.");
+}
+
+function recordLoginFailure(key: string): void {
+  const rec = loginFailures.get(key);
+  const count = (rec?.count ?? 0) + 1;
+  loginFailures.set(key, {
+    count,
+    lockedUntil:
+      count >= LOGIN_LOCKOUT_MAX_ATTEMPTS
+        ? Date.now() + LOGIN_LOCKOUT_MS
+        : 0,
+  });
+}
+
+function clearLoginFailures(key: string): void {
+  loginFailures.delete(key);
+}
+
 // ---------------------------------------------------------------- settings
 
 const DEFAULT_SETTINGS: Record<string, string> = {
@@ -57,7 +92,7 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   postback_secret: "",
   // TheoremReach app Secret Key (publisher dashboard → app details).
   // Used ONLY to verify the HMAC-SHA1 signature on TheoremReach reward
-  // callbacks; empty = callbacks are accepted unverified (not safe).
+  // callbacks; empty = callbacks are refused (never credited unverified).
   theoremreach_secret: "",
   // PubScale S2S secret key (PubScale dashboard → Settings → API Key,
   // provided along with the App API key). Used ONLY to verify the MD5
@@ -4343,9 +4378,14 @@ function mapFeedGoals(
     if (payoutUsd == null || payoutUsd <= 0) continue;
     const amountCents = Math.round(payoutUsd * sharePct);
     if (amountCents <= 0) continue;
+    // A goal with no id can never tick (the popup only ticks a goal
+    // whose id matches a credited postback), so drop it instead of
+    // showing a row that can never complete (audit fix 2026-12-07, M3).
+    const goalId =
+      feedStr(g, ["eventId", "event_id", "goalId", "goal_id", "id"]) ?? "";
+    if (!goalId.trim()) continue;
     goals.push({
-      goalId:
-        feedStr(g, ["eventId", "event_id", "goalId", "goal_id", "id"]) ?? "",
+      goalId,
       event:
         feedStr(g, ["action", "description", "name", "title", "event"]) ??
         "Complete this step",
@@ -5812,8 +5852,17 @@ async function manyWaysPruneCatalog(
         eq(schema.contentItems.active, 1),
       ),
     );
+  // A row with a dedicated adapter (e.g. GemiAd's Offers API) has no
+  // feed URL but IS a live feed — count it, or the sweep prunes its
+  // games from the catalogue on every pass (audit fix 2026-12-07, M1).
   const liveProviders = new Set(
-    rows.filter((r) => r.feedUrl).map((r) => r.provider || r.title),
+    rows
+      .filter(
+        (r) =>
+          r.feedUrl ||
+          hasDedicatedGameAdapter(partnerKeyOf(r.provider, r.title)),
+      )
+      .map((r) => r.provider || r.title),
   );
   const settings = await getSettings(db);
   const catalog = parseManyWaysCatalog(settings[catalogKey]);
@@ -6958,19 +7007,30 @@ export const Actions = {
       if (!email) throw new Error("Enter a valid email address.");
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
+      // Brute-force protection (audit fix 2026-12-07, B3): the lockout
+      // is checked before the account is even looked up, and failed
+      // attempts count for unknown emails too, so the check can never
+      // reveal whether an email has an account.
+      checkLoginLockout(`email:${email}`);
       const rows = await db
         .select()
         .from(schema.users)
         .where(eq(schema.users.email, email))
         .limit(1);
       const user = rows[0];
-      if (!user) throw new Error("Wrong email or password.");
+      if (!user) {
+        recordLoginFailure(`email:${email}`);
+        throw new Error("Wrong email or password.");
+      }
       if (user.loginMethod === "google")
         throw new Error(
           "This email uses Google sign-in — use the Google button instead.",
         );
-      if (!(await verifyPassword(args.password, user.passwordHash)))
+      if (!(await verifyPassword(args.password, user.passwordHash))) {
+        recordLoginFailure(`email:${email}`);
         throw new Error("Wrong email or password.");
+      }
+      clearLoginFailures(`email:${email}`);
       if (user.blocked === 1) {
         return { status: "blocked", token: null, user: null };
       }
@@ -7502,7 +7562,12 @@ export const Actions = {
           ),
         )
         .orderBy(desc(schema.postbacks.id))
-        .limit(200);
+        // No offerId column exists on postbacks (the id lives inside
+        // rawJson), so the offer match stays in JS below. The cap is
+        // 5000, not 200, so a user with hundreds of credited
+        // completions never loses ticks for older games (audit fix
+        // 2026-12-07, M2).
+        .limit(5000);
       const done = new Set<string>();
       for (const row of credited) {
         try {
@@ -8947,59 +9012,6 @@ export const Actions = {
     },
   }),
 
-  getMyOffers: defineAction({
-    description:
-      "My Offers: the signed-in user's completed offers and surveys from credited postbacks, newest first, with the chargeback rate.",
-    request: z.object({ token: z.string().min(1).max(200) }),
-    response: z.object({
-      chargebackRatePct: z.number(),
-      items: z.array(
-        z.object({
-          id: z.number(),
-          network: z.string(), title: z.string(), imageUrl: z.string().nullable(),
-          kind: z.enum(["offer", "survey"]),
-          creditedCents: z.number(),
-          createdAt: z.string(),
-        }),
-      ),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const user = await requireUser(ctx, args.token);
-      const rows = await db
-        .select()
-        .from(schema.postbacks)
-        .where(
-          and(
-            eq(schema.postbacks.userId, user.id), gt(schema.postbacks.creditedCents, 0),
-            eq(schema.postbacks.status, "credited"),
-          ),
-        )
-        .orderBy(desc(schema.postbacks.id))
-        .limit(200); const walls = await db.select().from(schema.contentItems);
-      return {
-        chargebackRatePct: await chargebackRatePct(db, user.id),
-        items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => {
-          const stored = offerInfoFromRaw(r.rawJson);
-          const wall = wallFor(r.network, walls);
-          return {
-            id: r.id,
-            network: r.network,
-            title:
-              r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network,
-            imageUrl:
-              r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null,
-            kind: isSurveyNetwork(r.network)
-            ? ("survey" as const)
-              : ("offer" as const),
-            creditedCents: r.creditedCents,
-            createdAt: r.createdAt.toISOString(),
-          };
-        }),
-      };
-    },
-  }),
-
   updateProfilePicture: defineAction({
     description:
       "Uploads a new profile picture for the signed-in user. The image is stored as a site blob and its URL saved on the user row, so it shows everywhere the user's avatar appears.",
@@ -9170,85 +9182,6 @@ export const Actions = {
   // owner removed that option entirely (2026-11-19). The admin's Block
   // account option (adminSetUserBlocked) is separate and stays.
 
-
-  postback: defineAction({
-    description:
-      "Offerwall postback endpoint: credits the user the configured user share of the payout (idempotent per transaction id) and pays the referrer 8% earning commission.",
-    request: z.object({
-      network: z.string().max(80).default(""),
-      user_code: z.string().trim().max(32).optional(),
-      user_id: z.number().int().positive().optional(),
-      payout: z.number().nonnegative().max(100000),
-      txn_id: z.string().trim().min(1).max(120),
-      secret: z.string().max(200).optional(),
-    }),
-    response: z.object({
-      status: z.enum(["credited", "duplicate", "unknown_user", "rejected"]),
-      creditedCents: z.number(),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const settings = await getSettings(db);
-      const secret = settings["postback_secret"] ?? "";
-      if (secret && args.secret !== secret)
-        throw new Error("Invalid postback secret."); if (args.payout <= 0) { return { status: "rejected" as const, creditedCents: 0 }; }
-
-      const existing = await db
-        .select()
-        .from(schema.postbacks)
-        .where(eq(schema.postbacks.txnId, args.txn_id))
-        .limit(1);
-      if (existing[0]) {
-        return {
-          status: "duplicate" as const,
-          creditedCents: existing[0].creditedCents,
-        };
-      }
-
-      let user: UserRow | undefined;
-      if (args.user_code) {
-        const rows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.userCode, args.user_code))
-          .limit(1);
-        user = rows[0];
-      } else if (args.user_id) {
-        const rows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.id, args.user_id))
-          .limit(1);
-        user = rows[0];
-      }
-
-      if (!user) {
-        await db.insert(schema.postbacks).values({
-          txnId: args.txn_id,
-          network: args.network,
-          userId: null,
-          payout: args.payout,
-          creditedCents: 0,
-          status: "unknown_user",
-          rawJson: JSON.stringify(args),
-        });
-        return { status: "unknown_user" as const, creditedCents: 0 };
-      }
-
-      const creditedCents = await applyRewardCredit(db, settings, user, {
-        network: args.network,
-        txnId: args.txn_id,
-        payout: args.payout,
-        note: args.network
-          ? `${args.network} offer completed`
-          : "Offer completed",
-        rawJson: JSON.stringify(args),
-      });
-      ctx.invalidateQueries();
-      if (creditedCents <= 0) { return { status: "rejected" as const, creditedCents: 0 }; } return { status: "credited" as const, creditedCents };
-    },
-  }),
-
   theoremReachCallback: defineAction({
     description:
       "TheoremReach server-to-server reward callback: verifies the HMAC-SHA1 signature with the app's Secret Key (Admin → Settings), then credits the user — found by the Offer Token TheoremReach sends back as user_id — the configured user share of the reward. Idempotent per TheoremReach tx_id; reversals never credit.",
@@ -9305,8 +9238,11 @@ export const Actions = {
       // Signature verification (TheoremReach docs): the callback is
       // signed with the app's Secret Key as
       // base64url(HMAC-SHA1(secret, full callback URL without &hash=)).
-      // Enforced whenever a secret is set in Admin → Settings.
+      // Fail closed like the other callbacks (audit fix 2026-12-07,
+      // B2): refuse when no secret is set in Admin → Settings —
+      // never credit an unverified callback.
       const secret = settings["theoremreach_secret"] ?? "";
+      if (!secret) throw new Error("TheoremReach secret is not set.");
       if (secret) {
         if (!args.hash || !args.signed_url)
           throw new Error("Missing callback signature.");
@@ -10177,11 +10113,18 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
+      // Brute-force protection (audit fix 2026-12-07, B3): 5 wrong
+      // attempts lock the admin login for 15 minutes.
+      const lockKey = `admin:${args.username}`;
+      checkLoginLockout(lockKey);
       if (
         args.username !== (settings["admin_username"] ?? "") ||
         args.password !== (settings["admin_password"] ?? "")
-      )
+      ) {
+        recordLoginFailure(lockKey);
         throw new Error("Wrong username or password.");
+      }
+      clearLoginFailures(lockKey);
       const token = newToken("adm");
       await db.insert(schema.sessions).values({ token, userId: -1 });
       return { token };
