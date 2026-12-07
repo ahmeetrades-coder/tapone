@@ -2390,6 +2390,9 @@ function FeedGamePopup({
       api.getCompletedGameGoals({
         token,
         offerId: game.offerId ?? "",
+        // The popup's own goal steps, so PubScale goals can tick
+        // by credited amount (its callback carries no goal id).
+        goals: goals.map((g) => ({ goalId: g.goalId, amountCents: g.amountCents })),
       }),
     enabled: hasOfferId,
     staleTime: 60_000,
