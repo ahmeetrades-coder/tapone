@@ -283,6 +283,11 @@ export const transactions = sqliteTable("transactions", {
       // DAILY_CONTEST_EARNING_KINDS — it never counts toward
       // check-in or Daily Contest.
       "welcome_bonus",
+      // Face-verification approval (Demo 7 patch, owner order
+      // 2026-12-07): amount 0 by design — approving must never
+      // change any total. Shown in History via a targeted
+      // getHistory exception, same pattern as withdrawal_approved.
+      "face_verification",
     ],
   }).notNull(),
   amountCents: integer("amount_cents").notNull(),

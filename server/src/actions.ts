@@ -8341,12 +8341,15 @@ export const Actions = {
             eq(schema.transactions.userId, user.id),
             // Zero-amount rows are hidden — except the withdrawal
             // approval row (kind "withdrawal_approved", owner order
-            // 2026-12-06): it carries amount 0 on purpose, because the
-            // money already left as the withdrawal_hold at request
-            // time, and approving must never double-count. Every other
-            // consumer sums by kind and/or amount > 0, so this row
-            // changes no totals anywhere.
-            sql`(${schema.transactions.amountCents} <> 0 OR ${schema.transactions.kind} = 'withdrawal_approved')`,
+            // 2026-12-06) and the face-verification approval row
+            // (kind "face_verification", Demo 7 patch, owner order
+            // 2026-12-07): both carry amount 0 on purpose, because
+            // the money already left as the withdrawal_hold at request
+            // time (or, for verification, no money moves at all), and
+            // approving must never double-count. Every other
+            // consumer sums by kind and/or amount > 0, so these rows
+            // change no totals anywhere.
+            sql`(${schema.transactions.amountCents} <> 0 OR ${schema.transactions.kind} = 'withdrawal_approved' OR ${schema.transactions.kind} = 'face_verification')`,
             // Admin balance adjustments are NEVER shown in the
             // user's History (owner order 2026-11-30): the user
             // only sees the changed balance/total. The one
@@ -15507,6 +15510,17 @@ export const Actions = {
             .update(schema.users)
             .set({ faceVerified: 1, faceVerificationStatus: "none" })
             .where(eq(schema.users.id, target.id)),
+          // History row (Demo 7 patch, owner order 2026-12-07): the
+          // user sees "Identity verified" in History. Amount 0 on
+          // purpose — same pattern as withdrawal_approved — so no
+          // total changes anywhere. Shown via a targeted getHistory
+          // exception.
+          db.insert(schema.transactions).values({
+            userId: target.id,
+            kind: "face_verification",
+            amountCents: 0,
+            note: "Identity verified",
+          }),
         );
         if (held && held.status === "awaiting_verification") {
           statements.push(
