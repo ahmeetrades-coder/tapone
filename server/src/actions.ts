@@ -99,6 +99,12 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // signature on PubScale reward callbacks; empty = PubScale callbacks
   // are refused (never credited unverified).
   pubscale_secret_key: "",
+  // PubScale Offers API Pub-Key (PubScale dashboard → Offerwall →
+  // Documentation, generated 7 Dec 2026). DIFFERENT key from
+  // pubscale_secret_key above (the S2S callback secret) — never mix
+  // them up, and never put a real key here; the owner pastes it into
+  // Admin → Settings himself.
+  pubscale_pub_key: "",
   // GemiAd Secret Key (GemiAd publisher dashboard → Profile Settings).
   // Used ONLY to verify the plain SHA256(userId + offerId + txId +
   // secretKey) signature on GemiAd reward + reversal callbacks;
@@ -4547,6 +4553,15 @@ type PartnerFeedCtx = {
   // userAgent is the visitor's browser user agent.
   gemiadApiKey?: string;
   gemiadPlacementId?: string;
+  // PubScale Offers API credentials for the games feed below.
+  // pubscalePubKey is the Offers API Pub-Key saved in Admin →
+  // Settings (pubscale_pub_key, server-only) — a DIFFERENT key
+  // from the S2S callback secret (pubscale_secret_key). pubscaleAppId
+  // is the App ID read from the PubScale wall URL in Admin →
+  // Content (wow.pubscale.com?app_id=…). Both are optional: only
+  // the PubScale game path uses them.
+  pubscalePubKey?: string;
+  pubscaleAppId?: string;
   device: "android" | "iphone";
   userAgent: string;
 };
@@ -4771,6 +4786,351 @@ async function gemiadGames(
 }
 
 /**
+ * PubScale Offers API (pubscale.gitbook.io/offerwall-sdk →
+ * Basic integration → API), the games feed for the PubScale wall.
+ *
+ *   POST https://api-ow.pubscale.com/v1/offer/api
+ *   Headers: App-Id, Pub-Key, Content-Type: application/json
+ *   Body: { page, size, filt: [{ dim, match: { type, value } }] }
+ *   Response: { offers: [...], total } — offers cached server-side
+ *   and refreshed every 5 min by PubScale, so our cache matches.
+ *
+ * One offer:
+ *   id, off_type (CPI/CPR/CPL/CPC/CPE/CPA/APK_INSTALL/APK_REGISTER),
+ *   name, lp_url, pyt: { cur: "USD", amt } (total payout),
+ *   crtvs: { ic_url } (icon), desc: { raw },
+ *   ctg: ["SINGLE_STEP" | "MULTI_REWARD" | "DEPOSIT" | "GAMING" |
+ *         "FINANCE" | "SURVEY" | "NEW"],
+ *   gls: [{ id, gl_val, ttl, instr, pyt: { cur, amt }, ord }] (goals),
+ *   trk_url (click URL with {your_user_id}, {gaid_for_android},
+ *            {idfa_for_ios} placeholders),
+ *   geo_tgt: { include: [ISO Alpha-2…], exclude: […] },
+ *   os: "android" | "ios".
+ *
+ * OWNER RULE 2026-12-07 — Playtime shows GAMES ONLY. The Offers API
+ * returns every kind of offer (tasks, surveys, installs, finance…),
+ * so the filter here is strict and two-gated: an offer passes ONLY
+ * when (1) its category says it is a game — ctg includes GAMING or
+ * MULTI_REWARD (PubScale's multi-goal gaming campaigns) — AND (2)
+ * its format is a game format — off_type CPI, CPE, APK_INSTALL or
+ * APK_REGISTER — AND (3) it is not tagged FINANCE, SURVEY or DEPOSIT
+ * (a deposit offer is never a game, and never lists — halal rule).
+ * An install offer passes ONLY when it is tagged a game: a finance
+ * or shopping app install has no GAMING tag and is dropped. When a
+ * category is missing or unrecognised the offer is dropped, never
+ * guessed in — a too-strict filter shows too few games (visible at
+ * once in Admin → Games Inventory); a too-loose one shows tasks and
+ * surveys the owner explicitly refused.
+ */
+const PUBSCALE_OFFERS_URL = "https://api-ow.pubscale.com/v1/offer/api";
+const PUBSCALE_OFFERS_PAGE_SIZE = 1000;
+const PUBSCALE_OFFERS_MAX_PAGES = 5;
+
+// Game formats only (see the header above): CPI = install the game,
+// CPE = play the game to its goals, APK_INSTALL / APK_REGISTER =
+// the same two as direct APK flows. CPC (click), CPL (lead), CPR
+// (register) and CPA (action) are task formats, never games.
+const PUBSCALE_GAME_OFF_TYPES = new Set([
+  "CPI",
+  "CPE",
+  "APK_INSTALL",
+  "APK_REGISTER",
+]);
+// Game categories only. MULTI_REWARD = PubScale's multi-goal
+// gaming (CPE) campaigns; GAMING = a game of any format.
+const PUBSCALE_GAME_CATEGORIES = new Set(["GAMING", "MULTI_REWARD"]);
+// Never a game, even when combined with a game tag above.
+const PUBSCALE_NON_GAME_CATEGORIES = new Set([
+  "FINANCE",
+  "SURVEY",
+  "DEPOSIT",
+]);
+
+type PubscaleOffersEntry = {
+  at: number;
+  ttlMs: number;
+  offers: Record<string, unknown>[];
+  total: number;
+};
+
+let pubscaleOffersCache: PubscaleOffersEntry | null = null;
+let pubscaleOffersInFlight: Promise<PubscaleOffersEntry | null> | null =
+  null;
+
+async function fetchPubscaleOffers(
+  pubKey: string,
+  appId: string,
+): Promise<PubscaleOffersEntry | null> {
+  const now = Date.now();
+  if (
+    pubscaleOffersCache &&
+    now - pubscaleOffersCache.at < pubscaleOffersCache.ttlMs
+  ) {
+    return pubscaleOffersCache;
+  }
+  if (pubscaleOffersInFlight) return pubscaleOffersInFlight;
+  const run = (async (): Promise<PubscaleOffersEntry | null> => {
+    const offers: Record<string, unknown>[] = [];
+    let total = 0;
+    try {
+      for (let page = 1; page <= PUBSCALE_OFFERS_MAX_PAGES; page++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15_000);
+        let res: Response;
+        try {
+          res = await fetch(PUBSCALE_OFFERS_URL, {
+            method: "POST",
+            headers: {
+              "App-Id": appId,
+              "Pub-Key": pubKey,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              page,
+              size: PUBSCALE_OFFERS_PAGE_SIZE,
+            }),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        // Same logging discipline as fetchFeedJson: host + status
+        // only, never the URL, headers or key.
+        console.log(`[feed] api-ow.pubscale.com HTTP ${res.status}`);
+        if (!res.ok) {
+          pubscaleOffersCache = {
+            at: Date.now(),
+            ttlMs: 60_000,
+            offers: [],
+            total: 0,
+          };
+          return pubscaleOffersCache;
+        }
+        const rec = feedRecord(await res.json());
+        const list =
+          rec && Array.isArray(rec["offers"]) ? rec["offers"] : [];
+        const pageTotal = rec ? feedNum(rec, ["total"]) : null;
+        if (pageTotal != null) total = pageTotal;
+        for (const o of list) {
+          const r = feedRecord(o);
+          if (r) offers.push(r);
+        }
+        if (
+          offers.length >= total ||
+          list.length < PUBSCALE_OFFERS_PAGE_SIZE
+        )
+          break;
+      }
+      pubscaleOffersCache = {
+        at: Date.now(),
+        ttlMs: 300_000,
+        offers,
+        total,
+      };
+      return pubscaleOffersCache;
+    } catch {
+      pubscaleOffersCache = {
+        at: Date.now(),
+        ttlMs: 60_000,
+        offers: [],
+        total: 0,
+      };
+      return pubscaleOffersCache;
+    }
+  })();
+  pubscaleOffersInFlight = run;
+  try {
+    return await run;
+  } finally {
+    pubscaleOffersInFlight = null;
+  }
+}
+
+/**
+ * Per-goal payout steps from a PubScale offer's `gls` array. Each
+ * goal: an id, a title (ttl), and its own payout (pyt.amt, USD) —
+ * the configured user share is applied ONCE here, the same one-step
+ * formula as the card, so a step that rounds to $0.00 is dropped.
+ * A goal with no id can never tick, so it is dropped (same rule as
+ * mapFeedGoals, audit fix 2026-12-07 M3). Steps sort ascending by
+ * amount — the popup's Rewards tab shows the cheapest step first.
+ */
+function mapPubscaleGoals(
+  raw: Record<string, unknown>,
+  sharePct: number,
+): {
+  goalId: string;
+  event: string;
+  amountCents: number;
+  optional: boolean;
+}[] {
+  const list = raw["gls"];
+  if (!Array.isArray(list)) return [];
+  const goals: {
+    goalId: string;
+    event: string;
+    amountCents: number;
+    optional: boolean;
+  }[] = [];
+  for (const entry of list) {
+    const g = feedRecord(entry);
+    if (!g) continue;
+    const idVal = g["id"] ?? g["goal_id"] ?? g["goalId"];
+    const goalId =
+      typeof idVal === "string"
+        ? idVal
+        : typeof idVal === "number"
+          ? String(idVal)
+          : "";
+    if (!goalId.trim()) continue;
+    const pyt = feedRecord(g["pyt"]);
+    const payoutUsd = pyt ? feedNum(pyt, ["amt", "amount"]) : null;
+    if (payoutUsd == null || payoutUsd <= 0) continue;
+    const amountCents = Math.round(payoutUsd * sharePct);
+    if (amountCents <= 0) continue;
+    goals.push({
+      goalId: goalId.trim(),
+      event:
+        feedStr(g, ["ttl", "title", "name", "instr"]) ?? "Complete this step",
+      amountCents,
+      optional: false,
+    });
+  }
+  goals.sort((a, b) => a.amountCents - b.amountCents);
+  return goals;
+}
+
+/**
+ * Maps one raw PubScale offer onto the feed shape. Games only —
+ * see the strict filter in the header above. The offer's own
+ * geo_tgt include/exclude lists decide whether THIS user (by
+ * locked country) sees it, and os decides Android vs iOS. The
+ * click URL is trk_url: {your_user_id} becomes the user's Offer
+ * Token (so the completion credits back to them through the
+ * PubScale S2S callback), {gaid_for_android} / {idfa_for_ios} are
+ * stripped, and c1=<offer id> is appended — PubScale echoes c1–c5
+ * in the callback, so the popup can tick the game's goals from the
+ * real credit (see getCompletedGameGoals). The total payout is
+ * gross USD — the configured user share is applied ONCE here, the
+ * exact formula applyRewardCredit credits, so the card never
+ * promises more than the postback will credit. Goals ride along
+ * from the offer's own `gls` array (see mapPubscaleGoals).
+ */
+function mapPubscaleOffer(
+  raw: Record<string, unknown>,
+  index: number,
+  partner: { name: string; imageUrl: string | null },
+  user: UserRow,
+  device: "android" | "iphone",
+  sharePct: number,
+): SurveyFeedItem | null {
+  // Games only — strict two-gate filter (owner rule 2026-12-07):
+  // a game category AND a game format, never a non-game tag.
+  const offType =
+    typeof raw["off_type"] === "string"
+      ? raw["off_type"].trim().toUpperCase()
+      : "";
+  if (!PUBSCALE_GAME_OFF_TYPES.has(offType)) return null;
+  const categories = Array.isArray(raw["ctg"])
+    ? raw["ctg"].map((c) => String(c).trim().toUpperCase())
+    : [];
+  const isGame = categories.some((c) => PUBSCALE_GAME_CATEGORIES.has(c));
+  const isNonGame = categories.some((c) =>
+    PUBSCALE_NON_GAME_CATEGORIES.has(c),
+  );
+  if (!isGame || isNonGame) return null;
+  // Per-user country filter from the offer's own geo_tgt.
+  // include non-empty = only those countries; exclude wins.
+  // Missing/empty = the offer carries no country restriction.
+  const geo = feedRecord(raw["geo_tgt"]);
+  const include =
+    geo && Array.isArray(geo["include"])
+      ? geo["include"].map((c) => String(c).toUpperCase())
+      : [];
+  const exclude =
+    geo && Array.isArray(geo["exclude"])
+      ? geo["exclude"].map((c) => String(c).toUpperCase())
+      : [];
+  const cc = (user.countryCode ?? "").toUpperCase();
+  if (cc && include.length > 0 && !include.includes(cc)) return null;
+  if (cc && exclude.includes(cc)) return null;
+  // Per-user device filter from the offer's own os.
+  // Missing = the offer carries no device restriction.
+  const os =
+    typeof raw["os"] === "string" ? raw["os"].trim().toLowerCase() : "";
+  const wantOs = device === "iphone" ? "ios" : "android";
+  if (os && os !== wantOs) return null;
+  // The click URL must be trk_url — only the tracking URL carries
+  // the click to PubScale, so only it can credit. lp_url is the
+  // plain store page and cannot credit.
+  const trkUrl = feedStr(raw, ["trk_url", "tracking_url", "trkUrl"]);
+  if (!trkUrl || !/^https?:\/\//i.test(trkUrl)) return null;
+  let url: string;
+  try {
+    const u = new URL(trkUrl);
+    u.searchParams.set("user_id", user.offerToken ?? user.userCode);
+    u.searchParams.delete("gaid");
+    u.searchParams.delete("idfa");
+    const idVal = raw["id"];
+    const offerId =
+      typeof idVal === "string"
+        ? idVal
+        : typeof idVal === "number"
+          ? String(idVal)
+          : "";
+    if (offerId) u.searchParams.set("c1", offerId);
+    url = u.toString();
+  } catch {
+    return null;
+  }
+  const pyt = feedRecord(raw["pyt"]);
+  const payoutUsd = pyt ? feedNum(pyt, ["amt", "amount"]) : null;
+  if (payoutUsd == null || payoutUsd <= 0) return null;
+  const userCents = Math.round(payoutUsd * sharePct);
+  // Owner rule 2026-11-25: no game under $1.00 lists.
+  if (userCents < 100) return null;
+  const idVal = raw["id"];
+  const offerId =
+    typeof idVal === "string"
+      ? idVal
+      : typeof idVal === "number"
+        ? String(idVal)
+        : null;
+  const crtvs = feedRecord(raw["crtvs"]);
+  return {
+    key: `PubScale:${offerId ?? String(index)}:${index}`,
+    offerId: offerId ?? null,
+    provider: partner.name,
+    providerImageUrl: partner.imageUrl,
+    imageUrl: crtvs ? feedStr(crtvs, ["ic_url", "icon", "image_url"]) : null,
+    title: feedStr(raw, ["name", "title"]),
+    payoutCents: userCents,
+    minutes: null,
+    url,
+    goals: mapPubscaleGoals(raw, sharePct),
+  };
+}
+
+async function pubscaleGames(
+  item: ContentRow,
+  user: UserRow,
+  ctx: PartnerFeedCtx,
+): Promise<SurveyFeedItem[]> {
+  if (!ctx.pubscalePubKey || !ctx.pubscaleAppId) return [];
+  const entry = await fetchPubscaleOffers(ctx.pubscalePubKey, ctx.pubscaleAppId);
+  if (!entry) return [];
+  const partner = {
+    name: item.provider || item.title,
+    imageUrl: item.imageUrl ?? null,
+  };
+  return entry.offers
+    .map((raw, i) =>
+      mapPubscaleOffer(raw, i, partner, user, ctx.device, ctx.sharePct),
+    )
+    .filter((s): s is SurveyFeedItem => s !== null);
+}
+
+/**
  * TheoremReach Surveys API (theoremreach.com/docs/surveys_api).
  *
  * ROOT CAUSE of the empty Surveys list (fixed 2026-11-21): the old
@@ -4965,7 +5325,11 @@ function surveyFeedForPartner(
 // manyWaysFeedForCountry, so a dedicated-adapter row is never
 // silently skipped for having no feed URL.
 function hasDedicatedGameAdapter(partnerKey: string): boolean {
-  return partnerKey.includes("gemiad") || partnerKey.includes("gemiwall");
+  return (
+    partnerKey.includes("gemiad") ||
+    partnerKey.includes("gemiwall") ||
+    partnerKey.includes("pubscale")
+  );
 }
 
 function gameFeedForPartner(
@@ -4978,7 +5342,13 @@ function gameFeedForPartner(
   // come from GET /api/offers/static, filtered per user from each
   // offer's country[]/device[] — never from the generic feed,
   // which cannot do that filtering or read the events[] goals.
-  if (hasDedicatedGameAdapter(key)) return gemiadGames(item, user, ctx);
+  // PubScale has its own Offers API too (see pubscaleGames): its
+  // games come from POST /v1/offer/api, filtered per offer from
+  // geo_tgt/os and the strict games-only filter — never from the
+  // generic feed, which cannot do that filtering or read gls goals.
+  if (key.includes("gemiad") || key.includes("gemiwall"))
+    return gemiadGames(item, user, ctx);
+  if (key.includes("pubscale")) return pubscaleGames(item, user, ctx);
   // Every other game partner: the generic feed is the route — a game
   // wall with an Items feed URL lists its individual games in the
   // Games tab exactly like survey partners list surveys. The row's
@@ -5630,11 +6000,21 @@ async function manyWaysFeedForCountry(
   );
   const gemiadPlacementId =
     gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
+  // PubScale's App ID is the app_id query param of its wall URL in
+  // Admin → Content (wow.pubscale.com?app_id=…). It is public,
+  // never a secret.
+  const pubscaleWall = wallRows.find((r) =>
+    partnerKeyOf(r.provider, r.title).includes("pubscale"),
+  );
+  const pubscaleAppId =
+    pubscaleWall?.url.match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
   const feedCtx: PartnerFeedCtx = {
     sharePct,
     theoremReachSecret: settings["theoremreach_secret"] ?? "",
     gemiadApiKey: settings["gemiad_secret_key"] ?? "",
     gemiadPlacementId,
+    pubscalePubKey: settings["pubscale_pub_key"] ?? "",
+    pubscaleAppId,
     device,
     userAgent: "",
   };
@@ -7480,11 +7860,21 @@ export const Actions = {
       );
       const gemiadPlacementId =
         gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
+      // PubScale's App ID is the app_id query param of its wall URL in
+      // Admin → Content (wow.pubscale.com?app_id=…). It is public,
+      // never a secret.
+      const pubscaleWall = wallRows.find((r) =>
+        partnerKeyOf(r.provider, r.title).includes("pubscale"),
+      );
+      const pubscaleAppId =
+        pubscaleWall?.url.match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
       const feedCtx: PartnerFeedCtx = {
         sharePct: settingInt(settings, "user_share_pct") || 70,
         theoremReachSecret: settings["theoremreach_secret"] ?? "",
         gemiadApiKey: settings["gemiad_secret_key"] ?? "",
         gemiadPlacementId,
+        pubscalePubKey: settings["pubscale_pub_key"] ?? "",
+        pubscaleAppId,
         device,
         userAgent: args.userAgent?.trim() ?? "",
       };
@@ -7544,6 +7934,15 @@ export const Actions = {
       // The partner's own offer id, as carried by the feed item
       // (the `id` in the partner's feed response).
       offerId: z.string().min(1).max(200),
+      // The game's own goal steps (id + the amount the step pays,
+      // in user cents), as shown in the popup. Only used for
+      // PubScale: its callback carries no goal id, so a goal ticks
+      // when the offer matched AND the credited amount matches the
+      // step's amount (see the handler). Other walls keep the
+      // id-match above; this field is optional and ignored for them.
+      goals: z
+        .array(z.object({ goalId: z.string(), amountCents: z.number() }))
+        .optional(),
     }),
     response: z.object({
       completedGoalIds: z.array(z.string()),
@@ -7569,6 +7968,11 @@ export const Actions = {
         // 2026-12-07, M2).
         .limit(5000);
       const done = new Set<string>();
+      // PubScale credited amounts for this offer, by offer id:
+      // PubScale's callback carries no goal id, so its goals can
+      // only tick by amount (see below). Only rows whose stored
+      // network is PubScale ever feed this map.
+      const pubscaleAmounts = new Map<string, number[]>();
       for (const row of credited) {
         try {
           const parsed = JSON.parse(row.rawJson) as Record<
@@ -7585,6 +7989,14 @@ export const Actions = {
           for (const rec of shapes) {
             const oid = rec["offerId"] ?? rec["offer_id"];
             if (oid !== args.offerId) continue;
+            if (
+              parsed["network"] === "PubScale" &&
+              typeof oid === "string"
+            ) {
+              const list = pubscaleAmounts.get(oid) ?? [];
+              list.push(row.creditedCents);
+              pubscaleAmounts.set(oid, list);
+            }
             const gid =
               rec["eventId"] ??
               rec["event_id"] ??
@@ -7596,6 +8008,19 @@ export const Actions = {
         } catch {
           // A malformed stored row must never break the popup.
         }
+      }
+      // PubScale amount-match (owner rule 2026-12-07): the PubScale
+      // callback echoes c1=<offer id> but no goal id, so a goal
+      // ticks when the offer matched AND the credited amount equals
+      // the step's amount (±1 cent for rounding). A real credit is
+      // still required — an unmatched amount never ticks. Edge case,
+      // documented: two goals in one offer sharing the same amount
+      // both tick when either one pays.
+      for (const goal of args.goals ?? []) {
+        if (done.has(goal.goalId)) continue;
+        const amounts = pubscaleAmounts.get(args.offerId) ?? [];
+        if (amounts.some((c) => Math.abs(c - goal.amountCents) <= 1))
+          done.add(goal.goalId);
       }
       return { completedGoalIds: [...done] };
     },
@@ -9346,6 +9771,12 @@ export const Actions = {
       value: z.string().trim().max(32),
       token: z.string().trim().min(1).max(120),
       signature: z.string().trim().max(120).optional(),
+      // c1 is the offer id the click URL carried (see
+      // mapPubscaleOffer): PubScale echoes c1–c5 in the callback
+      // for reference. It is NOT part of the MD5 signature and
+      // never affects crediting — only the popup's goal ticks
+      // (see getCompletedGameGoals).
+      c1: z.string().trim().max(200).optional(),
     }),
     response: z.object({
       status: z.enum(["credited", "duplicate", "unknown_user", "rejected"]),
@@ -9421,6 +9852,7 @@ export const Actions = {
         user_id: args.user_id,
         value: args.value,
         token: args.token,
+        ...(args.c1 ? { offerId: args.c1 } : {}),
       });
       if (!user) {
         await db.insert(schema.postbacks).values({
@@ -10167,6 +10599,7 @@ export const Actions = {
         postbackSecretSet: z.boolean(),
         theoremReachSecretSet: z.boolean(),
         pubscaleSecretSet: z.boolean(),
+        pubscalePubKeySet: z.boolean(),
         gemiadSecretSet: z.boolean(),
         checkinBonusCents: z.number(),
         levelRewardCents: z.number(),
@@ -10332,6 +10765,7 @@ export const Actions = {
           postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
           theoremReachSecretSet: (settings["theoremreach_secret"] ?? "") !== "",
           pubscaleSecretSet: (settings["pubscale_secret_key"] ?? "") !== "",
+          pubscalePubKeySet: (settings["pubscale_pub_key"] ?? "") !== "",
           gemiadSecretSet: (settings["gemiad_secret_key"] ?? "") !== "",
           checkinBonusCents: settingInt(settings, "checkin_bonus_cents"),
           levelRewardCents: settingInt(settings, "level_reward_cents"),
@@ -13845,6 +14279,7 @@ export const Actions = {
       postbackSecret: z.string().max(200).optional(),
       theoremReachSecret: z.string().max(200).optional(),
       pubscaleSecretKey: z.string().max(200).optional(),
+      pubscalePubKey: z.string().max(200).optional(),
       gemiadSecretKey: z.string().max(200).optional(),
       checkinBonusCents: z.number().int().min(0).max(100000).optional(),
       levelRewardCents: z.number().int().min(0).max(100000).optional(),
@@ -13951,6 +14386,8 @@ export const Actions = {
         updates.push(["theoremreach_secret", args.theoremReachSecret]);
       if (args.pubscaleSecretKey !== undefined)
         updates.push(["pubscale_secret_key", args.pubscaleSecretKey]);
+      if (args.pubscalePubKey !== undefined)
+        updates.push(["pubscale_pub_key", args.pubscalePubKey]);
       if (args.gemiadSecretKey !== undefined)
         updates.push(["gemiad_secret_key", args.gemiadSecretKey]);
       if (args.checkinBonusCents !== undefined)
