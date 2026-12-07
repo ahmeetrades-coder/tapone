@@ -10671,14 +10671,24 @@ export const Actions = {
         );
       const feedProviders = [
         ...new Set(
-          gameRows.filter((r) => r.feedUrl).map((r) => r.provider || r.title),
+          gameRows
+            .filter(
+              (r) =>
+                r.feedUrl ||
+                hasDedicatedGameAdapter(partnerKeyOf(r.provider, r.title)),
+            )
+            .map((r) => r.provider || r.title),
         ),
       ];
       const manualByProvider = new Map<
         string,
         { title: string; imageUrl: string | null; payoutCents: number; countries: string[] }[]
       >();
-      for (const row of gameRows.filter((r) => !r.feedUrl)) {
+      for (const row of gameRows.filter(
+        (r) =>
+          !r.feedUrl &&
+          !hasDedicatedGameAdapter(partnerKeyOf(r.provider, r.title)),
+      )) {
         const name = row.provider || row.title;
         const list = manualByProvider.get(name) ?? [];
         list.push({
