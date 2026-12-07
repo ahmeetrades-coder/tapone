@@ -32,7 +32,7 @@ type ContentItem = HomeData["featuredGames"][number];
 export type StaticPage = "about" | "privacy" | "terms" | "contact" | "faq" | "cookies" | "forum" | "testimonials" | "careers";
 
 // Pre-login amounts are always USD (owner order 2026-12-02) — the
-// carousel shows dollars like the RewardJoy video, with trailing zeros
+// carousel shows dollars, with trailing zeros
 // trimmed the way Playtime card prices are shown ($10, $2.45).
 function fmtGamePrice(cents: number): string {
   const v = (cents / 100).toFixed(2);
@@ -42,7 +42,7 @@ function fmtGamePrice(cents: number): string {
 type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number];
 
 // Sign-in page games carousel (owner order 2026-12-02): the landing page's game
-// carousel, modelled on RewardJoy's — a card with the game picture, the
+// carousel — a card with the game picture, the
 // name below it, and the payout below the name, same look and box size.
 // It AUTO-ADVANCES on its own (one card every 2.5s, wrapping to the
 // start) AND the user can swipe/scroll it manually — touching it pauses
@@ -387,7 +387,13 @@ export function SignInCard({
   const submitEmailMain = () => {
     setEmailError(null);
     setEmailInfo(null);
-    if (!needConsent()) return;
+    // Same gate as the "Continue with email" button (audit fix
+    // 2026-12-07, U1): if the tick was unchecked after the email
+    // screen opened, say so instead of silently doing nothing.
+    if (!needConsent()) {
+      setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
+      return;
+    }
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
       setEmailError("Enter a valid email address.");
       return;
@@ -425,7 +431,12 @@ export function SignInCard({
       }
       resetPass.mutate();
     } else {
-      if (!needConsent()) return;
+      // Same gate (audit fix 2026-12-07, U1): say so instead of
+      // silently doing nothing when the tick is missing.
+      if (!needConsent()) {
+        setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
+        return;
+      }
       verifyCode.mutate();
     }
   };
@@ -578,8 +589,13 @@ export function SignInCard({
           onClick={() => {
             // The Terms / Privacy tick gates the email screen exactly
             // like Google sign-in (owner order 2026-11-27): without
-            // the tick, the email screen does not open at all.
-            if (!needConsent()) return;
+            // the tick, the email screen does not open at all — and
+            // the tap now says so instead of silently doing nothing
+            // (audit fix 2026-12-07, U1).
+            if (!needConsent()) {
+              setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
+              return;
+            }
             setEmailError(null);
             setEmailInfo(null);
             setEmailView("main");
@@ -911,7 +927,7 @@ export function ThemeToggle() {
 
 
 // ------------------------------------------- footer dark/light pill
-// RewardJoy places the single Dark/Light control at the footer bottom-left.
+// The single Dark/Light control sits at the footer bottom-left.
 
 export function FooterThemePill({ token }: { token?: string | null }) {
   const [mode, setMode] = useState<"light" | "dark">(() => getThemeMode());
@@ -936,35 +952,12 @@ export function FooterThemePill({ token }: { token?: string | null }) {
 
 // --------------------------------------------------------- owner entry
 
-// The small RSS/WiFi icon at the end of the footer's Follow Us row
-// (owner decision 2026-11-19) stays visible exactly as it is — but
-// clicking it does NOTHING (owner order 2026-12-02, corrected the
-// same day: do NOT remove the icon, only disable its click). It used
-// to open the admin login (#/admin) on tap; that navigation is gone.
-// The #/admin route itself is untouched (see the hash check in App
-// below): the owner still reaches the Owner sign-in panel by typing
-// https://www.tapone.store/#/admin directly.
+// The owner reaches the Owner sign-in panel by typing
+// https://www.tapone.store/#/admin directly (see the hash check in
+// App below). The footer's inert RSS/WiFi icon was removed by the
+// 2026-12-07 audit fix (D3) — it showed but did nothing.
 
 export const GO_HOME_EVENT = "tapone:go-home";
-
-/** The footer RSS/WiFi icon — visible, but inert. Same look as
-    before (same size, same styling, same spot at the end of the
-    Follow Us row); deliberately NO onClick, so a tap opens nothing:
-    no admin login, no navigation, no popup. */
-export function FollowRssIcon() {
-  return (
-    <span
-      aria-hidden="true"
-      className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-white/50"
-    >
-      <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" focusable="false" aria-hidden="true">
-        <circle cx="5" cy="19" r="2" />
-        <path d="M4 4v3c6.6 0 12 5.4 12 12h3C19 10.7 12.3 4 4 4z" />
-        <path d="M4 10v3c3.3 0 6 2.7 6 6h3c0-5-4-9-9-9z" />
-      </svg>
-    </span>
-  );
-}
 
 /** Returns to the public homepage (the pre-login page with "Start
     earning now" / "Sign in"). Used when the owner logs out of the
@@ -1421,10 +1414,9 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="#ffffff" />
 
-      {/* header — white, like RewardJoy; STICKY (owner order
-          2026-12-02, modelled on RewardJoy): the logo + Sign in /
-          Start earning now stay pinned at the top no matter how far
-          the user scrolls down the login page. */}
+      {/* header — white; STICKY (owner order 2026-12-02): the logo
+          + Sign in / Start earning now stay pinned at the top no
+          matter how far the user scrolls down the login page. */}
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3">
           <Wordmark />
@@ -1562,33 +1554,27 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
               </div>
             </section>
 
-            {/* FAQ — Start earning now (3rd place, like RewardJoy) */}
+            {/* FAQ — Start earning now (3rd place) */}
             <section className="pb-12" aria-label="FAQ">
               <h2 className="font-display text-2xl font-extrabold sm:text-3xl">Frequently asked questions</h2>
               <div className="mt-5 space-y-3">
-                {[
-                  {
-                    q: "How do I sign up?",
-                    a: "With the Google button at the top of this page, or with your email and a password — email sign-up needs a 6-digit code we send you.",
-                  },
-                  {
-                    q: "How are payouts paid?",
-                    a: "Offer, survey and game payouts are paid to you in your own currency.",
-                  },
-                  {
-                    q: "When can I withdraw?",
-                    a: "As soon as your balance reaches the minimum withdrawal. Requests are reviewed and paid to the method you choose.",
-                  },
-                  {
-                    q: "Why do I see these payment methods?",
-                    a: "Payment methods are matched to your account automatically when you sign in.",
-                  },
-                ].map((item) => (
-                  <details key={item.q} className="rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
-                    <summary className="cursor-pointer font-display text-base font-bold">{item.q}</summary>
-                    <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{item.a}</p>
-                  </details>
-                ))}
+                {/* One FAQ only (audit fix 2026-12-07, U2): this
+                    section renders the SAME questions and answers as
+                    the static FAQ page, straight from
+                    STATIC_PAGES.faq, so the two can never drift apart
+                    again. Each canonical paragraph is "Question?
+                    Answer…" — split at the first "? ". */}
+                {STATIC_PAGES.faq.body.map((para) => {
+                  const cut = para.indexOf("? ");
+                  const q = cut >= 0 ? para.slice(0, cut + 1) : para;
+                  const a = cut >= 0 ? para.slice(cut + 2) : "";
+                  return (
+                    <details key={q} className="rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
+                      <summary className="cursor-pointer font-display text-base font-bold">{q}</summary>
+                      <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{a}</p>
+                    </details>
+                  );
+                })}
               </div>
               <a
                 href="#signup"
@@ -1646,7 +1632,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         )}
       </main>
 
-      {/* footer — dark #3E342D, RewardJoy column layout */}
+      {/* footer — dark #3E342D, 4-column layout */}
       <footer className="bg-[var(--ink-soft)] text-white">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
           <div>
@@ -1660,34 +1646,31 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           <nav aria-label="About">
             <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">About</p>
             <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => setStaticPage("faq")}>FAQ</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => setStaticPage("cookies")}>Cookie Policy</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("faq"); window.scrollTo(0, 0); }}>FAQ</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { openLegal("privacy"); window.scrollTo(0, 0); }}>Privacy Policy</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("cookies"); window.scrollTo(0, 0); }}>Cookie Policy</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { openLegal("terms"); window.scrollTo(0, 0); }}>Terms of Service</button></li>
             </ul>
           </nav>
           <nav aria-label="Services">
             <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">Services</p>
             <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => goApp("help")}>Support</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => goApp("invite")}>Affiliate</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { if (memberChrome) { goApp("help"); } else { setStaticPage("faq"); } window.scrollTo(0, 0); }}>Support</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { goApp("invite"); window.scrollTo(0, 0); }}>Affiliate</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
             <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">Info</p>
             <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => setStaticPage("forum")}>Forum</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => setStaticPage("testimonials")}>Testimonials</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => goApp("cashout")}>Live Cashout</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => setStaticPage("careers")}>Careers</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("forum"); window.scrollTo(0, 0); }}>Forum</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("testimonials"); window.scrollTo(0, 0); }}>Testimonials</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { goApp("cashout"); window.scrollTo(0, 0); }}>Live Cashout</button></li>
+              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("careers"); window.scrollTo(0, 0); }}>Careers</button></li>
             </ul>
           </nav>
         </div>
-        {/* Follow Us row — always rendered (like the TapOne blog) so
-            the small RSS icon at its end is always present, with or
-            without social links set. The icon is VISIBLE but its
-            click does nothing (owner order 2026-12-02) — it no
-            longer opens the admin login (see FollowRssIcon). */}
+        {/* Follow Us row — always rendered (like the TapOne blog),
+            with or without social links set. */}
         <div className="border-t border-white/10 px-4 py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2" aria-label="Follow us">
             <span className="font-display text-sm font-bold text-white">Follow us</span>
@@ -1702,7 +1685,6 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                 {s.label}
               </a>
             ))}
-            <FollowRssIcon />
           </div>
         </div>
         <div className={`border-t border-white/10 px-4 py-4 lg:pb-4 ${memberChrome ? "pb-24" : ""}`}>
