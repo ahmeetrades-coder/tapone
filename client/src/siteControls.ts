@@ -56,14 +56,13 @@ export const SITE_CONTROL_TABS: { id: SiteControlTabId; label: string; canHide: 
   { id: "contact", label: "Redeem Code", canHide: true },
 ];
 
-export type SiteControlHomeId = "balance" | "level" | "quickstats" | "earn" | "checkin";
+export type SiteControlHomeId = "balance" | "level" | "earn" | "checkin";
 
 // The blocks on the Dashboard home tab — plus the Weekly check-in
 // block, which lives at the top of the Surveys / Surveys partners tabs.
 export const SITE_CONTROL_HOME: { id: SiteControlHomeId; label: string }[] = [
   { id: "balance", label: "Balance" },
   { id: "level", label: "Level progress" },
-  { id: "quickstats", label: "Quick stats" },
   { id: "earn", label: "Earn shortcuts" },
   { id: "checkin", label: "Weekly check-in" },
 ];

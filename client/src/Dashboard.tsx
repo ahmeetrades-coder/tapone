@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
@@ -924,7 +924,7 @@ export function Dashboard({
           </span>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-28 pt-4 sm:px-4 sm:pt-5 lg:pb-10 lg:pt-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 sm:px-4 sm:pt-5 lg:pb-10 lg:pt-8">
           {me.isError && !isAuthError(me.error) ? (
             <div className="py-16 text-center">
               <p className="font-display text-lg font-bold text-[var(--text)]">
@@ -971,6 +971,12 @@ export function Dashboard({
           <FaceVerificationScreen token={token} onClose={() => setFaceScanOpen(false)} />
         )}
 
+        {/* Demo 7: the approved dashboard picture has no footer and the
+            dashboard must fit on one phone screen — the dark footer
+            (Follow us / copyright, ~208px) is hidden on the dashboard
+            home tab only. It still shows on every other tab, and the
+            theme control also lives in the avatar menu. */}
+        {effectiveTab !== "dashboard" && (
         <footer className="bg-[var(--ink-soft)] px-4 py-5 pb-24 text-center text-xs text-white/60 lg:pb-5">
           {/* Follow Us row — social links only. NO RSS/WiFi icon
               here (owner order 2026-11-20): the hidden owner entry
@@ -995,6 +1001,7 @@ export function Dashboard({
             <span>© 2026 TapOne. All rights reserved. · Launched 19 November 2026 · All amounts in {user?.currency ?? "USD"}.</span>
           </span>
         </footer>
+        )}
 
         {/* mobile bottom nav — white bar, orange active */}
         <nav
@@ -1167,14 +1174,26 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
 // ------------------------------------------------------------ dashboard tab
 
 // Demo 7 patch — gold coins flanking the open balance (pure CSS, no
-// image files): gradient gold circles with a "$" glyph, like the
-// approved Demo 7 picture. Positioned absolutely around the amount.
+// image files): glossy gradient gold circles with a "$" glyph, like the
+// approved Demo 7 picture. Lighting comes from ABOVE (measured from the
+// owner's close-up of the real demo coin, 271x276 px): the top of the
+// coin is pale bright yellow #FFEEB2, fading down through bright golden
+// yellow to deep orange-gold #FFB61C at the bottom. The highlight is a
+// BROAD soft light across the top ~30% of the coin, brightest slightly
+// above-left of centre — not a small spot. A flat or diagonal gradient
+// reads matte/brown; this vertical + radial light is what makes the coin
+// glow golden. Positioned absolutely around the amount.
 function Coin({ className }: { className?: string }) {
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute flex items-center justify-center rounded-full font-display font-extrabold text-[#7a4d00] shadow-md ${className ?? ""}`}
-      style={{ background: "linear-gradient(135deg, #f7cb05 0%, #e8a90c 100%)" }}
+      className={`pointer-events-none absolute flex items-center justify-center rounded-full font-display font-extrabold text-[#af6d23] shadow-md ${className ?? ""}`}
+      style={{
+        background:
+          "radial-gradient(ellipse 75% 48% at 42% 15%, rgba(255, 238, 178, 0.9) 0%, rgba(255, 217, 116, 0.55) 40%, rgba(255, 217, 116, 0) 65%), linear-gradient(180deg, #FFEEB2 0%, #FFD974 15%, #FEC84E 50%, #FDB926 78%, #FFB61C 100%)",
+        boxShadow:
+          "inset 0 2px 4px rgba(255, 255, 255, 0.5), inset 0 -2px 4px rgba(200, 130, 10, 0.25), 0 2px 6px rgba(0, 0, 0, 0.18)",
+      }}
     >
       $
     </span>
@@ -1194,10 +1213,6 @@ function DashboardHome({
 }) {
   const t = useT();
   const tf = useTf();
-  const dash = useQuery({
-    queryKey: ["dashboard", token],
-    queryFn: () => api.getDashboard({ token }),
-  });
   // Earn shortcuts follow the same visibility as their tabs — a
   // shortcut to a hidden section never shows.
   const earnShortcuts = [
@@ -1212,31 +1227,44 @@ function DashboardHome({
     });
   return (
     <div>
-      <p className="text-sm font-semibold text-[var(--dim)]">{t("Welcome")}</p>
-      <h1 className="mt-0.5 font-display text-2xl font-extrabold sm:text-3xl">
+      <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
+      <h1 className="mt-0.5 font-display text-2xl font-bold sm:text-3xl">
         {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
       </h1>
 
       {/* balance hero — Demo 7: open balance, no box, coins around it */}
       {homeVisible(controls, "balance") && (
       <section className="mt-5 text-center" aria-label="Balance">
-        <p className="text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
         <div className="relative mx-auto mt-1 w-fit">
-          <Coin className="left-[-3.5rem] top-1/2 h-11 w-11 -translate-y-1/2 text-xl" />
-          <Coin className="right-[-3.75rem] -top-6 h-8 w-8 text-sm" />
-          <Coin className="bottom-[-1rem] right-[-3rem] h-8 w-8 text-sm" />
+          {/* Demo 7 approved picture: coins are SMALLER than live and
+              sit a visible gap away from the amount — left coin gap
+              ~40px, top-right ~44px at 390px wide (measured from the
+              picture; live had them stuck close). The coin gold is the
+              demo's bright gold (~#FDC648 centre) and the "$" glyph is
+              the demo's lighter warm brown #af6d23. The bottom-right
+              coin is anchored to the Total earned line below, not to
+              the amount: the amount's width changes with the balance,
+              so a coin anchored to it overlaps the Total earned text
+              when the balance is small (e.g. $0.00). Its gap to the
+              Total earned text is ~32px. */}
+          <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
+          <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
           <p className="font-display font-extrabold tracking-tight text-[var(--text)]">
             <Money cents={user.balanceCents} size="4xl" />
           </p>
         </div>
         <p className="mt-2 text-sm text-[var(--dim)]">
-          {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
+          <span className="relative inline-block">
+            {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
+            <Coin className="right-[-3.25rem] top-1/2 h-5 w-5 -translate-y-1/2 text-[11px]" />
+          </span>
         </p>
-        <div className="mt-5 flex flex-wrap justify-center gap-3">
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
           <button
             type="button"
             onClick={() => go("withdraw")}
-            className="rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
+            className="rounded-full bg-[#f77419] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Withdraw")}
           </button>
@@ -1260,12 +1288,12 @@ function DashboardHome({
             key={s.tab}
             type="button"
             onClick={() => go(s.tab)}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--pill)] px-3 py-5 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="flex flex-col items-center gap-2 rounded-2xl bg-[#fff3e5] px-3 py-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--brand)]">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
               {s.icon}
             </span>
-            <span className="text-sm font-bold">{s.label}</span>
+            <span className="text-sm font-semibold">{s.label}</span>
           </button>
         ))}
       </section>
@@ -1273,30 +1301,6 @@ function DashboardHome({
 
       {/* level progress — real level from lifetime earnings */}
       {homeVisible(controls, "level") && <LevelCard token={token} go={go} />}
-
-      {/* quick stats */}
-      {homeVisible(controls, "quickstats") && (
-      <section className="mt-4 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Quick stats">
-        <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-display text-xl font-extrabold">{dash.data?.pendingWithdrawals ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Pending withdrawals")}</p>
-        </div>
-        <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-display text-xl font-extrabold">{dash.data?.referralCount ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Referrals")}</p>
-        </div>
-        <div className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-display font-extrabold">
-            {dash.data ? (
-              <Money cents={dash.data.affiliateEarnedCents} size="xl" />
-            ) : (
-              "–"
-            )}
-          </p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Affiliate earned")}</p>
-        </div>
-      </section>
-      )}
 
       {/* own history — Demo 7 patch: always shown, core dashboard */}
       <DashboardHistorySection token={token} user={user} go={go} />
@@ -1306,17 +1310,20 @@ function DashboardHome({
 }
 
 // ------------------------------------------------------- dashboard history
-// Demo 7 patch (owner order 2026-12-07): the dashboard shows the
-// signed-in user's OWN History — max 3 rows, newest first, rolling.
-// Clicking ANY row opens the full History page. When the user has
-// fewer than 3 real entries, starter rows fill the rest (top to
-// bottom: Play surveys & games, Two quick tasks, Welcome bonus).
-// Starters are placeholders only — they never write transactions,
-// balances or totals. The Welcome bonus is always ON lifetime
-// (owner order 2026-12-07), so the Welcome starter always shows
-// per the fill rule. The Two-tasks row shows $0.20 exactly as in
-// the approved demo (owner order 2026-12-07); the Facebook /
-// Trustpilot task amounts in Admin are untouched.
+// Demo 7 correction (owner order 2026-12-07): the dashboard shows the
+// signed-in user's OWN History — exactly 2 rows, newest first,
+// rolling, NO separate "History" heading — the rows sit directly in
+// one card, like the approved Demo 7 picture. Clicking ANY row opens
+// the full History page. When the user has fewer than 2 real entries,
+// starter rows fill the rest (top to bottom: Two quick tasks, Welcome
+// bonus). The Play surveys & games starter is GONE (owner order
+// 2026-12-07). Starters are placeholders only — they never write
+// transactions, balances or totals. The Welcome bonus is always ON
+// lifetime (owner order 2026-12-07), so the Welcome starter always
+// shows per the fill rule. The Two-tasks row shows $0.20 exactly as
+// in the approved demo (owner order 2026-12-07); the Facebook /
+// Trustpilot task amounts in Admin are untouched — never replace the
+// row amount with a live calculated sum.
 const TWO_TASKS_STARTER_CENTS = 20;
 
 function DashboardHistorySection({
@@ -1331,39 +1338,26 @@ function DashboardHistorySection({
   const t = useT();
   const history = useQuery({
     queryKey: ["dashboard-history", token],
-    queryFn: () => api.getHistory({ token, limit: 3 }),
+    queryFn: () => api.getHistory({ token, limit: 2 }),
   });
   // Real entries, newest first. A failed query falls back to [] so
   // the starters still show instead of a blank section.
-  const real = (history.data?.entries ?? []).slice(0, 3);
+  const real = (history.data?.entries ?? []).slice(0, 2);
   // Starter rows in the owner-ordered top-to-bottom order. They fill
   // the slots left by real entries and drop off from the bottom
-  // first (Welcome, then Two tasks, then Play) as real entries arrive:
-  // 0 real → all 3 starters; 1 real → [real, Play, Two tasks];
-  // 2 real → [real, real, Play]; 3+ real → no starters.
-  const starterCount = Math.max(0, 3 - real.length);
+  // first (Welcome, then Two tasks) as real entries arrive:
+  // 0 real → [Two tasks, Welcome]; 1 real → [real, Two tasks];
+  // 2+ real → no starters.
+  const starterCount = Math.max(0, 2 - real.length);
   const starters = [
-    {
-      key: "play",
-      title: t("Play surveys & games"),
-      subtitle: t("and earn money"),
-      icon: Icons.game,
-      box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]",
-      right: (
-        <span className="shrink-0 rounded-full bg-[var(--brand)] px-3 py-1 text-xs font-bold text-white">
-          {t("Start →")}
-        </span>
-      ),
-      onClick: () => go("surveys"),
-    },
     {
       key: "tasks",
       title: t("Two quick tasks"),
       subtitle: t("Complete both tasks"),
       icon: Icons.checklist,
-      box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]",
+      box: "bg-[#fff3e5] text-[#f77419]",
       right: (
-        <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
+        <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
           +{fmt(TWO_TASKS_STARTER_CENTS)}
         </span>
       ),
@@ -1374,9 +1368,9 @@ function DashboardHistorySection({
       title: t("Welcome bonus"),
       subtitle: t("Account banane par mila"),
       icon: Icons.gift,
-      box: "bg-rose-500/10 text-rose-700 dark:text-rose-400",
+      box: "bg-[#fff3e5] text-[#f77419]",
       right: (
-        <span className="shrink-0 font-display text-base font-bold text-[var(--brand-deep)]">
+        <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
           +{fmt(user.welcomeBonusAmountCents)}
         </span>
       ),
@@ -1384,12 +1378,13 @@ function DashboardHistorySection({
     },
   ].slice(0, starterCount);
   return (
-    <section className="mt-6" aria-label="History">
-      <h2 className="font-display text-lg font-extrabold">{t("History")}</h2>
+    <section className="mt-4" aria-label="History">
       {history.isPending && !history.data ? (
         <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : (
-        <ul className="mt-3 space-y-2">
+        // Demo 7 approved picture: NO "History" heading — the rows sit
+        // directly in one white card, separated by hairline dividers.
+        <ul className="divide-y divide-[#f6f5f3] overflow-hidden rounded-3xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
           {real.map((e) => {
             const style = HISTORY_KIND_STYLE[e.kind] ?? HISTORY_KIND_FALLBACK;
             return (
@@ -1397,7 +1392,7 @@ function DashboardHistorySection({
                 <button
                   type="button"
                   onClick={() => go("history")}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                  className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-[var(--surface-2)]"
                 >
                   <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
                     {style.renderIcon("h-5 w-5")}
@@ -1411,7 +1406,7 @@ function DashboardHistorySection({
                   {e.amountCents !== 0 && (
                     <span
                       className={`shrink-0 font-display text-base font-bold ${
-                        e.amountCents >= 0 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"
+                        e.amountCents >= 0 ? "text-[#f77419]" : "text-[var(--dim)]"
                       }`}
                     >
                       {e.amountCents >= 0 ? "+" : ""}
@@ -1427,7 +1422,7 @@ function DashboardHistorySection({
               <button
                 type="button"
                 onClick={s.onClick}
-                className="flex w-full items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-[var(--surface-2)]"
               >
                 <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
                   {s.icon("h-5 w-5")}
@@ -2916,7 +2911,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Withdraw")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Withdraw")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("Payment methods available for your account.")}{" "}
         {tf("Minimum withdrawal {0}.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
@@ -2924,11 +2919,13 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
 
       {/* Demo 7: open balance, no box, coins around it */}
       <section className="mt-5 text-center" aria-label="Balance">
-        <p className="text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
         <div className="relative mx-auto mt-1 w-fit">
-          <Coin className="left-[-3.5rem] top-1/2 h-11 w-11 -translate-y-1/2 text-xl" />
-          <Coin className="right-[-3.75rem] -top-6 h-8 w-8 text-sm" />
-          <Coin className="bottom-[-1rem] right-[-3rem] h-8 w-8 text-sm" />
+          {/* Same coin sizes/gaps as the dashboard hero (left h-8, top-right
+              h-6, bottom-right h-5; gaps 40/44/32) — one coin style everywhere. */}
+          <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
+          <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
+          <Coin className="bottom-[-1rem] right-[-3.25rem] h-5 w-5 text-[11px]" />
           <p className="font-display font-extrabold text-[var(--text)]">
             {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
           </p>
@@ -3141,14 +3138,27 @@ function historyDayKey(iso: string): string {
 function HistoryTab({ token }: { token: string }) {
   // `tr`, not `t`: the entries map below uses `t` for the entry.
   const tr = useT();
-  const history = useQuery({
+  // Full History loads 100 entries per page and fetches the next page
+  // as the user scrolls (owner order 2026-12-07): ALL of a user's
+  // history is reachable, even 100,000 entries, without rendering
+  // them all at once. Query key stays ["history", token] — the
+  // dashboard uses the separate ["dashboard-history", token] key
+  // (PR #55 fix), so the two never share a cache entry.
+  const PAGE_SIZE = 100;
+  const history = useInfiniteQuery({
     queryKey: ["history", token],
-    queryFn: () => api.getHistory({ token, limit: 100 }),
+    queryFn: ({ pageParam }) => api.getHistory({ token, limit: PAGE_SIZE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.entries.length < PAGE_SIZE ? undefined : allPages.length * PAGE_SIZE,
   });
+  const entries = useMemo(
+    () => (history.data?.pages ?? []).flatMap((p) => p.entries),
+    [history.data],
+  );
   // Entries arrive newest-first, so grouping in order keeps every day's
   // entries in their original order inside the group.
   const groups = useMemo(() => {
-    const entries = history.data?.entries ?? [];
     const out: { key: string; label: string; entries: typeof entries }[] = [];
     const today = historyDayKey(new Date().toISOString());
     const yesterdayDate = new Date();
@@ -3170,14 +3180,34 @@ function HistoryTab({ token }: { token: string }) {
       out.push({ key, label, entries: [e] });
     }
     return out;
-  }, [history.data]);
+  }, [entries]);
+  // Infinite scroll: when the sentinel at the bottom of the list comes
+  // into view, load the next page (if there is one). The observer
+  // re-fires after each page while the sentinel stays visible, so a
+  // short list keeps loading until every entry is on the page.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = history;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (es) => {
+        if (es[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { rootMargin: "600px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{tr("History")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
-      ) : history.data && history.data.entries.length > 0 ? (
+      ) : entries.length > 0 ? (
         <div className="mt-5 space-y-5">
           {groups.map((g) => (
             <section key={g.key}>
@@ -3223,6 +3253,10 @@ function HistoryTab({ token }: { token: string }) {
               </ul>
             </section>
           ))}
+          <div ref={sentinelRef} aria-hidden="true" />
+          {isFetchingNextPage && (
+            <p className="pb-2 text-center text-sm text-[var(--dim)]">{tr("Loading more…")}</p>
+          )}
         </div>
       ) : (
         <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
@@ -3618,20 +3652,31 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
     <button
       type="button"
       onClick={() => go("level")}
-      className="mt-4 block w-full rounded-3xl bg-[var(--surface)] p-5 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+      className="mt-4 block w-full rounded-3xl bg-[var(--surface)] p-4 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="font-display text-base font-bold text-[var(--text)]">
-          ⭐ Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ml-2 text-base font-bold text-[var(--text)]">{d.title}</span>}
+        <span className="font-display text-base font-semibold text-[var(--text)]">
+          {/* Demo 7 approved picture: solid gold star, sampled #f0b22e —
+              the ⭐ emoji renders a different gold on each phone, so the
+              star is drawn inline to match the demo on every device. */}
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="mr-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
+            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+          </svg>
+          Lv.{d?.level ?? "–"}
+          {d?.title && <span className="ml-2 text-base font-semibold text-[var(--text)]">{d.title}</span>}
         </span>
-        <span className="text-sm font-bold text-[var(--brand-deep)]">{t("Privileges →")}</span>
+        <span className="text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
       </span>
-      <span className="mt-3 block h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
-        <span className="block h-full rounded-full bg-[var(--brand)]" style={{ width: `${d?.progressPct ?? 0}%` }} />
+      {/* Demo 7 approved picture: pale peach track #f8e8d9 with a
+          yellow→orange gradient fill, sampled #fcb91e → #f97516. */}
+      <span className="mt-3 block h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
+        <span
+          className="block h-full rounded-full"
+          style={{ width: `${d?.progressPct ?? 0}%`, background: "linear-gradient(90deg, #fcb91e 0%, #f97516 100%)" }}
+        />
       </span>
-      <span className="mt-2 block text-xs font-semibold text-[var(--dim)]">
+      <span className="mt-2 block text-xs font-normal text-[var(--dim)]">
         {d
           ? d.nextTitle
             ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), d.nextTitle.name, d.progressPct)

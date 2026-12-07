@@ -442,7 +442,6 @@ const SITE_CONTROL_TABS: { id: string; label: string; canHide: boolean }[] = [
 const SITE_CONTROL_HOME: { id: string; label: string }[] = [
   { id: "balance", label: "Balance" },
   { id: "level", label: "Level progress" },
-  { id: "quickstats", label: "Quick stats" },
   { id: "earn", label: "Earn shortcuts" },
   { id: "checkin", label: "Weekly check-in" },
 ];
@@ -8318,6 +8317,14 @@ export const Actions = {
     request: z.object({
       token: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(50),
+      // Paged reads (owner order 2026-12-07): the full History page
+      // loads 100 entries at a time and asks for the next page as the
+      // user scrolls, so ALL of a user's history is reachable — even
+      // 100,000 entries — without ever rendering them all at once.
+      // The 100-per-page cap stays (one page at a time); there is no
+      // cap on the total reachable through paging. Old entries are
+      // never deleted — this is display-only.
+      offset: z.number().int().nonnegative().default(0),
     }),
     response: z.object({
       entries: z.array(
@@ -8363,7 +8370,8 @@ export const Actions = {
           ),
         )
         .orderBy(desc(schema.transactions.id))
-        .limit(args.limit);
+        .limit(args.limit)
+        .offset(args.offset);
       return {
         entries: rows.map((t) => ({
           id: t.id,
