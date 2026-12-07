@@ -59,11 +59,6 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Used ONLY to verify the HMAC-SHA1 signature on TheoremReach reward
   // callbacks; empty = callbacks are accepted unverified (not safe).
   theoremreach_secret: "",
-  // Offerwall.GG JSON API secret key (Offerwall.GG dashboard -> API).
-  // Server-only: never sent to any client. Used ONLY as the
-  // X-Api-Key header when fetching the Offerwall.GG games feed.
-  // Empty = the Games tab shows no Offerwall.GG games (and no error).
-  offerwallgg_api_key: "",
   // PubScale S2S secret key (PubScale dashboard → Settings → API Key,
   // provided along with the App API key). Used ONLY to verify the MD5
   // signature on PubScale reward callbacks; empty = PubScale callbacks
@@ -85,7 +80,7 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Rewards): cents of lifetime earnings per level, and the title
   // table as JSON [{name, level, standardPct, enhancedPct,
   // rewardCents}]. Empty JSON = the built-in table below (unlock
-  // levels RewardJoy-verified; rewards the owner's $1,000 split).
+  // levels verified; rewards the owner's $1,000 split).
   level_cents_per_level: "100",
   level_titles_json: "",
   // Daily Contest (owner-approved 2026-11-26, Admin → Settings →
@@ -1836,7 +1831,7 @@ async function customMethodLabels(db: DB): Promise<Map<string, string>> {
 }
 
 // ------------------------------------------------------------ levels
-// Levels (pace + title unlock levels verified against RewardJoy
+// Levels (pace + title unlock levels verified
 // 2026-11-19): every $1 earned = +1 level. Titles: Bronze L5, Silver
 // L31, Gold L101, Diamond L501, Champion L2001, Master L10001.
 // (The pace and the title table below are the DEFAULTS — the owner can
@@ -3975,8 +3970,7 @@ function isSurveyNetwork(network: string): boolean {
  * hidden everywhere the feed is used — no rows are deleted, and the
  * wall reappears automatically if the admin adds / reactivates its
  * card. Uses the same fuzzy provider/title match as wallFor, so
- * "TheoremReach" matches a card titled/provider "TheoremReach" and
- * "offerwallgg" matches "Offerwall.GG".
+ * "TheoremReach" matches a card titled/provider "TheoremReach".
  */
 function isLiveNetwork(
   network: string,
@@ -4233,11 +4227,26 @@ function personalizeContentUrl(url: string, user: UserRow): string {
 
 const surveyFeedItemShape = z.object({
   key: z.string(),
-  // The NUMERIC Offerwall.GG offer id (the `id` in the /offers list
-  // response) — only Offerwall.GG feed games carry one. The Games-tab
-  // popup calls GET /api/v1/offers/{offerId} with it to fetch that
-  // game's goal ladder. Null for every other partner's feed items.
+  // The partner's own offer id (the `id` in the partner's feed
+  // response) — the Games-tab popup uses it to match this game's
+  // credited postbacks for the Done ticks. Null when the feed
+  // carries no stable offer id (then no ticks can ever match).
   offerId: z.string().nullable(),
+  // Per-goal payout steps, when the feed item itself carries them
+  // (GemiAd `events`, or any partner's `goals` array): one entry
+  // per payable step, with the dollars the user earns for it (the
+  // configured user share, applied once). Empty/missing = a
+  // single-step offer — the popup shows the total only.
+  goals: z
+    .array(
+      z.object({
+        goalId: z.string(),
+        event: z.string(),
+        amountCents: z.number(),
+        optional: z.boolean(),
+      }),
+    )
+    .optional(),
   provider: z.string(),
   providerImageUrl: z.string().nullable(),
   imageUrl: z.string().nullable(),
@@ -4293,6 +4302,58 @@ function feedStr(
     if (typeof v === "number" && Number.isFinite(v)) return String(v);
   }
   return null;
+}
+
+/**
+ * Per-goal payout steps carried by a feed item itself (GemiAd
+ * `events`, or any partner's `goals` array). Each step: an id, what
+ * the user has to do, and the dollars it pays (gross) — the
+ * configured user share is applied ONCE here, the same one-step
+ * formula as the card, so a step that rounds to $0.00 is dropped,
+ * never shown as a $0.00 row. Steps with no payout (a non-payable
+ * intermediate step) are dropped too — the popup never invents a
+ * $0.00 step. Returns [] when the item carries no steps. The step
+ * payout is read as USD, the same assumption the generic card
+ * mapper makes for the item's own payout.
+ */
+function mapFeedGoals(
+  raw: unknown,
+  sharePct: number,
+): { goalId: string; event: string; amountCents: number; optional: boolean }[] {
+  const rec = feedRecord(raw);
+  if (!rec) return [];
+  const list = rec["events"] ?? rec["goals"];
+  if (!Array.isArray(list)) return [];
+  const goals: {
+    goalId: string;
+    event: string;
+    amountCents: number;
+    optional: boolean;
+  }[] = [];
+  for (const entry of list) {
+    const g = feedRecord(entry);
+    if (!g) continue;
+    const payoutUsd = feedNum(g, [
+      "payout",
+      "reward",
+      "amount",
+      "payout_usd",
+      "usd",
+    ]);
+    if (payoutUsd == null || payoutUsd <= 0) continue;
+    const amountCents = Math.round(payoutUsd * sharePct);
+    if (amountCents <= 0) continue;
+    goals.push({
+      goalId:
+        feedStr(g, ["eventId", "event_id", "goalId", "goal_id", "id"]) ?? "",
+      event:
+        feedStr(g, ["action", "description", "name", "title", "event"]) ??
+        "Complete this step",
+      amountCents,
+      optional: g["optional"] === true,
+    });
+  }
+  return goals;
 }
 
 /**
@@ -4356,12 +4417,18 @@ function mapFeedSurvey(
   const offerId =
     feedStr(rec, ["campaign_id", "offer_id", "survey_id", "id"]) ??
     String(index);
+  // The partner's own stable id (null when the feed carries none —
+  // the list index is NOT stable across calls, so it must never be
+  // used to match postbacks for ticks).
+  const stableOfferId = feedStr(rec, [
+    "campaign_id",
+    "offer_id",
+    "survey_id",
+    "id",
+  ]);
   return {
     key: `${partner.name}:${offerId}:${index}`,
-    // No Offerwall.GG numeric offer id: the generic survey mapper
-    // covers every other partner, and only Offerwall.GG games get
-    // a detail popup (see mapOfferwallGgOffer).
-    offerId: null,
+    offerId: stableOfferId,
     provider: partner.name,
     providerImageUrl: partner.imageUrl,
     imageUrl: feedStr(rec, [
@@ -4375,6 +4442,7 @@ function mapFeedSurvey(
     payoutCents: Math.max(1, Math.round((grossCents * sharePct) / 100)),
     minutes: mins != null && mins > 0 && mins <= 600 ? Math.round(mins) : null,
     url,
+    goals: mapFeedGoals(rec, sharePct),
   };
 }
 
@@ -4428,15 +4496,17 @@ type PartnerFeedCtx = {
   // TheoremReach app Secret Key (Admin → Settings). Required to sign
   // Surveys API requests and the per-survey entry links.
   theoremReachSecret: string;
-  // Offerwall.GG JSON API credentials for the games feed below.
-  // offerwallggApiKey is the secret key (Admin → Settings,
-  // server-only); offerwallggAppId is the 32-character PUBLIC key
-  // read from the Offerwall.GG wall URL in Admin → Content.
+  // GemiAd Offers API credentials for the games feed below.
+  // gemiadApiKey is the Secret Key already saved in Admin →
+  // Settings (gemiad_secret_key, server-only) — tried first as the
+  // Offers API apiKey; gemiadPlacementId is the placement id read
+  // from the GemiAd wall URL in Admin → Content
+  // (gemiwall.com/<placementId>/{user_id}). Both are optional:
+  // only the game paths use them.
   // device is the Games tab toggle ("android" | "iphone") and
-  // userAgent is the visitor's browser user agent, forwarded so
-  // Offerwall.GG matches per-user offers instead of the server's.
-  offerwallggApiKey: string;
-  offerwallggAppId: string;
+  // userAgent is the visitor's browser user agent.
+  gemiadApiKey?: string;
+  gemiadPlacementId?: string;
   device: "android" | "iphone";
   userAgent: string;
 };
@@ -4444,7 +4514,7 @@ type PartnerFeedCtx = {
 /**
  * Category filter for generic feeds (Admin → Content → Category on
  * a survey/game row). Raw items carry their category either as a
- * `category` string or a `categories` array (Offerwall.GG uses the
+ * `category` string or a `categories` array (some partners use the
  * array). Empty category = no filtering. "include" keeps only that
  * category; "exclude" drops it. An item with no category info at
  * all is dropped by "include" and kept by "exclude".
@@ -4472,340 +4542,192 @@ function feedCategoryMatches(
   return mode === "exclude" ? !hit : hit;
 }
 
-// Per-user cache for the Offerwall.GG games feed: Offerwall.GG
-// allows 120 /offers requests per minute per IP, and the Games tab
-// refetches on every toggle — 120s per user+device is plenty.
-const offerwallGgGamesCache = new Map<
-  string,
-  { at: number; items: SurveyFeedItem[] }
->();
+// ------------------------------------------------------------ GemiAd games
+//
+// GemiAd Offers API (GemiAd publisher dashboard → Documentation,
+// "API Offers").
+//
+//   GET http://api.gemiwall.com/api/offers/static
+//       ?placementId=<placement id>&apiKey=<Secret Key>
+//   → { success, offers[] }
+//
+// Each offer: name, description, category (app / web / survey /
+// click / game), icon / banner, trackingType (CPI / CPE / CPA /
+// CPC / CPL), a top-level `payout` (total, USD), an `events` array
+// of goals (eventId, localized `action` text, per-event `payout`
+// in USD — absent for non-payable intermediate steps — and a
+// `multiEvent` flag), a `country` array (ISO codes), a `device`
+// array (android / ios / desktop), and a click `url` with a
+// [USER_ID] placeholder (+ optional sub1 / sub2).
+//
+// There are NO server-side country / device / category filters —
+// TapOne filters per user from each offer's own country[] and
+// device[] arrays, so each user sees the games matched to THEIR
+// country and device. Rate limit: max 5 requests/minute per
+// placement (429 over) — the static list is the SAME for every
+// user, so it is fetched ONCE and cached 5 minutes (a failed fetch
+// is cached 60 s, so a dead API never turns every Games-tab open
+// into a fresh call). NEVER called per user request.
+//
+// Auth: the apiKey is the GemiAd Secret Key already saved in Admin
+// → Settings (gemiad_secret_key) — the same key that signs the
+// postback. It is tried first; a 401 means GemiAd issued a
+// DIFFERENT key for the Offers API, in which case the feed lists
+// nothing and the server log carries the 401 — the owner then
+// checks the key in the GemiAd dashboard (a separate Admin field
+// would be a follow-up, never an invented key). No key is ever
+// invented here.
+//
+// Crediting stays exactly as before: completions come back through
+// the existing GemiAd postback (PR #40) — this adapter only LISTS.
 
-// Placement-level exchange rate (units per $1) for Offerwall.GG.
-// ROOT CAUSE of the popup never loading (2026-11-25): the DETAIL
-// endpoint GET /api/v1/offers/{offer} returns ONLY
-// { success, data: { offer } } — there is NO data.currency in that
-// response (Offerwall.GG OpenAPI 3.1: the detail 200 schema requires
-// only data.offer; Currency is echoed ONLY by the LIST endpoint
-// /offers, as data.currency). The popup handler read perUsd from
-// data.currency, got null, and silently returned found:false for
-// EVERY game — which is exactly the live symptom (error line on
-// every popup, no steps, no description, no Total row), with no
-// server-log error because the fetch itself succeeded (200).
-// The rate is a property of the placement, not of one offer, so it
-// is read once from the list endpoint (limit=1) and cached 10 min.
-let offerwallGgPerUsdCache: { at: number; perUsd: number } | null = null;
-async function getOfferwallGgPerUsd(
+type GemiadOffersCacheEntry = {
+  at: number;
+  // How long this entry may be served for, in ms: 5 min for a good
+  // fetch, 60 s for a failed one.
+  ttlMs: number;
+  offers: Record<string, unknown>[];
+};
+
+let gemiadOffersCache: GemiadOffersCacheEntry | null = null;
+let gemiadOffersInFlight: Promise<GemiadOffersCacheEntry | null> | null =
+  null;
+
+async function fetchGemiadOffers(
   apiKey: string,
-  appId: string,
-): Promise<number | null> {
+  placementId: string,
+): Promise<GemiadOffersCacheEntry | null> {
+  const now = Date.now();
   if (
-    offerwallGgPerUsdCache &&
-    Date.now() - offerwallGgPerUsdCache.at < 600_000
+    gemiadOffersCache &&
+    now - gemiadOffersCache.at < gemiadOffersCache.ttlMs
   )
-    return offerwallGgPerUsdCache.perUsd;
-  const json = await fetchFeedJson(
-    `https://offerwall.gg/api/v1/offers?${new URLSearchParams({
-      appId,
-      limit: "1",
-    }).toString()}`,
-    { "X-Api-Key": apiKey },
-  );
-  const perUsd = feedNum(
-    feedRecord(feedRecord(feedRecord(json)?.["data"])?.["currency"]) ?? {},
-    ["perUsd"],
-  );
-  if (perUsd != null && perUsd > 0) {
-    offerwallGgPerUsdCache = { at: Date.now(), perUsd };
-    return perUsd;
+    return gemiadOffersCache;
+  if (gemiadOffersInFlight) return gemiadOffersInFlight;
+  const run = (async (): Promise<GemiadOffersCacheEntry | null> => {
+    if (!apiKey || !placementId) return null;
+    const json = await fetchFeedJson(
+      `http://api.gemiwall.com/api/offers/static?${new URLSearchParams({
+        placementId,
+        apiKey,
+      }).toString()}`,
+    );
+    const rec = feedRecord(json);
+    if (!rec || rec["success"] !== true) {
+      gemiadOffersCache = { at: Date.now(), ttlMs: 60_000, offers: [] };
+      return gemiadOffersCache;
+    }
+    const list = Array.isArray(rec["offers"]) ? rec["offers"] : [];
+    const offers = list
+      .map((o) => feedRecord(o))
+      .filter((r): r is Record<string, unknown> => r !== null);
+    gemiadOffersCache = { at: Date.now(), ttlMs: 300_000, offers };
+    return gemiadOffersCache;
+  })();
+  gemiadOffersInFlight = run;
+  try {
+    return await run;
+  } finally {
+    gemiadOffersInFlight = null;
   }
-  return offerwallGgPerUsdCache?.perUsd ?? null;
 }
 
 /**
- * Offerwall.GG games feed (offerwall.gg/developers, OpenAPI 3.1).
- *
- *   GET https://offerwall.gg/api/v1/offers?appId=<public key>
- *       &userId=<Offer Token>&country=<locked country>
- *       &device=android|iphone&ip=<sign-in IP>&userAgent=…
- *       &category=game&limit=50&sort=recommended
- *   Header: X-Api-Key: <secret key from Admin → Settings>
- *
- * Offerwall.GG targets the offers itself from the country, device,
- * IP and user agent we send, so each user sees the games matched to
- * THEIR country/IP — the same rule as the wall. `category=game`
- * (SINGULAR) keeps only games — the API returns 0 offers for
- * `category=games` (plural) for every country/device, and 37
- * offers for PK/Android with `category=game` (API test, live,
- * 2026-11-25; the key itself was fine, no 401/403). Surveys live
- * in their own adapter (offerwallGgSurveys, GET /api/v1/surveys)
- * — the 2026-11-23 no-surveys order was superseded by the owner
- * on 2026-11-25; this adapter still never asks for them. The
- * per-offer `clickUrl` is only returned
- * when userId is passed, so tapping a card opens that one game
- * through Offerwall.GG's click tracker and the completion credits
- * through the existing Offerwall.GG partner callback.
- *
- * PAYOUT — read from the live callback code, not guessed (see
- * PATCH.md for the full derivation):
- *   - The API `reward` is in the placement's own currency, and
- *     `data.currency.perUsd` says how many units make $1 (TapOne's
- *     placement: 1000). Gross publisher revenue in dollars is
- *     therefore reward / perUsd — the same dollars the postback
- *     computes as currencyAmount / payoutDivisor (1000).
- *   - The user is credited the configured user share of that gross by applyRewardCredit
- *     (user_share_pct), exactly as the postback does.
- *   - So the card shows payoutCents = round(reward / perUsd * 100)
- *     * the configured share, applied ONCE here. Passing the gross
- *     through mapFeedSurvey would apply it a second time,
- *     which is why this adapter has its own mapper.
+ * Maps one raw GemiAd offer onto the feed shape. The Games tab
+ * takes category=game offers only; the offer's own country[] and
+ * device[] decide whether THIS user sees it. The click URL's
+ * [USER_ID] placeholder becomes the user's Offer Token, so the
+ * completion credits back to them through the GemiAd postback.
+ * The total payout is gross USD — the configured user share is
+ * applied ONCE here, the exact formula applyRewardCredit credits
+ * (round of payout dollars × share), so the card never promises
+ * more than the postback will credit. Goals ride along from the
+ * offer's own `events` array (see mapFeedGoals).
  */
-function mapOfferwallGgOffer(
-  raw: unknown,
+function mapGemiadOffer(
+  raw: Record<string, unknown>,
   index: number,
   partner: { name: string; imageUrl: string | null },
-  perUsd: number,
+  user: UserRow,
+  device: "android" | "iphone",
   sharePct: number,
 ): SurveyFeedItem | null {
-  const rec = feedRecord(raw);
-  if (!rec) return null;
-  const clickUrl = feedStr(rec, ["clickUrl", "click_url"]);
-  if (!clickUrl || !/^https?:\/\//i.test(clickUrl)) return null;
-  const reward = feedNum(rec, ["reward"]);
-  if (reward == null || reward <= 0 || !Number.isFinite(perUsd) || perUsd <= 0)
+  // Games tab only.
+  const category =
+    typeof raw["category"] === "string"
+      ? raw["category"].trim().toLowerCase()
+      : "";
+  if (category !== "game") return null;
+  // Per-user country filter from the offer's own country[].
+  // Missing/empty = the offer carries no country restriction.
+  const countries = Array.isArray(raw["country"])
+    ? raw["country"].map((c) => String(c).toUpperCase())
+    : null;
+  if (
+    countries &&
+    user.countryCode &&
+    !countries.includes(user.countryCode.toUpperCase())
+  )
     return null;
-  const grossCents = Math.round((reward / perUsd) * 100);
-  if (grossCents <= 0) return null;
-  // The user's true share, rounded ONCE from the raw reward — the
-  // same formula applyRewardCredit uses (round of gross dollars x
-  // share), so the card never promises more than the postback will
-  // credit. The old code rounded twice (gross to whole cents, then
-  // the configured user share of that) and floored at 1 cent: a 7-coin reward is $0.007
-  // gross, $0.0049 to the user, yet displayed $0.01 while crediting
-  // $0.00. OWNER RULE 2026-11-25: no game under $1.00 lists at all —
-  // every $0.xx price ($0.01, $0.03, $0.25, any $0.xx) is dropped,
-  // only games paying $1.00+ show. NOTE: this deliberately replaces
-  // the double-rounded payout, so a few displayed prices move by 1c
-  // (e.g. a 3577-coin game: $2.51 -> $2.50) — that is the exact
-  // amount the user will actually be credited.
-  const userCents = Math.round((reward / perUsd) * sharePct);
+  // Per-user device filter from the offer's own device[].
+  // Missing/empty = the offer carries no device restriction.
+  const devices = Array.isArray(raw["device"])
+    ? raw["device"].map((d) => String(d).toLowerCase())
+    : null;
+  const wantDevice = device === "iphone" ? "ios" : "android";
+  if (devices && !devices.includes(wantDevice)) return null;
+  let url = feedStr(raw, ["url", "clickUrl", "click_url", "link"]);
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  const userId = encodeURIComponent(user.offerToken ?? user.userCode);
+  url = url.split("[USER_ID]").join(userId);
+  url = url.split("{user_id}").join(userId);
+  const payoutUsd = feedNum(raw, ["payout"]);
+  if (payoutUsd == null || payoutUsd <= 0) return null;
+  const userCents = Math.round(payoutUsd * sharePct);
+  // Owner rule 2026-11-25: no game under $1.00 lists.
   if (userCents < 100) return null;
-  const offerId =
-    feedStr(rec, ["id", "externalId", "offer_id"]) ?? String(index);
-  // The detail endpoint takes ONLY the numeric `id` — the network's
-  // own externalId (e.g. "32-21022-...") 404s there — so record it
-  // separately. feedNum guards against a non-numeric id.
-  const numericId = feedNum(rec, ["id"]);
+  const offerId = feedStr(raw, ["id", "offer_id", "offerId"]);
   return {
-    key: `Offerwall.GG:${offerId}:${index}`,
-    offerId:
-      numericId != null && Number.isInteger(numericId)
-        ? String(numericId)
-        : null,
+    key: `GemiAd:${offerId ?? String(index)}:${index}`,
+    offerId: offerId ?? null,
     provider: partner.name,
     providerImageUrl: partner.imageUrl,
-    imageUrl: feedStr(rec, ["image", "image_url", "thumbnail_url", "thumbnail", "icon"]),
-    title: feedStr(rec, ["name", "title"]),
+    imageUrl: feedStr(raw, [
+      "icon",
+      "banner",
+      "image",
+      "image_url",
+      "thumbnail_url",
+      "thumbnail",
+    ]),
+    title: feedStr(raw, ["name", "title"]),
     payoutCents: userCents,
     minutes: null,
-    url: clickUrl,
+    url,
+    goals: mapFeedGoals(raw, sharePct),
   };
 }
 
-async function offerwallGgGames(
+async function gemiadGames(
   item: ContentRow,
   user: UserRow,
   ctx: PartnerFeedCtx,
 ): Promise<SurveyFeedItem[]> {
-  if (!ctx.offerwallggApiKey || !ctx.offerwallggAppId) return [];
-  const cacheKey = `${user.id}:${ctx.device}`;
-  const cached = offerwallGgGamesCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 120_000) return cached.items;
-  const params = new URLSearchParams({
-    appId: ctx.offerwallggAppId,
-    userId: user.offerToken ?? user.userCode,
-    category: "game",
-    limit: "50",
-    sort: "recommended",
-    device: ctx.device,
-  });
-  if (user.countryCode) params.set("country", user.countryCode);
-  if (user.ip) params.set("ip", user.ip);
-  if (ctx.userAgent) params.set("userAgent", ctx.userAgent);
-  const json = await fetchFeedJson(
-    `https://offerwall.gg/api/v1/offers?${params.toString()}`,
-    { "X-Api-Key": ctx.offerwallggApiKey },
+  if (!ctx.gemiadApiKey || !ctx.gemiadPlacementId) return [];
+  const entry = await fetchGemiadOffers(
+    ctx.gemiadApiKey,
+    ctx.gemiadPlacementId,
   );
-  const dataRec = feedRecord(json)?.["data"];
-  const data = feedRecord(dataRec);
-  const perUsd = data ? feedNum(feedRecord(data["currency"]) ?? {}, ["perUsd"]) : null;
-  const list = data && Array.isArray(data["offers"]) ? data["offers"] : null;
-  if (!list || perUsd == null) return [];
+  if (!entry) return [];
   const partner = {
     name: item.provider || item.title,
     imageUrl: item.imageUrl ?? null,
   };
-  const items = list
-    .map((raw, i) => mapOfferwallGgOffer(raw, i, partner, perUsd, ctx.sharePct))
+  return entry.offers
+    .map((raw, i) =>
+      mapGemiadOffer(raw, i, partner, user, ctx.device, ctx.sharePct),
+    )
     .filter((s): s is SurveyFeedItem => s !== null);
-  offerwallGgGamesCache.set(cacheKey, { at: Date.now(), items });
-  return items;
-}
-
-// Per-user cache for the Offerwall.GG surveys feed — same 120 s
-// per user+device as games (the panels keep a list for a few
-// minutes per user anyway; /surveys is rate-limited separately).
-const offerwallGgSurveysCache = new Map<
-  string,
-  { at: number; items: SurveyFeedItem[] }
->();
-
-/**
- * Offerwall.GG surveys feed — a SEPARATE endpoint from the offers
- * catalogue (offerwall.gg/developers, OpenAPI 3.1, tag "Surveys"):
- *
- *   GET https://offerwall.gg/api/v1/surveys?appId=<public key>
- *       &userId=<Offer Token>&ip=<sign-in IP>&country=<locked country>
- *       &device=android|iphone&userAgent=…&limit=50
- *   Header: X-Api-Key: <secret key from Admin → Settings>
- *
- * NOT /api/v1/offers?category=survey(s): the offers endpoint has
- * no survey category that returns these panels' surveys — the
- * dedicated /surveys endpoint is the only route, and it is the
- * one the wall itself draws its Surveys tab from. userId, ip and
- * country are REQUIRED (missing any of them = HTTP 422); the
- * panels match per person from the ip / country / userAgent WE
- * send, so each user sees the surveys matched to THEIR country/IP
- * — the same rule as the wall and the games feed. userAgent is
- * strongly recommended: without it the panels see the server's
- * own agent, treat it as a bot, and return nothing per-user.
- *
- * RESPONSE (data.surveys[], data.currency, data.user):
- *   { id, title ("Survey · 12 min"), description, image,
- *     lengthMinutes (null when the panel does not say),
- *     rating (null when unpublished),
- *     payoutUsd (what the placement earns, in USD),
- *     reward (the same amount in the placement's currency),
- *     rewardFormatted, rewardIsVariable, clickUrl }
- * There is NO panel/provider name or logo field on a survey — the
- * survey's own `image` is the only picture the API returns (and
- * the worked example in the spec has image: ""), so the card
- * falls back to the Offerwall.GG logo from the Content row
- * (SurveyCard already does imageUrl ?? providerImageUrl).
- * Prime Survey / CPX / any other panel are therefore NOT
- * identified per survey — do not claim a card shows "the Prime
- * Survey logo" unless the API starts returning one.
- *
- * PAYOUT — same one-step formula as the games mapper, read from
- * the live callback code, not guessed:
- *   - The postback sends currencyAmount in the placement's
- *     currency; payout = currencyAmount / payoutDivisor (1000);
- *     applyRewardCredit credits round(payout * 100 * share/100).
- *   - payoutUsd IS that gross in dollars (reward / perUsd), so
- *     userCents = round(payoutUsd * sharePct). Worked example
- *     from the spec: payoutUsd 0.875, reward 875, perUsd 1000 →
- *     userCents = round(0.875 * 70) = 61¢ — exactly what the
- *     postback credits (875 units → $0.875 → 61¢). The reward /
- *     perUsd path is kept only as a fallback for a survey that
- *     carries no payoutUsd. The configured user share is applied ONCE here; routing
- *     through mapFeedSurvey would read `reward` as DOLLARS
- *     (875 → $875 gross → $612.50 on the card), which is why this
- *     adapter has its own mapper.
- *   - NO $1 minimum (owner rule 2026-11-25): surveys typically
- *     pay $0.10–$2.00, so every survey that rounds to at least 1¢
- *     for the user lists. Dropped only: no clickUrl, no positive
- *     payout, or a user share that rounds to $0.00 (that would
- *     credit $0.00 — the same $0 rule as everywhere else).
- * Click opens the survey's clickUrl in a new tab (SurveyCard
- * already does this); completion credits through the existing
- * Offerwall.GG partner callback (colon, divisor 1000) — no new
- * callback, no popup, no levels: surveys are click-and-open.
- */
-function mapOfferwallGgSurvey(
-  raw: unknown,
-  index: number,
-  partner: { name: string; imageUrl: string | null },
-  perUsd: number,
-  sharePct: number,
-): SurveyFeedItem | null {
-  const rec = feedRecord(raw);
-  if (!rec) return null;
-  const clickUrl = feedStr(rec, ["clickUrl", "click_url"]);
-  if (!clickUrl || !/^https?:\/\//i.test(clickUrl)) return null;
-  // payoutUsd first (direct gross dollars); reward/perUsd fallback.
-  const payoutUsd = feedNum(rec, ["payoutUsd", "payout_usd"]);
-  const reward = feedNum(rec, ["reward"]);
-  const userCents =
-    payoutUsd != null && payoutUsd > 0
-      ? Math.round(payoutUsd * sharePct)
-      : reward != null && reward > 0 && Number.isFinite(perUsd) && perUsd > 0
-        ? Math.round((reward / perUsd) * sharePct)
-        : null;
-  if (userCents == null || userCents < 1) return null;
-  const mins = feedNum(rec, [
-    "lengthMinutes",
-    "length_minutes",
-    "length",
-    "minutes",
-    "loi",
-    "duration",
-  ]);
-  const surveyId = feedStr(rec, ["id", "survey_id"]) ?? String(index);
-  return {
-    key: `Offerwall.GG:survey:${surveyId}:${index}`,
-    // No popup for surveys: no numeric offer id is ever needed.
-    offerId: null,
-    provider: partner.name,
-    providerImageUrl: partner.imageUrl,
-    // The survey's own image when the panel sent one (often ""); the
-    // card falls back to the Offerwall.GG logo when this is null.
-    imageUrl: feedStr(rec, ["image", "image_url", "thumbnail_url", "thumbnail", "icon"]),
-    title: feedStr(rec, ["title", "name"]),
-    payoutCents: userCents,
-    minutes: mins != null && mins > 0 && mins <= 600 ? Math.round(mins) : null,
-    url: clickUrl,
-  };
-}
-
-async function offerwallGgSurveys(
-  item: ContentRow,
-  user: UserRow,
-  ctx: PartnerFeedCtx,
-): Promise<SurveyFeedItem[]> {
-  if (!ctx.offerwallggApiKey || !ctx.offerwallggAppId) return [];
-  // /surveys is 422 without the user's own ip + country — never
-  // call it with the server's identity (the panels would answer
-  // for the data centre and usually return nothing).
-  if (!user.ip || !user.countryCode) return [];
-  const cacheKey = `${user.id}:${ctx.device}`;
-  const cached = offerwallGgSurveysCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 120_000) return cached.items;
-  const params = new URLSearchParams({
-    appId: ctx.offerwallggAppId,
-    userId: user.offerToken ?? user.userCode,
-    ip: user.ip,
-    country: user.countryCode,
-    device: ctx.device,
-    limit: "50",
-  });
-  if (ctx.userAgent) params.set("userAgent", ctx.userAgent);
-  const json = await fetchFeedJson(
-    `https://offerwall.gg/api/v1/surveys?${params.toString()}`,
-    { "X-Api-Key": ctx.offerwallggApiKey },
-  );
-  const dataRec = feedRecord(json)?.["data"];
-  const data = feedRecord(dataRec);
-  const perUsd = data ? feedNum(feedRecord(data["currency"]) ?? {}, ["perUsd"]) : null;
-  const list = data && Array.isArray(data["surveys"]) ? data["surveys"] : null;
-  if (!list || perUsd == null) return [];
-  const partner = {
-    name: item.provider || item.title,
-    imageUrl: item.imageUrl ?? null,
-  };
-  const items = list
-    .map((raw, i) => mapOfferwallGgSurvey(raw, i, partner, perUsd, ctx.sharePct))
-    .filter((s): s is SurveyFeedItem => s !== null);
-  offerwallGgSurveysCache.set(cacheKey, { at: Date.now(), items });
-  return items;
 }
 
 /**
@@ -4987,12 +4909,6 @@ function surveyFeedForPartner(
   if (key.includes("theoremreach") || key.includes("theorem reach"))
     return theoremReachSurveys(item, user, ctx);
   if (key.includes("cpx")) return cpxSurveys(item, user, ctx);
-  // Offerwall.GG has its own Surveys API (see offerwallGgSurveys):
-  // its surveys come from GET /api/v1/surveys, never from the
-  // generic feed — the generic mapper would read its unit rewards
-  // as dollars (875 units → $875 on the card).
-  if (key.includes("offerwall.gg") || key.includes("offerwallgg"))
-    return offerwallGgSurveys(item, user, ctx);
   // No dedicated adapter: the generic feed still lists this
   // partner's individual surveys when the admin saved a Feed URL
   // for it; otherwise it contributes nothing here (its wall card
@@ -5001,23 +4917,34 @@ function surveyFeedForPartner(
 }
 
 /** Routes one game partner to its feed adapter. */
+
+// Partners with their own feed adapter (their own API, not a generic
+// Items feed URL): their games list even when the Admin row has no
+// Items feed URL saved — the adapter reads the wall's own API. The
+// same check gates the feed-row filters in listGameFeed and
+// manyWaysFeedForCountry, so a dedicated-adapter row is never
+// silently skipped for having no feed URL.
+function hasDedicatedGameAdapter(partnerKey: string): boolean {
+  return partnerKey.includes("gemiad") || partnerKey.includes("gemiwall");
+}
+
 function gameFeedForPartner(
   item: ContentRow,
   user: UserRow,
   ctx: PartnerFeedCtx,
 ): Promise<SurveyFeedItem[]> {
   const key = partnerKeyOf(item.provider, item.title);
-  // Offerwall.GG has its own JSON API (see offerwallGgGames): its
-  // games come from that API, never from the generic feed — the
-  // generic mapper would read its unit rewards as dollars.
-  if (key.includes("offerwall.gg") || key.includes("offerwallgg"))
-    return offerwallGgGames(item, user, ctx);
+  // GemiAd has its own Offers API (see gemiadGames): its games
+  // come from GET /api/offers/static, filtered per user from each
+  // offer's country[]/device[] — never from the generic feed,
+  // which cannot do that filtering or read the events[] goals.
+  if (hasDedicatedGameAdapter(key)) return gemiadGames(item, user, ctx);
   // Every other game partner: the generic feed is the route — a game
   // wall with an Items feed URL lists its individual games in the
   // Games tab exactly like survey partners list surveys. The row's
   // Category filter (e.g. "game") is applied inside genericFeedItems.
-  // OWNER RULE 2026-11-25: no game under $1.00 lists — the same
-  // $1.00 minimum as mapOfferwallGgOffer, applied here as a filter
+  // OWNER RULE 2026-11-25: no game under $1.00 lists — the $1.00
+  // minimum, applied here as a filter
   // (not inside mapFeedSurvey, which is SHARED with the Surveys tab
   // and must keep listing sub-$1 surveys). At present no other game
   // partner has a feed row, so this is future-proofing only.
@@ -5065,7 +4992,8 @@ async function theoremReachSignature(
  *            reproduce it from the config alone.
  *   colon  — the signed string is "{user}:{txn}:{payout}" — the user ID,
  *            transaction ID and payout values joined with colons, in
- *            that order (the scheme Offerwall.GG uses).
+ *            that order (the scheme used by colon-joined partner
+ *            callbacks).
  */
 async function partnerHmacHexRaw(
   secret: string,
@@ -5515,10 +5443,9 @@ function maskPayoutName(name: string): string {
 // it out in Admin — the picker flags such picks as stale.
 //
 // The catalogue itself is built by sweeping the Playtime feeds country by
-// country. Offerwall.GG targets per country — a no-country call only
-// returns the server's own country (its OpenAPI 3.1 spec: `country` is an
-// "override", otherwise the country is detected from the caller's IP) —
-// so there is no one-call way to list every country's games. The sweep
+// country. Some partners target per country — a no-country call only
+// returns the server's own country — so there is no one-call way to
+// list every country's games. The sweep
 // runs one slice per Admin picker load plus a 15-minute background
 // interval, and persists in settings, so it converges on all countries
 // on its own. A NEW game partner row added in Admin joins the sweep
@@ -5596,7 +5523,7 @@ function manyWaysCatalogCursorFrom(settings: Record<string, string>): number {
 }
 
 // Stable identity for one game across countries and devices: the
-// partner's numeric offer id when the feed carries one (Offerwall.GG),
+// partner's own offer id when the feed carries one,
 // else provider + title + picture. The feed's own `key` cannot be used —
 // it carries the per-call list index, so the same game in two countries
 // would look like two different games.
@@ -5620,9 +5547,9 @@ function manyWaysFromFeedItem(item: SurveyFeedItem, priceCountry: string | null)
 }
 
 // A stand-in user for feed calls that have no signed-in user: the feed
-// adapters need a country, and Offerwall.GG only returns clickUrls when
+// adapters need a country, and some partners only return clickUrls when
 // a userId is passed. The id is a stable per-country number so
-// offerwallGgGames' per-user cache never mixes two countries' feeds.
+// a per-user cache never mixes two countries' feeds.
 function guestUserForCountry(countryCode: string | null): UserRow {
   let h = 0;
   for (const ch of countryCode ?? "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -5646,6 +5573,9 @@ async function manyWaysFeedForCountry(
   device: "android" | "iphone",
 ): Promise<SurveyFeedItem[]> {
   const sharePct = settingInt(settings, "user_share_pct") || 70;
+  // GemiAd's placement id is the path segment of its wall URL in
+  // Admin → Content (gemiwall.com/<placementId>/{user_id}). It is
+  // public, never a secret.
   const wallRows = await db
     .select()
     .from(schema.contentItems)
@@ -5655,16 +5585,16 @@ async function manyWaysFeedForCountry(
         eq(schema.contentItems.active, 1),
       ),
     );
-  const offerwallGgWall = wallRows.find((r) =>
-    partnerKeyOf(r.provider, r.title).includes("offerwall.gg"),
+  const gemiadWall = wallRows.find((r) =>
+    partnerKeyOf(r.provider, r.title).includes("gemiad"),
   );
-  const offerwallggAppId =
-    offerwallGgWall?.url.match(/\/wall\/([A-Za-z0-9]{32})/)?.[1] ?? "";
+  const gemiadPlacementId =
+    gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
   const feedCtx: PartnerFeedCtx = {
     sharePct,
     theoremReachSecret: settings["theoremreach_secret"] ?? "",
-    offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
-    offerwallggAppId,
+    gemiadApiKey: settings["gemiad_secret_key"] ?? "",
+    gemiadPlacementId,
     device,
     userAgent: "",
   };
@@ -5681,9 +5611,12 @@ async function manyWaysFeedForCountry(
   const guest = guestUserForCountry(countryCode);
   const seenPartners = new Set<string>();
   const partners = rows.filter((r) => {
-    if (!r.feedUrl) return false;
-    if (countryCode && !visibleInCountry(r.countries, countryCode)) return false;
+    // A dedicated adapter (GemiAd) needs no Items feed URL — the
+    // wall's own API is the feed. Every other game partner lists
+    // only with a feed URL saved.
     const k = partnerKeyOf(r.provider, r.title);
+    if (!r.feedUrl && !hasDedicatedGameAdapter(k)) return false;
+    if (countryCode && !visibleInCountry(r.countries, countryCode)) return false;
     if (seenPartners.has(k)) return false;
     seenPartners.add(k);
     return true;
@@ -5691,10 +5624,7 @@ async function manyWaysFeedForCountry(
   const perPartner = await Promise.all(
     partners.map((partnerRow) => gameFeedForPartner(partnerRow, guest, feedCtx)),
   );
-  const byUrl = new Map<string, SurveyFeedItem>();
-  for (const item of perPartner.flat())
-    if (!byUrl.has(item.url)) byUrl.set(item.url, item);
-  return [...byUrl.values()];
+  return dedupeFeedGamesByName(perPartner.flat());
 }
 
 // The visitor's own-country feed, both devices merged — the DEFAULT
@@ -5910,9 +5840,6 @@ async function manyWaysPruneCatalog(
 //     still comes from the dedicated adapter, untouched.
 // NOT enumerable, and recorded as such in the inventory instead of
 // faked:
-//   - Offerwall.GG surveys: GET /api/v1/surveys is 422 without the
-//     user's own IP + country — TapOne has no real user IP in each
-//     country, so no per-country list exists;
 //   - any survey row with no feed URL saved.
 function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
   enumerable: boolean;
@@ -5928,13 +5855,6 @@ function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
       reason:
         "No per-country feed available — TheoremReach surveys open through the TheoremReach wall link; TapOne has no per-country survey list for them.",
       aggregate: true,
-    };
-  if (key.includes("offerwall.gg") || key.includes("offerwallgg"))
-    return {
-      enumerable: false,
-      reason:
-        "No per-country feed available — Offerwall.GG surveys need a real user IP in each country, and TapOne has none to list them from.",
-      aggregate: false,
     };
   if (!row.feedUrl)
     return {
@@ -5963,8 +5883,6 @@ async function manyWaysRefreshSurveyCatalog(db: DB): Promise<void> {
     const feedCtx: PartnerFeedCtx = {
       sharePct,
       theoremReachSecret: settings["theoremreach_secret"] ?? "",
-      offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
-      offerwallggAppId: "",
       device: "android",
       userAgent: "",
     };
@@ -6375,6 +6293,36 @@ async function manyWaysRefreshTheoremReachInventory(db: DB): Promise<void> {
   } finally {
     theoremReachInventoryRunning = false;
   }
+}
+
+/**
+ * Name-based dedupe for the Games tab (owner order 2026-12-07):
+ * the same game from two walls has different tracking URLs, so the
+ * old URL-only dedupe let it show twice. Two feed games with the
+ * same normalized title are one game — keep the higher-payout copy
+ * (proposed to the owner; confirmation still pending — see the
+ * patch notes). The first-seen order is kept otherwise.
+ */
+function normalizeGameTitle(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
+  const byName = new Map<string, SurveyFeedItem>();
+  const order: string[] = [];
+  for (const item of items) {
+    const name = normalizeGameTitle(item.title ?? item.provider);
+    const existing = byName.get(name);
+    if (!existing) {
+      byName.set(name, item);
+      order.push(name);
+      continue;
+    }
+    if (item.payoutCents > existing.payoutCents) byName.set(name, item);
+  }
+  return order
+    .map((n) => byName.get(n))
+    .filter((s): s is SurveyFeedItem => s !== undefined);
 }
 
 // ------------------------------------------------------------------ actions
@@ -7282,8 +7230,8 @@ export const Actions = {
         // so the client cannot tell a marker row from a real wall —
         // that is why this is done here and not in ContentSection.
         // Game rows were already dropped this way; survey rows follow
-        // the same rule from 2026-11-30, when the Offerwall.GG survey
-        // feed row's dead card in Survey Partners was removed.
+        // the same rule from 2026-11-30, when a survey feed row's
+        // dead card in Survey Partners was removed.
         // Admin-added walls (no feed URL) are unaffected, and
         // listSurveyFeed / listGameFeed still read the marker rows
         // directly from the DB.
@@ -7393,24 +7341,6 @@ export const Actions = {
       const sharePct = settingInt(settings, "user_share_pct") || 70;
       const device: "android" | "iphone" =
         args.device === "iphone" ? "iphone" : "android";
-      // Offerwall.GG's appId is the 32-character PUBLIC key in its
-      // own wall URL (Admin → Content → Offerwall.GG → Offer URL
-      // …/wall/<publicKey>?userId=…). It is public, never a secret.
-      // Same lookup as listGameFeed.
-      const wallRows = await db
-        .select()
-        .from(schema.contentItems)
-        .where(
-          and(
-            eq(schema.contentItems.kind, "offerwall"),
-            eq(schema.contentItems.active, 1),
-          ),
-        );
-      const offerwallGgWall = wallRows.find((r) =>
-        partnerKeyOf(r.provider, r.title).includes("offerwall.gg"),
-      );
-      const offerwallggAppId =
-        offerwallGgWall?.url.match(/\/wall\/([A-Za-z0-9]{32})/)?.[1] ?? "";
       const rows = await db
         .select()
         .from(schema.contentItems)
@@ -7434,8 +7364,6 @@ export const Actions = {
       const feedCtx: PartnerFeedCtx = {
         sharePct,
         theoremReachSecret: settings["theoremreach_secret"] ?? "",
-        offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
-        offerwallggAppId,
         device,
         userAgent: args.userAgent?.trim() ?? "",
       };
@@ -7458,8 +7386,8 @@ export const Actions = {
       "The signed-in user's individual games, pulled live from every active game partner that exposes an items feed (Admin → Content → Items feed URL) and visible in the user's country: each entry carries that game's own link and the payout the user will earn (their revenue share). This is how a game WALL's own games reach the same Games tab as admin-added games (listContent), with the same per-user IP/country matching and the same callback crediting on completion.",
     request: z.object({
       token: z.string().min(1).max(200),
-      // The Games tab's Android/iOS toggle — Offerwall.GG (and any
-      // device-aware feed) is asked for this device's games.
+      // The Games tab's Android/iOS toggle — any device-aware feed
+      // is asked for this device's games.
       device: z.enum(["android", "iphone"]).optional(),
       userAgent: z.string().max(512).optional(),
     }),
@@ -7470,9 +7398,9 @@ export const Actions = {
       const settings = await getSettings(db);
       const device: "android" | "iphone" =
         args.device === "iphone" ? "iphone" : "android";
-      // Offerwall.GG's appId is the 32-character PUBLIC key in its
-      // own wall URL (Admin → Content → Offerwall.GG → Offer URL
-      // …/wall/<publicKey>?userId=…). It is public, never a secret.
+      // GemiAd's placement id is the path segment of its wall URL in
+      // Admin → Content (gemiwall.com/<placementId>/{user_id}). It is
+      // public, never a secret.
       const wallRows = await db
         .select()
         .from(schema.contentItems)
@@ -7482,16 +7410,16 @@ export const Actions = {
             eq(schema.contentItems.active, 1),
           ),
         );
-      const offerwallGgWall = wallRows.find((r) =>
-        partnerKeyOf(r.provider, r.title).includes("offerwall.gg"),
+      const gemiadWall = wallRows.find((r) =>
+        partnerKeyOf(r.provider, r.title).includes("gemiad"),
       );
-      const offerwallggAppId =
-        offerwallGgWall?.url.match(/\/wall\/([A-Za-z0-9]{32})/)?.[1] ?? "";
+      const gemiadPlacementId =
+        gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
       const feedCtx: PartnerFeedCtx = {
         sharePct: settingInt(settings, "user_share_pct") || 70,
         theoremReachSecret: settings["theoremreach_secret"] ?? "",
-        offerwallggApiKey: settings["offerwallgg_api_key"] ?? "",
-        offerwallggAppId,
+        gemiadApiKey: settings["gemiad_secret_key"] ?? "",
+        gemiadPlacementId,
         device,
         userAgent: args.userAgent?.trim() ?? "",
       };
@@ -7509,9 +7437,12 @@ export const Actions = {
       // user's own (login-IP) country — the same IP rule as surveys.
       const seenPartners = new Set<string>();
       const partners = rows.filter((r) => {
-        if (!r.feedUrl) return false;
-        if (!visibleInCountry(r.countries, user.countryCode)) return false;
+        // A dedicated adapter (GemiAd) needs no Items feed URL — the
+        // wall's own API is the feed. Every other game partner lists
+        // only with a feed URL saved.
         const k = partnerKeyOf(r.provider, r.title);
+        if (!r.feedUrl && !hasDedicatedGameAdapter(k)) return false;
+        if (!visibleInCountry(r.countries, user.countryCode)) return false;
         if (seenPartners.has(k)) return false;
         seenPartners.add(k);
         return true;
@@ -7519,234 +7450,84 @@ export const Actions = {
       const perPartner = await Promise.all(
         partners.map((p) => gameFeedForPartner(p, user, feedCtx)),
       );
-      const byUrl = new Map<string, SurveyFeedItem>();
-      for (const s of perPartner.flat())
-        if (!byUrl.has(s.url)) byUrl.set(s.url, s);
-      return { games: [...byUrl.values()].slice(0, 100) };
+      return { games: dedupeFeedGamesByName(perPartner.flat()).slice(0, 100) };
     },
   }),
 
-  // One Offerwall.GG game's payout ladder, for the Games-tab popup:
-  // GET /api/v1/offers/{offer} returns the same object /offers
-  // returns, PLUS `goals` — the steps of a multi-step offer and what
-  // each one pays (Offerwall.GG OpenAPI 3.1: Goal = { goalId,
-  // description ("What the user has to do"), reward ("In your
-  // currency"), optional (a bonus step) }). A single-step offer has
-  // an empty goal list, so the popup falls back to the total only —
-  // no levels are ever invented. Per-goal dollars use the SAME
-  // one-step formula as the card (mapOfferwallGgOffer): round(reward
-  // / perUsd * sharePct) — the exact amount applyRewardCredit will
-  // credit for that goal. A goal that pays 0 after the share is
-  // dropped, never shown as a $0.00 row. The secret key stays
-  // server-only (X-Api-Key header); the client only ever sees the
-  // game's own clickUrl, as before.
-  //
-  // COMPLETED-GOAL TICKS: the Offerwall.GG postback carries goalId
-  // (which step completed) and offerId (the network's externalId).
-  // partnerCallback stores every callback's params verbatim in
-  // postbacks.rawJson, so this handler reads the user's credited
-  // postbacks for THIS offer and returns their goalIds as
-  // completedGoalIds — the popup ticks those rows. This only works
-  // for postbacks recorded AFTER the Offerwall.GG dashboard
-  // callback URL carries &offerId={offerId}&goalId={goalId}; the
-  // signature covers only user:tx:amount, so adding those macros
-  // never breaks verification. Older postbacks have no goalId and
-  // their goals simply stay unticked — never faked.
-  getOfferwallGgGameDetail: defineAction({
+  // Completed-goal ticks for the Games-tab popup — WALL-AGNOSTIC
+  // (owner order 2026-12-07; replaces the old single-wall tick path,
+  // which went away with that wall): the popup shows a
+  // green Done tick on a goal row only when that goal's amount was
+  // actually credited to this user. The match is by offer id +
+  // goal/event id against the user's CREDITED postbacks, read from
+  // postbacks.rawJson in both shapes it is stored in:
+  //   - top-level keys (GemiAd: offerId + eventId, stored flat by
+  //     gemiadCallback);
+  //   - nested params (generic partnerCallback stores { partner,
+  //     params } — a callback URL that carries &offerId=…&goalId=…
+  //     or &eventId=… lands there).
+  // A goal with no matching credited postback stays unticked —
+  // ticks are never shown from guesswork. A reversal does not
+  // untick: the original postback row stays "credited" (the
+  // reversal is a separate transaction), so a tick earned by a
+  // real credit stays — the same rule the old path had.
+  getCompletedGameGoals: defineAction({
     description:
-      "One Offerwall.GG game's goal ladder for the Games-tab popup: each step's description and the dollars the user earns for it (configured user share, once), plus the game's description, requirements and play link, and the goalIds this user already completed (ticked in the popup). Single-step games return an empty goals list.",
+      "The goal ids this user already completed for one game — the popup ticks those rows. Matches the user's credited postbacks by offer id + goal/event id, for whichever wall the game came from. Only real credited payments ever tick a row.",
     request: z.object({
       token: z.string().min(1).max(200),
-      offerId: z.string().regex(/^\d{1,10}$/),
-      // The card's own total, passed by the popup: last-resort way
-      // to recover the placement rate (see perUsd resolution below).
-      // Optional so older clients keep working.
-      totalCents: z.number().int().min(0).optional(),
+      // The partner's own offer id, as carried by the feed item
+      // (the `id` in the partner's feed response).
+      offerId: z.string().min(1).max(200),
     }),
     response: z.object({
-      found: z.boolean(),
-      name: z.string().nullable(),
-      description: z.string().nullable(),
-      requirements: z.string().nullable(),
-      imageUrl: z.string().nullable(),
-      url: z.string().nullable(),
-      totalCents: z.number(),
-      goals: z.array(
-        z.object({
-          goalId: z.string(),
-          event: z.string(),
-          amountCents: z.number(),
-          optional: z.boolean(),
-        }),
-      ),
       completedGoalIds: z.array(z.string()),
     }),
     async handler(ctx, args) {
-      const empty = {
-        found: false,
-        name: null,
-        description: null,
-        requirements: null,
-        imageUrl: null,
-        url: null,
-        totalCents: 0,
-        goals: [] as {
-          goalId: string;
-          event: string;
-          amountCents: number;
-          optional: boolean;
-        }[],
-        completedGoalIds: [] as string[],
-      };
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      const settings = await getSettings(db);
-      const sharePct = settingInt(settings, "user_share_pct") || 70;
-      const apiKey = settings["offerwallgg_api_key"] ?? "";
-      const wallRows = await db
+      const credited = await db
         .select()
-        .from(schema.contentItems)
+        .from(schema.postbacks)
         .where(
           and(
-            eq(schema.contentItems.kind, "offerwall"),
-            eq(schema.contentItems.active, 1),
+            eq(schema.postbacks.userId, user.id),
+            eq(schema.postbacks.status, "credited"),
+            gt(schema.postbacks.creditedCents, 0),
           ),
-        );
-      const offerwallGgWall = wallRows.find((r) =>
-        partnerKeyOf(r.provider, r.title).includes("offerwall.gg"),
-      );
-      const appId =
-        offerwallGgWall?.url.match(/\/wall\/([A-Za-z0-9]{32})/)?.[1] ?? "";
-      if (!apiKey || !appId) return empty;
-      const params = new URLSearchParams({
-        appId,
-        userId: user.offerToken ?? user.userCode,
-      });
-      const json = await fetchFeedJson(
-        `https://offerwall.gg/api/v1/offers/${args.offerId}?${params.toString()}`,
-        { "X-Api-Key": apiKey },
-      );
-      const offer = feedRecord(feedRecord(json)?.["data"])?.["offer"];
-      const offerRec = feedRecord(offer);
-      if (!offerRec) return empty;
-      const reward = feedNum(offerRec, ["reward"]);
-      // perUsd resolution, in order. (1) The detail response itself
-      // carries no data.currency (see the note on
-      // getOfferwallGgPerUsd) — read it if a future API version ever
-      // adds it. (2) The placement rate, cached from the list
-      // endpoint — the authoritative source (live: 1000). (3) Derive
-      // it from the card's own total, which the list adapter computed
-      // as round(reward / perUsd * sharePct): perUsd is then
-      // reward * sharePct / totalCents. Exact up to the card's
-      // 1-cent rounding, and only used when the list call also
-      // failed. If all three fail, log it (previously this failed
-      // silently) and return empty so the popup shows its honest
-      // error line instead of invented steps.
-      const dataRec = feedRecord(feedRecord(json)?.["data"]);
-      let perUsd = dataRec
-        ? feedNum(feedRecord(dataRec["currency"]) ?? {}, ["perUsd"])
-        : null;
-      if (perUsd == null || perUsd <= 0)
-        perUsd = await getOfferwallGgPerUsd(apiKey, appId);
-      if (
-        (perUsd == null || perUsd <= 0) &&
-        args.totalCents != null &&
-        args.totalCents > 0 &&
-        reward != null &&
-        reward > 0
-      )
-        perUsd = (reward * sharePct) / args.totalCents;
-      if (perUsd == null || perUsd <= 0) {
-        console.warn(
-          `[feed] offerwall.gg detail: no perUsd for offer ${args.offerId}`,
-        );
-        return empty;
-      }
-      const totalCents =
-        reward == null || reward <= 0
-          ? 0
-          : Math.round((reward / perUsd) * sharePct);
-      const goals: {
-        goalId: string;
-        event: string;
-        amountCents: number;
-        optional: boolean;
-      }[] = [];
-      const rawGoals = offerRec["goals"];
-      if (Array.isArray(rawGoals)) {
-        for (const raw of rawGoals) {
-          const g = feedRecord(raw);
-          if (!g) continue;
-          const goalReward = feedNum(g, ["reward"]);
-          if (goalReward == null || goalReward <= 0) continue;
-          const amountCents = Math.round(
-            (goalReward / perUsd) * sharePct,
-          );
-          if (amountCents <= 0) continue;
-          goals.push({
-            goalId: feedStr(g, ["goalId"]) ?? "",
-            event:
-              feedStr(g, ["description"]) ?? "Complete this step",
-            amountCents,
-            optional: g["optional"] === true,
-          });
-        }
-      }
-      // Completed goals for THIS user and THIS offer: the postback's
-      // offerId is the network's externalId (Offer schema: externalId
-      // "Appears on the postback as offerId"), and its goalId names
-      // the step that paid. Both live in postbacks.rawJson verbatim
-      // (partnerCallback stores { partner, params }); a credited row
-      // whose params match this offer contributes its goalId.
-      const completedGoalIds: string[] = [];
-      const externalId = feedStr(offerRec, ["externalId"]);
-      if (externalId) {
-        const credited = await db
-          .select()
-          .from(schema.postbacks)
-          .where(
-            and(
-              eq(schema.postbacks.userId, user.id),
-              eq(schema.postbacks.status, "credited"),
-              gt(schema.postbacks.creditedCents, 0),
-            ),
-          )
-          .orderBy(desc(schema.postbacks.id))
-          .limit(200);
-        const done = new Set<string>();
-        for (const row of credited) {
-          try {
-            const parsed = JSON.parse(row.rawJson) as {
-              params?: Record<string, unknown>;
-            };
-            const cbParams = parsed?.params;
-            if (!cbParams || typeof cbParams !== "object") continue;
-            if (cbParams["offerId"] !== externalId) continue;
-            const gid = cbParams["goalId"];
-            if (typeof gid === "string" && gid.trim()) done.add(gid.trim());
-          } catch {
-            // A malformed stored row must never break the popup.
+        )
+        .orderBy(desc(schema.postbacks.id))
+        .limit(200);
+      const done = new Set<string>();
+      for (const row of credited) {
+        try {
+          const parsed = JSON.parse(row.rawJson) as Record<
+            string,
+            unknown
+          >;
+          if (!parsed || typeof parsed !== "object") continue;
+          // Both stored shapes: the flat keys (GemiAd) and the
+          // nested params (generic partnerCallback).
+          const shapes: Record<string, unknown>[] = [parsed];
+          const params = parsed["params"];
+          if (params && typeof params === "object")
+            shapes.push(params as Record<string, unknown>);
+          for (const rec of shapes) {
+            const oid = rec["offerId"] ?? rec["offer_id"];
+            if (oid !== args.offerId) continue;
+            const gid =
+              rec["eventId"] ??
+              rec["event_id"] ??
+              rec["goalId"] ??
+              rec["goal_id"];
+            if (typeof gid === "string" && gid.trim())
+              done.add(gid.trim());
           }
+        } catch {
+          // A malformed stored row must never break the popup.
         }
-        completedGoalIds.push(...done);
       }
-      return {
-        found: true,
-        name: feedStr(offerRec, ["name", "title"]),
-        description: feedStr(offerRec, ["description"]),
-        requirements: feedStr(offerRec, ["requirements"]),
-        imageUrl: feedStr(offerRec, [
-          "image",
-          "image_url",
-          "thumbnail_url",
-          "thumbnail",
-          "icon",
-        ]),
-        url: feedStr(offerRec, ["clickUrl", "click_url"]),
-        totalCents,
-        goals,
-        completedGoalIds,
-      };
+      return { completedGoalIds: [...done] };
     },
   }),
 
@@ -10233,7 +10014,7 @@ export const Actions = {
             throw new Error("Invalid callback secret.");
         } else {
           const hash = config.authMethod === "hmac_sha1" ? "SHA-1" : "SHA-256";
-          // "colon" partners (e.g. Offerwall.GG) sign
+          // "colon" partners sign
           // "{user}:{txn}:{payout}" — the three values joined with
           // colons, in that order. Every other HMAC partner signs the
           // sorted name=value&name=value pairs.
@@ -10244,7 +10025,7 @@ export const Actions = {
             params[config.statusParam || "status"] ?? ""
           ).trim();
           // Which string this partner signs depends on its format:
-          // "colon" (Offerwall.GG) signs "{user}:{txn}:{payout}";
+          // "colon" signs "{user}:{txn}:{payout}";
           // "custom" signs the admin-typed template;
           // every other HMAC partner signs the sorted
           // name=value&name=value pairs. Values are used exactly
@@ -10300,8 +10081,8 @@ export const Actions = {
         throw new Error("Invalid payout amount.");
       let payout =
         config.payoutInCents === 1 ? payoutNumber / 100 : payoutNumber;
-      // Partners that price in units (e.g. Offerwall.GG: 1000 units per
-      // $1) divide by the configured divisor to reach dollars.
+      // Partners that price in units (e.g. 1000 units per $1) divide
+      // by the configured divisor to reach dollars.
       const divisor =
         Number.isFinite(config.payoutDivisor) && config.payoutDivisor > 0
           ? config.payoutDivisor
@@ -10437,7 +10218,6 @@ export const Actions = {
         affiliateSpendingPct: z.number(),
         postbackSecretSet: z.boolean(),
         theoremReachSecretSet: z.boolean(),
-        offerwallggApiKeySet: z.boolean(),
         pubscaleSecretSet: z.boolean(),
         gemiadSecretSet: z.boolean(),
         checkinBonusCents: z.number(),
@@ -10603,7 +10383,6 @@ export const Actions = {
           affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
           postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
           theoremReachSecretSet: (settings["theoremreach_secret"] ?? "") !== "",
-          offerwallggApiKeySet: (settings["offerwallgg_api_key"] ?? "") !== "",
           pubscaleSecretSet: (settings["pubscale_secret_key"] ?? "") !== "",
           gemiadSecretSet: (settings["gemiad_secret_key"] ?? "") !== "",
           checkinBonusCents: settingInt(settings, "checkin_bonus_cents"),
@@ -10684,14 +10463,14 @@ export const Actions = {
   // Admin inventory (owner order 2026-12-02, item 7): per-country
   // surveys and games from the LIVE offerwall setup — counts, names
   // and prices from the real feeds only, never invented. Sources with
-  // no enumerable per-country feed (TheoremReach surveys, Offerwall.GG
-  // surveys, wall-only partners like PubScale) are listed with an
+  // no enumerable per-country feed (TheoremReach surveys, wall-only
+  // partners like PubScale) are listed with an
   // honest note instead of faked numbers. The sections follow Admin →
   // Content on their own: removing an offerwall removes its inventory;
   // adding one brings it back once its feed is set up as usual.
   adminListInventory: defineAction({
     description:
-      "Admin inventory: per-country surveys (count, which surveys, total price for one user) and per-country games split by offerwall (Offerwall.GG and PubScale in their own views), from the live feeds only. Sources with no enumerable per-country feed are listed with an honest note instead of invented numbers.",
+      "Admin inventory: per-country surveys (count, which surveys, total price for one user) and per-country games split by offerwall (each wall in its own view), from the live feeds only. Sources with no enumerable per-country feed are listed with an honest note instead of invented numbers.",
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({
       surveys: z.object({
@@ -13284,7 +13063,7 @@ export const Actions = {
 
   adminUpsertPartnerCallback: defineAction({
     description:
-      "Adds or edits a partner callback config: partner name + callback key, which parameters carry the user ID, transaction ID and payout (and whether the payout is in cents, and how many payout units make $1), and how callbacks are authenticated — no secret, a shared secret parameter, or an HMAC-SHA1 / HMAC-SHA256 signature — with the secret value and, for HMAC partners, which signature format they use (sorted name=value pairs, the user:transaction:amount colon format Offerwall.GG uses, or a custom template). Saved configs take effect on the very next callback; no redeploy. Leaving the secret blank while editing keeps the stored one.",
+      "Adds or edits a partner callback config: partner name + callback key, which parameters carry the user ID, transaction ID and payout (and whether the payout is in cents, and how many payout units make $1), and how callbacks are authenticated — no secret, a shared secret parameter, or an HMAC-SHA1 / HMAC-SHA256 signature — with the secret value and, for HMAC partners, which signature format they use (sorted name=value pairs, the user:transaction:amount colon format, or a custom template). Saved configs take effect on the very next callback; no redeploy. Leaving the secret blank while editing keeps the stored one.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       id: z.number().int().positive().optional(),
@@ -13306,7 +13085,7 @@ export const Actions = {
       // units per $1). Applied after the cents conversion.
       payoutDivisor: z.number().positive().max(1000000).default(1),
       // Which string an HMAC partner signs: the sorted name=value pairs
-      // ("params") or "{user}:{txn}:{payout}" ("colon", Offerwall.GG).
+      // ("params") or "{user}:{txn}:{payout}" ("colon").
       // Only used for HMAC auth methods.
       sigFormat: z.enum(["params", "colon", "custom"]).default("params"),
       // Admin-typed template for sigFormat "custom" (see
@@ -14107,7 +13886,6 @@ export const Actions = {
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
       postbackSecret: z.string().max(200).optional(),
       theoremReachSecret: z.string().max(200).optional(),
-      offerwallggApiKey: z.string().max(200).optional(),
       pubscaleSecretKey: z.string().max(200).optional(),
       gemiadSecretKey: z.string().max(200).optional(),
       checkinBonusCents: z.number().int().min(0).max(100000).optional(),
@@ -14213,8 +13991,6 @@ export const Actions = {
         updates.push(["postback_secret", args.postbackSecret]);
       if (args.theoremReachSecret !== undefined)
         updates.push(["theoremreach_secret", args.theoremReachSecret]);
-      if (args.offerwallggApiKey !== undefined)
-        updates.push(["offerwallgg_api_key", args.offerwallggApiKey]);
       if (args.pubscaleSecretKey !== undefined)
         updates.push(["pubscale_secret_key", args.pubscaleSecretKey]);
       if (args.gemiadSecretKey !== undefined)
