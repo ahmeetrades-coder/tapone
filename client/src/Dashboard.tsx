@@ -2247,74 +2247,79 @@ function GamePopup({
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--bg)] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 bg-green-600 px-5 py-4 text-white">
-          <h2 className="min-w-0 truncate font-display text-lg font-extrabold">
-            {item.title}
-          </h2>
+        <div className="flex items-start gap-4 px-5 pt-5">
+          {item.imageUrl && (
+            <img
+              src={cleanedGameImageUrl(item.imageUrl, item.title)}
+              alt={item.title}
+              className="h-24 w-24 flex-none rounded-xl object-cover"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-xl font-extrabold leading-tight text-[var(--text)]">
+              {item.title}
+            </h2>
+            <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
+              {fmt(total)}
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-white/15 transition hover:bg-white/25"
+            className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
           </button>
         </div>
-        {item.imageUrl && (
-          <img
-            src={cleanedGameImageUrl(item.imageUrl, item.title)}
-            alt={item.title}
-            className="aspect-video w-full object-cover"
-          />
-        )}
-        <div className="px-5 py-4">
-          {item.provider && (
-            <p className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
-              {item.provider}
+        <div className="px-5 pb-5">
+          <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+            {item.provider && (
+              <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+                <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+                  {t("Provider:")}
+                </span>
+                {item.provider}
+              </p>
+            )}
+            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+                {t("Category:")}
+              </span>
+              {Icons.game("h-4 w-4 text-[var(--dim)]")}
+              {t("Game")}
             </p>
-          )}
+          </div>
+          <div className="mt-4 flex gap-2">
+            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-extrabold text-white">
+              {t("Rewards")}
+              <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
+            </span>
+          </div>
           {item.description && (
-            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+            <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
               {item.description}
             </p>
           )}
           {item.milestones.length > 0 ? (
-            <table className="mt-4 w-full text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-left text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
-                  <th scope="col" className="py-2 pr-3">{t("Event")}</th>
-                  <th scope="col" className="py-2 text-right">{t("Cash")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {item.milestones.map((m, i) => (
-                  <tr
-                    key={`${m.event}-${i}`}
-                    className="border-b border-[var(--border)]/60"
-                  >
-                    <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
-                      {m.event}
-                    </td>
-                    <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
-                      {fmt(m.amountCents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
-                    {t("Total")}
-                  </td>
-                  <td className="break-words py-2.5 text-right font-display font-extrabold text-green-600 dark:text-green-400">
-                    {fmt(total)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+            <div className="mt-4 flex flex-col gap-2.5">
+              {item.milestones.map((m, i) => (
+                <div
+                  key={`${m.event}-${i}`}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5"
+                >
+                  <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
+                    {m.event}
+                  </p>
+                  <span className="flex-none rounded-xl bg-[var(--surface-2)] px-3 py-1.5 font-display text-[15px] font-extrabold text-[var(--text)]">
+                    {fmt(m.amountCents)}
+                  </span>
+                </div>
+              ))}
+            </div>
           ) : total > 0 ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
@@ -2325,7 +2330,7 @@ function GamePopup({
               href={item.url}
               target="_blank"
               rel="noreferrer"
-              className="mt-5 block rounded-full bg-green-600 px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-green-700"
+              className="mt-4 block rounded-lg bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
             >
               {t("Play and Earn")} {fmt(total)}
             </a>
@@ -2343,14 +2348,15 @@ function GamePopup({
 /**
  * Detail popup for a FEED game (listGameFeed): tapping a feed card no
  * longer jumps straight out to the game's link. It opens this popup
- * INSIDE TapOne first — the same green header / thumbnail shell as
- * GamePopup — with the payout ladder straight from the feed item's
- * goals (every wall's goals arrive the same way, in the feed), a
- * Provider row (the wall's small logo + name, from its Admin row)
- * and a Category row (TapOne's own gamepad icon), and a Rewards tab
- * only — there is no Recent tab. Goal amounts sort ASCENDING,
- * smallest first, in this shared popup, so the order is right for
- * EVERY wall's games. A goal row ticks green ("✓ Done") only when
+ * INSIDE TapOne first — the owner-approved demo look (2026-12-07):
+ * creamy background, NO green header — thumbnail top-left with the
+ * title and the ORANGE total beside it, a Provider row (the wall's
+ * small logo + name, from its Admin row) and a Category row (TapOne's
+ * own gamepad icon) in a light-grey card, an orange Rewards tab only
+ * — there is no Recent tab — and the payout ladder as white cards
+ * with the money in a light-grey pill in BLACK (never green).
+ * Goal amounts sort ASCENDING, smallest first, in this shared popup, so the order is right for
+ * EVERY wall's games. A goal row ticks orange ("✓ Done") only when
  * that goal's amount was actually credited to this user
  * (getCompletedGameGoals, matched by offer id + goal/event id
  * against their credited postbacks, whichever wall paid it) — ticks
@@ -2382,7 +2388,7 @@ function FeedGamePopup({
   );
   // Steps this user already completed for this game (from their
   // credited postbacks, whichever wall paid them): ticked in the
-  // table below. The set is empty until a goal actually pays.
+  // cards below. The set is empty until a goal actually pays.
   const hasOfferId = game.offerId != null && game.offerId !== "";
   const ticks = useQuery({
     queryKey: ["game-completed-goals", game.key],
@@ -2420,39 +2426,36 @@ function FeedGamePopup({
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--surface)] shadow-2xl sm:rounded-3xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--bg)] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 bg-green-600 px-5 py-4 text-white">
-          <h2 className="min-w-0 truncate font-display text-lg font-extrabold">
-            {title}
-          </h2>
+        <div className="flex items-start gap-4 px-5 pt-5">
+          {art && (
+            <img
+              src={art}
+              alt={title}
+              className="h-24 w-24 flex-none rounded-xl object-cover"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-xl font-extrabold leading-tight text-[var(--text)]">
+              {title}
+            </h2>
+            <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
+              {fmt(total)}
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-white/15 transition hover:bg-white/25"
+            className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
           </button>
         </div>
-        {art && (
-          <img
-            src={art}
-            alt={title}
-            className="aspect-video w-full object-cover"
-          />
-        )}
-        <div className="px-5 py-4">
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="min-w-0 truncate text-base font-extrabold text-[var(--text)]">
-              {title}
-            </p>
-            <p className="flex-none font-display text-xl font-extrabold text-[var(--brand-deep)]">
-              {fmt(total)}
-            </p>
-          </div>
-          <div className="mt-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+        <div className="px-5 pb-5">
+          <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
               <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
                 {t("Provider:")}
@@ -2474,28 +2477,22 @@ function FeedGamePopup({
               {t("Game")}
             </p>
           </div>
-          <div className="mt-4 border-b border-[var(--border)]">
-            <span className="inline-block border-b-2 border-[var(--brand)] pb-2 font-display text-sm font-extrabold uppercase tracking-wide text-[var(--brand-deep)]">
+          <div className="mt-4 flex gap-2">
+            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-extrabold text-white">
               {t("Rewards")}
+              <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
             </span>
           </div>
           {goals.length > 0 ? (
-            <table className="mt-2 w-full text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-left text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
-                  <th scope="col" className="py-2 pr-3">{t("Event")}</th>
-                  <th scope="col" className="py-2 text-right">{t("Cash")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {goals.map((m, i) => {
-                  const done = m.goalId !== "" && completed.has(m.goalId);
-                  return (
-                  <tr
+            <div className="mt-4 flex flex-col gap-2.5">
+              {goals.map((m, i) => {
+                const done = m.goalId !== "" && completed.has(m.goalId);
+                return (
+                  <div
                     key={`${m.event}-${i}`}
-                    className="border-b border-[var(--border)]/60"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5"
                   >
-                    <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
+                    <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
                       {m.event}
                       {m.optional && (
                         <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">
@@ -2503,29 +2500,18 @@ function FeedGamePopup({
                         </span>
                       )}
                       {done && (
-                        <span className="ml-2 rounded-full bg-green-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                        <span className="ml-2 rounded-full bg-[var(--brand)] px-2 py-0.5 text-[11px] font-bold text-white">
                           {t("✓ Done")}
                         </span>
                       )}
-                    </td>
-                    <td className="break-words py-2.5 text-right font-display font-extrabold text-[var(--brand-deep)]">
+                    </p>
+                    <span className="flex-none rounded-xl bg-[var(--surface-2)] px-3 py-1.5 font-display text-[15px] font-extrabold text-[var(--text)]">
                       {fmt(m.amountCents)}
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td className="py-2.5 pr-3 font-display font-extrabold text-[var(--text)]">
-                    {t("Total")}
-                  </td>
-                  <td className="break-words py-2.5 text-right font-display font-extrabold text-[var(--brand-deep)]">
-                    {fmt(total)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           ) : total > 0 ? (
             <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
@@ -2535,7 +2521,7 @@ function FeedGamePopup({
             href={playUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-5 block rounded-full bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
+            className="mt-4 block rounded-lg bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Start Offer")}
           </a>
