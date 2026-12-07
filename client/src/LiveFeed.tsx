@@ -14,7 +14,8 @@ import { useT, useTf } from "./i18n";
 // owner's reference screenshots (2026-12-06). Local to this file on purpose:
 // fmtTime in lib.tsx still shows clock time ("7:15 AM") and must keep
 // working wherever it is used. English units, exactly like the reference.
-function fmtTimeAgo(iso: string): string {
+// Exported so the dashboard History section can reuse it (Demo 7 patch).
+export function fmtTimeAgo(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diffMs / 60000);
   if (mins < 1) return "just now";

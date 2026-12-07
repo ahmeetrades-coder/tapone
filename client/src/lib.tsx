@@ -811,6 +811,16 @@ export const Icons = {
       <path d="m9 13 2 2 4-4" />
     </Icon>
   ),
+  // Two quick tasks starter row (Demo 7 patch): clipboard with a
+  // check, same feather outline style as the other icons.
+  checklist: (c?: string) => (
+    <Icon className={c}>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4.5V3h6v1.5" />
+      <path d="M9 11h6" />
+      <path d="m9 15 1.5 1.5L13 14" />
+    </Icon>
+  ),
   game: (c?: string) => (
     <Icon className={c}>
       <path d="M6 9h12a4 4 0 0 1 4 4.6c0 2.3-1.9 4.4-4 4.4-1.2 0-2-.5-2.7-1.3L14.5 16h-5l-.8.7C8 17.5 7.2 18 6 18c-2.1 0-4-2.1-4-4.4A4 4 0 0 1 6 9z" />
