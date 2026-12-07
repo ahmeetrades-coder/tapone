@@ -99,8 +99,8 @@ export const users = sqliteTable("users", {
   // chargeback. The welcome bonus does NOT set it — it only raises
   // the balance, never lifetime earnings.
   contestUnlocked: integer("contest_unlocked").notNull().default(0),
-  // Current level: every $1 of lifetime earnings = 1 level (RewardJoy
-  // rule). One-time per-title Level Rewards are paid by checkLevelUps
+  // Current level: every $1 of lifetime earnings = 1 level.
+  // One-time per-title Level Rewards are paid by checkLevelUps
   // in actions.ts.
   level: integer("level").notNull().default(0),
   // Highest 10-level milestone whose Title Bonus has been settled.
@@ -675,7 +675,7 @@ export const partnerCallbacks = sqliteTable("partner_callbacks", {
   //            joined as name=value&name=value (the original scheme)
   //   colon  — hex HMAC of "{user}:{txn}:{payout}" — the user ID,
   //            transaction ID and payout values joined with colons, in
-  //            that order (the scheme Offerwall.GG uses).
+  //            that order.
   //   custom — hex HMAC of the admin-typed sig_template, with
   //            {user} {tx} {amount} {status} (or any configured
   //            parameter name in braces) replaced by the values
