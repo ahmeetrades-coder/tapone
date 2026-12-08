@@ -4045,9 +4045,17 @@ function AffiliateTab({ token }: { token: string }) {
   });
   const [copied, setCopied] = useState(false);
   const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
+  // Demo 5 Big Cards (owner pick 2026-12-08, Invite Friends only): soft peach
+  // page background #fff5ec, 30px plain heading (no underline bar),
+  // orange stat numbers (same --brand as the sibling Demo 5 patches).
+  // Hero card, stat boxes and referral cards stay EXACTLY live size (owner
+  // correction 2026-12-08 — cards are perfect as they are).
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Affiliate")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Affiliate")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {tf("Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn {0}% of that withdrawal — once per friend. After that, you earn {1}% of every withdrawal they take — for life, paid in dollars.", aff.data?.firstWithdrawalPct ?? 8, aff.data?.lifetimePct ?? 5)}
       </p>
@@ -4095,14 +4103,14 @@ function AffiliateTab({ token }: { token: string }) {
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.users("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-bold">{aff.data?.referrals.length ?? "–"}</p>
+          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">{aff.data?.referrals.length ?? "–"}</p>
           <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Total referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.dollar("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-bold">
+          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">
             {aff.data ? fmt(aff.data.totalCommissionCents) : "–"}
           </p>
           <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Lifetime commission earned")}</p>
