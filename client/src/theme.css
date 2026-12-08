@@ -149,3 +149,170 @@
 .font-display {
   letter-spacing: -0.02em;
 }
+
+/* Standalone (Add to Home Screen) dashboard fit — owner order 2026-12-08.
+   The installed app's viewport is the full screen height (no browser
+   chrome), so the dashboard — sized for a browser viewport — ended up
+   to 255px above the bottom nav (132px real on the owner's iPhone 11).
+   ONLY in standalone mode below the lg breakpoint: the dashboard column
+   stretches to the viewport minus the fixed bottom nav (66px + iOS
+   home-indicator safe area), the dashboard main loses its 96px bottom
+   padding, and the five dashboard blocks spread evenly (sizes of all
+   sections unchanged, no scrolling). Browsers (Chrome/Safari) and laptop
+   are pixel-identical: none of these rules apply outside standalone mode.
+   The html.standalone block mirrors the media query for older iOS,
+   which has no (display-mode: standalone) — Dashboard.tsx adds that
+   class when navigator.standalone is true. The two blocks must stay
+   identical: same declarations, same selectors. Plain unlayered rules
+   on purpose, like .avatar-letter above, so they win over the pb-24
+   Tailwind utility on main. */
+@media (display-mode: standalone) and (max-width: 1023.5px) {
+  .tapone-dashboard-tab {
+    min-height: calc(100vh - 66px - env(safe-area-inset-bottom, 0px));
+    min-height: calc(100dvh - 66px - env(safe-area-inset-bottom, 0px));
+  }
+  .tapone-dashboard-tab > main {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.5rem;
+  }
+  .tapone-dashboard-tab .dashboard-home {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+}
+@media (max-width: 1023.5px) {
+  html.standalone .tapone-dashboard-tab {
+    min-height: calc(100vh - 66px - env(safe-area-inset-bottom, 0px));
+    min-height: calc(100dvh - 66px - env(safe-area-inset-bottom, 0px));
+  }
+  html.standalone .tapone-dashboard-tab > main {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.5rem;
+  }
+  html.standalone .tapone-dashboard-tab .dashboard-home {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+}
+
+/* Work 3 — compact dashboard for short screens (owner order 2026-12-08).
+   With the Dashboard tab's scroll locked, viewports shorter than ~700px
+   cut content behind the bottom nav (47px at 360x630, 120px at 375x557
+   browser height, 10px at 375x667). ONLY below 700px height — in BOTH
+   browser and standalone modes — the dashboard's spacing shrinks so
+   everything fits: smaller "Hi" heading and balance amount, tighter
+   section margins, buttons, tiles, level card and History rows. No
+   text, amount, order, colour or icon size changes; sections stay
+   recognizable, only air is removed. At 701px and taller nothing here
+   applies, so normal sizes stay pixel-identical. Plain unlayered
+   rules on purpose (like the standalone block above) so they win over
+   the Tailwind utilities. */
+@media (max-height: 700px) {
+  .dashboard-home h1 {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+  }
+  .dashboard-home .balance-amount.text-4xl {
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+  }
+  .dashboard-home .mt-3 {
+    margin-top: 0.5rem;
+  }
+  .dashboard-home [aria-label="Balance"] button {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .dashboard-home [aria-label="Balance"] .mt-1 {
+    margin-top: 0.125rem;
+  }
+  .dashboard-home [aria-label="Earn"] button {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+    gap: 0.25rem;
+  }
+  .dashboard-home [aria-label="Your level and progress"] {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+  .dashboard-home [aria-label="Your level and progress"] .mt-2 {
+    margin-top: 0.375rem;
+  }
+  .dashboard-home [aria-label="Your level and progress"] .h-3 {
+    height: 0.625rem;
+  }
+  .dashboard-home [aria-label="Your level and progress"] > span:last-child {
+    margin-top: 0.25rem;
+  }
+  .dashboard-home [aria-label="History"] li button {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+}
+
+/* Extremely short screens — owner order 2026-12-09, NO scrolling on the
+   Dashboard tab at ANY height. Below 610px the 700px-compact content
+   (540px) still overflows (at 557px: 48px cut, 2nd History row hidden),
+   so this tighter breakpoint shrinks the five dashboard blocks further
+   until everything fits: ~58px saved, content ends ~482px, gap ~9px at
+   557px. 610px (not 599px) on purpose: the compact content is 540px
+   and the nav is 66px, so viewports 600–605px would still cut 1–6px
+   with a 599px breakpoint; 610px leaves no cut anywhere (at 611px the
+   plain compact content already fits with a 5px gap). Only
+   sizes/spacing shrink, and only on these tiny screens; at 611px and
+   taller nothing here applies. Plain unlayered rules, placed after the
+   700px compact block so they win where both match. */
+@media (max-height: 610px) {
+  .tapone-dashboard-tab .dashboard-home > div:first-child > p {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .tapone-dashboard-tab .dashboard-home h1 {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+  }
+  .tapone-dashboard-tab .dashboard-home .balance-amount.text-4xl {
+    font-size: 1.625rem;
+    line-height: 2rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Balance"] p.mt-1 {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Balance"] button {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Earn"] button {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Earn"] button > span:first-child {
+    height: 2rem;
+    width: 2rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Your level and progress"] {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="Your level and progress"] .h-3 {
+    height: 0.5rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="History"] li button > span:first-child {
+    height: 2rem;
+    width: 2rem;
+  }
+  .tapone-dashboard-tab .dashboard-home [aria-label="History"] li button > span.min-w-0 > span:first-child {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .tapone-dashboard-tab .dashboard-home .mt-3 {
+    margin-top: 0.375rem;
+  }
+}

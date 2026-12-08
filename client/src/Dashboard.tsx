@@ -767,6 +767,26 @@ export function Dashboard({
     };
   }, [effectiveTab]);
 
+  // Standalone (Add to Home Screen) detection — owner order 2026-12-08:
+  // older iOS has no (display-mode: standalone) media query, so mirror
+  // it with a `standalone` class on <html> for the theme.css fallback
+  // rules. The class is removed when the dashboard unmounts (sign-out).
+  useEffect(() => {
+    let standalone = false;
+    try {
+      standalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    } catch {
+      standalone = false;
+    }
+    if (!standalone) return;
+    document.documentElement.classList.add("standalone");
+    return () => {
+      document.documentElement.classList.remove("standalone");
+    };
+  }, []);
+
   const pick = (t: DashboardTab) => {
     // A section hidden from Admin cannot be opened — not from the
     // menu, not from a shortcut, not from a saved tab.
@@ -849,7 +869,7 @@ export function Dashboard({
         </button>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`flex min-w-0 flex-1 flex-col${effectiveTab === "dashboard" ? " tapone-dashboard-tab" : ""}`}>
         {/* top bar — white on mobile and desktop */}
         <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 pb-3 pt-safe lg:py-3">
           <span className="lg:hidden">
@@ -1263,11 +1283,15 @@ function DashboardHome({
       return { ...s, label: lbl === s.label ? t(lbl) : lbl };
     });
   return (
-    <div>
-      <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
-      <h1 className="mt-0.5 font-display text-2xl font-bold sm:text-3xl">
-        {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
-      </h1>
+    <div className="dashboard-home">
+      {/* Welcome + name stay together as one block (the standalone
+          stretch spreads the five blocks below, never these two). */}
+      <div>
+        <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
+        <h1 className="mt-0.5 font-display text-2xl font-bold sm:text-3xl">
+          {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
+        </h1>
+      </div>
 
       {/* balance hero — Demo 7: open balance, no box, coins around it.
           One-screen fit (owner order 2026-12-08): vertical spacing
@@ -1292,7 +1316,7 @@ function DashboardHome({
           <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
           <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
           <p className="font-display font-extrabold tracking-tight text-[var(--text)]">
-            <Money cents={user.balanceCents} size="4xl" />
+            <Money cents={user.balanceCents} size="4xl" className="balance-amount" />
           </p>
         </div>
         <p className="mt-1 text-sm text-[var(--dim)]">
