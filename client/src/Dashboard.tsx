@@ -4912,9 +4912,18 @@ function RedeemTab({ token }: { token: string }) {
     },
   });
 
+  // Demo 5 Big Cards (owner pick 2026-12-08, Redeem Code only): soft
+  // peach page background #fff5ec, 30px plain heading (no underline
+  // bar). All cards and proof-task rows stay EXACTLY live size (owner
+  // correction 2026-12-08 — cards are perfect as they are). The
+  // TAPONE10 example is also removed from the hint and the input
+  // placeholder (owner order 2026-12-08 — users would paste it).
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Redeem Code")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Redeem Code")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
       </p>
@@ -4949,7 +4958,7 @@ function RedeemTab({ token }: { token: string }) {
       >
         <h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          {t("Type the code exactly as it was shared — for example TAPONE10.")}
+          {t("Type the code exactly as it was shared.")}
         </p>
         <form
           className="mt-3 flex flex-col gap-2 sm:flex-row"
@@ -4968,7 +4977,6 @@ function RedeemTab({ token }: { token: string }) {
             {...FIELDS.redeemCode.code}
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="e.g. TAPONE10"
             autoCapitalize="characters"
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-semibold uppercase outline-none focus:border-[var(--brand)]"
