@@ -62,7 +62,7 @@ function NotifBadge({ token }: { token: string }) {
   });
   if (!q.data || q.data.unreadCount === 0) return null;
   return (
-    <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">
+    <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">
       {q.data.unreadCount}
     </span>
   );
@@ -98,7 +98,7 @@ function AdminSectionBadge({ token, tab }: { token: string; tab: AdminTab }) {
               : 0;
   if (count === 0) return null;
   return (
-    <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">
+    <span className="ml-1.5 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">
       {count}
     </span>
   );
@@ -184,7 +184,7 @@ function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: s
           }}
           placeholder="Search settings, sections…"
           aria-label="Search the owner panel"
-          className="w-full bg-transparent text-sm font-semibold outline-none placeholder:text-[var(--dim)]"
+          className="w-full bg-transparent text-sm font-normal outline-none placeholder:text-[var(--dim)]"
         />
         {query !== "" && (
           <button
@@ -194,7 +194,7 @@ function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: s
               setOpen(false);
             }}
             aria-label="Clear search"
-            className="shrink-0 rounded-full px-2 text-sm font-bold text-[var(--dim)] hover:text-[var(--text)]"
+            className="shrink-0 rounded-full px-2 text-sm font-semibold text-[var(--dim)] hover:text-[var(--text)]"
           >
             ×
           </button>
@@ -216,7 +216,7 @@ function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: s
                       i === active ? "bg-[var(--surface-2)]" : ""
                     }`}
                   >
-                    <span className="text-sm font-bold">{r.label}</span>
+                    <span className="text-sm font-semibold">{r.label}</span>
                     <span className="text-xs text-[var(--dim)]">{tabLabel(r.tab)}</span>
                   </button>
                 </li>
@@ -329,12 +329,12 @@ export function Admin() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div className="min-h-screen bg-[#ffffff] text-[var(--text)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <span className="flex items-center gap-3">
             <Wordmark />
-            <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]">
+            <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
               OWNER PANEL
             </span>
           </span>
@@ -342,7 +342,7 @@ export function Admin() {
             type="button"
             onClick={signOut}
             aria-label="Log out of the owner panel"
-            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {Icons.logout("h-4 w-4")} Logout
           </button>
@@ -357,7 +357,7 @@ export function Admin() {
               type="button"
               onClick={() => setTab(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
-              className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold transition ${
+              className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${
                 tab === t.id ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-[var(--text)]"
               }`}
             >
@@ -401,7 +401,7 @@ export function Admin() {
             type="button"
             onClick={signOut}
             aria-label="Log out of the owner panel"
-            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 text-base font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {Icons.logout("h-5 w-5")} Logout
           </button>
@@ -421,7 +421,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
     onError: (e) => setError(e.message),
   });
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4">
+    <div className="flex min-h-screen items-center justify-center bg-[#ffffff] px-4">
       <form
         className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-[var(--text)] shadow-2xl"
         onSubmit={(e) => {
@@ -431,10 +431,10 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         }}
       >
         <Wordmark />
-        <p className="mt-4 font-display text-xl font-bold">Owner sign in</p>
+        <p className="mt-4 font-display text-xl font-semibold">Owner sign in</p>
         <p className="mt-1 text-sm text-[var(--dim)]">This panel is not linked anywhere on the site.</p>
         <div className="mt-5">
-          <label htmlFor="adm-user" className="text-sm font-semibold">
+          <label htmlFor="adm-user" className="text-sm font-normal">
             Username
           </label>
           <input
@@ -447,7 +447,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
           />
         </div>
         <div className="mt-3">
-          <label htmlFor="adm-pass" className="text-sm font-semibold">
+          <label htmlFor="adm-pass" className="text-sm font-normal">
             Password
           </label>
           <input
@@ -468,7 +468,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         <button
           type="submit"
           disabled={login.isPending}
-          className="mt-5 w-full rounded-full bg-[var(--brand)] px-5 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="mt-5 w-full rounded-full bg-[var(--brand)] px-5 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {login.isPending ? "Signing in…" : "Sign in"}
         </button>
@@ -515,7 +515,7 @@ function Overview({
     : [];
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Overview</h1>
+      <h1 className="font-display text-2xl font-bold">Overview</h1>
       {overview.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : (
@@ -524,7 +524,7 @@ function Overview({
             {cards.map(([label, value]) => (
               <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                 <p className="font-display text-xl font-extrabold break-words">{value}</p>
-                <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{label}</p>
+                <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{label}</p>
               </div>
             ))}
           </div>
@@ -534,13 +534,13 @@ function Overview({
           <AffiliateContestOverview token={token} />
 
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Postback setup">
-            <h2 className="font-display text-lg font-bold">Offerwall postback — give this to partners (e.g. MM Wall)</h2>
+            <h2 className="font-display text-lg font-semibold">Offerwall postback — give this to partners (e.g. MM Wall)</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               When a user completes an offer, the partner calls the postback and TapOne
               credits the user in
               dollars (plus 8% earning commission to their referrer). Each transaction ID
               credits only once. In this workspace the postback is the{" "}
-              <code className="font-semibold text-[var(--text)]">postback</code> action with
+              <code className="font-normal text-[var(--text)]">postback</code> action with
               these parameters — the same parameters plug into the public site's postback
               URL when it is deployed:
             </p>
@@ -553,7 +553,7 @@ function Overview({
                 ["secret", "Only if a postback secret is set in Settings"],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-                  <dt className="font-display font-bold">{k}</dt>
+                  <dt className="font-display font-semibold">{k}</dt>
                   <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
                 </div>
               ))}
@@ -562,38 +562,38 @@ function Overview({
               postback?network=MMWall&amp;user_code={"{user_id}"}&amp;payout={"{payout}"}&amp;txn_id={"{transaction_id}"}
             </p>
 
-            <h3 className="mt-6 font-display text-base font-bold">TheoremReach callback — paste this into the TheoremReach app</h3>
+            <h3 className="mt-6 font-display text-base font-semibold">TheoremReach callback — paste this into the TheoremReach app</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               In the TheoremReach publisher dashboard, open the TapOne app and
               set its server-side reward callback to your site address plus
               this path (for example{" "}
-              <code className="font-semibold break-all text-[var(--text)]">https://www.tapone.store/theoremreach-callback?...</code>).
+              <code className="font-normal break-all text-[var(--text)]">https://www.tapone.store/theoremreach-callback?...</code>).
               When a user finishes a survey, TheoremReach calls it, TapOne
               checks the signature with the Secret Key from Settings →
               Postback security, and credits the user —
-              the <code className="font-semibold text-[var(--text)]">{"{user_id}"}</code> that
+              the <code className="font-normal text-[var(--text)]">{"{user_id}"}</code> that
               comes back is the Offer Token from the user&apos;s survey link,
               so the money lands on the right account. Each{" "}
-              <code className="font-semibold text-[var(--text)]">{"{tx_id}"}</code> credits
+              <code className="font-normal text-[var(--text)]">{"{tx_id}"}</code> credits
               only once.
             </p>
             <p className="mt-4 overflow-x-auto rounded-xl bg-[var(--ink)] px-4 py-3 font-mono text-xs leading-relaxed whitespace-nowrap text-[#7ee2b8]">
               theoremreach-callback?user_id={"{user_id}"}&amp;tx_id={"{tx_id}"}&amp;reward={"{reward}"}&amp;reward_amount_in_dollars={"{reward_amount_in_dollars}"}&amp;external_transaction_id={"{external_transaction_id}"}
             </p>
 
-            <h3 className="mt-6 font-display text-base font-bold">GemiAd callback — paste this into the GemiAd placement</h3>
+            <h3 className="mt-6 font-display text-base font-semibold">GemiAd callback — paste this into the GemiAd placement</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               In the GemiAd publisher dashboard, open the TapOne placement and
               set its Server Postback URL to your site address plus
               this path (for example{" "}
-              <code className="font-semibold break-all text-[var(--text)]">https://www.tapone.store/partner-callback/gemiad?...</code>).
+              <code className="font-normal break-all text-[var(--text)]">https://www.tapone.store/partner-callback/gemiad?...</code>).
               When a user finishes an offer, GemiAd calls it, TapOne
               checks the signature with the Secret Key from Settings →
               Postback security, and credits the user —
-              the <code className="font-semibold text-[var(--text)]">{"{userId}"}</code> that
+              the <code className="font-normal text-[var(--text)]">{"{userId}"}</code> that
               comes back is the Offer Token from the user&apos;s wall link,
               so the money lands on the right account. Each{" "}
-              <code className="font-semibold text-[var(--text)]">{"{txid}"}</code> credits
+              <code className="font-normal text-[var(--text)]">{"{txid}"}</code> credits
               only once. A reversal comes to the same address with
               status=rejected and the same txid, and deducts only what
               that offer credited.
@@ -602,7 +602,7 @@ function Overview({
               partner-callback/gemiad?userId={"{USER_ID}"}&amp;offerId={"{OFFER_ID}"}&amp;offerName={"{OFFER_NAME}"}&amp;eventId={"{EVENT_ID}"}&amp;eventName={"{EVENT_NAME}"}&amp;payout={"{PAYOUT}"}&amp;reward={"{REWARD}"}&amp;txid={"{TXID}"}&amp;status={"{STATUS}"}&amp;ip={"{IPADDR}"}&amp;sub1={"{SUB1}"}&amp;sub2={"{SUB2}"}&amp;hash={"{HASH}"}
             </p>
 
-            <h3 className="mt-6 font-display text-base font-bold">Partner callbacks — one address per partner you add</h3>
+            <h3 className="mt-6 font-display text-base font-semibold">Partner callbacks — one address per partner you add</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               Every partner you set up in the{" "}
               <strong className="text-[var(--text)]">Partner Callbacks</strong> tab gets its
@@ -616,9 +616,9 @@ function Overview({
               <div className="mt-4 space-y-3">
                 {partnerCallbacks.data.partners.map((p) => (
                   <div key={p.id}>
-                    <p className="text-sm font-bold">
+                    <p className="text-sm font-semibold">
                       {p.name}{" "}
-                      <span className="font-semibold text-[var(--dim)]">
+                      <span className="font-normal text-[var(--dim)]">
                         · {AUTH_METHOD_LABELS[p.authMethod]}
                         {(p.authMethod === "hmac_sha1" || p.authMethod === "hmac_sha256") && (
                           <> ({SIG_FORMAT_LABELS[p.sigFormat]})</>
@@ -655,7 +655,7 @@ function DailyContestOverview({ token }: { token: string }) {
   const d = contest.data;
   return (
     <section id="ov-daily-contest" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Daily Contest">
-      <h2 className="font-display text-lg font-bold">Daily Contest</h2>
+      <h2 className="font-display text-lg font-semibold">Daily Contest</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Top 30 by everything each user earns that day — offers, surveys, games, invites, check-in, levels,
         redeem codes and proof rewards. Prizes are paid in full to the winners&apos; balances when the day ends
@@ -679,8 +679,8 @@ function DailyContestOverview({ token }: { token: string }) {
             <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface-2)] px-4 ring-1 ring-[var(--border)]">
               {d.standings.slice(0, 10).map((s) => (
                 <li key={s.rank} className="flex items-center gap-3 py-2.5 text-sm">
-                  <span className="w-7 shrink-0 font-display font-extrabold">#{s.rank}</span>
-                  <span className="min-w-0 flex-1 truncate font-semibold">{s.name}</span>
+                  <span className="w-7 shrink-0 font-display font-bold">#{s.rank}</span>
+                  <span className="min-w-0 flex-1 truncate font-normal">{s.name}</span>
                   <span className="shrink-0 text-[var(--dim)]">earned {fmt(s.earnedCents)}</span>
                   <span className="shrink-0 font-display font-bold">prize {fmt(s.prizeCents)}</span>
                 </li>
@@ -691,7 +691,7 @@ function DailyContestOverview({ token }: { token: string }) {
           )}
           {d.settlements.length > 0 && (
             <div className="mt-4">
-              <p className="text-sm font-semibold">Settled days</p>
+              <p className="text-sm font-normal">Settled days</p>
               <ul className="mt-2 space-y-1 text-sm text-[var(--dim)]">
                 {d.settlements.map((s) => (
                   <li key={s.dayKey}>
@@ -717,7 +717,7 @@ function AffiliateContestOverview({ token }: { token: string }) {
   const d = contest.data;
   return (
     <section id="ov-affiliate-contest" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Affiliate Contest">
-      <h2 className="font-display text-lg font-bold">Affiliate Contest</h2>
+      <h2 className="font-display text-lg font-semibold">Affiliate Contest</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Top 30 by valid invites each week — an invite counts only when the invited user&apos;s first withdrawal is
         approved that week. Prizes are paid in full to the winners&apos; balances when the week ends on Monday 00:00
@@ -741,8 +741,8 @@ function AffiliateContestOverview({ token }: { token: string }) {
             <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface-2)] px-4 ring-1 ring-[var(--border)]">
               {d.standings.slice(0, 10).map((s) => (
                 <li key={s.rank} className="flex items-center gap-3 py-2.5 text-sm">
-                  <span className="w-7 shrink-0 font-display font-extrabold">#{s.rank}</span>
-                  <span className="min-w-0 flex-1 truncate font-semibold">{s.name}</span>
+                  <span className="w-7 shrink-0 font-display font-bold">#{s.rank}</span>
+                  <span className="min-w-0 flex-1 truncate font-normal">{s.name}</span>
                   <span className="shrink-0 text-[var(--dim)]">
                     {s.validInvites} valid {s.validInvites === 1 ? "invite" : "invites"}
                   </span>
@@ -755,7 +755,7 @@ function AffiliateContestOverview({ token }: { token: string }) {
           )}
           {d.settlements.length > 0 && (
             <div className="mt-4">
-              <p className="text-sm font-semibold">Settled weeks</p>
+              <p className="text-sm font-normal">Settled weeks</p>
               <ul className="mt-2 space-y-1 text-sm text-[var(--dim)]">
                 {d.settlements.map((s) => (
                   <li key={s.weekKey}>
@@ -779,7 +779,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   return (
     <div className="mt-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-semibold">{label}</p>
+        <p className="text-sm font-normal">{label}</p>
         <button
           type="button"
           aria-label={`Copy ${label}`}
@@ -789,7 +789,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
               window.setTimeout(() => setCopied(false), 2000);
             });
           }}
-          className="rounded-full bg-[var(--surface-2)] px-3.5 py-1.5 text-xs font-bold text-[var(--dim)] transition hover:text-[var(--text)]"
+          className="rounded-full bg-[var(--surface-2)] px-3.5 py-1.5 text-xs font-semibold text-[var(--dim)] transition hover:text-[var(--text)]"
         >
           {copied ? "Copied ✓" : "Copy"}
         </button>
@@ -848,7 +848,7 @@ function DeployTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">GitHub &amp; Deploy</h1>
+      <h1 className="font-display text-2xl font-bold">GitHub &amp; Deploy</h1>
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         The full TapOne source (client + Bun server + SQLite migrations + settings reference) is
         prepared to push to your GitHub repo. The push itself happens from a computer with git and
@@ -859,7 +859,7 @@ function DeployTab({ token }: { token: string }) {
       </p>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="GitHub repository">
-        <h2 className="font-display text-lg font-bold">Your repository</h2>
+        <h2 className="font-display text-lg font-semibold">Your repository</h2>
         {info.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : d ? (
@@ -869,7 +869,7 @@ function DeployTab({ token }: { token: string }) {
                 href={d.repoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-mono text-sm font-bold break-all text-[var(--brand-deep)] underline"
+                className="font-mono text-sm font-semibold break-all text-[#f77419] underline"
               >
                 {d.repoUrl}
               </a>
@@ -878,7 +878,7 @@ function DeployTab({ token }: { token: string }) {
               The repo exists and is public, currently empty. Nothing has been pushed yet — follow
               the steps below. Because the repo is public, the live database file must never be
               uploaded (Step 1 lists what stays out, and the included{" "}
-              <code className="font-semibold text-[var(--text)]">.gitignore</code> blocks it
+              <code className="font-normal text-[var(--text)]">.gitignore</code> blocks it
               automatically).
             </p>
           </>
@@ -888,20 +888,20 @@ function DeployTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Files to push">
-        <h2 id="deploy-files" className="font-display text-lg font-bold">Step 1 — Files to push</h2>
+        <h2 id="deploy-files" className="font-display text-lg font-semibold">Step 1 — Files to push</h2>
         <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
           {pushFiles.map(([k, v]) => (
             <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-mono font-bold">{k}</dt>
+              <dt className="font-mono font-semibold">{k}</dt>
               <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
             </div>
           ))}
         </dl>
-        <h3 className="mt-5 font-display text-base font-bold text-red-600">Never push these</h3>
+        <h3 className="mt-5 font-display text-base font-semibold text-red-600">Never push these</h3>
         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
           {neverPush.map(([k, v]) => (
             <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-red-400">
-              <dt className="font-mono font-bold">{k}</dt>
+              <dt className="font-mono font-semibold">{k}</dt>
               <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
             </div>
           ))}
@@ -909,7 +909,7 @@ function DeployTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Commands">
-        <h2 id="deploy-commands" className="font-display text-lg font-bold">Step 2 — Commands</h2>
+        <h2 id="deploy-commands" className="font-display text-lg font-semibold">Step 2 — Commands</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
           Push from a computer signed in to GitHub as the repo owner:
         </p>
@@ -921,43 +921,43 @@ function DeployTab({ token }: { token: string }) {
         </p>
         <CopyBlock label="Install · build · start" text={hostCommands} />
         <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Serve <code className="font-semibold text-[var(--text)]">client/dist/</code> on the same
+          Serve <code className="font-normal text-[var(--text)]">client/dist/</code> on the same
           origin as the server. On a fresh disk, create{" "}
-          <code className="font-semibold text-[var(--text)]">app.db</code> by applying the{" "}
-          <code className="font-semibold text-[var(--text)]">drizzle/</code> migrations in order —
-          or copy the existing <code className="font-semibold text-[var(--text)]">app.db</code>{" "}
+          <code className="font-normal text-[var(--text)]">app.db</code> by applying the{" "}
+          <code className="font-normal text-[var(--text)]">drizzle/</code> migrations in order —
+          or copy the existing <code className="font-normal text-[var(--text)]">app.db</code>{" "}
           file directly (never through git) to carry over users, balances and settings.
         </p>
       </section>
 
       {d && (
         <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Configuration values">
-          <h2 className="font-display text-lg font-bold">Step 3 — Configuration the host needs</h2>
+          <h2 className="font-display text-lg font-semibold">Step 3 — Configuration the host needs</h2>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
             TapOne keeps its configuration in the database settings (edited in the Settings tab) —
             there are no secret files to upload.{" "}
-            <code className="font-semibold text-[var(--text)]">.env.example</code> in the repo lists
+            <code className="font-normal text-[var(--text)]">.env.example</code> in the repo lists
             the same values with environment-variable names. These are the live values right now:
           </p>
           <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
             <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3 sm:col-span-2">
-              <dt className="font-display font-bold">GOOGLE_CLIENT_ID</dt>
+              <dt className="font-display font-semibold">GOOGLE_CLIENT_ID</dt>
               <dd className="mt-0.5 font-mono text-xs break-all">{d.googleClientId || "— not set —"}</dd>
               <dd className="mt-1 text-[var(--dim)]">
                 In Google Cloud Console add the site's address under Authorized JavaScript
                 origins and Authorized redirect URIs, and publish the OAuth app (Testing mode
                 allows test users only). For the live domain these are origin{" "}
-                <span className="font-mono font-semibold text-[var(--text)]">https://tapone.store</span>{" "}
+                <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>{" "}
                 and redirect URI{" "}
-                <span className="font-mono font-semibold text-[var(--text)]">https://tapone.store/</span>{" "}
+                <span className="font-mono font-normal text-[var(--text)]">https://tapone.store/</span>{" "}
                 — without them, sign-in fails on tapone.store. This test version's own address:{" "}
-                <span className="font-mono font-semibold text-[var(--text)]">{origin}</span> ·
+                <span className="font-mono font-normal text-[var(--text)]">{origin}</span> ·
                 redirect URI:{" "}
-                <span className="font-mono font-semibold text-[var(--text)]">{redirectUri}</span>
+                <span className="font-mono font-normal text-[var(--text)]">{redirectUri}</span>
               </dd>
             </div>
             <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-display font-bold">ADMIN_USERNAME</dt>
+              <dt className="font-display font-semibold">ADMIN_USERNAME</dt>
               <dd className="mt-0.5 font-mono">{d.adminUsername}</dd>
               <dd className="mt-1 text-[var(--dim)]">
                 Admin password is set in the Settings tab and is never shown here — change it
@@ -965,12 +965,12 @@ function DeployTab({ token }: { token: string }) {
               </dd>
             </div>
             <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-display font-bold">POSTBACK_SECRET</dt>
+              <dt className="font-display font-semibold">POSTBACK_SECRET</dt>
               <dd className="mt-0.5">
                 {d.postbackSecretSet ? (
-                  <span className="font-bold text-emerald-600">Set ✓</span>
+                  <span className="font-semibold text-[#f77419]">Set ✓</span>
                 ) : (
-                  <span className="font-bold text-red-600">NOT SET — set one in Settings before connecting a live offerwall; without it, postbacks are accepted with no secret.</span>
+                  <span className="font-semibold text-red-600">NOT SET — set one in Settings before connecting a live offerwall; without it, postbacks are accepted with no secret.</span>
                 )}
               </dd>
             </div>
@@ -983,7 +983,7 @@ function DeployTab({ token }: { token: string }) {
               ] as [string, string][]
             ).map(([k, v]) => (
               <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-                <dt className="font-mono font-bold">{k}</dt>
+                <dt className="font-mono font-semibold">{k}</dt>
                 <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
               </div>
             ))}
@@ -992,21 +992,21 @@ function DeployTab({ token }: { token: string }) {
       )}
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Custom domain">
-        <h2 id="deploy-domain" className="font-display text-lg font-bold">Step 4 — Custom domain: tapone.store</h2>
+        <h2 id="deploy-domain" className="font-display text-lg font-semibold">Step 4 — Custom domain: tapone.store</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           The published site opens on your own domain <strong className="text-[var(--text)]">tapone.store</strong>{" "}
           (registered at Hostinger), not on the host's default address. Three pieces:
         </p>
         <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
           <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-bold">CNAME file (repo root)</dt>
+            <dt className="font-mono font-semibold">CNAME file (repo root)</dt>
             <dd className="mt-0.5 text-[var(--dim)]">
-              Already prepared — one line: <span className="font-mono font-semibold text-[var(--text)]">tapone.store</span>.
+              Already prepared — one line: <span className="font-mono font-normal text-[var(--text)]">tapone.store</span>.
               It is GitHub's custom-domain declaration for the repo; keep it in the push (Step 1).
             </dd>
           </div>
           <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-bold">DNS records — Hostinger</dt>
+            <dt className="font-mono font-semibold">DNS records — Hostinger</dt>
             <dd className="mt-0.5 text-[var(--dim)]">
               hPanel → Domains → tapone.store → DNS Zone Editor: an{" "}
               <strong className="text-[var(--text)]">A record</strong> (name{" "}
@@ -1018,33 +1018,33 @@ function DeployTab({ token }: { token: string }) {
             </dd>
           </div>
           <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-bold">HTTPS</dt>
+            <dt className="font-mono font-semibold">HTTPS</dt>
             <dd className="mt-0.5 text-[var(--dim)]">
               Enable HTTPS on the host so the site opens as{" "}
-              <span className="font-mono font-semibold text-[var(--text)]">https://tapone.store</span>{" "}
+              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>{" "}
               — Google sign-in only works on the exact registered HTTPS origin.
             </dd>
           </div>
           <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-bold">Google OAuth for the domain</dt>
+            <dt className="font-mono font-semibold">Google OAuth for the domain</dt>
             <dd className="mt-0.5 text-[var(--dim)]">
               Authorized JavaScript origins:{" "}
-              <span className="font-mono font-semibold text-[var(--text)]">https://tapone.store</span>;
+              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>;
               Authorized redirect URIs:{" "}
-              <span className="font-mono font-semibold text-[var(--text)]">https://tapone.store/</span>{" "}
+              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store/</span>{" "}
               (Step 3). Both must be present or sign-in fails on the live domain.
             </dd>
           </div>
         </dl>
         <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Note: a <code className="font-semibold text-[var(--text)]">CNAME</code> file + GitHub
+          Note: a <code className="font-normal text-[var(--text)]">CNAME</code> file + GitHub
           Pages alone would only serve static files — the live app still needs the Bun host from
           Step 2, with the DNS records above pointing tapone.store at that host.
         </p>
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="After deploy">
-        <h2 id="deploy-after" className="font-display text-lg font-bold">Step 5 — After deploy</h2>
+        <h2 id="deploy-after" className="font-display text-lg font-semibold">Step 5 — After deploy</h2>
         <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[var(--dim)]">
           <li>Attach <strong className="text-[var(--text)]">tapone.store</strong> (Step 4) and confirm the site opens at <strong className="text-[var(--text)]">https://tapone.store</strong>.</li>
           <li>Register <strong className="text-[var(--text)]">https://tapone.store</strong> in Google Cloud Console (origin + redirect URI) and publish the OAuth app.</li>
@@ -1251,7 +1251,7 @@ function UsersTab({ token }: { token: string }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-extrabold">Users</h1>
+        <h1 className="font-display text-2xl font-bold">Users</h1>
         <input
           aria-label="Search users"
           value={search}
@@ -1264,7 +1264,7 @@ function UsersTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{rowError}</p>
       )}
       {rowOk && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{rowOk}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{rowOk}</p>
       )}
       {users.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
@@ -1281,15 +1281,15 @@ function UsersTab({ token }: { token: string }) {
                   {u.pictureUrl ? (
                     <img src={u.pictureUrl} alt="" className="h-11 w-11 rounded-full object-cover" />
                   ) : (
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-extrabold text-white">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-bold text-white">
                       {u.name.charAt(0).toUpperCase()}
                     </span>
                   )}
                   <div>
-                    <p className="font-display font-bold">
+                    <p className="font-display font-semibold">
                       {u.name}{" "}
                       {u.blocked && (
-                        <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-600 dark:text-red-400">
+                        <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600 dark:text-red-400">
                           BLOCKED
                         </span>
                       )}
@@ -1317,8 +1317,8 @@ function UsersTab({ token }: { token: string }) {
                   ["Last seen", fmtDateTime(u.lastSeenAt)],
                 ].map(([k, v]) => (
                   <div key={k}>
-                    <dt className="font-semibold uppercase tracking-wide text-[var(--dim)]">{k}</dt>
-                    <dd className="mt-0.5 break-all font-semibold">{v}</dd>
+                    <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
+                    <dd className="mt-0.5 break-all font-normal">{v}</dd>
                   </div>
                 ))}
               </dl>
@@ -1329,9 +1329,9 @@ function UsersTab({ token }: { token: string }) {
                     setRowError(null);
                     block.mutate({ userId: u.id, blocked: !u.blocked });
                   }}
-                  className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold ${
+                  className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold ${
                     u.blocked
-                      ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                      ? "bg-[var(--brand)]/15 text-[#f77419] dark:text-[var(--brand)]"
                       : "bg-red-500/10 text-red-600 dark:text-red-400"
                   }`}
                 >
@@ -1340,14 +1340,14 @@ function UsersTab({ token }: { token: string }) {
                 <button
                   type="button"
                   onClick={() => setAdjustFor(adjustFor === u.id ? null : u.id)}
-                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.dollar("h-4 w-4")} Adjust balance
                 </button>
                 <button
                   type="button"
                   onClick={() => setManualFor(manualFor === u.id ? null : u.id)}
-                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.trophy("h-4 w-4")} Check-in & contests
                 </button>
@@ -1357,7 +1357,7 @@ function UsersTab({ token }: { token: string }) {
                     setCountryFor(countryFor === u.id ? null : u.id);
                     setCountryPick(u.countryCode ?? "");
                   }}
-                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.globe("h-4 w-4")} Fix country
                 </button>
@@ -1368,7 +1368,7 @@ function UsersTab({ token }: { token: string }) {
                     setMessageText("");
                     setMessageTemplate("");
                   }}
-                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.mail("h-4 w-4")} Message
                 </button>
@@ -1384,7 +1384,7 @@ function UsersTab({ token }: { token: string }) {
                   }}
                 >
                   <div className="flex-1">
-                    <label htmlFor={`fix-country-${u.id}`} className="text-xs font-semibold text-[var(--dim)]">
+                    <label htmlFor={`fix-country-${u.id}`} className="text-xs font-normal text-[var(--dim)]">
                       Account country — set at sign-up from the login IP and locked since.
                       Use this when the sign-up connection resolved to the wrong country;
                       the user's withdraw methods follow it at once.
@@ -1406,7 +1406,7 @@ function UsersTab({ token }: { token: string }) {
                   <button
                     type="submit"
                     disabled={fixCountry.isPending || !countryPick}
-                    className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                    className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                   >
                     {fixCountry.isPending ? "Saving…" : "Save country"}
                   </button>
@@ -1440,7 +1440,7 @@ function UsersTab({ token }: { token: string }) {
                           setRowOk(null);
                           adjust.mutate({ userId: u.id, mode: "add" });
                         }}
-                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
                       >
                         Add
                       </button>
@@ -1452,7 +1452,7 @@ function UsersTab({ token }: { token: string }) {
                           setRowOk(null);
                           adjust.mutate({ userId: u.id, mode: "reduce" });
                         }}
-                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                        className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
                       >
                         Reduce
                       </button>
@@ -1464,13 +1464,13 @@ function UsersTab({ token }: { token: string }) {
                           setRowOk(null);
                           adjust.mutate({ userId: u.id, mode: "zero" });
                         }}
-                        className="rounded-full bg-red-500/10 px-4 py-2 text-sm font-bold text-red-600 disabled:opacity-60 dark:text-red-400"
+                        className="rounded-full bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-600 disabled:opacity-60 dark:text-red-400"
                       >
                         Set to zero
                       </button>
                     </div>
                   </div>
-                  <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
+                  <label className="flex flex-col gap-1 text-xs font-normal text-[var(--dim)]">
                     Where else does it count? (Every add also counts toward today's Daily Contest. A debit with a section reduces only that section — the balance is not touched. A Balance-only debit also reduces today's Daily Contest and open check-in progress. Set to zero always uses Balance only and clears the whole balance.)
                     <select
                       aria-label="Where the added balance counts"
@@ -1499,7 +1499,7 @@ function UsersTab({ token }: { token: string }) {
               )}
               {messageFor === u.id && (
                 <div className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3">
-                  <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--dim)]">
+                  <label className="flex flex-col gap-1 text-xs font-normal text-[var(--dim)]">
                     Message to {u.name} only — nobody else gets it. It arrives by email and in their bell notifications.
                     <select
                       aria-label="Message template"
@@ -1545,7 +1545,7 @@ function UsersTab({ token }: { token: string }) {
                         setRowOk(null);
                         messageUser.mutate({ userId: u.id });
                       }}
-                      className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                      className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                     >
                       {Icons.send("h-4 w-4")}{" "}
                       {messageUser.isPending ? "Sending…" : "Send message"}
@@ -1746,13 +1746,13 @@ function ManualAdjustPanel({
     invites.isPending ||
     lifetime.isPending;
   const pill =
-    "rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-bold disabled:opacity-60";
+    "rounded-full bg-[var(--surface)] px-3 py-2 text-sm font-semibold disabled:opacity-60";
   const pillDanger =
-    "rounded-full bg-red-500/10 px-3 py-2 text-sm font-bold text-red-600 disabled:opacity-60 dark:text-red-400";
+    "rounded-full bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-600 disabled:opacity-60 dark:text-red-400";
 
   return (
     <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 sm:p-4">
-      <p className="font-display text-sm font-bold">
+      <p className="font-display text-sm font-semibold">
         Check-in &amp; contests — {userName}
       </p>
       <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -1774,7 +1774,7 @@ function ManualAdjustPanel({
       {ok && (
         <p
           role="status"
-          className="mt-2 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]"
+          className="mt-2 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]"
         >
           {ok}
         </p>
@@ -1784,7 +1784,7 @@ function ManualAdjustPanel({
       ) : s ? (
         <div className="mt-3 space-y-4">
           <section>
-            <p className="text-sm font-bold">Weekly Check-in</p>
+            <p className="text-sm font-semibold">Weekly Check-in</p>
             <p className="mt-0.5 text-xs text-[var(--dim)]">
               {s.checkin.waiting
                 ? `Day complete — bonus paid. Next 24-hour window opens ${s.checkin.nextDayStartsAt ? fmtDateTime(s.checkin.nextDayStartsAt) : "soon"}.`
@@ -1854,7 +1854,7 @@ function ManualAdjustPanel({
             </div>
           </section>
           <section>
-            <p className="text-sm font-bold">Daily Contest — today</p>
+            <p className="text-sm font-semibold">Daily Contest — today</p>
             <p className="mt-0.5 text-xs text-[var(--dim)]">
               {`Today (${s.daily.dayKey}): ${fmt(s.daily.earnedCents)} in the Daily Contest (real ${fmt(s.daily.realCents)} + manual ${fmt(s.daily.manualCents)}).`}
             </p>
@@ -1914,7 +1914,7 @@ function ManualAdjustPanel({
             </div>
           </section>
           <section>
-            <p className="text-sm font-bold">
+            <p className="text-sm font-semibold">
               Affiliate Contest — this week
             </p>
             <p className="mt-0.5 text-xs text-[var(--dim)]">
@@ -1980,7 +1980,7 @@ function ManualAdjustPanel({
             </div>
           </section>
           <section>
-            <p className="text-sm font-bold">
+            <p className="text-sm font-semibold">
               Lifetime earnings — Top 100
             </p>
             <p className="mt-0.5 text-xs text-[var(--dim)]">
@@ -2047,7 +2047,7 @@ function ManualAdjustPanel({
           </section>
           {history.data && history.data.adjustments.length > 0 && (
             <section>
-              <p className="text-sm font-bold">Recent adjustments</p>
+              <p className="text-sm font-semibold">Recent adjustments</p>
               <ul className="mt-1 space-y-1 text-xs text-[var(--dim)]">
                 {history.data.adjustments.map((a) => (
                   <li key={a.id}>
@@ -2105,7 +2105,7 @@ function WithdrawalsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Withdrawals</h1>
+      <h1 className="font-display text-2xl font-bold">Withdrawals</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Pay the user first, then Approve — the user sees the new status immediately. Reject
         returns the amount to their balance.
@@ -2118,7 +2118,7 @@ function WithdrawalsTab({ token }: { token: string }) {
             role="tab"
             aria-selected={status === s}
             onClick={() => setStatus(s)}
-            className={`rounded-full px-4 py-2 text-sm font-bold capitalize ring-1 transition ${
+            className={`rounded-full px-4 py-2 text-sm font-semibold capitalize ring-1 transition ${
               status === s ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface)] ring-[var(--border)]"
             }`}
           >
@@ -2138,7 +2138,7 @@ function WithdrawalsTab({ token }: { token: string }) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="font-display text-xl font-extrabold">{fmt(w.amountCents)}</p>
-                  <p className="mt-0.5 text-sm font-semibold">
+                  <p className="mt-0.5 text-sm font-normal">
                     {w.userName} <span className="font-normal text-[var(--dim)]">({w.userCode} · {w.userEmail})</span>
                   </p>
                   <p className="text-xs text-[var(--dim)]">
@@ -2147,11 +2147,11 @@ function WithdrawalsTab({ token }: { token: string }) {
                   </p>
                 </div>
                 <span
-                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
                     w.status === "pending"
                       ? "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]"
                       : w.status === "approved"
-                        ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                        ? "bg-[var(--brand)]/15 text-[#f77419] dark:text-[var(--brand)]"
                         : "bg-red-500/10 text-red-600 dark:text-red-400"
                   }`}
                 >
@@ -2161,8 +2161,8 @@ function WithdrawalsTab({ token }: { token: string }) {
               <dl className="mt-3 grid gap-1.5 rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm sm:grid-cols-2">
                 {Object.entries(w.details).map(([k, v]) => (
                   <div key={k} className="flex gap-2">
-                    <dt className="font-semibold capitalize text-[var(--dim)]">{k}:</dt>
-                    <dd className="break-all font-semibold">{v}</dd>
+                    <dt className="font-normal capitalize text-[var(--dim)]">{k}:</dt>
+                    <dd className="break-all font-normal">{v}</dd>
                   </div>
                 ))}
               </dl>
@@ -2183,7 +2183,7 @@ function WithdrawalsTab({ token }: { token: string }) {
                       setError(null);
                       decide.mutate({ id: w.id, decision: "approved" });
                     }}
-                    className="flex items-center justify-center gap-1.5 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                    className="flex items-center justify-center gap-1.5 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
                   >
                     {Icons.check("h-4 w-4")} Approve
                   </button>
@@ -2194,13 +2194,13 @@ function WithdrawalsTab({ token }: { token: string }) {
                       setError(null);
                       decide.mutate({ id: w.id, decision: "rejected" });
                     }}
-                    className="flex items-center justify-center gap-1.5 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-bold text-red-600 disabled:opacity-60 dark:text-red-400"
+                    className="flex items-center justify-center gap-1.5 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-600 disabled:opacity-60 dark:text-red-400"
                   >
                     {Icons.x("h-4 w-4")} Reject
                   </button>
                 </div>
               ) : (
-                w.adminNote && <p className="mt-2 text-sm"><span className="font-semibold">Your note:</span> {w.adminNote}</p>
+                w.adminNote && <p className="mt-2 text-sm"><span className="font-normal">Your note:</span> {w.adminNote}</p>
               )}
             </li>
           ))}
@@ -2283,7 +2283,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const inputCls =
-    "w-full rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]";
+    "w-full rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-normal ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]";
 
   const list = useQuery({
     queryKey: ["admin-withdraw-methods", token],
@@ -2467,7 +2467,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Withdraw Methods</h1>
+      <h1 className="font-display text-2xl font-bold">Withdraw Methods</h1>
       <p className="mt-1 max-w-xl text-sm text-[var(--dim)]">
         Every withdraw method is listed on this page: the built-in methods
         for each country first, then the extra methods you add. Add a payment
@@ -2479,15 +2479,15 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {notice && (
-        <p role="status" className="mt-3 text-sm font-semibold text-[var(--brand-deep)] dark:text-[var(--brand)]">{notice}</p>
+        <p role="status" className="mt-3 text-sm font-normal text-[#f77419] dark:text-[var(--brand)]">{notice}</p>
       )}
 
       <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5" aria-label="Add a withdraw method">
-        <h2 className="font-display text-base font-extrabold">Add a method</h2>
+        <h2 className="font-display text-base font-bold">Add a method</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <p className="text-sm font-semibold">Countries</p>
-            <label className="mt-1 flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            <p className="text-sm font-normal">Countries</p>
+            <label className="mt-1 flex cursor-pointer items-center gap-2 text-sm font-normal">
               <input
                 type="checkbox"
                 checked={
@@ -2541,7 +2541,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
             </div>
           </div>
           <div>
-            <label htmlFor="wm-label" className="text-sm font-semibold">Method name</label>
+            <label htmlFor="wm-label" className="text-sm font-normal">Method name</label>
             <input
               id="wm-label"
               {...FIELDS.adminAddWithdrawMethod.label}
@@ -2552,7 +2552,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
             />
           </div>
           <div>
-            <label htmlFor="wm-image" className="text-sm font-semibold">Logo image link <span className="font-normal text-[var(--dim)]">(optional)</span></label>
+            <label htmlFor="wm-image" className="text-sm font-normal">Logo image link <span className="font-normal text-[var(--dim)]">(optional)</span></label>
             <input
               id="wm-image"
               {...FIELDS.adminAddWithdrawMethod.imageUrl}
@@ -2569,7 +2569,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
           </div>
         </div>
         <div className="mt-3">
-          <p className="text-sm font-semibold">Details the user must fill in</p>
+          <p className="text-sm font-normal">Details the user must fill in</p>
           <p className="mt-0.5 text-xs text-[var(--dim)]">
             One field per line — all are required when the user withdraws with this method.
           </p>
@@ -2591,7 +2591,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                     type="button"
                     aria-label={`Remove detail field ${i + 1}`}
                     onClick={() => setFieldLabels((prev) => prev.filter((_, j) => j !== i))}
-                    className="shrink-0 rounded-xl px-3 text-sm font-bold text-red-600 ring-1 ring-[var(--border)] dark:text-red-400"
+                    className="shrink-0 rounded-xl px-3 text-sm font-semibold text-red-600 ring-1 ring-[var(--border)] dark:text-red-400"
                   >
                     ✕
                   </button>
@@ -2603,7 +2603,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setFieldLabels((prev) => [...prev, ""])}
-              className="mt-2 rounded-full px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+              className="mt-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
             >
               + Add another field
             </button>
@@ -2613,7 +2613,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
           type="button"
           disabled={add.isPending}
           onClick={submit}
-          className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {add.isPending
             ? "Adding…"
@@ -2623,7 +2623,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         </button>
       </section>
 
-      <h2 className="mt-8 font-display text-lg font-bold">Built-in methods — set per country</h2>
+      <h2 className="mt-8 font-display text-lg font-semibold">Built-in methods — set per country</h2>
       <p className="mt-1 max-w-xl text-sm text-[var(--dim)]">
         Tick which built-in methods each country gets, then Save. The change
         applies at once to <strong className="text-[var(--text)]">every user whose account country matches</strong> —
@@ -2643,12 +2643,12 @@ function WithdrawMethodsTab({ token }: { token: string }) {
             return (
               <div key={g.countryCode} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-display text-base font-extrabold">
+                  <p className="font-display text-base font-bold">
                     {g.countryCode === "DEFAULT" ? "🌍" : flagEmojiFor(g.countryCode)} {g.countryName}{" "}
-                    <span className="text-sm font-bold text-[var(--dim)]">({g.countryCode})</span>
+                    <span className="text-sm font-semibold text-[var(--dim)]">({g.countryCode})</span>
                   </p>
                   {g.overridden && (
-                    <span className="rounded-full bg-[var(--brand)]/15 px-3 py-1 text-xs font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)] dark:text-[var(--brand)]">
+                    <span className="rounded-full bg-[var(--brand)]/15 px-3 py-1 text-xs font-semibold text-[#f77419] ring-1 ring-[var(--border)] dark:text-[var(--brand)]">
                       Customised by you
                     </span>
                   )}
@@ -2675,12 +2675,12 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                           />
                           <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={m.label} />
                           <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-semibold">{m.label}</span>
+                            <span className="block text-sm font-normal">{m.label}</span>
                             <span className="block text-xs text-[var(--dim)]">
                               Asks for: {m.fields.map((f) => f.label).join(" · ")}
                             </span>
                           </span>
-                          <span className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-[var(--border)] ${on ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
+                          <span className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-[var(--border)] ${on ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
                             {on ? "Shown" : "Hidden"}
                           </span>
                         </label>
@@ -2695,12 +2695,12 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                     onClick={() =>
                       saveBuiltins.mutate({ countryCode: g.countryCode, methodIds: picked })
                     }
-                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
                   >
                     {saveBuiltins.isPending ? "Saving…" : `Save ${g.countryName} methods`}
                   </button>
                   {picked.length === 0 && (
-                    <span className="text-xs font-semibold text-red-600 dark:text-red-400">
+                    <span className="text-xs font-normal text-red-600 dark:text-red-400">
                       Tick at least one method before saving.
                     </span>
                   )}
@@ -2709,7 +2709,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                       type="button"
                       disabled={resetBuiltins.isPending}
                       onClick={() => resetBuiltins.mutate({ countryCode: g.countryCode })}
-                      className="rounded-full px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
+                      className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
                     >
                       Reset to site defaults
                     </button>
@@ -2721,16 +2721,16 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         </div>
       )}
 
-      <h2 className="mt-8 font-display text-lg font-bold">Added methods</h2>
+      <h2 className="mt-8 font-display text-lg font-semibold">Added methods</h2>
       {list.isPending ? (
         <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
       ) : groups.size > 0 ? (
         <div className="mt-3 space-y-3">
           {[...groups.entries()].map(([code, methods]) => (
             <div key={code} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-              <p className="font-display text-base font-extrabold">
+              <p className="font-display text-base font-bold">
                 {flagEmojiFor(code)} {methods[0]?.countryName || code}{" "}
-                <span className="text-sm font-bold text-[var(--dim)]">({code})</span>
+                <span className="text-sm font-semibold text-[var(--dim)]">({code})</span>
               </p>
               <ul className="mt-2 divide-y divide-[var(--border)]">
                 {methods.map((m) => (
@@ -2738,7 +2738,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                     <div className="flex flex-wrap items-center gap-3">
                       <MethodLogo methodId={`custom_${m.id}`} imageUrl={m.imageUrl} label={m.label} />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold">{m.label}</span>
+                        <span className="block text-sm font-normal">{m.label}</span>
                         <span className="block text-xs text-[var(--dim)]">
                           Asks for: {m.fields.map((f) => f.label).join(" · ")}
                         </span>
@@ -2753,7 +2753,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             fieldLabels: m.fields.map((f) => f.label),
                           })
                         }
-                        className="rounded-full px-4 py-1.5 text-xs font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                        className="rounded-full px-4 py-1.5 text-xs font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
                       >
                         Edit
                       </button>
@@ -2761,7 +2761,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                         type="button"
                         disabled={remove.isPending}
                         onClick={() => remove.mutate({ id: m.id })}
-                        className="rounded-full px-4 py-1.5 text-xs font-bold text-red-600 ring-1 ring-[var(--border)] transition hover:bg-red-500/10 disabled:opacity-60 dark:text-red-400"
+                        className="rounded-full px-4 py-1.5 text-xs font-semibold text-red-600 ring-1 ring-[var(--border)] transition hover:bg-red-500/10 disabled:opacity-60 dark:text-red-400"
                       >
                         Remove
                       </button>
@@ -2770,7 +2770,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                       <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div>
-                            <label htmlFor={`wm-edit-label-${m.id}`} className="text-sm font-semibold">Method name</label>
+                            <label htmlFor={`wm-edit-label-${m.id}`} className="text-sm font-normal">Method name</label>
                             <input
                               id={`wm-edit-label-${m.id}`}
                               {...FIELDS.adminUpdateWithdrawMethod.label}
@@ -2780,7 +2780,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             />
                           </div>
                           <div>
-                            <label htmlFor={`wm-edit-image-${m.id}`} className="text-sm font-semibold">Logo image link <span className="font-normal text-[var(--dim)]">(blank = no logo)</span></label>
+                            <label htmlFor={`wm-edit-image-${m.id}`} className="text-sm font-normal">Logo image link <span className="font-normal text-[var(--dim)]">(blank = no logo)</span></label>
                             <input
                               id={`wm-edit-image-${m.id}`}
                               {...FIELDS.adminUpdateWithdrawMethod.imageUrl}
@@ -2792,7 +2792,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             />
                           </div>
                         </div>
-                        <p className="mt-3 text-sm font-semibold">Details the user must fill in</p>
+                        <p className="mt-3 text-sm font-normal">Details the user must fill in</p>
                         <div className="mt-2 space-y-2">
                           {editing.fieldLabels.map((f, i) => (
                             <div key={i} className="flex gap-2">
@@ -2818,7 +2818,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                                       fieldLabels: editing.fieldLabels.filter((_, j) => j !== i),
                                     })
                                   }
-                                  className="shrink-0 rounded-xl px-3 text-sm font-bold text-red-600 ring-1 ring-[var(--border)] dark:text-red-400"
+                                  className="shrink-0 rounded-xl px-3 text-sm font-semibold text-red-600 ring-1 ring-[var(--border)] dark:text-red-400"
                                 >
                                   ✕
                                 </button>
@@ -2832,7 +2832,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             onClick={() =>
                               setEditing({ ...editing, fieldLabels: [...editing.fieldLabels, ""] })
                             }
-                            className="mt-2 rounded-full px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+                            className="mt-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
                           >
                             + Add another field
                           </button>
@@ -2842,14 +2842,14 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             type="button"
                             disabled={update.isPending}
                             onClick={() => { setError(null); update.mutate(); }}
-                            className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                            className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                           >
                             {update.isPending ? "Saving…" : "Save changes"}
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditing(null)}
-                            className="rounded-full px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+                            className="rounded-full px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
                           >
                             Cancel
                           </button>
@@ -3002,7 +3002,7 @@ function ContentTab({ token }: { token: string }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-extrabold">Content</h1>
+        <h1 className="font-display text-2xl font-bold">Content</h1>
         <button
           type="button"
           onClick={() => {
@@ -3010,7 +3010,7 @@ function ContentTab({ token }: { token: string }) {
             setOkMsg(null);
             setForm({ ...EMPTY_FORM });
           }}
-          className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-bold text-white"
+          className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-semibold text-white"
         >
           {Icons.plus("h-4 w-4")} Add item
         </button>
@@ -3027,7 +3027,7 @@ function ContentTab({ token }: { token: string }) {
             role="tab"
             aria-selected={kindFilter === k}
             onClick={() => setKindFilter(k)}
-            className={`rounded-full px-4 py-2 text-sm font-bold capitalize ring-1 transition ${
+            className={`rounded-full px-4 py-2 text-sm font-semibold capitalize ring-1 transition ${
               kindFilter === k ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface)] ring-[var(--border)]"
             }`}
           >
@@ -3039,7 +3039,7 @@ function ContentTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{okMsg}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
       {form && (
@@ -3056,10 +3056,10 @@ function ContentTab({ token }: { token: string }) {
             save.mutate(form);
           }}
         >
-          <p className="font-display text-lg font-bold">{form.id ? "Edit item" : "Add item"}</p>
+          <p className="font-display text-lg font-semibold">{form.id ? "Edit item" : "Add item"}</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="ct-kind" className="text-sm font-semibold">Section</label>
+              <label htmlFor="ct-kind" className="text-sm font-normal">Section</label>
               <select
                 id="ct-kind"
                 value={form.kind}
@@ -3082,7 +3082,7 @@ function ContentTab({ token }: { token: string }) {
             </div>
             {(form.kind === "offerwall" || form.kind === "survey") && (
               <div>
-                <label htmlFor="ct-showin" className="text-sm font-semibold">Show in</label>
+                <label htmlFor="ct-showin" className="text-sm font-normal">Show in</label>
                 <select
                   id="ct-showin"
                   {...FIELDS.adminUpsertContent.showIn}
@@ -3100,35 +3100,35 @@ function ContentTab({ token }: { token: string }) {
               </div>
             )}
             <div>
-              <label htmlFor="ct-title" className="text-sm font-semibold">Title</label>
+              <label htmlFor="ct-title" className="text-sm font-normal">Title</label>
               <input id="ct-title" {...FIELDS.adminUpsertContent.title} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={fieldCls} placeholder="e.g. MM Wall" />
             </div>
             <div>
-              <label htmlFor="ct-provider" className="text-sm font-semibold">Provider / partner</label>
+              <label htmlFor="ct-provider" className="text-sm font-normal">Provider / partner</label>
               <input id="ct-provider" {...FIELDS.adminUpsertContent.provider} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} className={fieldCls} placeholder="e.g. MM Wall, Torox, CPX Research" />
             </div>
             <div>
-              <label htmlFor="ct-reward" className="text-sm font-semibold">Reward shown to users ($) <span className="font-normal text-[var(--dim)]">(optional)</span></label>
+              <label htmlFor="ct-reward" className="text-sm font-normal">Reward shown to users ($) <span className="font-normal text-[var(--dim)]">(optional)</span></label>
               <input id="ct-reward" value={form.rewardDollars} onChange={(e) => setForm({ ...form, rewardDollars: e.target.value })} inputMode="decimal" placeholder="e.g. 2.50" className={fieldCls} />
             </div>
             <div className="sm:col-span-2">
-              <label htmlFor="ct-desc" className="text-sm font-semibold">Description</label>
+              <label htmlFor="ct-desc" className="text-sm font-normal">Description</label>
               <textarea id="ct-desc" {...FIELDS.adminUpsertContent.description} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className={fieldCls} placeholder="What does the user do to earn?" />
             </div>
             <div className="sm:col-span-2">
-              <label htmlFor="ct-url" className="text-sm font-semibold">Offer URL <span className="font-normal text-[var(--dim)]">(the partner link, with the user's ID if the partner supports it)</span></label>
+              <label htmlFor="ct-url" className="text-sm font-normal">Offer URL <span className="font-normal text-[var(--dim)]">(the partner link, with the user's ID if the partner supports it)</span></label>
               <input id="ct-url" {...FIELDS.adminUpsertContent.url} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://…" className={fieldCls} />
             </div>
             {(form.kind === "survey" || form.kind === "game") && (
               <div className="sm:col-span-2">
-                <label htmlFor="ct-feed" className="text-sm font-semibold">Items feed URL <span className="font-normal text-[var(--dim)]">(optional — the partner's JSON feed of individual {form.kind === "game" ? "games" : "surveys"}; they list automatically in the {form.kind === "game" ? "Games" : "Surveys"} tab, matched to each user)</span></label>
+                <label htmlFor="ct-feed" className="text-sm font-normal">Items feed URL <span className="font-normal text-[var(--dim)]">(optional — the partner's JSON feed of individual {form.kind === "game" ? "games" : "surveys"}; they list automatically in the {form.kind === "game" ? "Games" : "Surveys"} tab, matched to each user)</span></label>
                 <input id="ct-feed" {...FIELDS.adminUpsertContent.feedUrl} value={form.feedUrl} onChange={(e) => setForm({ ...form, feedUrl: e.target.value })} placeholder="https://…?user_id={user_id}&ip={ip}&country={country}" className={fieldCls} />
                 <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                   Placeholders: {"{user_id}"} = the user's Offer Token, {"{ip}"} = their sign-in IP, {"{country}"} = their country code. Leave empty for partners TapOne already reads directly (TheoremReach, CPX Research, GemiAd games).
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="ct-feed-auth" className="text-sm font-semibold">Feed auth</label>
+                    <label htmlFor="ct-feed-auth" className="text-sm font-normal">Feed auth</label>
                     <select
                       id="ct-feed-auth"
                       value={form.feedAuthKind}
@@ -3140,7 +3140,7 @@ function ContentTab({ token }: { token: string }) {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="ct-feed-secret" className="text-sm font-semibold">
+                    <label htmlFor="ct-feed-secret" className="text-sm font-normal">
                       Feed secret{" "}
                       {form.id !== undefined && (
                         <span className="font-normal text-[var(--dim)]">(leave blank to keep the saved one)</span>
@@ -3149,11 +3149,11 @@ function ContentTab({ token }: { token: string }) {
                     <input id="ct-feed-secret" type="password" autoComplete="off" value={form.feedSecret} onChange={(e) => setForm({ ...form, feedSecret: e.target.value })} className={fieldCls} placeholder="Partner API key for this feed" />
                   </div>
                   <div>
-                    <label htmlFor="ct-feed-category" className="text-sm font-semibold">Category filter (optional)</label>
+                    <label htmlFor="ct-feed-category" className="text-sm font-normal">Category filter (optional)</label>
                     <input id="ct-feed-category" value={form.feedCategory} onChange={(e) => setForm({ ...form, feedCategory: e.target.value })} className={fieldCls} placeholder="e.g. game or survey" />
                   </div>
                   <div>
-                    <label htmlFor="ct-feed-category-mode" className="text-sm font-semibold">Category mode</label>
+                    <label htmlFor="ct-feed-category-mode" className="text-sm font-normal">Category mode</label>
                     <select
                       id="ct-feed-category-mode"
                       value={form.feedCategoryMode}
@@ -3171,21 +3171,21 @@ function ContentTab({ token }: { token: string }) {
               </div>
             )}
             <div>
-              <label htmlFor="ct-img" className="text-sm font-semibold">Image URL <span className="font-normal text-[var(--dim)]">(optional)</span></label>
+              <label htmlFor="ct-img" className="text-sm font-normal">Image URL <span className="font-normal text-[var(--dim)]">(optional)</span></label>
               <input id="ct-img" {...FIELDS.adminUpsertContent.imageUrl} value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} placeholder="https://…" className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="ct-badge" className="text-sm font-semibold">Badge <span className="font-normal text-[var(--dim)]">(optional — small label on the Offerwalls card, e.g. +20%)</span></label>
+              <label htmlFor="ct-badge" className="text-sm font-normal">Badge <span className="font-normal text-[var(--dim)]">(optional — small label on the Offerwalls card, e.g. +20%)</span></label>
               <input id="ct-badge" {...FIELDS.adminUpsertContent.badge} value={form.badge} onChange={(e) => setForm({ ...form, badge: e.target.value })} placeholder="+20%" className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="ct-countries" className="text-sm font-semibold">Countries <span className="font-normal text-[var(--dim)]">(ALL, or codes like PK,US,GB)</span></label>
+              <label htmlFor="ct-countries" className="text-sm font-normal">Countries <span className="font-normal text-[var(--dim)]">(ALL, or codes like PK,US,GB)</span></label>
               <input id="ct-countries" {...FIELDS.adminUpsertContent.countries} value={form.countries} onChange={(e) => setForm({ ...form, countries: e.target.value })} className={fieldCls} />
             </div>
             {form.kind === "game" && (
               <>
                 <div>
-                  <label htmlFor="ct-platform" className="text-sm font-semibold">Platform <span className="font-normal text-[var(--dim)]">(the Games tab filters on this; each visitor's own device is preselected)</span></label>
+                  <label htmlFor="ct-platform" className="text-sm font-normal">Platform <span className="font-normal text-[var(--dim)]">(the Games tab filters on this; each visitor's own device is preselected)</span></label>
                   <select
                     id="ct-platform"
                     value={form.platform}
@@ -3198,7 +3198,7 @@ function ContentTab({ token }: { token: string }) {
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label htmlFor="ct-milestones" className="text-sm font-semibold">Milestones <span className="font-normal text-[var(--dim)]">(one per line: Event | dollars)</span></label>
+                  <label htmlFor="ct-milestones" className="text-sm font-normal">Milestones <span className="font-normal text-[var(--dim)]">(one per line: Event | dollars)</span></label>
                   <textarea
                     id="ct-milestones"
                     value={form.milestonesText}
@@ -3216,25 +3216,25 @@ function ContentTab({ token }: { token: string }) {
               </>
             )}
             <div>
-              <label htmlFor="ct-sort" className="text-sm font-semibold">Sort order</label>
+              <label htmlFor="ct-sort" className="text-sm font-normal">Sort order</label>
               <input id="ct-sort" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: e.target.value })} inputMode="numeric" className={fieldCls} />
             </div>
             <div className="flex flex-wrap items-end gap-5 pb-1">
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
                 <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
                 Active (visible to users)
               </label>
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
                 <input type="checkbox" checked={form.featured} onChange={(e) => setForm({ ...form, featured: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
                 Featured (games: home page)
               </label>
             </div>
           </div>
           <div className="mt-5 flex gap-2">
-            <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60">
+            <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60">
               {save.isPending ? "Saving…" : form.id ? "Save changes" : "Add item"}
             </button>
-            <button type="button" onClick={() => setForm(null)} className="rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-bold">
+            <button type="button" onClick={() => setForm(null)} className="rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold">
               Cancel
             </button>
           </div>
@@ -3248,16 +3248,16 @@ function ContentTab({ token }: { token: string }) {
           {items.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
               <div className="min-w-0 flex-1">
-                <p className="font-display font-bold">
+                <p className="font-display font-semibold">
                   {item.title}{" "}
-                  <span className="ml-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-bold text-[var(--dim)]">
+                  <span className="ml-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
                     {kindLabel[item.kind]}
                   </span>
                   {item.featured && (
-                    <span className="ml-1 rounded-full bg-[var(--gold)]/20 px-2 py-0.5 text-xs font-bold text-[#9a6200] dark:text-[var(--gold)]">Featured</span>
+                    <span className="ml-1 rounded-full bg-[var(--gold)]/20 px-2 py-0.5 text-xs font-semibold text-[#9a6200] dark:text-[var(--gold)]">Featured</span>
                   )}
                   {!item.active && (
-                    <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-600 dark:text-red-400">Hidden</span>
+                    <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600 dark:text-red-400">Hidden</span>
                   )}
                 </p>
                 <p className="truncate text-sm text-[var(--dim)]">
@@ -3269,20 +3269,20 @@ function ContentTab({ token }: { token: string }) {
                   {item.feedUrl ? ` · feed: ${item.feedAuthKind === "bearer" ? "bearer" : "open"}${item.feedSecretSet ? " · feed key set" : ""}${item.feedCategory ? ` · category ${item.feedCategoryMode === "exclude" ? "excludes" : "only"} ${item.feedCategory}` : ""}` : ""}
                 </p>
               </div>
-              <button type="button" onClick={() => setForm(editForm(item))} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold">
+              <button type="button" onClick={() => setForm(editForm(item))} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">
                 {Icons.edit("h-4 w-4")} Edit
               </button>
               {confirmDelete === item.id ? (
                 <span className="flex gap-2">
-                  <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(item.id)} className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+                  <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(item.id)} className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                     Confirm delete
                   </button>
-                  <button type="button" onClick={() => setConfirmDelete(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold">
+                  <button type="button" onClick={() => setConfirmDelete(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">
                     Keep
                   </button>
                 </span>
               ) : (
-                <button type="button" onClick={() => setConfirmDelete(item.id)} className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-4 py-2 text-sm font-bold text-red-600 dark:text-red-400">
+                <button type="button" onClick={() => setConfirmDelete(item.id)} className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-600 dark:text-red-400">
                   {Icons.trash("h-4 w-4")} Remove
                 </button>
               )}
@@ -3344,11 +3344,11 @@ function InboxTab({ token }: { token: string }) {
     const meta = threads.data?.threads.find((t) => t.userId === openUserId);
     return (
       <div>
-        <button type="button" onClick={() => setOpenUserId(null)} className="text-sm font-semibold text-[var(--dim)]">
+        <button type="button" onClick={() => setOpenUserId(null)} className="text-sm font-normal text-[var(--dim)]">
           ← All conversations
         </button>
-        <h1 className="mt-2 font-display text-2xl font-extrabold">
-          {meta?.userName ?? "User"} <span className="text-base font-semibold text-[var(--dim)]">({meta?.userCode ?? ""})</span>
+        <h1 className="mt-2 font-display text-2xl font-bold">
+          {meta?.userName ?? "User"} <span className="text-base font-normal text-[var(--dim)]">({meta?.userCode ?? ""})</span>
         </h1>
         <p className="text-sm text-[var(--dim)]">{meta?.userEmail ?? ""}</p>
         <section className="mt-5 space-y-3" aria-label="Thread">
@@ -3362,14 +3362,14 @@ function InboxTab({ token }: { token: string }) {
                     m.sender === "admin" ? "bg-[var(--brand)] text-white" : "bg-[var(--surface)] ring-1 ring-[var(--border)]"
                   }`}
                 >
-                  {m.subject && <p className="text-sm font-bold">{m.subject}</p>}
+                  {m.subject && <p className="text-sm font-semibold">{m.subject}</p>}
                   <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.body}</p>
                   {m.sender === "user" && m.offerToken && (
-                    <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
+                    <p className="mt-1.5 text-xs font-normal text-[var(--dim)]">
                       Offer Token: {m.offerToken}
                       {thread.data?.userOfferToken &&
                         m.offerToken !== thread.data.userOfferToken && (
-                          <span className="ml-1 font-bold text-amber-600 dark:text-amber-400">
+                          <span className="ml-1 font-semibold text-amber-600 dark:text-amber-400">
                             ⚠ does not match this account's Offer Token ({thread.data.userOfferToken})
                           </span>
                         )}
@@ -3387,8 +3387,8 @@ function InboxTab({ token }: { token: string }) {
                   {m.sender === "user" && (
                     <span className="mt-2 flex flex-wrap items-center gap-2">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          m.status === "approved" ? "bg-green-600 text-white" : "bg-amber-500 text-white"
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          m.status === "approved" ? "bg-[#f77419] text-white" : "bg-amber-500 text-white"
                         }`}
                       >
                         {m.status === "approved" ? "Approved" : "Pending"}
@@ -3398,7 +3398,7 @@ function InboxTab({ token }: { token: string }) {
                           type="button"
                           disabled={approve.isPending}
                           onClick={() => approve.mutate(m.id)}
-                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                          className="rounded-full bg-[#f77419] px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
                         >
                           {approve.isPending ? "Approving…" : "Approve"}
                         </button>
@@ -3425,7 +3425,7 @@ function InboxTab({ token }: { token: string }) {
             send.mutate();
           }}
         >
-          <label htmlFor="adm-reply" className="font-display text-base font-bold">
+          <label htmlFor="adm-reply" className="font-display text-base font-semibold">
             Reply — sent straight to the user's email
           </label>
           <textarea
@@ -3439,7 +3439,7 @@ function InboxTab({ token }: { token: string }) {
           {error && (
             <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
           )}
-          <button type="submit" disabled={send.isPending} className="mt-3 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60">
+          <button type="submit" disabled={send.isPending} className="mt-3 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60">
             {Icons.send("h-4 w-4")} {send.isPending ? "Sending…" : "Send reply"}
           </button>
         </form>
@@ -3449,7 +3449,7 @@ function InboxTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Inbox</h1>
+      <h1 className="font-display text-2xl font-bold">Inbox</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">Help messages from users. Open one to reply — replies are emailed to the user from info@tapone.store.</p>
       {threads.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
@@ -3458,17 +3458,17 @@ function InboxTab({ token }: { token: string }) {
           {threads.data.threads.map((t) => (
             <li key={t.userId}>
               <button type="button" onClick={() => setOpenUserId(t.userId)} className="flex w-full items-center gap-3 py-4 text-left">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-extrabold text-white">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-bold text-white">
                   {t.userName.charAt(0).toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 font-display text-sm font-bold">
+                  <span className="flex items-center gap-2 font-display text-sm font-semibold">
                     {t.userName}
                     {t.unread > 0 && (
-                      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">{t.unread} new</span>
+                      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">{t.unread} new</span>
                     )}
                     {t.pending > 0 && (
-                      <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white">{t.pending} pending</span>
+                      <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold text-white">{t.pending} pending</span>
                     )}
                   </span>
                   <span className="block truncate text-sm text-[var(--dim)]">{t.lastBody}</span>
@@ -3612,7 +3612,7 @@ function LiveChatTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Live Chat</h1>
+      <h1 className="font-display text-2xl font-bold">Live Chat</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         The public chat inside Help — every message from every user, live.
         Reply as Official TapOne, block or unblock users, delete any
@@ -3645,22 +3645,22 @@ function LiveChatTab({ token }: { token: string }) {
                       className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
                     />
                   ) : (
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] avatar-letter font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] avatar-letter font-bold text-[var(--brand)] ring-1 ring-[var(--border)]">
                       {(m.name || "?").slice(0, 1).toUpperCase()}
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-1.5 text-sm">
-                      <span className="font-bold">
+                      <span className="font-semibold">
                         {m.role === "owner" ? "TapOne" : m.name}
                       </span>
                       {m.role === "owner" && (
-                        <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+                        <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
                           ✓ Official TapOne
                         </span>
                       )}
                       {m.role === "manager" && (
-                        <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                        <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                           ✓ Manager
                         </span>
                       )}
@@ -3676,7 +3676,7 @@ function LiveChatTab({ token }: { token: string }) {
                         setDeleteBusy(m.id);
                         deleteMsg.mutate(m.id);
                       }}
-                      className="mt-1 rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                      className="mt-1 rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
                     >
                       Delete
                     </button>
@@ -3698,7 +3698,7 @@ function LiveChatTab({ token }: { token: string }) {
               send.mutate();
             }}
           >
-            <label htmlFor="adm-chat-reply" className="font-display text-base font-bold">
+            <label htmlFor="adm-chat-reply" className="font-display text-base font-semibold">
               Reply as Official TapOne
             </label>
             <textarea
@@ -3717,14 +3717,14 @@ function LiveChatTab({ token }: { token: string }) {
             <button
               type="submit"
               disabled={send.isPending}
-              className="mt-3 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60"
+              className="mt-3 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60"
             >
               {Icons.send("h-4 w-4")} {send.isPending ? "Sending…" : "Send reply"}
             </button>
           </form>
 
           <section className="mt-6" aria-label="Chat users">
-            <h2 className="font-display text-lg font-bold">Chat users</h2>
+            <h2 className="font-display text-lg font-semibold">Chat users</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
               Everyone who has chatted, plus managers and blocked users.
               Blocked users can still read the chat, just not send.
@@ -3748,20 +3748,20 @@ function LiveChatTab({ token }: { token: string }) {
                           className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
                         />
                       ) : (
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-extrabold text-white">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-bold text-white">
                           {p.name.charAt(0).toUpperCase()}
                         </span>
                       )}
                       <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-2 font-display text-sm font-bold">
+                        <span className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold">
                           {p.name}
                           {p.isManager && (
-                            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                               ✓ Manager
                             </span>
                           )}
                           {isBlocked && (
-                            <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                            <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                               Blocked
                               {blockedUntil
                                 ? ` until ${fmtDate(blockedUntil)}`
@@ -3779,7 +3779,7 @@ function LiveChatTab({ token }: { token: string }) {
                               setBusyUser(p.userId);
                               setManager.mutate({ userId: p.userId, isManager: false });
                             }}
-                            className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                            className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
                           >
                             Remove manager
                           </button>
@@ -3791,7 +3791,7 @@ function LiveChatTab({ token }: { token: string }) {
                               setBusyUser(p.userId);
                               setManager.mutate({ userId: p.userId, isManager: true });
                             }}
-                            className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold disabled:opacity-60"
+                            className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
                           >
                             Make manager
                           </button>
@@ -3804,7 +3804,7 @@ function LiveChatTab({ token }: { token: string }) {
                               setBusyUser(p.userId);
                               unblockUser.mutate(p.userId);
                             }}
-                            className="rounded-full bg-green-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                            className="rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                           >
                             Unblock
                           </button>
@@ -3819,7 +3819,7 @@ function LiveChatTab({ token }: { token: string }) {
                                 }))
                               }
                               aria-label="Block length"
-                              className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm font-bold outline-none"
+                              className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm font-semibold outline-none"
                             >
                               <option value="permanent">Permanent</option>
                               <option value="1">1 day</option>
@@ -3837,7 +3837,7 @@ function LiveChatTab({ token }: { token: string }) {
                                   ...(v === "permanent" ? {} : { days: Number(v) }),
                                 });
                               }}
-                              className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                              className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                             >
                               Block
                             </button>
@@ -3866,7 +3866,7 @@ function StatsTab({ token }: { token: string }) {
   const totals = stats.data?.totals;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Challenge stats</h1>
+      <h1 className="font-display text-2xl font-bold">Challenge stats</h1>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Per user: how many challenges and surveys each person has completed
         (counted from credited partner postbacks — survey networks count as
@@ -3884,7 +3884,7 @@ function StatsTab({ token }: { token: string }) {
           ].map(([label, value]) => (
             <div key={label} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
               <p className="font-display text-xl font-extrabold">{value}</p>
-              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{label}</p>
+              <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{label}</p>
             </div>
           ))}
         </div>
@@ -3897,7 +3897,7 @@ function StatsTab({ token }: { token: string }) {
             <li key={u.userId} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="font-display font-bold">
+                  <p className="font-display font-semibold">
                     <span className="text-[var(--dim)]">#{i + 1}</span> {u.flagEmoji ?? "🌍"} {u.name}{" "}
                     <span className="font-normal text-[var(--dim)]">({u.userCode})</span>
                   </p>
@@ -3917,7 +3917,7 @@ function StatsTab({ token }: { token: string }) {
                   ["Referrals", String(u.referrals)],
                 ].map(([k, v]) => (
                   <div key={k}>
-                    <dt className="font-semibold uppercase tracking-wide text-[var(--dim)]">{k}</dt>
+                    <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
                     <dd className="mt-0.5 font-display text-base font-extrabold">{v}</dd>
                   </div>
                 ))}
@@ -4016,7 +4016,7 @@ function CountriesTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Countries — ban / unban</h1>
+      <h1 className="font-display text-2xl font-bold">Countries — ban / unban</h1>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Banning a country stops <strong className="text-[var(--text)]">new account creation</strong> from
         that country completely — anyone signing up from a banned country&apos;s IP sees a clear
@@ -4028,12 +4028,12 @@ function CountriesTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{okMsg}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
       {/* currently banned */}
       <section className="mt-5" aria-label="Banned countries">
-        <h2 className="font-display text-lg font-bold">Banned right now ({banned.length})</h2>
+        <h2 className="font-display text-lg font-semibold">Banned right now ({banned.length})</h2>
         {list.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : banned.length > 0 ? (
@@ -4042,18 +4042,18 @@ function CountriesTab({ token }: { token: string }) {
               <li key={b.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-red-300 dark:ring-red-900">
                 <span className="text-2xl" aria-hidden="true">{b.flagEmoji ?? "🌍"}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-display font-bold">{b.countryName} ({b.countryCode})</span>
+                  <span className="block font-display font-semibold">{b.countryName} ({b.countryCode})</span>
                   <span className="block text-xs text-[var(--dim)]">Banned since {fmtDate(b.createdAt)} · No new signups from here</span>
                 </span>
                 {confirmCode === `unban-${b.countryCode}` ? (
                   <span className="flex gap-2">
-                    <button type="button" disabled={unban.isPending} onClick={() => { setError(null); unban.mutate(b.countryCode); }} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+                    <button type="button" disabled={unban.isPending} onClick={() => { setError(null); unban.mutate(b.countryCode); }} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                       Confirm unban
                     </button>
-                    <button type="button" onClick={() => setConfirmCode(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold">Keep banned</button>
+                    <button type="button" onClick={() => setConfirmCode(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">Keep banned</button>
                   </span>
                 ) : (
-                  <button type="button" onClick={() => setConfirmCode(`unban-${b.countryCode}`)} className="rounded-full bg-[var(--brand)]/15 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                  <button type="button" onClick={() => setConfirmCode(`unban-${b.countryCode}`)} className="rounded-full bg-[var(--brand)]/15 px-4 py-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                     Unban country
                   </button>
                 )}
@@ -4070,29 +4070,29 @@ function CountriesTab({ token }: { token: string }) {
       {/* countries seen from users */}
       {known.length > 0 && (
         <section className="mt-6" aria-label="Countries from your users">
-          <h2 id="countries-list" className="font-display text-lg font-bold">Countries your users come from</h2>
+          <h2 id="countries-list" className="font-display text-lg font-semibold">Countries your users come from</h2>
           <ul className="mt-3 space-y-2.5">
             {known.map((k) => (
               <li key={k.countryCode} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                 <span className="text-2xl" aria-hidden="true">{k.flagEmoji ?? "🌍"}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-display font-bold">
+                  <span className="block font-display font-semibold">
                     {k.countryName} ({k.countryCode})
-                    {k.banned && <span className="ml-2 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-600 dark:text-red-400">BANNED</span>}
+                    {k.banned && <span className="ml-2 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600 dark:text-red-400">BANNED</span>}
                   </span>
                   <span className="block text-xs text-[var(--dim)]">{k.userCount} existing account{k.userCount === 1 ? "" : "s"}</span>
                 </span>
                 {k.banned ? (
-                  <button type="button" disabled={unban.isPending} onClick={() => { setError(null); unban.mutate(k.countryCode); }} className="rounded-full bg-[var(--brand)]/15 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] disabled:opacity-60 dark:text-[var(--brand)]">
+                  <button type="button" disabled={unban.isPending} onClick={() => { setError(null); unban.mutate(k.countryCode); }} className="rounded-full bg-[var(--brand)]/15 px-4 py-2 text-sm font-semibold text-[#f77419] disabled:opacity-60 dark:text-[var(--brand)]">
                     Unban
                   </button>
                 ) : confirmCode === `ban-${k.countryCode}` ? (
                   <span className="flex gap-2">
-                    <button type="button" disabled={ban.isPending} onClick={() => { setError(null); ban.mutate({ countryCode: k.countryCode, countryName: k.countryName, flagEmoji: k.flagEmoji ?? undefined }); }} className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">Confirm ban</button>
-                    <button type="button" onClick={() => setConfirmCode(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold">Cancel</button>
+                    <button type="button" disabled={ban.isPending} onClick={() => { setError(null); ban.mutate({ countryCode: k.countryCode, countryName: k.countryName, flagEmoji: k.flagEmoji ?? undefined }); }} className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">Confirm ban</button>
+                    <button type="button" onClick={() => setConfirmCode(null)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">Cancel</button>
                   </span>
                 ) : (
-                  <button type="button" onClick={() => setConfirmCode(`ban-${k.countryCode}`)} className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-4 py-2 text-sm font-bold text-red-600 dark:text-red-400">
+                  <button type="button" onClick={() => setConfirmCode(`ban-${k.countryCode}`)} className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-600 dark:text-red-400">
                     {Icons.ban("h-4 w-4")} Ban country
                   </button>
                 )}
@@ -4104,7 +4104,7 @@ function CountriesTab({ token }: { token: string }) {
 
       {/* quick ban list */}
       <section className="mt-6" aria-label="Ban a country">
-        <h2 className="font-display text-lg font-bold">Ban a country</h2>
+        <h2 className="font-display text-lg font-semibold">Ban a country</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">Tap a country to ban it, or enter any country below.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {COMMON_COUNTRIES.filter((c) => !bannedCodes.has(c.code)).map((c) => (
@@ -4113,7 +4113,7 @@ function CountriesTab({ token }: { token: string }) {
               type="button"
               disabled={ban.isPending}
               onClick={() => { setError(null); setOkMsg(null); ban.mutate({ countryCode: c.code, countryName: c.name, flagEmoji: c.flag }); }}
-              className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-red-400 disabled:opacity-60"
+              className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-red-400 disabled:opacity-60"
             >
               {c.flag} {c.name}
             </button>
@@ -4138,18 +4138,18 @@ function CountriesTab({ token }: { token: string }) {
           }}
         >
           <div>
-            <label htmlFor="ban-code" className="text-sm font-semibold">Country code</label>
+            <label htmlFor="ban-code" className="text-sm font-normal">Country code</label>
             <input id="ban-code" {...FIELDS.adminBanCountry.countryCode} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="e.g. PK" className={fieldCls} />
           </div>
           <div>
-            <label htmlFor="ban-name" className="text-sm font-semibold">Country name</label>
+            <label htmlFor="ban-name" className="text-sm font-normal">Country name</label>
             <input id="ban-name" {...FIELDS.adminBanCountry.countryName} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Pakistan" className={fieldCls} />
           </div>
           <div>
-            <label htmlFor="ban-flag" className="text-sm font-semibold">Flag emoji <span className="font-normal text-[var(--dim)]">(optional)</span></label>
+            <label htmlFor="ban-flag" className="text-sm font-normal">Flag emoji <span className="font-normal text-[var(--dim)]">(optional)</span></label>
             <input id="ban-flag" {...FIELDS.adminBanCountry.flagEmoji} value={flag} onChange={(e) => setFlag(e.target.value)} placeholder="🇵🇰" className={fieldCls} />
           </div>
-          <button type="submit" disabled={ban.isPending} className="flex items-center justify-center gap-1.5 rounded-full bg-red-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60 sm:col-span-3 sm:w-fit">
+          <button type="submit" disabled={ban.isPending} className="flex items-center justify-center gap-1.5 rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-3 sm:w-fit">
             {Icons.ban("h-4 w-4")} {ban.isPending ? "Banning…" : "Ban this country"}
           </button>
         </form>
@@ -4180,9 +4180,9 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-extrabold">Notifications</h1>
+        <h1 className="font-display text-2xl font-bold">Notifications</h1>
         {list.data && list.data.unreadCount > 0 && (
-          <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(undefined); }} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] disabled:opacity-60">
+          <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(undefined); }} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60">
             Mark all as read ({list.data.unreadCount} new)
           </button>
         )}
@@ -4203,25 +4203,25 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
             <li key={n.id} className={`rounded-2xl bg-[var(--surface)] p-4 ring-1 sm:p-5 ${n.read ? "ring-[var(--border)]" : "ring-[var(--gold)]"}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-extrabold text-white">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-bold text-white">
                     {n.userName.charAt(0).toUpperCase() || "?"}
                   </span>
                   <div className="min-w-0">
-                    <p className="font-display font-bold">
+                    <p className="font-display font-semibold">
                       {n.type === "face_verification" ? <>Face verification — {n.userName}</> : <>New registration — {n.userName}</>}{" "}
-                      {!n.read && <span className="ml-1 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-bold text-[var(--ink)]">NEW</span>}
+                      {!n.read && <span className="ml-1 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">NEW</span>}
                     </p>
                     <p className="break-all text-sm text-[var(--dim)]">{n.userEmail}</p>
                   </div>
                 </div>
                 <span className="flex gap-2">
                   {n.type === "face_verification" && onOpenFaceTab && (
-                    <button type="button" onClick={() => { setError(null); mark.mutate(n.id); onOpenFaceTab(); }} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+                    <button type="button" onClick={() => { setError(null); mark.mutate(n.id); onOpenFaceTab(); }} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                       Review
                     </button>
                   )}
                   {!n.read && (
-                    <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(n.id); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold disabled:opacity-60">
+                    <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(n.id); }} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold disabled:opacity-60">
                       Mark read
                     </button>
                   )}
@@ -4235,8 +4235,8 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
                   [n.type === "face_verification" ? "Submitted" : "Registered", fmtDateTime(n.createdAt)],
                 ].map(([k, v]) => (
                   <div key={k}>
-                    <dt className="font-semibold uppercase tracking-wide text-[var(--dim)]">{k}</dt>
-                    <dd className="mt-0.5 break-all font-semibold">{v}</dd>
+                    <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
+                    <dd className="mt-0.5 break-all font-normal">{v}</dd>
                   </div>
                 ))}
               </dl>
@@ -4320,7 +4320,7 @@ function AnnouncementsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Announcements &amp; Events</h1>
+      <h1 className="font-display text-2xl font-bold">Announcements &amp; Events</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Post once and every user sees it in their notification bell right away — no deploy
         needed. Use “Event” for something coming up, “Announcement” for news.
@@ -4338,7 +4338,7 @@ function AnnouncementsTab({ token }: { token: string }) {
           create.mutate();
         }}
       >
-        <p className="font-display text-base font-bold">📣 Post to all users</p>
+        <p className="font-display text-base font-semibold">📣 Post to all users</p>
         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type">
           {(["announcement", "event"] as const).map((k) => (
             <button
@@ -4346,7 +4346,7 @@ function AnnouncementsTab({ token }: { token: string }) {
               type="button"
               onClick={() => setKind(k)}
               aria-pressed={kind === k}
-              className={`rounded-full px-4 py-2 text-sm font-bold ring-1 ${
+              className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
                 kind === k
                   ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
                   : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
@@ -4357,7 +4357,7 @@ function AnnouncementsTab({ token }: { token: string }) {
           ))}
         </div>
         <div className="mt-3">
-          <label htmlFor="ann-title" className="text-sm font-semibold">
+          <label htmlFor="ann-title" className="text-sm font-normal">
             Title
           </label>
           <input
@@ -4370,7 +4370,7 @@ function AnnouncementsTab({ token }: { token: string }) {
           />
         </div>
         <div className="mt-3">
-          <label htmlFor="ann-body" className="text-sm font-semibold">
+          <label htmlFor="ann-body" className="text-sm font-normal">
             Message
           </label>
           <textarea
@@ -4389,7 +4389,7 @@ function AnnouncementsTab({ token }: { token: string }) {
         <button
           type="submit"
           disabled={create.isPending}
-          className="mt-4 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="mt-4 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {Icons.send("h-4 w-4")} {create.isPending ? "Posting…" : "Post to all users"}
         </button>
@@ -4420,7 +4420,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                         type="button"
                         onClick={() => setEditKind(k)}
                         aria-pressed={editKind === k}
-                        className={`rounded-full px-4 py-2 text-sm font-bold ring-1 ${
+                        className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
                           editKind === k
                             ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
                             : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
@@ -4449,14 +4449,14 @@ function AnnouncementsTab({ token }: { token: string }) {
                     <button
                       type="submit"
                       disabled={update.isPending}
-                      className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white disabled:opacity-60"
+                      className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white disabled:opacity-60"
                     >
                       {update.isPending ? "Saving…" : "Save changes"}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
-                      className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-bold"
+                      className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold"
                     >
                       Cancel
                     </button>
@@ -4466,9 +4466,9 @@ function AnnouncementsTab({ token }: { token: string }) {
                 <>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="flex flex-wrap items-center gap-2 font-display font-bold">
+                      <p className="flex flex-wrap items-center gap-2 font-display font-semibold">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
                             a.kind === "event"
                               ? "bg-[var(--gold)] text-[var(--ink)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
@@ -4493,7 +4493,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                           setEditTitle(a.title);
                           setEditBody(a.body);
                         }}
-                        className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold"
+                        className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                       >
                         Edit
                       </button>
@@ -4503,7 +4503,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                         onClick={() => {
                           if (window.confirm("Delete this post for all users?")) remove.mutate(a.id);
                         }}
-                        className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                        className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                       >
                         Delete
                       </button>
@@ -4593,7 +4593,7 @@ function PostbacksTab({ token }: { token: string }) {
   }, []);
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Postbacks</h1>
+      <h1 className="font-display text-2xl font-bold">Postbacks</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Every conversion partners send, credited to the user.
       </p>
@@ -4604,8 +4604,8 @@ function PostbacksTab({ token }: { token: string }) {
           {list.data.postbacks.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--surface)] px-4 py-3.5 ring-1 ring-[var(--border)]">
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold">
-                  {p.network || "Partner"} · <span className="font-mono font-semibold">{p.txnId}</span>
+                <p className="truncate text-sm font-semibold">
+                  {p.network || "Partner"} · <span className="font-mono font-normal">{p.txnId}</span>
                 </p>
                 <p className="text-xs text-[var(--dim)]">
                   User {p.userCode ?? "unknown"} · {fmtDateTime(p.createdAt)}
@@ -4615,7 +4615,7 @@ function PostbacksTab({ token }: { token: string }) {
                 <p className="font-display text-sm font-bold">
                   payout ${p.payout.toFixed(2)} → credited {fmt(p.creditedCents)}
                 </p>
-                <p className={`text-xs font-bold ${p.status === "credited" ? "text-[var(--brand-deep)] dark:text-[var(--brand)]" : "text-[#9a6200] dark:text-[var(--gold)]"}`}>
+                <p className={`text-xs font-semibold ${p.status === "credited" ? "text-[#f77419] dark:text-[var(--brand)]" : "text-[#9a6200] dark:text-[var(--gold)]"}`}>
                   {p.status}
                 </p>
               </div>
@@ -4711,15 +4711,15 @@ function SurveysInventoryTab({ token }: { token: string }) {
   if (q.isPending)
     return (
       <div>
-        <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
+        <h1 className="font-display text-2xl font-bold">Surveys inventory</h1>
         <p className="mt-4 text-sm text-[var(--dim)]">Loading inventory…</p>
       </div>
     );
   if (q.isError || !q.data)
     return (
       <div>
-        <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
-        <p className="mt-4 text-sm font-semibold text-red-600">Could not load the inventory.</p>
+        <h1 className="font-display text-2xl font-bold">Surveys inventory</h1>
+        <p className="mt-4 text-sm font-normal text-red-600">Could not load the inventory.</p>
       </div>
     );
   const data = q.data;
@@ -4729,7 +4729,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
     active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Surveys inventory</h1>
+      <h1 className="font-display text-2xl font-bold">Surveys inventory</h1>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Which surveys are available right now, per country — how many, which ones, and the total
         price for one user — from the live feeds only. Each survey partner has its own view —
@@ -4740,7 +4740,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
         type="button"
         onClick={() => void q.refetch()}
         disabled={q.isFetching}
-        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
       >
         Refresh
       </button>
@@ -4757,7 +4757,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
                 setSourceKey(src.key);
                 setCountryCode(null);
               }}
-              className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+              className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
                 active?.key === src.key
                   ? "bg-[var(--brand)] text-white"
                   : "bg-[var(--surface-2)] text-[var(--dim)] ring-1 ring-[var(--border)] hover:text-[var(--text)]"
@@ -4770,14 +4770,14 @@ function SurveysInventoryTab({ token }: { token: string }) {
       )}
       {active && !active.hasFeed && (
         <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
-          <h2 className="font-display text-lg font-bold">{active.name}</h2>
+          <h2 className="font-display text-lg font-semibold">{active.name}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
         </section>
       )}
       {active && active.hasFeed && (
         <>
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
-            <h2 className="font-display text-lg font-bold">{active.name} — per country</h2>
+            <h2 className="font-display text-lg font-semibold">{active.name} — per country</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
               {active.count} surveys · {fmt(active.totalCents)} total for one user ·{" "}
               {active.countries.length >= data.countriesTotal
@@ -4793,11 +4793,11 @@ function SurveysInventoryTab({ token }: { token: string }) {
                       onClick={() => setCountryCode(c.countryCode)}
                       className={`flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left ring-1 ring-[var(--border)] ${
                         activeCountry?.countryCode === c.countryCode
-                          ? "bg-[var(--brand)]/10 font-bold"
+                          ? "bg-[var(--brand)]/10 font-semibold"
                           : "bg-[var(--surface-2)]"
                       }`}
                     >
-                      <span className="text-sm font-bold">
+                      <span className="text-sm font-semibold">
                         {inventoryCountryName(c.countryCode)} ({c.countryCode})
                       </span>
                       <span className="text-sm text-[var(--dim)]">
@@ -4806,7 +4806,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
                     </button>
                   ) : (
                     <span className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-                      <span className="text-sm font-bold">
+                      <span className="text-sm font-semibold">
                         {inventoryCountryName(c.countryCode)} ({c.countryCode})
                       </span>
                       <span className="text-sm text-[var(--dim)]">
@@ -4820,7 +4820,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
           </section>
           {activeCountry && activeCountry.items.length > 0 && (
             <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} surveys`}>
-              <h2 className="font-display text-lg font-bold">
+              <h2 className="font-display text-lg font-semibold">
                 {inventoryCountryName(activeCountry.countryCode)} — {activeCountry.count} surveys, {fmt(activeCountry.totalCents)} total
               </h2>
               <ul className="mt-3 space-y-2">
@@ -4832,7 +4832,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
                       <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
                     )}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold">{it.title}</span>
+                      <span className="block truncate text-sm font-semibold">{it.title}</span>
                       <span className="block text-xs text-[var(--dim)]">{fmt(it.payoutCents)}</span>
                     </span>
                   </li>
@@ -4856,15 +4856,15 @@ function GamesInventoryTab({ token }: { token: string }) {
   if (q.isPending)
     return (
       <div>
-        <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
+        <h1 className="font-display text-2xl font-bold">Games inventory</h1>
         <p className="mt-4 text-sm text-[var(--dim)]">Loading inventory…</p>
       </div>
     );
   if (q.isError || !q.data)
     return (
       <div>
-        <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
-        <p className="mt-4 text-sm font-semibold text-red-600">Could not load the inventory.</p>
+        <h1 className="font-display text-2xl font-bold">Games inventory</h1>
+        <p className="mt-4 text-sm font-normal text-red-600">Could not load the inventory.</p>
       </div>
     );
   const data = q.data;
@@ -4874,7 +4874,7 @@ function GamesInventoryTab({ token }: { token: string }) {
     active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Games inventory</h1>
+      <h1 className="font-display text-2xl font-bold">Games inventory</h1>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Which games are available right now, per country — how many, which ones, and their prices —
         split by offerwall, each in its own view. A partner with no per-country game feed shows an
@@ -4884,7 +4884,7 @@ function GamesInventoryTab({ token }: { token: string }) {
         type="button"
         onClick={() => void q.refetch()}
         disabled={q.isFetching}
-        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+        className="mt-4 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
       >
         Refresh
       </button>
@@ -4901,7 +4901,7 @@ function GamesInventoryTab({ token }: { token: string }) {
                 setPartnerKey(pr.key);
                 setCountryCode(null);
               }}
-              className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+              className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
                 active?.key === pr.key
                   ? "bg-[var(--brand)] text-white"
                   : "bg-[var(--surface-2)] text-[var(--dim)] ring-1 ring-[var(--border)] hover:text-[var(--text)]"
@@ -4914,14 +4914,14 @@ function GamesInventoryTab({ token }: { token: string }) {
       )}
       {active && !active.hasFeed && (
         <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
-          <h2 className="font-display text-lg font-bold">{active.name}</h2>
+          <h2 className="font-display text-lg font-semibold">{active.name}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
         </section>
       )}
       {active && active.hasFeed && (
         <>
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
-            <h2 className="font-display text-lg font-bold">{active.name} — per country</h2>
+            <h2 className="font-display text-lg font-semibold">{active.name} — per country</h2>
             <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
               {active.byCountry.map((c) => (
                 <li key={c.countryCode}>
@@ -4930,11 +4930,11 @@ function GamesInventoryTab({ token }: { token: string }) {
                     onClick={() => setCountryCode(c.countryCode)}
                     className={`flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left ring-1 ring-[var(--border)] ${
                       activeCountry?.countryCode === c.countryCode
-                        ? "bg-[var(--brand)]/10 font-bold"
+                        ? "bg-[var(--brand)]/10 font-semibold"
                         : "bg-[var(--surface-2)]"
                     }`}
                   >
-                    <span className="text-sm font-bold">
+                    <span className="text-sm font-semibold">
                       {inventoryCountryName(c.countryCode)} ({c.countryCode})
                     </span>
                     <span className="text-sm text-[var(--dim)]">
@@ -4947,7 +4947,7 @@ function GamesInventoryTab({ token }: { token: string }) {
           </section>
           {activeCountry && (
             <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} games`}>
-              <h2 className="font-display text-lg font-bold">
+              <h2 className="font-display text-lg font-semibold">
                 {inventoryCountryName(activeCountry.countryCode)} — {activeCountry.count} games, {fmt(activeCountry.totalCents)} total
               </h2>
               <ul className="mt-3 space-y-2">
@@ -4959,7 +4959,7 @@ function GamesInventoryTab({ token }: { token: string }) {
                       <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
                     )}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold">{it.title}</span>
+                      <span className="block truncate text-sm font-semibold">{it.title}</span>
                       <span className="block text-xs text-[var(--dim)]">{fmt(it.payoutCents)}</span>
                     </span>
                   </li>
@@ -5101,7 +5101,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-extrabold">Partner Callbacks</h1>
+        <h1 className="font-display text-2xl font-bold">Partner Callbacks</h1>
         <button
           type="button"
           onClick={() => {
@@ -5110,7 +5110,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             setKeyTouched(false);
             setForm({ ...EMPTY_PARTNER_FORM });
           }}
-          className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-bold text-white"
+          className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-semibold text-white"
         >
           {Icons.plus("h-4 w-4")} Add partner
         </button>
@@ -5129,10 +5129,10 @@ function PartnerCallbacksTab({ token }: { token: string }) {
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         The user ID a partner sends back must be the one from the user&apos;s offer
         link — their <strong className="text-[var(--text)]">Offer Token</strong> (the{" "}
-        <code className="font-semibold text-[var(--text)]">{"{user_id}"}</code> in the
+        <code className="font-normal text-[var(--text)]">{"{user_id}"}</code> in the
         partner link you add under Offerwalls / Surveys / Games). For an HMAC partner,
         the signature is the lowercase hex HMAC of every other parameter sorted by
-        name and joined as <code className="font-semibold text-[var(--text)]">name=value&amp;name=value</code> —
+        name and joined as <code className="font-normal text-[var(--text)]">name=value&amp;name=value</code> —
         unless the partner signs the <em>user:transaction:amount</em> format instead,
         in which case pick that format when you add it.
       </p>
@@ -5141,7 +5141,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {notice && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{notice}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{notice}</p>
       )}
 
       {form && (
@@ -5154,10 +5154,10 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             save.mutate(form);
           }}
         >
-          <p className="font-display text-lg font-bold">{form.id ? "Edit partner" : "Add partner"}</p>
+          <p className="font-display text-lg font-semibold">{form.id ? "Edit partner" : "Add partner"}</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="pc-name" className="text-sm font-semibold">Partner name</label>
+              <label htmlFor="pc-name" className="text-sm font-normal">Partner name</label>
               <input
                 id="pc-name"
                 {...FIELDS.adminUpsertPartnerCallback.name}
@@ -5175,7 +5175,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               />
             </div>
             <div>
-              <label htmlFor="pc-key" className="text-sm font-semibold">Callback key <span className="font-normal text-[var(--dim)]">(end of the callback address)</span></label>
+              <label htmlFor="pc-key" className="text-sm font-normal">Callback key <span className="font-normal text-[var(--dim)]">(end of the callback address)</span></label>
               <input
                 id="pc-key"
                 {...FIELDS.adminUpsertPartnerCallback.key}
@@ -5189,21 +5189,21 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               />
             </div>
             <div>
-              <label htmlFor="pc-user-param" className="text-sm font-semibold">User ID parameter name</label>
+              <label htmlFor="pc-user-param" className="text-sm font-normal">User ID parameter name</label>
               <input id="pc-user-param" {...FIELDS.adminUpsertPartnerCallback.userParam} value={form.userParam} onChange={(e) => setForm({ ...form, userParam: e.target.value })} className={fieldCls} placeholder="e.g. user_id" />
               <p className="mt-1 text-xs text-[var(--dim)]">The parameter that carries the user&apos;s Offer Token.</p>
             </div>
             <div>
-              <label htmlFor="pc-txn-param" className="text-sm font-semibold">Transaction ID parameter name</label>
+              <label htmlFor="pc-txn-param" className="text-sm font-normal">Transaction ID parameter name</label>
               <input id="pc-txn-param" {...FIELDS.adminUpsertPartnerCallback.txnParam} value={form.txnParam} onChange={(e) => setForm({ ...form, txnParam: e.target.value })} className={fieldCls} placeholder="e.g. txn_id" />
               <p className="mt-1 text-xs text-[var(--dim)]">The partner&apos;s unique ID per conversion — this is what stops double credit.</p>
             </div>
             <div>
-              <label htmlFor="pc-payout-param" className="text-sm font-semibold">Payout parameter name</label>
+              <label htmlFor="pc-payout-param" className="text-sm font-normal">Payout parameter name</label>
               <input id="pc-payout-param" {...FIELDS.adminUpsertPartnerCallback.payoutParam} value={form.payoutParam} onChange={(e) => setForm({ ...form, payoutParam: e.target.value })} className={fieldCls} placeholder="e.g. payout" />
             </div>
             <div>
-              <label htmlFor="pc-payout-unit" className="text-sm font-semibold">Payout arrives as</label>
+              <label htmlFor="pc-payout-unit" className="text-sm font-normal">Payout arrives as</label>
               <select
                 id="pc-payout-unit"
                 value={form.payoutInCents ? "cents" : "dollars"}
@@ -5215,7 +5215,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               </select>
             </div>
             <div>
-              <label htmlFor="pc-payout-divisor" className="text-sm font-semibold">Units per $1 <span className="font-normal text-[var(--dim)]">(1 = payout is already dollars)</span></label>
+              <label htmlFor="pc-payout-divisor" className="text-sm font-normal">Units per $1 <span className="font-normal text-[var(--dim)]">(1 = payout is already dollars)</span></label>
               <input
                 id="pc-payout-divisor"
                 {...FIELDS.adminUpsertPartnerCallback.payoutDivisor}
@@ -5231,7 +5231,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               <p className="mt-1 text-xs text-[var(--dim)]">How many payout units make $1 — e.g. 1000 for a wall that prices in 1000 units per $1.</p>
             </div>
             <div>
-              <label htmlFor="pc-auth" className="text-sm font-semibold">Signature / secret check</label>
+              <label htmlFor="pc-auth" className="text-sm font-normal">Signature / secret check</label>
               <select
                 id="pc-auth"
                 value={form.authMethod}
@@ -5261,7 +5261,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               <>
                 {(form.authMethod === "hmac_sha1" || form.authMethod === "hmac_sha256") && (
                   <div>
-                    <label htmlFor="pc-sig-format" className="text-sm font-semibold">Signature format</label>
+                    <label htmlFor="pc-sig-format" className="text-sm font-normal">Signature format</label>
                     <select
                       id="pc-sig-format"
                       value={form.sigFormat}
@@ -5275,18 +5275,18 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                     <p className="mt-1 text-xs text-[var(--dim)]">Pick the one the partner&apos;s docs describe — the colon format signs the three values joined with colons. A partner with a different order uses Custom template below — no code change needed.</p>
                     {form.sigFormat === "custom" && (
                       <div className="mt-3">
-                        <label htmlFor="pc-sig-template" className="text-sm font-semibold">Signature template</label>
+                        <label htmlFor="pc-sig-template" className="text-sm font-normal">Signature template</label>
                         <input id="pc-sig-template" value={form.sigTemplate} onChange={(e) => setForm({ ...form, sigTemplate: e.target.value })} className={fieldCls} placeholder="{tx}:{user}:{amount}:{status}" />
                         <p className="mt-1 text-xs text-[var(--dim)]">Use {"{user}"} {"{tx}"} {"{amount}"} {"{status}"} or any parameter name above in braces, joined exactly as the partner&apos;s docs show. Values are used exactly as received.</p>
                       </div>
                     )}
                     <div className="mt-3 grid grid-cols-2 gap-3">
                       <div>
-                        <label htmlFor="pc-status-param" className="text-sm font-semibold">Status parameter (optional)</label>
+                        <label htmlFor="pc-status-param" className="text-sm font-normal">Status parameter (optional)</label>
                         <input id="pc-status-param" value={form.statusParam} onChange={(e) => setForm({ ...form, statusParam: e.target.value })} className={fieldCls} placeholder="e.g. status" />
                       </div>
                       <div>
-                        <label htmlFor="pc-status-credit" className="text-sm font-semibold">Status value that credits</label>
+                        <label htmlFor="pc-status-credit" className="text-sm font-normal">Status value that credits</label>
                         <input id="pc-status-credit" value={form.statusCreditValue} onChange={(e) => setForm({ ...form, statusCreditValue: e.target.value })} className={fieldCls} placeholder="1" />
                       </div>
                     </div>
@@ -5294,11 +5294,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                   </div>
                 )}
                 <div>
-                  <label htmlFor="pc-secret-param" className="text-sm font-semibold">Secret / signature parameter name</label>
+                  <label htmlFor="pc-secret-param" className="text-sm font-normal">Secret / signature parameter name</label>
                   <input id="pc-secret-param" {...FIELDS.adminUpsertPartnerCallback.secretParam} value={form.secretParam} onChange={(e) => setForm({ ...form, secretParam: e.target.value })} className={fieldCls} placeholder={form.authMethod === "secret" ? "e.g. secret" : "e.g. signature"} />
                 </div>
                 <div>
-                  <label htmlFor="pc-secret" className="text-sm font-semibold">
+                  <label htmlFor="pc-secret" className="text-sm font-normal">
                     Secret value{" "}
                     {form.id !== null && (
                       <span className="font-normal text-[var(--dim)]">(leave blank to keep the saved one)</span>
@@ -5309,7 +5309,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               </>
             )}
             <div>
-              <label htmlFor="pc-link-salt" className="text-sm font-semibold">
+              <label htmlFor="pc-link-salt" className="text-sm font-normal">
                 Wall link salt{" "}
                 {form.id !== null && (
                   <span className="font-normal text-[var(--dim)]">(leave blank to keep the saved one)</span>
@@ -5319,11 +5319,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
               <p className="mt-1 text-xs text-[var(--dim)]">Optional. When set, each user&apos;s wall link is signed HMAC-SHA256(salt, user Offer Token) and sent as the parameter below, so the partner&apos;s hash check can stay on. Leave blank for an unsigned link.</p>
             </div>
             <div>
-              <label htmlFor="pc-link-param" className="text-sm font-semibold">Wall link signature parameter</label>
+              <label htmlFor="pc-link-param" className="text-sm font-normal">Wall link signature parameter</label>
               <input id="pc-link-param" value={form.linkHashParam} onChange={(e) => setForm({ ...form, linkHashParam: e.target.value })} className={fieldCls} placeholder="hash" />
             </div>
             <div className="flex items-end pb-1">
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
                 <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
                 Active (callbacks credit)
               </label>
@@ -5331,19 +5331,19 @@ function PartnerCallbacksTab({ token }: { token: string }) {
           </div>
 
           <div className="mt-5">
-            <p className="text-sm font-semibold">Callback address for this partner</p>
+            <p className="text-sm font-normal">Callback address for this partner</p>
             <p className="mt-1.5 overflow-x-auto rounded-xl bg-[var(--ink)] px-4 py-3 font-mono text-xs leading-relaxed whitespace-nowrap text-[#7ee2b8]">
               {partnerCallbackUrl(origin, form)}
             </p>
             <p className="mt-1.5 text-xs text-[var(--dim)]">
               Paste this into the partner&apos;s dashboard, keeping the{" "}
-              <code className="font-semibold">{"{...}"}</code> parts as they are — the
+              <code className="font-normal">{"{...}"}</code> parts as they are — the
               partner replaces them with real values on every conversion.
             </p>
           </div>
 
           <div className="mt-5 flex gap-2">
-            <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60">
+            <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60">
               {save.isPending ? "Saving…" : form.id ? "Save changes" : "Add partner"}
             </button>
             <button
@@ -5352,7 +5352,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                 setForm(null);
                 setKeyTouched(false);
               }}
-              className="rounded-full bg-[var(--surface-2)] px-6 py-2.5 font-display text-sm font-bold text-[var(--dim)]"
+              className="rounded-full bg-[var(--surface-2)] px-6 py-2.5 font-display text-sm font-semibold text-[var(--dim)]"
             >
               Cancel
             </button>
@@ -5368,31 +5368,31 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             <li key={p.id} className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-display text-base font-bold">
+                  <p className="font-display text-base font-semibold">
                     {p.name}{" "}
-                    <span className={`ml-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${p.active ? "bg-[var(--pill)] text-[var(--brand-deep)] dark:text-[var(--brand)]" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
+                    <span className={`ml-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${p.active ? "bg-[#fff3e5] text-[#f77419] dark:text-[var(--brand)]" : "bg-[var(--surface-2)] text-[var(--dim)]"}`}>
                       {p.active ? "Active" : "Off"}
                     </span>
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                    User ID in <code className="font-semibold text-[var(--text)]">{p.userParam}</code> ·
-                    transaction in <code className="font-semibold text-[var(--text)]">{p.txnParam}</code> ·
-                    payout in <code className="font-semibold text-[var(--text)]">{p.payoutParam}</code> ({p.payoutInCents ? "cents" : "dollars"}
+                    User ID in <code className="font-normal text-[var(--text)]">{p.userParam}</code> ·
+                    transaction in <code className="font-normal text-[var(--text)]">{p.txnParam}</code> ·
+                    payout in <code className="font-normal text-[var(--text)]">{p.payoutParam}</code> ({p.payoutInCents ? "cents" : "dollars"}
                     {p.payoutDivisor !== 1 ? `, ${p.payoutDivisor} units per $1` : ""}) ·{" "}
                     {AUTH_METHOD_LABELS[p.authMethod]}
                     {(p.authMethod === "hmac_sha1" || p.authMethod === "hmac_sha256") && (
                       <> ({SIG_FORMAT_LABELS[p.sigFormat]})</>
                     )}
                     {p.sigFormat === "custom" && p.sigTemplate && (
-                      <> · template <code className="font-semibold text-[var(--text)]">{p.sigTemplate}</code></>
+                      <> · template <code className="font-normal text-[var(--text)]">{p.sigTemplate}</code></>
                     )}
                     {p.statusParam && (
-                      <> · status <code className="font-semibold text-[var(--text)]">{p.statusParam}</code>={p.statusCreditValue} credits</>
+                      <> · status <code className="font-normal text-[var(--text)]">{p.statusParam}</code>={p.statusCreditValue} credits</>
                     )}
                     {p.linkHashSaltSet && <> · wall link signed</>}
                     {p.authMethod !== "none" && (
                       <>
-                        {" "}in <code className="font-semibold text-[var(--text)]">{p.secretParam}</code> ·{" "}
+                        {" "}in <code className="font-normal text-[var(--text)]">{p.secretParam}</code> ·{" "}
                         {p.secretSet ? "secret saved" : "NO SECRET SAVED — callbacks will be refused"}
                       </>
                     )}
@@ -5402,7 +5402,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                   <button
                     type="button"
                     onClick={() => startEdit(p)}
-                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-bold text-[var(--dim)] transition hover:text-[var(--text)]"
+                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold text-[var(--dim)] transition hover:text-[var(--text)]"
                   >
                     Edit
                   </button>
@@ -5410,7 +5410,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                     type="button"
                     disabled={setActive.isPending}
                     onClick={() => setActive.mutate({ id: p.id, active: !p.active })}
-                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-bold text-[var(--dim)] transition hover:text-[var(--text)] disabled:opacity-60"
+                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold text-[var(--dim)] transition hover:text-[var(--text)] disabled:opacity-60"
                   >
                     {p.active ? "Switch off" : "Switch on"}
                   </button>
@@ -5418,7 +5418,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                     type="button"
                     disabled={remove.isPending}
                     onClick={() => remove.mutate({ id: p.id })}
-                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-bold text-red-600 transition hover:text-red-700 disabled:opacity-60 dark:text-red-400"
+                    className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold text-red-600 transition hover:text-red-700 disabled:opacity-60 dark:text-red-400"
                   >
                     Remove
                   </button>
@@ -5488,7 +5488,7 @@ function ProofRewardsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Proof Rewards</h1>
+      <h1 className="font-display text-2xl font-bold">Proof Rewards</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         One-time proof rewards from the Redeem Code section. Check the
         screenshot, then Approve to pay the reward in full (the amount
@@ -5519,15 +5519,15 @@ function ProofRewardsTab({ token }: { token: string }) {
               className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]"
             >
               <p className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-bold">{s.userName}</span>
+                <span className="font-semibold">{s.userName}</span>
                 <span className="text-[var(--dim)]">{s.userEmail}</span>
                 <span
                   className={
                     s.status === "approved"
-                      ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                      ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-semibold text-[#f77419] dark:text-[var(--brand)]"
                       : s.status === "rejected"
-                        ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-600 dark:text-red-400"
-                        : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-bold text-[#9a6200] dark:text-[var(--gold)]"
+                        ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400"
+                        : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-semibold text-[#9a6200] dark:text-[var(--gold)]"
                   }
                 >
                   {s.status === "approved"
@@ -5541,7 +5541,7 @@ function ProofRewardsTab({ token }: { token: string }) {
                 </span>
               </p>
               <p className="mt-1 text-sm">
-                <span className="font-semibold">
+                <span className="font-normal">
                   {s.kind === "facebook_follow"
                     ? "Facebook follow"
                     : "Trustpilot review"}
@@ -5569,7 +5569,7 @@ function ProofRewardsTab({ token }: { token: string }) {
                       setBusyId(s.id);
                       decide.mutate({ id: s.id, decision: "approved" });
                     }}
-                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                   >
                     Approve
                   </button>
@@ -5580,7 +5580,7 @@ function ProofRewardsTab({ token }: { token: string }) {
                       setBusyId(s.id);
                       decide.mutate({ id: s.id, decision: "rejected" });
                     }}
-                    className="rounded-full bg-red-500/10 px-5 py-2 text-sm font-bold text-red-600 ring-1 ring-red-500/30 transition hover:bg-red-500/20 disabled:opacity-60 dark:text-red-400"
+                    className="rounded-full bg-red-500/10 px-5 py-2 text-sm font-semibold text-red-600 ring-1 ring-red-500/30 transition hover:bg-red-500/20 disabled:opacity-60 dark:text-red-400"
                   >
                     Reject
                   </button>
@@ -5661,7 +5661,7 @@ function FaceVerificationTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Face verification</h1>
+      <h1 className="font-display text-2xl font-bold">Face verification</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Face scans for the withdrawal check. Approve once and that user is
         verified forever; Reject sends the withdrawal amount back to their
@@ -5673,14 +5673,14 @@ function FaceVerificationTab({ token }: { token: string }) {
       <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]" aria-label="Face verification on/off">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="font-display font-bold">Face verification</p>
+            <p className="font-display font-semibold">Face verification</p>
             <p className="text-sm text-[var(--dim)]">
               {shownEnabled
                 ? "ON — every unverified user must complete a face scan at their next withdrawal."
                 : "OFF — no user is asked for a face scan. Withdrawals held for a scan go back to the normal queue."}
             </p>
           </div>
-          <label className="flex cursor-pointer items-center gap-2 text-sm font-bold">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
             <input
               type="checkbox"
               checked={shownEnabled}
@@ -5717,12 +5717,12 @@ function FaceVerificationTab({ token }: { token: string }) {
                   {item.userPictureUrl ? (
                     <img src={item.userPictureUrl} alt="" className="h-11 w-11 rounded-full object-cover" />
                   ) : (
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] text-lg font-extrabold text-white">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] text-lg font-bold text-white">
                       {item.userName.charAt(0).toUpperCase() || "?"}
                     </span>
                   )}
                   <div className="min-w-0">
-                    <p className="font-display font-bold">{item.userName}</p>
+                    <p className="font-display font-semibold">{item.userName}</p>
                     <p className="break-all text-sm text-[var(--dim)]">{item.userEmail}</p>
                     <p className="text-xs text-[var(--dim)]">
                       {item.withdrawalAmountCents != null ? `Withdrawal ${fmt(item.withdrawalAmountCents)} · ` : ""}
@@ -5730,7 +5730,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                     </p>
                   </div>
                 </div>
-                <span className={item.status === "approved" ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]" : item.status === "rejected" ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-600 dark:text-red-400" : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-bold text-[#9a6200] dark:text-[var(--gold)]"}>
+                <span className={item.status === "approved" ? "rounded-full bg-[var(--brand)]/15 px-2.5 py-1 text-xs font-semibold text-[#f77419] dark:text-[var(--brand)]" : item.status === "rejected" ? "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400" : "rounded-full bg-[var(--gold)]/15 px-2.5 py-1 text-xs font-semibold text-[#9a6200] dark:text-[var(--gold)]"}>
                   {item.status === "approved" ? "Approved" : item.status === "rejected" ? "Rejected" : "Pending"}
                 </span>
               </div>
@@ -5758,7 +5758,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                   <>
                     {dupPhotos.length > 0 && (
                       <div className="mt-4 rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
-                        <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                        <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
                           {dupPhotos.map((p) => (
                             <span key={p.direction} className="block">
                               Ye picture pehle bhi aa chuki hai, is account se — {p.duplicateOfUsername}
@@ -5773,12 +5773,12 @@ function FaceVerificationTab({ token }: { token: string }) {
                           <div key={p.direction} className="mt-3 grid grid-cols-2 gap-3">
                             <figure>
                               <img src={p.imageUrl} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
-                              <figcaption className="mt-1 text-xs font-semibold">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
+                              <figcaption className="mt-1 text-xs font-normal">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
                             </figure>
                             {p.duplicateOfImageUrl && (
                               <figure>
                                 <img src={p.duplicateOfImageUrl} alt="Earlier submission" className="w-full rounded-xl object-cover" />
-                                <figcaption className="mt-1 text-xs font-semibold">Earlier — {p.duplicateOfUsername}</figcaption>
+                                <figcaption className="mt-1 text-xs font-normal">Earlier — {p.duplicateOfUsername}</figcaption>
                               </figure>
                             )}
                           </div>
@@ -5790,7 +5790,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                       {photos.map((p) => (
                         <figure key={p.direction}>
                           <img src={p.imageUrl} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
-                          <figcaption className="mt-1 text-xs font-semibold">
+                          <figcaption className="mt-1 text-xs font-normal">
                             {dirLabel(p.direction)}
                             {p.duplicateOfUserId != null ? " — same picture as another account" : ""}
                           </figcaption>
@@ -5807,7 +5807,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                     type="button"
                     disabled={busyId === item.id || decide.isPending}
                     onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
-                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                   >
                     Approve
                   </button>
@@ -5815,7 +5815,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                     type="button"
                     disabled={busyId === item.id || decide.isPending}
                     onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
-                    className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)] disabled:opacity-60"
+                    className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60"
                   >
                     Reject
                   </button>
@@ -5920,7 +5920,7 @@ function RedeemCodesTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Redeem Codes</h1>
+      <h1 className="font-display text-2xl font-bold">Redeem Codes</h1>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Create a code, share it on your social channels, and every user who
         enters it in the Redeem Code section gets its full amount in their
@@ -5931,11 +5931,11 @@ function RedeemCodesTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{okMsg}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="redeem-create" className="font-display text-lg font-bold">Create a code</h2>
+        <h2 id="redeem-create" className="font-display text-lg font-semibold">Create a code</h2>
         <form
           className="mt-3 grid gap-4 sm:grid-cols-3"
           onSubmit={(e) => {
@@ -5946,7 +5946,7 @@ function RedeemCodesTab({ token }: { token: string }) {
           }}
         >
           <div>
-            <label htmlFor="redeem-code" className="text-sm font-semibold">Code text</label>
+            <label htmlFor="redeem-code" className="text-sm font-normal">Code text</label>
             <input
               id="redeem-code"
               {...FIELDS.adminCreateRedeemCode.code}
@@ -5955,11 +5955,11 @@ function RedeemCodesTab({ token }: { token: string }) {
               placeholder="e.g. TAPONE10 (leave blank to generate one)"
               autoCapitalize="characters"
               autoComplete="off"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-bold uppercase outline-none focus:border-[var(--brand)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-semibold uppercase outline-none focus:border-[var(--brand)]"
             />
           </div>
           <div>
-            <label htmlFor="redeem-amount" className="text-sm font-semibold">Amount ($)</label>
+            <label htmlFor="redeem-amount" className="text-sm font-normal">Amount ($)</label>
             <input
               id="redeem-amount"
               value={amount}
@@ -5970,7 +5970,7 @@ function RedeemCodesTab({ token }: { token: string }) {
             />
           </div>
           <div>
-            <label htmlFor="redeem-uses" className="text-sm font-semibold">Max uses (users)</label>
+            <label htmlFor="redeem-uses" className="text-sm font-normal">Max uses (users)</label>
             <input
               id="redeem-uses"
               value={maxUses}
@@ -5984,7 +5984,7 @@ function RedeemCodesTab({ token }: { token: string }) {
             <button
               type="submit"
               disabled={create.isPending}
-              className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+              className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
             >
               {create.isPending ? "Creating…" : "Create code"}
             </button>
@@ -5993,7 +5993,7 @@ function RedeemCodesTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="redeem-codes" className="font-display text-lg font-bold">All codes</h2>
+        <h2 id="redeem-codes" className="font-display text-lg font-semibold">All codes</h2>
         {list.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : list.isError ? (
@@ -6012,7 +6012,7 @@ function RedeemCodesTab({ token }: { token: string }) {
                 className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-sm font-bold">{c.code}</span>
+                  <span className="block font-mono text-sm font-semibold">{c.code}</span>
                   <span className="mt-0.5 block text-xs text-[var(--dim)]">
                     {fmt(c.amountCents)} · used {c.usedCount} of {c.maxUses}
                     {c.usedCount >= c.maxUses ? " — used up" : ""} · created{" "}
@@ -6020,9 +6020,9 @@ function RedeemCodesTab({ token }: { token: string }) {
                   </span>
                 </span>
                 <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                     c.active === 1
-                      ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                      ? "bg-[var(--brand)]/15 text-[#f77419] dark:text-[var(--brand)]"
                       : "bg-red-500/10 text-red-600 dark:text-red-400"
                   }`}
                 >
@@ -6035,7 +6035,7 @@ function RedeemCodesTab({ token }: { token: string }) {
                     setBusyId(c.id);
                     setActive.mutate({ id: c.id, active: c.active !== 1 });
                   }}
-                  className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
+                  className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
                 >
                   {c.active === 1 ? "Switch off" : "Switch on"}
                 </button>
@@ -6046,7 +6046,7 @@ function RedeemCodesTab({ token }: { token: string }) {
                     setBusyId(c.id);
                     remove.mutate(c.id);
                   }}
-                  className="rounded-full bg-red-500/10 px-4 py-2 text-xs font-bold text-red-600 transition hover:bg-red-500/20 disabled:opacity-60 dark:text-red-400"
+                  className="rounded-full bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-500/20 disabled:opacity-60 dark:text-red-400"
                 >
                   Delete
                 </button>
@@ -6057,7 +6057,7 @@ function RedeemCodesTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="redeem-redemptions" className="font-display text-lg font-bold">Redemptions</h2>
+        <h2 id="redeem-redemptions" className="font-display text-lg font-semibold">Redemptions</h2>
         {redemptions.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
             No one has redeemed a code yet.
@@ -6069,9 +6069,9 @@ function RedeemCodesTab({ token }: { token: string }) {
                 key={r.id}
                 className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm ring-1 ring-[var(--border)]"
               >
-                <span className="font-bold">{r.userName}</span>
-                <span className="font-mono font-bold">{r.code}</span>
-                <span className="font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                <span className="font-semibold">{r.userName}</span>
+                <span className="font-mono font-semibold">{r.code}</span>
+                <span className="font-bold text-[#f77419] dark:text-[var(--brand)]">
                   {fmt(r.amountCents)}
                 </span>
                 <span className="ml-auto text-xs text-[var(--dim)]">
@@ -6397,12 +6397,12 @@ function SettingsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Settings</h1>
+      <h1 className="font-display text-2xl font-bold">Settings</h1>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{okMsg}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
       <form
         className="mt-5 space-y-6"
@@ -6414,16 +6414,16 @@ function SettingsTab({ token }: { token: string }) {
         }}
       >
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Google sign-in</h2>
+          <h2 className="font-display text-lg font-semibold">Google sign-in</h2>
           <div className="mt-3">
-            <label htmlFor="set-gcid" className="text-sm font-semibold">Google OAuth Client ID</label>
+            <label htmlFor="set-gcid" className="text-sm font-normal">Google OAuth Client ID</label>
             <input id="set-gcid" {...FIELDS.adminUpdateSettings.googleClientId} value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
               Project TapOne (tapone-515305). Sign-in verifies against this ID, and Google
               only allows it from web addresses approved in Google Cloud Console.
             </p>
             <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
-              <p className="text-xs font-semibold">
+              <p className="text-xs font-normal">
                 This version's address — add it in Google Cloud Console → Credentials → the
                 TapOne OAuth client, or Google refuses sign-in here:
               </p>
@@ -6442,7 +6442,7 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Social links — shown in the Redeem Code section</h2>
+          <h2 className="font-display text-lg font-semibold">Social links — shown in the Redeem Code section</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Add a link, remove one, or switch one on or off — only the
             links switched ON show in the Redeem Code section, each with
@@ -6458,7 +6458,7 @@ function SettingsTab({ token }: { token: string }) {
               >
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor={`set-social-name-${i}`} className="text-sm font-semibold">Name</label>
+                    <label htmlFor={`set-social-name-${i}`} className="text-sm font-normal">Name</label>
                     <input
                       id={`set-social-name-${i}`}
                       value={l.label}
@@ -6472,7 +6472,7 @@ function SettingsTab({ token }: { token: string }) {
                     />
                   </div>
                   <div>
-                    <label htmlFor={`set-social-url-${i}`} className="text-sm font-semibold">Link</label>
+                    <label htmlFor={`set-social-url-${i}`} className="text-sm font-normal">Link</label>
                     <input
                       id={`set-social-url-${i}`}
                       value={l.url}
@@ -6487,7 +6487,7 @@ function SettingsTab({ token }: { token: string }) {
                     />
                   </div>
                   <div>
-                    <label htmlFor={`set-social-img-${i}`} className="text-sm font-semibold">Image link (logo)</label>
+                    <label htmlFor={`set-social-img-${i}`} className="text-sm font-normal">Image link (logo)</label>
                     <input
                       id={`set-social-img-${i}`}
                       value={l.imageUrl}
@@ -6502,7 +6502,7 @@ function SettingsTab({ token }: { token: string }) {
                     />
                   </div>
                   <div className="flex items-end justify-between gap-3 pb-1">
-                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
                       <input
                         type="checkbox"
                         checked={l.active === 1}
@@ -6522,7 +6522,7 @@ function SettingsTab({ token }: { token: string }) {
                       onClick={() =>
                         setSocialLinks((prev) => prev.filter((_, j) => j !== i))
                       }
-                      className="rounded-full bg-red-500/10 px-4 py-2 text-xs font-bold text-red-600 transition hover:bg-red-500/20 dark:text-red-400"
+                      className="rounded-full bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-500/20 dark:text-red-400"
                     >
                       Remove
                     </button>
@@ -6545,21 +6545,21 @@ function SettingsTab({ token }: { token: string }) {
                 },
               ])
             }
-            className="mt-3 rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="mt-3 rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
             + Add a link
           </button>
         </section>
 
         <section id="set-money" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Money</h2>
+          <h2 className="font-display text-lg font-semibold">Money</h2>
           <div className="mt-3 grid gap-4 sm:grid-cols-3">
             <div>
-              <label htmlFor="set-min" className="text-sm font-semibold">Minimum withdrawal ($)</label>
+              <label htmlFor="set-min" className="text-sm font-normal">Minimum withdrawal ($)</label>
               <input id="set-min" value={minWithdraw} onChange={(e) => setMinWithdraw(e.target.value)} inputMode="decimal" className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="set-contest" className="text-sm font-semibold">Daily Contest total prize per day ($)</label>
+              <label htmlFor="set-contest" className="text-sm font-normal">Daily Contest total prize per day ($)</label>
               <input id="set-contest" value={dailyContestTotal} onChange={(e) => setDailyContestTotal(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Top 30 by each day&apos;s earnings share this pool; prizes are paid in full at midnight UTC. The ladder
@@ -6573,7 +6573,7 @@ function SettingsTab({ token }: { token: string }) {
               </p>
             </div>
             <div>
-              <label htmlFor="set-affiliate-contest" className="text-sm font-semibold">Affiliate Contest total prize per week ($)</label>
+              <label htmlFor="set-affiliate-contest" className="text-sm font-normal">Affiliate Contest total prize per week ($)</label>
               <input id="set-affiliate-contest" value={affiliateContestTotal} onChange={(e) => setAffiliateContestTotal(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Top 30 by valid invites each week share this pool; prizes are paid in full on Monday 00:00 UTC. The
@@ -6587,7 +6587,7 @@ function SettingsTab({ token }: { token: string }) {
               </p>
             </div>
             <div id="set-contest-unlock">
-              <label htmlFor="set-contest-unlock-amount" className="text-sm font-semibold">Contest unlock amount ($)</label>
+              <label htmlFor="set-contest-unlock-amount" className="text-sm font-normal">Contest unlock amount ($)</label>
               <input id="set-contest-unlock-amount" value={contestUnlockAmount} onChange={(e) => setContestUnlockAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Lifetime earnings a user must reach before the Daily Contest and the Affiliate Contest unlock for
@@ -6596,21 +6596,21 @@ function SettingsTab({ token }: { token: string }) {
               </p>
             </div>
             <div>
-              <label htmlFor="set-fb-proof" className="text-sm font-semibold">Facebook follow reward ($)</label>
+              <label htmlFor="set-fb-proof" className="text-sm font-normal">Facebook follow reward ($)</label>
               <input id="set-fb-proof" value={facebookProofAmount} onChange={(e) => setFacebookProofAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Paid in full when you Approve a Facebook follow proof. Applies to future Approves.
               </p>
             </div>
             <div>
-              <label htmlFor="set-tp-proof" className="text-sm font-semibold">Trustpilot review reward ($)</label>
+              <label htmlFor="set-tp-proof" className="text-sm font-normal">Trustpilot review reward ($)</label>
               <input id="set-tp-proof" value={trustpilotProofAmount} onChange={(e) => setTrustpilotProofAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Paid in full when you Approve a Trustpilot review proof. Applies to future Approves.
               </p>
             </div>
             <div>
-              <label htmlFor="set-proof-msg" className="text-sm font-semibold">Proof tasks invite message (English)</label>
+              <label htmlFor="set-proof-msg" className="text-sm font-normal">Proof tasks invite message (English)</label>
               <textarea
                 id="set-proof-msg"
                 value={proofNotificationMessage}
@@ -6629,7 +6629,7 @@ function SettingsTab({ token }: { token: string }) {
               </p>
             </div>
             <div>
-              <label htmlFor="set-checkin-goal" className="text-sm font-semibold">Check-in daily goal ($)</label>
+              <label htmlFor="set-checkin-goal" className="text-sm font-normal">Check-in daily goal ($)</label>
               <input id="set-checkin-goal" value={checkinGoal} onChange={(e) => setCheckinGoal(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 A check-in day completes automatically when the user earns
@@ -6638,18 +6638,18 @@ function SettingsTab({ token }: { token: string }) {
             </div>
 
             <div>
-              <label htmlFor="set-share" className="text-sm font-semibold">User share of payouts (%)</label>
+              <label htmlFor="set-share" className="text-sm font-normal">User share of payouts (%)</label>
               <input id="set-share" {...FIELDS.adminUpdateSettings.userSharePct} value={userSharePct} onChange={(e) => setUserSharePct(e.target.value)} inputMode="numeric" className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="set-aep" className="text-sm font-semibold">First withdrawal commission (%)</label>
+              <label htmlFor="set-aep" className="text-sm font-normal">First withdrawal commission (%)</label>
               <input id="set-aep" {...FIELDS.adminUpdateSettings.affiliateEarningPct} value={affiliateFirstWithdrawalPct} onChange={(e) => setAffiliateFirstWithdrawalPct(e.target.value)} inputMode="numeric" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 What the inviter earns from an invitee&apos;s first approved withdrawal.
               </p>
             </div>
             <div>
-              <label htmlFor="set-asp" className="text-sm font-semibold">Lifetime withdrawal commission (%)</label>
+              <label htmlFor="set-asp" className="text-sm font-normal">Lifetime withdrawal commission (%)</label>
               <input id="set-asp" {...FIELDS.adminUpdateSettings.affiliateSpendingPct} value={affiliateLifetimePct} onChange={(e) => setAffiliateLifetimePct(e.target.value)} inputMode="numeric" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 What the inviter earns from every later approved withdrawal, for life.
@@ -6657,7 +6657,7 @@ function SettingsTab({ token }: { token: string }) {
             </div>
           </div>
           <div className="mt-5 border-t border-[var(--border)] pt-4">
-            <p className="text-sm font-semibold">Weekly check-in — each day's bonus ($)</p>
+            <p className="text-sm font-normal">Weekly check-in — each day's bonus ($)</p>
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
               Each calendar day pays its own amount when the user reaches the
               daily goal above; the bonus is credited at that moment. A missed
@@ -6673,7 +6673,7 @@ function SettingsTab({ token }: { token: string }) {
             <div className="mt-3 grid grid-cols-4 gap-3 sm:grid-cols-7">
               {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day, i) => (
                 <div key={day}>
-                  <label htmlFor={`set-checkin-${i}`} className="text-sm font-semibold">{day}</label>
+                  <label htmlFor={`set-checkin-${i}`} className="text-sm font-normal">{day}</label>
                   <input
                     id={`set-checkin-${i}`}
                     value={checkinDays[i] ?? ""}
@@ -6697,7 +6697,7 @@ function SettingsTab({ token }: { token: string }) {
             specified. The amount is what clicking Continue pays.
             Both save with the rest of Settings below. */}
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Welcome bonus">
-          <h2 className="font-display text-lg font-bold">Welcome bonus</h2>
+          <h2 className="font-display text-lg font-semibold">Welcome bonus</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             One-time popup for every NEW user right after signup + login. The user clicks Continue and the amount
             below is added to their balance only — never to contests or check-in. If they leave without clicking
@@ -6705,7 +6705,7 @@ function SettingsTab({ token }: { token: string }) {
             Old users never get it.
           </p>
           <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-            <label htmlFor="set-welcome-bonus-enabled" className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            <label htmlFor="set-welcome-bonus-enabled" className="flex cursor-pointer items-center gap-2 text-sm font-normal">
               <input
                 id="set-welcome-bonus-enabled"
                 type="checkbox"
@@ -6722,7 +6722,7 @@ function SettingsTab({ token }: { token: string }) {
             </span>
           </div>
           <div className="mt-4 max-w-xs">
-            <label htmlFor="set-welcome-bonus" className="text-sm font-semibold">Welcome bonus for new users ($)</label>
+            <label htmlFor="set-welcome-bonus" className="text-sm font-normal">Welcome bonus for new users ($)</label>
             <input id="set-welcome-bonus" value={welcomeBonusAmount} onChange={(e) => setWelcomeBonusAmount(e.target.value)} inputMode="decimal" className={fieldCls} />
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
               Default $0.50. Applies to bonuses still waiting — a bonus already paid never changes.
@@ -6739,14 +6739,14 @@ function SettingsTab({ token }: { token: string }) {
             OFF (default) means the line shows nowhere at all. Saves
             with the rest of Settings below. */}
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign ups in the past 24 hours">
-          <h2 className="font-display text-lg font-bold">Sign ups in the past 24 hours</h2>
+          <h2 className="font-display text-lg font-semibold">Sign ups in the past 24 hours</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Shows the real number of verified signups in the last 24 hours on the sign-in card, below the buttons.
             The count is exact — never rounded up, never with a "+" — and it is recomputed from the database on every
             page load. When this is OFF, nothing about the count shows anywhere on the sign-in page.
           </p>
           <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
-            <label htmlFor="set-signup-count-24h" className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            <label htmlFor="set-signup-count-24h" className="flex cursor-pointer items-center gap-2 text-sm font-normal">
               <input
                 id="set-signup-count-24h"
                 type="checkbox"
@@ -6773,7 +6773,7 @@ function SettingsTab({ token }: { token: string }) {
             automatically. Picks save with the rest of Settings below,
             no deploy, no code change. */}
         <section id="set-many-ways" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
-          <h2 className="font-display text-lg font-bold">Sign-in page games</h2>
+          <h2 className="font-display text-lg font-semibold">Sign-in page games</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country
             (Android + iOS) — the price on each row is that game&apos;s own Playtime price, and the
@@ -6781,14 +6781,14 @@ function SettingsTab({ token }: { token: string }) {
             New Playtime games appear here automatically. Saves with the rest of Settings below.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-bold ring-1 ring-[var(--border)]">
+            <span className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-semibold ring-1 ring-[var(--border)]">
               Picked {manyWaysPicks.length} / 7
             </span>
             <button
               type="button"
               onClick={() => void manyWaysCatalog.refetch()}
               disabled={manyWaysCatalog.isFetching}
-              className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+              className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
             >
               {manyWaysCatalog.data ? "Refresh game list" : "Load game picker"}
             </button>
@@ -6813,7 +6813,7 @@ function SettingsTab({ token }: { token: string }) {
                       <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
                     )}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold">{g.title}</span>
+                      <span className="block truncate text-sm font-semibold">{g.title}</span>
                       <span className="block text-xs text-[var(--dim)]">
                         {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""}
                         {!inCatalog ? " · no longer in the live catalogue — still shows until you swap it" : ""}
@@ -6822,7 +6822,7 @@ function SettingsTab({ token }: { token: string }) {
                     <button
                       type="button"
                       onClick={() => setManyWaysPicks((prev) => prev.filter((p) => p.key !== g.key))}
-                      className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-bold ring-1 ring-[var(--border)]"
+                      className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border)]"
                     >
                       Remove
                     </button>
@@ -6887,7 +6887,7 @@ function SettingsTab({ token }: { token: string }) {
                           <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
                         )}
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-bold">{g.title}</span>
+                          <span className="block truncate text-sm font-semibold">{g.title}</span>
                           <span className="block text-xs text-[var(--dim)]">
                             {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""} · {g.provider} · in{" "}
                             {g.countries.length} {g.countries.length === 1 ? "country" : "countries"}
@@ -6902,7 +6902,7 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 id="set-levels" className="font-display text-lg font-bold">Levels &amp; Title Rewards</h2>
+          <h2 id="set-levels" className="font-display text-lg font-semibold">Levels &amp; Title Rewards</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             A user's level is their lifetime earnings divided by the amount
             per level. The moment a user reaches a title, that title's
@@ -6917,14 +6917,14 @@ function SettingsTab({ token }: { token: string }) {
             table and no longer pay anything.)
           </p>
           <div className="mt-3 max-w-xs">
-            <label htmlFor="set-per-level" className="text-sm font-semibold">Earnings per level ($)</label>
+            <label htmlFor="set-per-level" className="text-sm font-normal">Earnings per level ($)</label>
             <input id="set-per-level" value={centsPerLevel} onChange={(e) => setCentsPerLevel(e.target.value)} inputMode="decimal" className={fieldCls} />
           </div>
           <div className="mt-4 space-y-2">
             {titleRows.map((t, i) => (
               <div key={i} className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)] sm:grid-cols-[1fr_110px_110px_110px_110px_auto]">
                 <div>
-                  <label htmlFor={`title-name-${i}`} className="text-xs font-semibold text-[var(--dim)]">Title</label>
+                  <label htmlFor={`title-name-${i}`} className="text-xs font-normal text-[var(--dim)]">Title</label>
                   <input
                     id={`title-name-${i}`}
                     value={t.name}
@@ -6935,7 +6935,7 @@ function SettingsTab({ token }: { token: string }) {
                   />
                 </div>
                 <div>
-                  <label htmlFor={`title-level-${i}`} className="text-xs font-semibold text-[var(--dim)]">From level</label>
+                  <label htmlFor={`title-level-${i}`} className="text-xs font-normal text-[var(--dim)]">From level</label>
                   <input
                     id={`title-level-${i}`}
                     value={t.level}
@@ -6947,7 +6947,7 @@ function SettingsTab({ token }: { token: string }) {
                   />
                 </div>
                 <div>
-                  <label htmlFor={`title-std-${i}`} className="text-xs font-semibold text-[var(--dim)]">Standard %</label>
+                  <label htmlFor={`title-std-${i}`} className="text-xs font-normal text-[var(--dim)]">Standard %</label>
                   <input
                     id={`title-std-${i}`}
                     value={t.standardPct}
@@ -6959,7 +6959,7 @@ function SettingsTab({ token }: { token: string }) {
                   />
                 </div>
                 <div>
-                  <label htmlFor={`title-enh-${i}`} className="text-xs font-semibold text-[var(--dim)]">Enhanced %</label>
+                  <label htmlFor={`title-enh-${i}`} className="text-xs font-normal text-[var(--dim)]">Enhanced %</label>
                   <input
                     id={`title-enh-${i}`}
                     value={t.enhancedPct}
@@ -6971,7 +6971,7 @@ function SettingsTab({ token }: { token: string }) {
                   />
                 </div>
                 <div>
-                  <label htmlFor={`title-reward-${i}`} className="text-xs font-semibold text-[var(--dim)]">One-time reward ($)</label>
+                  <label htmlFor={`title-reward-${i}`} className="text-xs font-normal text-[var(--dim)]">One-time reward ($)</label>
                   <input
                     id={`title-reward-${i}`}
                     value={t.reward}
@@ -6988,7 +6988,7 @@ function SettingsTab({ token }: { token: string }) {
                     aria-label={`Remove title ${t.name || i + 1}`}
                     disabled={titleRows.length <= 1}
                     onClick={() => setTitleRows((prev) => prev.filter((_, j) => j !== i))}
-                    className="rounded-xl px-3 py-2.5 text-sm font-bold text-red-600 ring-1 ring-[var(--border)] disabled:opacity-40 dark:text-red-400"
+                    className="rounded-xl px-3 py-2.5 text-sm font-semibold text-red-600 ring-1 ring-[var(--border)] disabled:opacity-40 dark:text-red-400"
                   >
                     ✕
                   </button>
@@ -6996,7 +6996,7 @@ function SettingsTab({ token }: { token: string }) {
               </div>
             ))}
           </div>
-          <p className="mt-3 text-sm font-semibold">
+          <p className="mt-3 text-sm font-normal">
             Total one-time rewards across all titles: $
             {titleRows.reduce((sum, t) => sum + (Number.parseFloat(t.reward) || 0), 0).toFixed(2)}
             {" "}per user
@@ -7010,7 +7010,7 @@ function SettingsTab({ token }: { token: string }) {
                   { name: "", level: "", standardPct: "", enhancedPct: "", reward: "" },
                 ])
               }
-              className="mt-3 rounded-full px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+              className="mt-3 rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
             >
               + Add a title
             </button>
@@ -7018,16 +7018,16 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Postback security</h2>
+          <h2 className="font-display text-lg font-semibold">Postback security</h2>
           <div className="mt-3">
-            <label htmlFor="set-secret" className="text-sm font-semibold">
-              Postback secret {s?.postbackSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set)</span> : <span className="text-[var(--dim)]">(not set — postbacks are open)</span>}
+            <label htmlFor="set-secret" className="text-sm font-normal">
+              Postback secret {s?.postbackSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set)</span> : <span className="text-[var(--dim)]">(not set — postbacks are open)</span>}
             </label>
             <input id="set-secret" {...FIELDS.adminUpdateSettings.postbackSecret} value={postbackSecret} onChange={(e) => setPostbackSecret(e.target.value)} placeholder="Type a new secret to change it" className={fieldCls} />
           </div>
           <div className="mt-5">
-            <label htmlFor="set-tr-secret" className="text-sm font-semibold">
-              TheoremReach secret key {s?.theoremReachSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — TheoremReach callbacks are NOT verified)</span>}
+            <label htmlFor="set-tr-secret" className="text-sm font-normal">
+              TheoremReach secret key {s?.theoremReachSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — TheoremReach callbacks are NOT verified)</span>}
             </label>
             <input id="set-tr-secret" {...FIELDS.adminUpdateSettings.theoremReachSecret} value={theoremReachSecret} onChange={(e) => setTheoremReachSecret(e.target.value)} placeholder="Paste the Secret Key from your TheoremReach app" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -7039,8 +7039,8 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
           <div className="mt-5">
-            <label htmlFor="set-ps-secret" className="text-sm font-semibold">
-              PubScale S2S secret key {s?.pubscaleSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — PubScale callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — PubScale callbacks are refused, nothing credits)</span>}
+            <label htmlFor="set-ps-secret" className="text-sm font-normal">
+              PubScale S2S secret key {s?.pubscaleSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — PubScale callbacks are refused, nothing credits)</span>}
             </label>
             <input id="set-ps-secret" value={pubscaleSecretKey} onChange={(e) => setPubscaleSecretKey(e.target.value)} placeholder="Paste the S2S secret key from your PubScale dashboard (Settings → API Key)" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -7054,8 +7054,8 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
           <div className="mt-5">
-            <label htmlFor="set-ps-pubkey" className="text-sm font-semibold">
-              PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — PubScale games list in Playtime)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Playtime)</span>}
+            <label htmlFor="set-ps-pubkey" className="text-sm font-normal">
+              PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale games list in Playtime)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Playtime)</span>}
             </label>
             <input id="set-ps-pubkey" value={pubscalePubKey} onChange={(e) => setPubscalePubKey(e.target.value)} placeholder="Paste the Pub-Key from your PubScale dashboard (generated 7 Dec 2026)" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -7067,8 +7067,8 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
           <div className="mt-5">
-            <label htmlFor="set-gm-secret" className="text-sm font-semibold">
-              GemiAd secret key {s?.gemiadSecretSet ? <span className="text-[var(--brand-deep)] dark:text-[var(--brand)]">(currently set — GemiAd callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — GemiAd callbacks are refused, nothing credits)</span>}
+            <label htmlFor="set-gm-secret" className="text-sm font-normal">
+              GemiAd secret key {s?.gemiadSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — GemiAd callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — GemiAd callbacks are refused, nothing credits)</span>}
             </label>
             <input id="set-gm-secret" value={gemiadSecretKey} onChange={(e) => setGemiadSecretKey(e.target.value)} placeholder="Paste the Secret Key from your GemiAd dashboard (Profile Settings)" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -7087,7 +7087,7 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-bold">Admin login — change username &amp; password</h2>
+          <h2 className="font-display text-lg font-semibold">Admin login — change username &amp; password</h2>
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
             Change the username and password for this admin panel. The
             change is saved on the server: after saving, the old username
@@ -7096,11 +7096,11 @@ function SettingsTab({ token }: { token: string }) {
           </p>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="set-admuser" className="text-sm font-semibold">Admin username</label>
+              <label htmlFor="set-admuser" className="text-sm font-normal">Admin username</label>
               <input id="set-admuser" {...FIELDS.adminUpdateSettings.adminUsername} value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="set-admpass" className="text-sm font-semibold">New admin password <span className="font-normal text-[var(--dim)]">(blank = keep current)</span></label>
+              <label htmlFor="set-admpass" className="text-sm font-normal">New admin password <span className="font-normal text-[var(--dim)]">(blank = keep current)</span></label>
               <input id="set-admpass" type="password" {...FIELDS.adminUpdateSettings.adminPassword} value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} className={fieldCls} />
             </div>
           </div>
@@ -7108,19 +7108,19 @@ function SettingsTab({ token }: { token: string }) {
             <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{loginError}</p>
           )}
           {loginMsg && (
-            <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{loginMsg}</p>
+            <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{loginMsg}</p>
           )}
           <button
             type="button"
             disabled={saveLogin.isPending}
             onClick={() => { setLoginMsg(null); setLoginError(null); saveLogin.mutate(); }}
-            className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {saveLogin.isPending ? "Saving…" : "Save admin login"}
           </button>
         </section>
 
-        <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
+        <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
           {save.isPending ? "Saving…" : "Save settings"}
         </button>
       </form>
@@ -7270,7 +7270,7 @@ function SiteControlsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold">Site Controls</h1>
+      <h1 className="font-display text-2xl font-bold">Site Controls</h1>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Control the signed-in dashboard itself from here — which sections
         show, what they are called, and your own menu links. Saved
@@ -7282,11 +7282,11 @@ function SiteControlsTab({ token }: { token: string }) {
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
-        <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">{okMsg}</p>
+        <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="sc-sections" className="font-display text-lg font-bold">Dashboard sections</h2>
+        <h2 id="sc-sections" className="font-display text-lg font-semibold">Dashboard sections</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           The name is what users see in the menu and at the top of the page.
           The Dashboard itself can be renamed but never hidden.
@@ -7294,7 +7294,7 @@ function SiteControlsTab({ token }: { token: string }) {
         <div className="mt-4 space-y-2">
           {tabRows.map((r, i) => (
             <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3.5 py-3 ring-1 ring-[var(--border)]">
-              <label className="flex min-w-24 items-center gap-2 text-sm font-semibold">
+              <label className="flex min-w-24 items-center gap-2 text-sm font-normal">
                 <input
                   type="checkbox"
                   checked={r.visible}
@@ -7320,7 +7320,7 @@ function SiteControlsTab({ token }: { token: string }) {
                 maxLength={30}
               />
               {!r.canHide && (
-                <span className="text-xs font-semibold text-[var(--dim)]">Always shown</span>
+                <span className="text-xs font-normal text-[var(--dim)]">Always shown</span>
               )}
             </div>
           ))}
@@ -7328,7 +7328,7 @@ function SiteControlsTab({ token }: { token: string }) {
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="sc-blocks" className="font-display text-lg font-bold">Dashboard home blocks</h2>
+        <h2 id="sc-blocks" className="font-display text-lg font-semibold">Dashboard home blocks</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           The blocks on the Dashboard home tab. Weekly check-in sits at the
           top of the Surveys tabs.
@@ -7336,7 +7336,7 @@ function SiteControlsTab({ token }: { token: string }) {
         <div className="mt-4 space-y-2">
           {homeRows.map((r, i) => (
             <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3.5 py-3 ring-1 ring-[var(--border)]">
-              <label className="flex min-w-24 items-center gap-2 text-sm font-semibold">
+              <label className="flex min-w-24 items-center gap-2 text-sm font-normal">
                 <input
                   type="checkbox"
                   checked={r.visible}
@@ -7349,14 +7349,14 @@ function SiteControlsTab({ token }: { token: string }) {
                 />
                 Show
               </label>
-              <span className="text-sm font-semibold">{r.label}</span>
+              <span className="text-sm font-normal">{r.label}</span>
             </div>
           ))}
         </div>
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-        <h2 id="sc-links" className="font-display text-lg font-bold">Custom menu links</h2>
+        <h2 id="sc-links" className="font-display text-lg font-semibold">Custom menu links</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
           Your own links in the menu — they open in a new tab for every
           user, on desktop in the sidebar and on phones in All sections.
@@ -7409,7 +7409,7 @@ function SiteControlsTab({ token }: { token: string }) {
               { id: `link_${Date.now().toString(36)}${rows.length}`, label: "", url: "" },
             ])
           }
-          className="mt-3 flex items-center gap-2 rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
+          className="mt-3 flex items-center gap-2 rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
         >
           {Icons.plus("h-4 w-4")} Add link
         </button>
@@ -7420,7 +7420,7 @@ function SiteControlsTab({ token }: { token: string }) {
           type="button"
           disabled={save.isPending || reset.isPending}
           onClick={() => { setError(null); setOkMsg(null); save.mutate(JSON.stringify(buildConfig())); }}
-          className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {save.isPending ? "Saving…" : "Save Site Controls"}
         </button>
@@ -7428,7 +7428,7 @@ function SiteControlsTab({ token }: { token: string }) {
           type="button"
           disabled={save.isPending || reset.isPending}
           onClick={() => { setError(null); setOkMsg(null); reset.mutate(); }}
-          className="rounded-full bg-[var(--surface)] px-6 py-3 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
+          className="rounded-full bg-[var(--surface)] px-6 py-3 font-display text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] disabled:opacity-60"
         >
           {reset.isPending ? "Resetting…" : "Reset to defaults"}
         </button>
