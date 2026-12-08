@@ -1892,7 +1892,6 @@ function ContentSection({
           ? "mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
           : undefined
       }
-      style={isDemo5 ? { background: "#fff5ec" } : undefined}
     >
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
       <h1 className={`font-display font-bold ${isDemo5 ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
@@ -1953,7 +1952,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
   const surveys = query.data?.surveys ?? [];
   const totalPotential = surveys.reduce((sum, s) => sum + s.payoutCents, 0);
   // Demo 5 Big Cards (owner pick 2026-12-08, Surveys only): soft peach
-  // page background #fff5ec, 30px plain heading (no underline bar),
+  // white page background, 30px plain heading (no underline bar),
   // big stat boxes. Survey cards stay EXACTLY live size (owner
   // correction 2026-12-08 — cards are perfect as they are). The
   // provider filter is REMOVED entirely (owner order 2026-12-08 —
@@ -1962,7 +1961,6 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       {homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
       <h1 className="font-display text-[30px] font-bold">{t("Surveys")}</h1>
@@ -2795,7 +2793,7 @@ function GamesSection({ token }: { token: string }) {
     );
 
   // Demo 5 Big Cards (owner pick 2026-12-08, Games only): soft peach
-  // page background #fff5ec, 30px plain heading (no underline bar —
+  // white page background, 30px plain heading (no underline bar —
   // owner correction 2026-12-08), big stat boxes. Game cards stay
   // EXACTLY live size (owner correction 2026-12-08 — cards are
   // perfect as they are). The 2 scrolling rows, toggle, data and
@@ -2803,7 +2801,6 @@ function GamesSection({ token }: { token: string }) {
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       <h1 className="font-display text-[30px] font-bold">{t("Games")}</h1>
       <div className="mt-5">
@@ -2937,7 +2934,6 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "linear-gradient(160deg,#ffe9d6,#ffd9c2)" }}
     >
       <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Withdraw")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
@@ -3272,7 +3268,6 @@ function HistoryTab({ token }: { token: string }) {
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       <h1 className="font-display text-[30px] font-bold">{tr("History")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
@@ -3924,13 +3919,12 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
     ? titleProgressPct(shown, titles, d?.level ?? 0, d?.progressPct ?? 0, d?.nextTitle ?? null)
     : 0;
   // Demo 5 Big Cards (owner pick 2026-12-08, Level Privilege only):
-  // soft peach page background #fff5ec, 30px plain heading (no
+  // white page background, 30px plain heading (no
   // underline bar). Title cards stay EXACTLY live size (owner
   // correction 2026-12-08 — the level cards are perfect).
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       <h1 className="font-display text-[30px] font-bold">{t("Level & Privileges")}</h1>
       {d && d.titles.length > 0 && (
@@ -4094,14 +4088,13 @@ function AffiliateTab({ token }: { token: string }) {
   const [copied, setCopied] = useState(false);
   const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
   // Demo 5 Big Cards (owner pick 2026-12-08, Invite Friends only): soft peach
-  // page background #fff5ec, 30px plain heading (no underline bar),
+  // white page background, 30px plain heading (no underline bar),
   // orange stat numbers (same --brand as the sibling Demo 5 patches).
   // Hero card, stat boxes and referral cards stay EXACTLY live size (owner
   // correction 2026-12-08 — cards are perfect as they are).
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       <h1 className="font-display text-[30px] font-bold">{t("Affiliate")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
@@ -4352,7 +4345,6 @@ function ProfileTab({
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "linear-gradient(160deg,#ffe9d6,#ffd9c2)" }}
     >
       <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Profile")}</h1>
       {/* Demo 6 "Soft Peach Glass" (owner-chosen 2026-12-08): translucent
@@ -4965,7 +4957,7 @@ function RedeemTab({ token }: { token: string }) {
   });
 
   // Demo 5 Big Cards (owner pick 2026-12-08, Redeem Code only): soft
-  // peach page background #fff5ec, 30px plain heading (no underline
+  // white page background, 30px plain heading (no underline
   // bar). All cards and proof-task rows stay EXACTLY live size (owner
   // correction 2026-12-08 — cards are perfect as they are). The
   // TAPONE10 example is also removed from the hint and the input
@@ -4973,7 +4965,6 @@ function RedeemTab({ token }: { token: string }) {
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "#fff5ec" }}
     >
       <h1 className="font-display text-[30px] font-bold">{t("Redeem Code")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
@@ -5525,7 +5516,6 @@ function HelpTab({ token }: { token: string }) {
   return (
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
-      style={{ background: "linear-gradient(180deg,#fffaf0,#fff3d6)" }}
     >
       <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Help")}</h1>
       <p className="mt-1 text-[13.5px] leading-[1.45] text-[#666]">
