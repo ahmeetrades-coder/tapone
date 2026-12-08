@@ -329,12 +329,12 @@ export function Admin() {
   };
 
   // Admin background (owner order 2026-12-08): the whole Admin panel
-  // (all 21 tabs) sits on the Demo 5 light peach #fff5ec, same-to-same
+  // (all 21 tabs) sits on white (peach reverted 2026-12-08, owner order), same-to-same
   // as History / Survey Partners. Page background only — cards, header,
   // buttons, text and tables stay exactly as they are. The user
   // Dashboard is NOT touched (it keeps its Demo 7 white --dash-bg).
   return (
-    <div className="min-h-screen bg-[#fff5ec] text-[var(--text)]">
+    <div className="min-h-screen bg-white text-[var(--text)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <span className="flex items-center gap-3">
@@ -426,7 +426,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
     onError: (e) => setError(e.message),
   });
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#fff5ec] px-4">
+    <div className="flex min-h-screen items-center justify-center bg-white px-4">
       <form
         className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-[var(--text)] shadow-2xl"
         onSubmit={(e) => {
