@@ -3923,9 +3923,16 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
   const shownPct = shown
     ? titleProgressPct(shown, titles, d?.level ?? 0, d?.progressPct ?? 0, d?.nextTitle ?? null)
     : 0;
+  // Demo 5 Big Cards (owner pick 2026-12-08, Level Privilege only):
+  // soft peach page background #fff5ec, 30px plain heading (no
+  // underline bar). Title cards stay EXACTLY live size (owner
+  // correction 2026-12-08 — the level cards are perfect).
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Level & Privileges")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Level & Privileges")}</h1>
       {d && d.titles.length > 0 && (
         <p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
           {tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
