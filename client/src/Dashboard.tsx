@@ -1521,125 +1521,146 @@ function CheckinBonus({ token }: { token: string }) {
       void refetchRef.current();
     }
   }, [d?.waitingForNext, d?.todayEndsAt, deadlineEndsAt, deadlineRemainingMs]);
+  const earnUpToRaw = d
+    ? tf("earn up to {0} per 7-day streak", fmt(d.weekTotalCents))
+    : "";
+  const earnUpTo =
+    earnUpToRaw.charAt(0).toUpperCase() + earnUpToRaw.slice(1);
+  // Waiting state (approved Demo 3 picture): the card shows the just-
+  // completed day — "Day 1 of 7" with a full bar — while the server
+  // reports the NEXT day as todayPosition and 0 earned during the
+  // wait. Derive the display from the last completed day instead.
+  const displayPosition = d?.waitingForNext
+    ? (d.lastCompletedPosition ?? d.todayPosition)
+    : (d?.todayPosition ?? 1);
+  const displayEarnedCents = d?.waitingForNext
+    ? d.goalCents
+    : (d?.todayEarnedCents ?? 0);
+  const displayPct = d?.waitingForNext ? 100 : todayPct;
   return (
-    <section className="mb-6 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-6" aria-label="Weekly check-in">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-bold">
-            📅 {t("Weekly Check-in")}{d ? ` — ${tf("earn up to {0} per 7-day streak", fmt(d.weekTotalCents))}` : ""}
-          </h2>
-          <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            Earn {d ? fmt(d.goalCents) : fmt(100)} in 24 hours to complete
-            today.
-          </p>
-        </div>
-        <span className="rounded-full bg-[#fff3e5] px-3.5 py-1.5 font-display text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)]">
-          📅 {tf("Day {0} of 7", d ? d.todayPosition : 1)}
+    <section
+      className="mb-4 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-[#f2ddab] sm:p-5"
+      aria-label="Weekly check-in"
+    >
+      {/* Demo 3 Golden Coins: the dashboard's own glossy gold coin +
+          title, "Day X of 7" in gold below. No ribbon, no 24-hours
+          subtitle — the small timer on the progress row makes the
+          window clear. */}
+      <div className="flex items-center gap-2">
+        <span className="relative inline-flex h-7 w-7 shrink-0">
+          <Coin className="left-0 top-0 h-7 w-7 text-base" />
         </span>
+        <h2 className="font-display text-xl font-bold text-[#7c5e10]">
+          {t("Weekly Check-in")}
+        </h2>
       </div>
-
-      {/* Mobile fix (2026-11-26): the 7 day boxes overflowed the card on
-          phones. Each box's min content width ("$0.65" at 13px + padding)
-          was ~44px, so 7 boxes + gaps needed ~356px but a 360px phone
-          only gives the row ~296px. min-w-0 lets every box shrink below
-          its content width, and the smaller mobile sizes keep "$0.65" /
-          "Missed" inside the box down to a 320px screen. Laptop
-          (sm: and up) is unchanged.
-          Currency fix (2026-12-06): the amount used raw fmt() inside a
-          truncate span, so any currency longer than USD ("PKR 276.75",
-          "₹277.78") clipped to a fragment in the ~40px box. It now
-          uses the length-adaptive Money component (size "checkin"):
-          code currencies wrap after the code ("PKR" / "276.75") and
-          symbol currencies step down, so the full amount shows in
-          every currency. USD strings keep the exact classes they had. */}
-      <div className="mt-4 flex gap-1 sm:gap-2" aria-label="Your check-in streak, Day 1 to Day 7">
-        {(d?.days ?? []).map((day) => (
-          <span
-            key={day.dayKey}
-            className={`flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 text-center sm:px-1 ${
-              day.completed
-                ? "bg-[var(--brand)] text-white"
-                : day.isToday
-                  ? "bg-[#fff3e5] text-[#f77419] ring-2 ring-[var(--brand)]"
-                  : day.missed
-                    ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
-                    : "bg-[var(--surface-2)] text-[var(--dim)]"
-            }`}
-          >
-            <span className="max-w-full truncate text-xs font-bold tracking-wide">{day.label}</span>
-            <Money cents={day.rewardCents} size="checkin" className="max-w-full font-display font-extrabold leading-none" />
-            <span className="max-w-full truncate text-[9px] font-semibold leading-none sm:text-[10px]" aria-hidden="true">
-              {day.completed
-                ? t("✓ Done")
-                : day.missed
-                  ? t("Missed")
-                  : day.isToday
-                    ? d?.waitingForNext
-                      ? t("Next")
-                      : t("Today")
-                    : ""}
-            </span>
-          </span>
-        ))}
-      </div>
+      <p className="mt-1 text-sm font-semibold text-[#c1921b]">
+        {tf("Day {0} of 7", displayPosition)}
+      </p>
 
       {checkin.isPending ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">{t("Loading your streak…")}</p>
+        <p className="mt-4 text-sm text-[var(--dim)]">
+          {t("Loading your streak…")}
+        </p>
       ) : d ? (
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
-          {d.todayCompleted ? (
-            <>
-              <p role="status" className="text-sm font-normal text-[#f77419] dark:text-[var(--brand)]">
-                ✓ {tf("Day {0} check-in is complete — {1} was added to your balance.", d.lastCompletedPosition ?? d.todayPosition, fmt(d.todayRewardCents))}
-              </p>
-              {d.waitingForNext && d.nextDayPosition !== null && nextStartsAt !== null ? (
-                <>
-                  <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
-                    ⏳ {tf("Day {0} starts in", d.nextDayPosition)} {formatCountdown(remainingMs)}
-                  </p>
-                  <p className="mt-1 text-xs font-normal text-[var(--dim)]">
-                    {t("Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.")}
-                  </p>
-                </>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-display text-sm font-semibold">
-                  {tf("Day {0}: {1} of {2} earned", d.todayPosition, fmt(d.todayEarnedCents), fmt(d.goalCents))}
-                </p>
-                <span className="text-xs font-normal text-[var(--dim)]">
-                  {tf("{0} to go — completes for {1}", fmt(Math.max(0, d.goalCents - d.todayEarnedCents)), fmt(d.todayRewardCents))}
+        <>
+          {/* Progress row: earned on the left; the live countdown (when
+              one is running) small on the right — no "Day X starts in"
+              words, no big timer line below. */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="font-display text-sm font-bold text-black">
+              {tf("{0} of {1} earned", fmt(displayEarnedCents), fmt(d.goalCents))}
+            </p>
+            {d.waitingForNext && nextStartsAt !== null ? (
+              <span className="text-xs font-semibold text-[#b8860b]">
+                ⏳ {formatCountdown(remainingMs)}
+              </span>
+            ) : deadlineEndsAt !== null ? (
+              <span className="text-xs font-semibold text-[#b8860b]">
+                ⏳ {formatCountdown(deadlineRemainingMs)}
+              </span>
+            ) : null}
+          </div>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#fdeeda]">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${displayPct}%`,
+                background:
+                  "linear-gradient(90deg, #fcb91e 0%, #f97516 100%)",
+              }}
+            />
+          </div>
+
+          {/* Day cells: gold gradient for today/completed, white +
+              orange ring for the next day while waiting, pale cream +
+              lock/gift for future days. Completed days show ✓ Done. */}
+          <div
+            className="mt-3 flex gap-1 sm:gap-2"
+            aria-label="Your check-in streak, Day 1 to Day 7"
+          >
+            {(d?.days ?? []).map((day, i) => {
+              const gold = {
+                background:
+                  "linear-gradient(180deg, #f9cf5f 0%, #f2b01e 100%)",
+              } as const;
+              const cls = day.completed
+                ? "text-black"
+                : day.isToday && d?.waitingForNext
+                  ? "bg-white text-[#f77419] ring-2 ring-[#f77419]"
+                  : day.isToday
+                    ? "text-black"
+                    : day.missed
+                      ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
+                      : "bg-[#fff9e8] text-black";
+              const style =
+                day.completed || (day.isToday && !d?.waitingForNext)
+                  ? gold
+                  : undefined;
+              return (
+                <span
+                  key={day.dayKey}
+                  className={`flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 text-center sm:px-1 ${cls}`}
+                  style={style}
+                >
+                  <span className="max-w-full truncate text-xs font-bold tracking-wide">
+                    {day.label}
+                  </span>
+                  <Money
+                    cents={day.rewardCents}
+                    size="checkin"
+                    className="max-w-full font-display font-extrabold leading-none"
+                  />
+                  <span
+                    className="max-w-full truncate text-[9px] font-semibold leading-none sm:text-[10px]"
+                    aria-hidden="true"
+                  >
+                    {day.completed
+                      ? t("✓ Done")
+                      : day.missed
+                        ? t("Missed")
+                        : day.isToday
+                          ? d?.waitingForNext
+                            ? t("Next")
+                            : t("Today")
+                          : i === 6
+                            ? "🎁"
+                            : "🔒"}
+                  </span>
                 </span>
-              </div>
-              <div className="mt-2.5 h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
-                <div
-                  className="h-full rounded-full bg-[var(--brand)]"
-                  style={{ width: `${todayPct}%` }}
-                />
-              </div>
-              {deadlineEndsAt !== null ? (
-                <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
-                  ⏳ {formatCountdown(deadlineRemainingMs)}
-                </p>
-              ) : null}
-              <p className="mt-1.5 text-xs font-normal text-[var(--dim)]">
-                {t("Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.")}
-              </p>
-            </>
-          )}
-          <p className="mt-3 text-xs font-normal text-[var(--dim)]">
-            {tf("Check-in bonuses earned in this streak: {0}", fmt(d.weekBonusCents))}
-            {d.totalCheckinCents > 0
-              ? tf(" · All time: {0}", fmt(d.totalCheckinCents))
-              : ""}
+              );
+            })}
+          </div>
+
+          <p className="mt-3 text-center font-display text-sm font-bold text-black">
+            {earnUpTo}
           </p>
-        </div>
+        </>
       ) : null}
     </section>
   );
 }
+
 
 // ------------------------------------------------------------ section stats
 
