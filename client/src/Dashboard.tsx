@@ -1232,9 +1232,13 @@ function DashboardHome({
         {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
       </h1>
 
-      {/* balance hero — Demo 7: open balance, no box, coins around it */}
+      {/* balance hero — Demo 7: open balance, no box, coins around it.
+          One-screen fit (owner order 2026-12-08): vertical spacing
+          tightened so header + balance + tiles + level + both History
+          rows fit above the bottom nav on a real phone (Safari chrome)
+          and short laptop windows. No text, amount, order or colour changed. */}
       {homeVisible(controls, "balance") && (
-      <section className="mt-5 text-center" aria-label="Balance">
+      <section className="mt-3 text-center" aria-label="Balance">
         <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
         <div className="relative mx-auto mt-1 w-fit">
           {/* Demo 7 approved picture: coins are SMALLER than live and
@@ -1254,24 +1258,24 @@ function DashboardHome({
             <Money cents={user.balanceCents} size="4xl" />
           </p>
         </div>
-        <p className="mt-2 text-sm text-[var(--dim)]">
+        <p className="mt-1 text-sm text-[var(--dim)]">
           <span className="relative inline-block">
             {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
             <Coin className="right-[-3.25rem] top-1/2 h-5 w-5 -translate-y-1/2 text-[11px]" />
           </span>
         </p>
-        <div className="mt-4 flex flex-wrap justify-center gap-3">
+        <div className="mt-3 flex flex-wrap justify-center gap-3">
           <button
             type="button"
             onClick={() => go("withdraw")}
-            className="rounded-full bg-[#f77419] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
+            className="rounded-full bg-[#f77419] px-6 py-2.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Withdraw")}
           </button>
           <button
             type="button"
             onClick={() => go("offers")}
-            className="rounded-full bg-[var(--surface)] px-6 py-3 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="rounded-full bg-[var(--surface)] px-6 py-2.5 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
             {t("Earn more")}
           </button>
@@ -1282,15 +1286,15 @@ function DashboardHome({
       {/* earn shortcuts — Demo 7 order: right after the balance hero,
           peach tiles with white icon circles */}
       {homeVisible(controls, "earn") && earnShortcuts.length > 0 && (
-      <section className="mt-4 grid grid-cols-3 gap-3" aria-label="Earn">
+      <section className="mt-3 grid grid-cols-3 gap-3" aria-label="Earn">
         {earnShortcuts.map((s) => (
           <button
             key={s.tab}
             type="button"
             onClick={() => go(s.tab)}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[#fff3e5] px-3 py-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#fff3e5] px-3 py-3 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
               {s.icon}
             </span>
             <span className="text-sm font-semibold">{s.label}</span>
@@ -1378,7 +1382,7 @@ function DashboardHistorySection({
     },
   ].slice(0, starterCount);
   return (
-    <section className="mt-4" aria-label="History">
+    <section className="mt-3" aria-label="History">
       {history.isPending && !history.data ? (
         <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : (
@@ -1392,9 +1396,9 @@ function DashboardHistorySection({
                 <button
                   type="button"
                   onClick={() => go("history")}
-                  className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-[var(--surface-2)]"
+                  className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
                 >
-                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
+                  <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
                     {style.renderIcon("h-5 w-5")}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -1422,9 +1426,9 @@ function DashboardHistorySection({
               <button
                 type="button"
                 onClick={s.onClick}
-                className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-[var(--surface-2)]"
+                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
               >
-                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
                   {s.icon("h-5 w-5")}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -3657,7 +3661,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
     <button
       type="button"
       onClick={() => go("level")}
-      className="mt-4 block w-full rounded-3xl bg-[var(--surface)] p-4 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+      className="mt-3 block w-full rounded-3xl bg-[var(--surface)] p-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
@@ -3675,13 +3679,13 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       </span>
       {/* Demo 7 approved picture: pale peach track #f8e8d9 with a
           yellow→orange gradient fill, sampled #fcb91e → #f97516. */}
-      <span className="mt-3 block h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
+      <span className="mt-2 block h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
         <span
           className="block h-full rounded-full"
           style={{ width: `${d?.progressPct ?? 0}%`, background: "linear-gradient(90deg, #fcb91e 0%, #f97516 100%)" }}
         />
       </span>
-      <span className="mt-2 block text-xs font-normal text-[var(--dim)]">
+      <span className="mt-1.5 block text-xs font-normal text-[var(--dim)]">
         {d
           ? d.nextTitle
             ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), d.nextTitle.name, d.progressPct)

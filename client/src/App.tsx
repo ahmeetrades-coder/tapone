@@ -166,10 +166,10 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
             ) : (
               <div className="aspect-square w-full rounded-xl bg-[var(--surface-2)]" />
             )}
-            <p className="mt-2 truncate text-[13px] font-semibold leading-snug text-[var(--text)]">
+            <p className="mt-2 truncate text-[13px] font-normal leading-snug text-[var(--text)]">
               {g.title}
             </p>
-            <p className="mt-0.5 text-sm font-bold text-[var(--brand)]">
+            <p className="mt-0.5 text-sm font-semibold text-[var(--brand)]">
               {fmtGamePrice(g.payoutCents)}
             </p>
           </button>
@@ -516,7 +516,7 @@ export function SignInCard({
   if (blockedMsg === "blocked") {
     return (
       <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-left dark:border-red-900 dark:bg-red-950/40">
-        <p className="font-display text-base font-bold text-red-700 dark:text-red-300">
+        <p className="font-display text-base font-semibold text-red-700 dark:text-red-300">
           Account blocked
         </p>
         <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
@@ -535,7 +535,7 @@ export function SignInCard({
         <div className="flex items-start gap-3">
           <span className="text-red-600 dark:text-red-400">{Icons.ban("h-7 w-7")}</span>
           <div>
-            <p className="font-display text-base font-bold text-red-700 dark:text-red-300">
+            <p className="font-display text-base font-semibold text-red-700 dark:text-red-300">
               Signups are not available right now
             </p>
             <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
@@ -546,7 +546,7 @@ export function SignInCard({
             <button
               type="button"
               onClick={() => setBlockedMsg(null)}
-              className="mt-3 rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white"
+              className="mt-3 rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white"
             >
               Try again
             </button>
@@ -560,7 +560,7 @@ export function SignInCard({
     <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_30px_60px_rgba(51,51,51,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
       {!compact && (
         <>
-          <p className="text-center font-display text-[28px] font-extrabold leading-tight text-[var(--text)]">
+          <p className="text-center font-display text-[28px] font-bold leading-tight text-[var(--text)]">
             Start earning now
           </p>
           <p className="mt-2 text-center text-sm text-[var(--dim)] sm:text-base">
@@ -570,7 +570,7 @@ export function SignInCard({
           </p>
         </>
       )}
-      <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-left text-sm leading-relaxed text-[var(--text)]"><input type="checkbox" checked={consented} onChange={(e) => { setConsented(e.target.checked); consentedRef.current = e.target.checked; if (e.target.checked) setConsentError(null); }} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" /><span>I agree to the{" "}<button type="button" onClick={() => onOpenLegal?.("terms")} className="font-semibold text-[var(--brand-deep)] underline">Terms of Service</button>{" "}and{" "}<button type="button" onClick={() => onOpenLegal?.("privacy")} className="font-semibold text-[var(--brand-deep)] underline">Privacy Policy</button>.</span></label>{consentError && (<p role="alert" className="mt-2 text-center text-sm font-medium text-red-600 dark:text-red-400">{consentError}</p>)}{!showEmail && (<div className="relative mt-4"><div className="flex min-h-[44px] justify-center" ref={gisRef} aria-label="Continue with Google" />{!consented && (<button type="button" aria-label="Tick the box above to continue with Google" title="Tick the box above to agree to the Terms of Service and Privacy Policy" onClick={() => setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before signing in with Google.")} className="absolute inset-0 cursor-not-allowed rounded-xl bg-[var(--surface)]/60" />)}</div>)}
+      <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-left text-sm leading-relaxed text-[var(--text)]"><input type="checkbox" checked={consented} onChange={(e) => { setConsented(e.target.checked); consentedRef.current = e.target.checked; if (e.target.checked) setConsentError(null); }} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" /><span>I agree to the{" "}<button type="button" onClick={() => onOpenLegal?.("terms")} className="font-normal text-[#f77419] underline">Terms of Service</button>{" "}and{" "}<button type="button" onClick={() => onOpenLegal?.("privacy")} className="font-normal text-[#f77419] underline">Privacy Policy</button>.</span></label>{consentError && (<p role="alert" className="mt-2 text-center text-sm font-medium text-red-600 dark:text-red-400">{consentError}</p>)}{!showEmail && (<div className="relative mt-4"><div className="flex min-h-[44px] justify-center" ref={gisRef} aria-label="Continue with Google" />{!consented && (<button type="button" aria-label="Tick the box above to continue with Google" title="Tick the box above to agree to the Terms of Service and Privacy Policy" onClick={() => setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before signing in with Google.")} className="absolute inset-0 cursor-not-allowed rounded-xl bg-[var(--surface)]/60" />)}</div>)}
       {!showEmail && formError && (
         <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
           {formError}
@@ -601,7 +601,7 @@ export function SignInCard({
             setEmailView("main");
             setShowEmail(true);
           }}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
         >
           {Icons.mail("h-5 w-5")} Continue with email
         </button>
@@ -615,17 +615,17 @@ export function SignInCard({
               setEmailView("main");
               setShowEmail(false);
             }}
-            className="text-sm font-semibold text-[var(--dim)]"
+            className="text-sm font-normal text-[var(--dim)]"
           >
             ← Back
           </button>
-          <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
+          <p className="mt-2 font-display text-base font-semibold text-[var(--text)]">
             Continue with email
           </p>
         </div>
       )}
       {showEmail && emailInfo && (
-        <p role="status" className="mt-3 text-center text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
+        <p role="status" className="mt-3 text-center text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
           {emailInfo}
         </p>
       )}
@@ -648,7 +648,7 @@ export function SignInCard({
                   setEmailError(null);
                   setEmailInfo(null);
                 }}
-                className={`rounded-full px-3 py-2 text-sm font-bold ${emailMode === m ? "bg-[var(--brand)] text-white" : "text-[var(--dim)]"}`}
+                className={`rounded-full px-3 py-2 text-sm font-semibold ${emailMode === m ? "bg-[var(--brand)] text-white" : "text-[var(--dim)]"}`}
               >
                 {m === "login" ? "Log in" : "Sign up"}
               </button>
@@ -657,19 +657,19 @@ export function SignInCard({
           <div className="mt-3 space-y-3">
             {emailMode === "signup" && (
               <div>
-                <label htmlFor="email-username" className="text-sm font-semibold">Username</label>
+                <label htmlFor="email-username" className="text-sm font-normal">Username</label>
                 <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value)} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
-              <label htmlFor="email-addr" className="text-sm font-semibold">Email</label>
+              <label htmlFor="email-addr" className="text-sm font-normal">Email</label>
               <input id="email-addr" type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
             </div>
             <div>
-              <label htmlFor="email-pass" className="text-sm font-semibold">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span>}</label>
+              <label htmlFor="email-pass" className="text-sm font-normal">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span>}</label>
               <input id="email-pass" type="password" value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               {emailMode === "signup" && (
-                <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
+                <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
                 </p>
               )}
@@ -678,7 +678,7 @@ export function SignInCard({
               type="button"
               onClick={submitEmailMain}
               disabled={emailSignUp.isPending || emailSignIn.isPending}
-              className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+              className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
             >
               {emailSignUp.isPending || emailSignIn.isPending
                 ? "Please wait…"
@@ -696,7 +696,7 @@ export function SignInCard({
                     setEmailInfo(null);
                     setEmailView("forgot");
                   }}
-                  className="font-semibold text-[var(--brand-deep)] underline"
+                  className="font-normal text-[#f77419] underline"
                 >
                   Forgot password?
                 </button>
@@ -713,7 +713,7 @@ export function SignInCard({
               : `Enter the 6-digit code sent to ${codeEmail}.`}
           </p>
           <div>
-            <label htmlFor="email-code" className="text-sm font-semibold">6-digit code</label>
+            <label htmlFor="email-code" className="text-sm font-normal">6-digit code</label>
             <input
               id="email-code"
               type="text"
@@ -723,7 +723,7 @@ export function SignInCard({
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
               placeholder="123456"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-bold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-semibold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
             />
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
               Check your inbox or spam folder.
@@ -731,9 +731,9 @@ export function SignInCard({
           </div>
           {codePurpose === "reset" && (
             <div>
-              <label htmlFor="email-newpass" className="text-sm font-semibold">New password <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span></label>
+              <label htmlFor="email-newpass" className="text-sm font-normal">New password <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span></label>
               <input id="email-newpass" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
-              <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
+              <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
               </p>
             </div>
@@ -742,7 +742,7 @@ export function SignInCard({
             type="button"
             onClick={submitCode}
             disabled={verifyCode.isPending || resetPass.isPending}
-            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
             {verifyCode.isPending || resetPass.isPending
               ? "Please wait…"
@@ -760,7 +760,7 @@ export function SignInCard({
                   resendCode.mutate();
                 }}
                 disabled={resendCode.isPending}
-                className="font-semibold text-[var(--brand-deep)] underline disabled:opacity-50"
+                className="font-normal text-[#f77419] underline disabled:opacity-50"
               >
                 Send a new code
               </button>
@@ -773,7 +773,7 @@ export function SignInCard({
                   setForgotEmail(codeEmail);
                   setEmailView("forgot");
                 }}
-                className="font-semibold text-[var(--brand-deep)] underline"
+                className="font-normal text-[#f77419] underline"
               >
                 Send a new code
               </button>
@@ -786,7 +786,7 @@ export function SignInCard({
                 setEmailInfo(null);
                 setEmailView("main");
               }}
-              className="font-semibold text-[var(--brand-deep)] underline"
+              className="font-normal text-[#f77419] underline"
             >
               Back
             </button>
@@ -799,7 +799,7 @@ export function SignInCard({
             Enter the email of your account. If it uses email sign-in, a reset code will be sent.
           </p>
           <div>
-            <label htmlFor="forgot-email" className="text-sm font-semibold">Email</label>
+            <label htmlFor="forgot-email" className="text-sm font-normal">Email</label>
             <input id="forgot-email" type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
           </div>
           <button
@@ -814,7 +814,7 @@ export function SignInCard({
               forgotRequest.mutate();
             }}
             disabled={forgotRequest.isPending}
-            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+            className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
             {forgotRequest.isPending ? "Please wait…" : "Send reset code"}
           </button>
@@ -826,7 +826,7 @@ export function SignInCard({
                 setEmailInfo(null);
                 setEmailView("main");
               }}
-              className="font-semibold text-[var(--brand-deep)] underline"
+              className="font-normal text-[#f77419] underline"
             >
               Back to log in
             </button>
@@ -845,7 +845,7 @@ export function SignInCard({
       )}
       {!showEmail && googleClientId && gisState === "failed" && (
         <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left dark:border-amber-900 dark:bg-amber-950/40">
-          <p className="font-display text-sm font-bold text-amber-800 dark:text-amber-200">
+          <p className="font-display text-sm font-semibold text-amber-800 dark:text-amber-200">
             The Google button didn't load on this test version
           </p>
           <p className="mt-1 text-sm leading-relaxed text-amber-800/90 dark:text-amber-100/90">
@@ -871,7 +871,7 @@ export function SignInCard({
                 setFormError(null);
                 setGisAttempt((a) => a + 1);
               }}
-              className="rounded-full bg-amber-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-amber-700"
+              className="rounded-full bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
             >
               Try again
             </button>
@@ -943,7 +943,7 @@ export function FooterThemePill({ token }: { token?: string | null }) {
           void api.setThemePreference({ token, mode: next }).catch(() => undefined);
         }
       }}
-      className="flex items-center gap-2 rounded-full bg-[#57493e] px-4 py-2 text-sm font-bold text-white ring-1 ring-white/15 transition hover:bg-[#6a594c]"
+      className="flex items-center gap-2 rounded-full bg-[#57493e] px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-[#6a594c]"
     >
       {Icons.moon("h-4 w-4")} {mode === "dark" ? "Light" : "Dark"}
     </button>
@@ -988,7 +988,7 @@ export function Wordmark({ light }: { light?: boolean }) {
         className="h-9 w-9 rounded-xl object-cover shadow-md"
       />
       <span
-        className={`font-display text-xl font-extrabold tracking-tight ${
+        className={`font-display text-xl font-bold tracking-tight ${
           light ? "text-white" : "text-[var(--text)]"
         }`}
       >
@@ -1366,7 +1366,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             <button
               type="button"
               onClick={() => navigate("")}
-              className="mb-6 text-sm font-semibold text-[var(--dim)]"
+              className="mb-6 text-sm font-normal text-[var(--dim)]"
             >
               ← Back to home
             </button>
@@ -1424,7 +1424,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             <button
               type="button"
               onClick={() => goApp()}
-              className="flex items-center rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)]"
+              className="flex items-center rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
             >
               Open dashboard
             </button>
@@ -1432,13 +1432,13 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             <div className="flex items-center gap-2">
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-4 py-2 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-4 py-2 font-display text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
                 Sign in
               </a>
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)]"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
               >
                 Start earning now
               </a>
@@ -1451,30 +1451,27 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
       <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12" aria-label="Earn Smarter">
         <div className="text-center">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
-          <h1 className="mt-2 font-display text-[40px] font-extrabold leading-[1.05] text-[var(--ink)] sm:text-6xl">
+          <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl">
             Earn Smarter
           </h1>
           <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)]">
             Earn more with high-paying games, apps, and surveys — built for
             real users
           </p>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
-            You keep your earnings in <strong className="text-[var(--text)]">your own currency</strong> — no coins, no confusing points.
-          </p>
           <a
             href="#signup"
-            className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
+            className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
           >
             Start earning now
           </a>
-          <div className="mt-6 flex flex-wrap justify-center gap-2 text-[13px] font-semibold">
+          <div className="mt-6 flex flex-wrap justify-center gap-2 text-[13px] font-normal">
             <span className="rounded-full bg-[var(--pill)] px-3 py-1.5 text-[var(--text)] ring-1 ring-[var(--border)]">
               💵 Min. withdrawal {home.data ? fmt(home.data.minWithdrawCents) : "…"}
             </span>
           </div>
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24">
-          <p className="mb-2 text-center font-display text-sm font-bold uppercase tracking-wide text-[var(--dim)]">
+          <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
             Sign up / Log in
           </p>
           <SignInCard
@@ -1526,7 +1523,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
 
             {/* how it works */}
             <section className="pb-10" aria-label="How it works">
-              <h2 className="font-display text-2xl font-extrabold sm:text-3xl">How TapOne works</h2>
+              <h2 className="font-display text-2xl font-bold sm:text-3xl">How TapOne works</h2>
               <div className="mt-6 grid gap-4 sm:grid-cols-3">
                 {[
                   {
@@ -1546,8 +1543,8 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                   },
                 ].map((step) => (
                   <div key={step.n} className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
-                    <span className="font-display text-4xl font-extrabold text-[var(--brand)]">{step.n}</span>
-                    <h3 className="mt-3 font-display text-lg font-bold">{step.title}</h3>
+                    <span className="font-display text-4xl font-bold text-[var(--brand)]">{step.n}</span>
+                    <h3 className="mt-3 font-display text-lg font-semibold">{step.title}</h3>
                     <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{step.text}</p>
                   </div>
                 ))}
@@ -1556,7 +1553,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
 
             {/* FAQ — Start earning now (3rd place) */}
             <section className="pb-12" aria-label="FAQ">
-              <h2 className="font-display text-2xl font-extrabold sm:text-3xl">Frequently asked questions</h2>
+              <h2 className="font-display text-2xl font-bold sm:text-3xl">Frequently asked questions</h2>
               <div className="mt-5 space-y-3">
                 {/* One FAQ only (audit fix 2026-12-07, U2): this
                     section renders the SAME questions and answers as
@@ -1570,7 +1567,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                   const a = cut >= 0 ? para.slice(cut + 2) : "";
                   return (
                     <details key={q} className="rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
-                      <summary className="cursor-pointer font-display text-base font-bold">{q}</summary>
+                      <summary className="cursor-pointer font-display text-base font-semibold">{q}</summary>
                       <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{a}</p>
                     </details>
                   );
@@ -1578,7 +1575,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
               </div>
               <a
                 href="#signup"
-                className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
+                className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
               >
                 Start earning now
               </a>
@@ -1592,7 +1589,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             {home.data && home.data.recentPayouts.length > 0 && (
               <section className="pb-12" aria-label="Live cashout">
                 <div className="flex items-center justify-between">
-                  <h2 className="flex items-center gap-2.5 font-display text-2xl font-extrabold">
+                  <h2 className="flex items-center gap-2.5 font-display text-2xl font-bold">
                     <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full bg-[var(--brand)]" />
                     Live cashout
                   </h2>
@@ -1609,18 +1606,18 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                             className="h-full w-full rounded-full object-cover ring-1 ring-[var(--border)]"
                           />
                         ) : p.letterAvatar ? (
-                          <span className={`flex h-full w-full items-center justify-center rounded-full ${letterAvatarBg(p.letterAvatar.colorIndex)} avatar-letter text-xl font-extrabold text-white ring-1 ring-[var(--border)]`}>
+                          <span className={`flex h-full w-full items-center justify-center rounded-full ${letterAvatarBg(p.letterAvatar.colorIndex)} avatar-letter text-xl font-bold text-white ring-1 ring-[var(--border)]`}>
                             {p.letterAvatar.letter}
                           </span>
                         ) : (
-                          <span className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface)] avatar-letter text-xl font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                          <span className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface)] avatar-letter text-xl font-bold text-[var(--brand)] ring-1 ring-[var(--border)]">
                             {(p.name || "?").slice(0, 1).toUpperCase()}
                           </span>
                         )}
                         <FlagBadge flagEmoji={p.flagEmoji} size="lg" />
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-base font-semibold">{p.name}</span>
-                      <span className="shrink-0 border-l border-[var(--border)] pl-4 font-display text-lg font-bold">
+                      <span className="min-w-0 flex-1 truncate text-base font-normal">{p.name}</span>
+                      <span className="shrink-0 border-l border-[var(--border)] pl-4 font-display text-lg font-semibold">
                         {fmt(p.amountCents)}
                       </span>
                     </li>
@@ -1644,8 +1641,8 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             </p>
           </div>
           <nav aria-label="About">
-            <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">About</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
+            <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">About</p>
+            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
               <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("faq"); window.scrollTo(0, 0); }}>FAQ</button></li>
               <li><button type="button" className="hover:text-white" onClick={() => { openLegal("privacy"); window.scrollTo(0, 0); }}>Privacy Policy</button></li>
               <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("cookies"); window.scrollTo(0, 0); }}>Cookie Policy</button></li>
@@ -1653,15 +1650,15 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             </ul>
           </nav>
           <nav aria-label="Services">
-            <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">Services</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
+            <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Services</p>
+            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
               <li><button type="button" className="hover:text-white" onClick={() => { if (memberChrome) { goApp("help"); } else { setStaticPage("faq"); } window.scrollTo(0, 0); }}>Support</button></li>
               <li><button type="button" className="hover:text-white" onClick={() => { goApp("invite"); window.scrollTo(0, 0); }}>Affiliate</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
-            <p className="font-display text-sm font-bold uppercase tracking-wide text-white/50">Info</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-semibold text-white/85">
+            <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Info</p>
+            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
               <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("forum"); window.scrollTo(0, 0); }}>Forum</button></li>
               <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("testimonials"); window.scrollTo(0, 0); }}>Testimonials</button></li>
               <li><button type="button" className="hover:text-white" onClick={() => { goApp("cashout"); window.scrollTo(0, 0); }}>Live Cashout</button></li>
@@ -1673,14 +1670,14 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             with or without social links set. */}
         <div className="border-t border-white/10 px-4 py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2" aria-label="Follow us">
-            <span className="font-display text-sm font-bold text-white">Follow us</span>
+            <span className="font-display text-sm font-semibold text-white">Follow us</span>
             {(home.data?.socialLinks ?? []).map((s) => (
               <a
                 key={s.platform}
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-full bg-white/10 px-4 py-2 text-sm font-bold text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
+                className="rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
               </a>
@@ -1706,10 +1703,10 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           aria-label="Mobile"
         >
           <div className="grid grid-cols-2">
-            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold text-[var(--brand-deep)]">
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[#f77419]">
               {Icons.home("h-6 w-6")} Home
             </button>
-            <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold text-[var(--dim)]">
+            <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[var(--dim)]">
               {Icons.user("h-6 w-6")} Account
             </button>
           </div>
