@@ -914,7 +914,7 @@ export function Dashboard({
                         onClick={() => { setAvatarOpen(false); onSignOut(); }}
                         className="flex w-full items-center gap-3 border-t border-[var(--border)] px-4 py-3 text-sm font-normal text-red-600 hover:bg-[var(--surface-2)] dark:text-red-400"
                       >
-                        {Icons.logout("h-5 w-5")} {translate(lang, "Logout")}
+                        {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
                       </button>
                     </span>
                   </>
