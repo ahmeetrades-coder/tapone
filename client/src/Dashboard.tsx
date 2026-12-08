@@ -1358,7 +1358,7 @@ function DashboardHistorySection({
       key: "tasks",
       title: t("Two quick tasks"),
       subtitle: t("Complete both tasks"),
-      icon: Icons.checklist,
+      emoji: "📋",
       box: "bg-[#fff3e5] text-[#f77419]",
       right: (
         <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
@@ -1371,7 +1371,7 @@ function DashboardHistorySection({
       key: "welcome",
       title: t("Welcome bonus"),
       subtitle: t("Account banane par mila"),
-      icon: Icons.gift,
+      emoji: "🎉",
       box: "bg-[#fff3e5] text-[#f77419]",
       right: (
         <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
@@ -1399,7 +1399,7 @@ function DashboardHistorySection({
                   className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
                 >
                   <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
-                    {style.renderIcon("h-5 w-5")}
+                    <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">
@@ -1429,7 +1429,7 @@ function DashboardHistorySection({
                 className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
               >
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
-                  {s.icon("h-5 w-5")}
+                  <span className="text-xl leading-none" aria-hidden="true">{s.emoji}</span>
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">{s.title}</span>
@@ -3158,6 +3158,36 @@ const HISTORY_KIND_FALLBACK: HistoryKindStyle = {
   box: "bg-[var(--surface-2)] text-[var(--dim)]",
 };
 
+// Demo 5 (owner pick 2026-12-08, History only): the demo's per-kind
+// emoji icons, same-to-same as the approved demo. Box tints stay live
+// (HISTORY_KIND_STYLE). Used by the full History tab AND, per the
+// owner's explicit order 2026-12-08 ("emojis Dashboard ke same aane
+// chahiye jo History mein aa rahe hain"), by the dashboard 2-row
+// History real rows too. Every kind has its OWN different emoji that
+// matches what it is (owner order 2026-12-08: "Sabke alag alag
+// aayenge na emoji, ye bhi confirm kar jo match honge"). The two
+// dashboard starter rows (Two quick tasks, Welcome bonus) use the
+// same emoji as their matching kinds (proof_reward ✅, welcome_bonus
+// 🎉) — see DashboardHistorySection.
+const HISTORY_KIND_EMOJI: Record<string, string> = {
+  offer_credit: "🎁",
+  checkin_bonus: "📅",
+  face_verification: "🛡",
+  withdrawal_approved: "✓",
+  level_reward: "🏅",
+  affiliate_earning: "👥",
+  affiliate_spending: "💸",
+  welcome_bonus: "🎉",
+  proof_reward: "✅",
+  redeem_code: "🎟️",
+  withdrawal_hold: "💼",
+  withdrawal_refund: "🐷",
+  contest_prize: "🏆",
+  affiliate_contest_prize: "🥇",
+  admin_adjust: "↗️",
+};
+const HISTORY_EMOJI_FALLBACK = "🕐";
+
 // Local calendar-day key ("2026-12-6") for grouping history entries.
 function historyDayKey(iso: string): string {
   const d = new Date(iso);
@@ -3235,16 +3265,23 @@ function HistoryTab({ token }: { token: string }) {
     obs.observe(el);
     return () => obs.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  // Demo 5 (owner pick 2026-12-08): soft peach background, plain bold
+  // black heading, white day-group cards, demo emoji icons in the
+  // History tab only. Rows, data, infinite scroll and the dashboard
+  // 2-row History are untouched.
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{tr("History")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{tr("History")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
       ) : entries.length > 0 ? (
         <div className="mt-5 space-y-5">
           {groups.map((g) => (
-            <section key={g.key}>
+            <section key={g.key} className="rounded-[20px] bg-[var(--surface)] px-3 py-3 ring-1 ring-[var(--border)] sm:px-4">
               <h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--dim)]">
                 {tr(g.label)}
               </h2>
@@ -3257,7 +3294,7 @@ function HistoryTab({ token }: { token: string }) {
                       className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 ring-1 ring-[var(--border)]"
                     >
                       <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
-                        {style.renderIcon("h-5 w-5")}
+                        <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[t.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{t.note || tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
