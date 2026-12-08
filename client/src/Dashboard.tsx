@@ -1879,25 +1879,25 @@ function ContentSection({
   const allItems = dedupePartners(query.data?.items ?? []);
   const t = useT();
   const loading = query.isPending;
-  // Demo 5 (owner pick 2026-12-08, Survey Partners only):
+  // Demo 5 (owner pick 2026-12-08, Survey Partners + Offerwalls):
   // soft peach page background, 30px heading, big stat boxes.
-  // Partner cards stay exactly live (owner order 2026-12-08:
+  // Cards stay exactly live (owner order 2026-12-08:
   // look only, cards NOT bigger). The grid, CheckinBonus,
   // data and links stay live.
-  const isPartners = section === "partners";
+  const isDemo5 = section === "partners" || section === "offerwalls";
   return (
     <div
       className={
-        isPartners
+        isDemo5
           ? "mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
           : undefined
       }
-      style={isPartners ? { background: "#fff5ec" } : undefined}
+      style={isDemo5 ? { background: "#fff5ec" } : undefined}
     >
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className={`font-display font-bold ${isPartners ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
+      <h1 className={`font-display font-bold ${isDemo5 ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
       <div className="mt-5">
-        <SectionStats token={token} kind={kind} big={isPartners} />
+        <SectionStats token={token} kind={kind} big={isDemo5} />
       </div>
       {loading ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
