@@ -5472,16 +5472,19 @@ function HelpTab({ token }: { token: string }) {
   });
 
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Help")}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "linear-gradient(180deg,#fffaf0,#fff3d6)" }}
+    >
+      <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Help")}</h1>
+      <p className="mt-1 text-[13.5px] leading-[1.45] text-[#666]">
         {t("Messages go straight to the TapOne team. Your reply will be sent to your email by TapOne.")}
       </p>
 
       <LiveChatPanel token={token} />
 
       <form
-        className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
+        className="mt-4 rounded-[18px] border-[1.5px] border-[#e9c767] bg-white p-4 shadow-[0_4px_16px_rgba(212,160,23,0.20)]"
         onSubmit={(e) => {
           e.preventDefault();
           setFormError(null);
@@ -5511,16 +5514,16 @@ function HelpTab({ token }: { token: string }) {
           send.mutate();
         }}
       >
-        <p className="font-display text-base font-semibold">{t("✉️ Help — send a message")}</p>
+        <p className="font-display text-base font-bold text-[#6b4a00]">{t("✉️ Help — send a message")}</p>
         <div className="mt-3">
-          <label htmlFor="help-subject" className="text-sm font-normal">
+          <label htmlFor="help-subject" className="text-[13.5px] font-normal text-[#6b4a00]">
             {t("Subject")}
           </label>
           <select
             id="help-subject"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+            className="mt-1 w-full rounded-xl border border-[#ecd28a] bg-[#fffdf5] px-3 py-2.5 outline-none focus:border-[#d9960a]"
           >
             <option value="">{t("Choose a subject…")}</option>
             <option value="Withdrawal not received">{t("Withdrawal not received")}</option>
@@ -5535,7 +5538,7 @@ function HelpTab({ token }: { token: string }) {
           </select>
         </div>
         <div className="mt-3">
-          <label htmlFor="help-offer-token" className="text-sm font-normal">
+          <label htmlFor="help-offer-token" className="text-[13.5px] font-normal text-[#6b4a00]">
             {t("Offer Token")}
           </label>
           <input
@@ -5545,12 +5548,12 @@ function HelpTab({ token }: { token: string }) {
             onChange={(e) => setOfferToken(e.target.value)}
             placeholder="e.g. OT-XXXXXXXXXX"
             autoComplete="off"
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+            className="mt-1 w-full rounded-xl border border-[#ecd28a] bg-[#fffdf5] px-3 py-2.5 outline-none focus:border-[#d9960a]"
           />
-          <p className="mt-1 text-xs text-[var(--dim)]">{t("Your Offer Token ID is in your Profile.")}</p>
+          <p className="mt-1 text-xs text-[#8a7a6a]">{t("Your Offer Token ID is in your Profile.")}</p>
         </div>
         <div className="mt-3">
-          <label htmlFor="help-body" className="text-sm font-normal">
+          <label htmlFor="help-body" className="text-[13.5px] font-normal text-[#6b4a00]">
             {t("Message")}
           </label>
           <textarea
@@ -5560,11 +5563,11 @@ function HelpTab({ token }: { token: string }) {
             onChange={(e) => setBody(e.target.value)}
             rows={4}
             placeholder={t("How can we help?")}
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+            className="mt-1 w-full rounded-xl border border-[#ecd28a] bg-[#fffdf5] px-3 py-2.5 outline-none focus:border-[#d9960a]"
           />
         </div>
         <div className="mt-3">
-          <label htmlFor="help-image" className="text-sm font-normal">
+          <label htmlFor="help-image" className="text-[13.5px] font-normal text-[#6b4a00]">
             {t("Photo")}
           </label>
           <input
@@ -5575,8 +5578,9 @@ function HelpTab({ token }: { token: string }) {
               void pickImage(e.target.files?.[0]);
               e.target.value = "";
             }}
-            className="mt-1 block w-full text-sm text-[var(--dim)] file:mr-3 file:rounded-full file:border-0 file:bg-[var(--surface-2)] file:px-4 file:py-2 file:text-sm file:font-bold file:text-[var(--text)]"
+            className="mt-1.5 block w-full text-[13px] text-[#666] file:mr-3 file:rounded-full file:border-0 file:bg-[#fff3e5] file:px-[14px] file:py-[7px] file:text-[13px] file:font-bold file:text-[#b45309]"
           />
+          <p className="mt-1 text-xs text-[#8a7a6a]">{t("PNG / JPG / WebP, under 2 MB")}</p>
           {imagePreview && (
             <div className="mt-2 flex items-start gap-3">
               <img
@@ -5614,7 +5618,8 @@ function HelpTab({ token }: { token: string }) {
         <button
           type="submit"
           disabled={send.isPending}
-          className="mt-4 flex items-center gap-2 rounded-full bg-[#f77419] px-6 py-3 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          style={{ background: "linear-gradient(90deg,#e9b949,#d9960a)" }}
+          className="mt-4 flex items-center gap-2 rounded-full px-6 py-3 font-display text-sm font-bold text-[#3d2c00] transition disabled:opacity-60"
         >
           {Icons.send("h-4 w-4")} {send.isPending ? t("Sending…") : t("Send message")}
         </button>
@@ -5637,7 +5642,7 @@ function ChatRoleBadge({ role }: { role: ChatMsg["role"] }) {
   const t = useT();
   if (role === "owner")
     return (
-      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
+      <span className="mt-[3px] rounded-full bg-[#e9b949] px-2 py-0.5 text-[11px] font-extrabold text-[#3d2c00]">
         ✓ {t("Official TapOne")}
       </span>
     );
@@ -5739,7 +5744,7 @@ function LiveChatPanel({ token }: { token: string }) {
 
   return (
     <section
-      className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
+      className="mt-4 rounded-2xl border border-[#e9c767] bg-[#fffdf5] p-3"
       aria-label="Live Chat"
     >
       <button
@@ -5749,18 +5754,18 @@ function LiveChatPanel({ token }: { token: string }) {
         className="flex w-full items-center gap-3 text-left"
       >
         <span
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--brand)] text-xl"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f77419] text-xl"
           aria-hidden="true"
         >
           💬
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-display text-base font-semibold">{t("Live Chat")}</span>
-          <span className="block text-sm text-[var(--dim)]">
+          <span className="block font-display text-base font-extrabold text-[#1a1a1a]">{t("Live Chat")}</span>
+          <span className="block text-[13.5px] text-[#666]">
             {t("Chat with TapOne team — tap to open.")}
           </span>
         </span>
-        <span className="shrink-0 text-sm font-semibold text-[var(--brand)]">
+        <span className="shrink-0 text-[13.5px] font-bold text-[#f97516]">
           {open ? t("Close ▲") : t("Open ▼")}
         </span>
       </button>
@@ -5777,7 +5782,7 @@ function LiveChatPanel({ token }: { token: string }) {
             <>
               <div
                 ref={listRef}
-                className="max-h-96 space-y-3 overflow-y-auto rounded-2xl bg-[var(--surface-2)] p-3"
+                className="max-h-96 space-y-3 overflow-y-auto rounded-xl border border-[#f6e7d6] bg-[#fffaf4] p-2.5"
               >
                 {messages.length === 0 ? (
                   <p className="py-6 text-center text-sm text-[var(--dim)]">
@@ -5795,24 +5800,24 @@ function LiveChatPanel({ token }: { token: string }) {
                           <img
                             src={m.pictureUrl}
                             alt={m.name}
-                            className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
+                            className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-[#f6e7d6]"
                           />
                         ) : (
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] avatar-letter font-extrabold text-[var(--brand)] ring-1 ring-[var(--border)]">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fff3e5] avatar-letter text-[13px] font-extrabold text-[#f97516] ring-1 ring-[#f6e7d6]">
                             {(m.name || "?").slice(0, 1).toUpperCase()}
                           </span>
                         )}
                         <div className="min-w-0 flex-1">
-                          <p className="flex flex-wrap items-center gap-1.5 text-sm">
-                            <span className="font-semibold">
+                          <p className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+                            <span className="font-bold text-[#1a1a1a]">
                               {m.role === "owner" ? "TapOne" : m.name}
                             </span>
                             <ChatRoleBadge role={m.role} />
-                            <span className="text-xs text-[var(--dim)]">
+                            <span className="text-xs font-normal text-[#8a7a6a]">
                               {fmtDateTime(m.createdAt)}
                             </span>
                           </p>
-                          <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                          <p className="whitespace-pre-wrap text-[13.5px] leading-[1.45] text-[#333]">
                             {m.body}
                           </p>
                           {canModerate && (
@@ -5916,12 +5921,13 @@ function LiveChatPanel({ token }: { token: string }) {
                     placeholder={t("Write a message…")}
                     maxLength={1000}
                     aria-label="Live Chat message"
-                    className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+                    className="min-w-0 flex-1 rounded-full border border-[#ecd28a] bg-[#fffdf5] px-[14px] py-2.5 text-[13.5px] outline-none focus:border-[#d9960a]"
                   />
                   <button
                     type="submit"
                     disabled={send.isPending || !draft.trim()}
-                    className="flex shrink-0 items-center gap-2 rounded-full bg-[#f77419] px-5 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60"
+                    style={{ background: "linear-gradient(135deg,#e9b949,#d9960a)" }}
+                    className="flex shrink-0 items-center gap-2 rounded-full px-[18px] py-2.5 font-display text-[13.5px] font-bold text-[#3d2c00] disabled:opacity-60"
                   >
                     {Icons.send("h-4 w-4")} {t("Send")}
                   </button>
