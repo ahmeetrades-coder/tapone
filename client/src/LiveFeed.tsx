@@ -221,9 +221,18 @@ export function TopEarnersList() {
 
 export function LiveCashoutTab({ onWithdraw }: { onWithdraw?: () => void }) {
   const t = useT();
+  // Demo 5 Big Cards (owner pick 2026-12-08, Live Cashout only): soft
+  // peach page background #fff5ec, 30px plain heading (no underline
+  // bar). Rows stay EXACTLY live size (owner correction 2026-12-08 —
+  // cards/rows are perfect as they are). LiveCompletionsFeed and
+  // TopEarnersList are shared with the pre-login homepage, so they
+  // are NOT touched — only this tab's wrapper and heading change.
   return (
-    <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">
         {t("Live Cashout")}
       </h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
