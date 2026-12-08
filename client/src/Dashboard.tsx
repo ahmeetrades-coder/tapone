@@ -750,9 +750,9 @@ export function Dashboard({
       type="button"
       onClick={() => pick(t.id)}
       aria-current={tab === t.id ? "page" : undefined}
-      className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition ${
+      className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-normal transition ${
         tab === t.id
-          ? "bg-[var(--brand)] text-white"
+          ? "bg-[#f77419] text-white"
           : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
       }`}
     >
@@ -779,7 +779,7 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-bold">{user.name}</span>
+              <span className="block truncate text-sm font-semibold">{user.name}</span>
               <span className="block truncate text-xs text-[var(--dim)]">{user.email}</span>
             </span>
           </div>
@@ -795,7 +795,7 @@ export function Dashboard({
                 href={l.url}
                 target="_blank"
                 rel="noreferrer"
-                className="flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                className="flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-normal text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
               >
                 {Icons.globe("h-5 w-5")}
                 <span className="truncate">{l.label}</span>
@@ -806,7 +806,7 @@ export function Dashboard({
         <button
           type="button"
           onClick={onSignOut}
-          className="flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
+          className="flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-normal text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
         >
           {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
         </button>
@@ -818,13 +818,13 @@ export function Dashboard({
           <span className="lg:hidden">
             <Wordmark />
           </span>
-          <span className="hidden font-display text-base font-bold lg:block">
+          <span className="hidden font-display text-base font-semibold lg:block">
             {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
           </span>
           <span className="flex items-center gap-2.5">
             {user && (
               <span
-                className={`min-w-0 whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-bold text-[var(--text)] ring-1 ring-[var(--border)] ${
+                className={`min-w-0 whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
                   headerBalance.length + 8 > 16 ? "text-xs" : "text-sm"
                 }`}
               >
@@ -865,14 +865,14 @@ export function Dashboard({
                       className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <span className="block truncate text-sm font-bold">{user.name}</span>
+                        <span className="block truncate text-sm font-semibold">{user.name}</span>
                         <span className="block truncate text-xs text-[var(--dim)]">{user.email}</span>
                       </span>
                       <button
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); pick("profile"); }}
-                        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)]"
+                        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-normal hover:bg-[var(--surface-2)]"
                       >
                         {Icons.user("h-5 w-5")} {translate(lang, "Account")}
                       </button>
@@ -880,16 +880,16 @@ export function Dashboard({
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); pick("history"); }}
-                        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)]"
+                        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-normal hover:bg-[var(--surface-2)]"
                       >
                         {Icons.history("h-5 w-5")} {translate(lang, "History")}
                       </button>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-                        <span className="text-sm font-semibold">{translate(lang, "Currency")}</span>
-                        <span className="font-display text-sm font-bold">{user?.currency ?? "USD"}</span>
+                        <span className="text-sm font-normal">{translate(lang, "Currency")}</span>
+                        <span className="font-display text-sm font-semibold">{user?.currency ?? "USD"}</span>
                       </span>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-                        <span className="text-sm font-semibold">{translate(lang, "Theme")}</span>
+                        <span className="text-sm font-normal">{translate(lang, "Theme")}</span>
                         <span className="flex overflow-hidden rounded-full ring-1 ring-[var(--border)]">
                           {(["light", "dark"] as const).map((m) => (
                             <button
@@ -897,9 +897,9 @@ export function Dashboard({
                               type="button"
                               aria-pressed={themeMode === m}
                               onClick={() => { applyThemeMode(m); setThemeMode(m); void api.setThemePreference({ token, mode: m }).catch(() => undefined); }}
-                              className={`px-3 py-1.5 text-xs font-bold capitalize ${
+                              className={`px-3 py-1.5 text-xs font-semibold capitalize ${
                                 themeMode === m
-                                  ? "bg-[var(--brand)] text-white"
+                                  ? "bg-[#f77419] text-white"
                                   : "bg-[var(--surface)] text-[var(--dim)]"
                               }`}
                             >
@@ -912,7 +912,7 @@ export function Dashboard({
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); onSignOut(); }}
-                        className="flex w-full items-center gap-3 border-t border-[var(--border)] px-4 py-3 text-sm font-semibold text-red-600 hover:bg-[var(--surface-2)] dark:text-red-400"
+                        className="flex w-full items-center gap-3 border-t border-[var(--border)] px-4 py-3 text-sm font-normal text-red-600 hover:bg-[var(--surface-2)] dark:text-red-400"
                       >
                         {Icons.logout("h-5 w-5")} {translate(lang, "Logout")}
                       </button>
@@ -937,7 +937,7 @@ export function Dashboard({
                 type="button"
                 onClick={() => void me.refetch()}
                 disabled={me.isFetching}
-                className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                className="mt-5 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
               >
                 {me.isFetching ? translate(lang, "Trying again…") : translate(lang, "Try again")}
               </button>
@@ -983,14 +983,14 @@ export function Dashboard({
               lives ONLY in the pre-login homepage footer; inside a
               signed-in account nothing may open the admin panel. */}
           <div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label="Follow us">
-            <span className="font-display text-sm font-bold text-white">{translate(lang, "Follow us")}</span>
+            <span className="font-display text-sm font-semibold text-white">{translate(lang, "Follow us")}</span>
             {socialLinks.map((s) => (
               <a
                 key={s.platform}
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-full bg-white/10 px-4 py-2 text-sm font-bold text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
+                className="rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
               </a>
@@ -1015,8 +1015,8 @@ export function Dashboard({
                 type="button"
                 onClick={() => pick(t.id)}
                 aria-current={effectiveTab === t.id ? "page" : undefined}
-                className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold ${
-                  effectiveTab === t.id ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"
+                className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal ${
+                  effectiveTab === t.id ? "text-[#f77419]" : "text-[var(--dim)]"
                 }`}
               >
                 {t.icon("h-6 w-6")}
@@ -1027,7 +1027,7 @@ export function Dashboard({
               key="more"
               type="button"
               onClick={() => setMenuOpen(true)}
-              className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold text-[var(--dim)]"
+              className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[var(--dim)]"
             >
               {Icons.grid("h-6 w-6")}
               {translate(lang, "More")}
@@ -1056,9 +1056,9 @@ export function Dashboard({
                     key={t.id}
                     type="button"
                     onClick={() => pick(t.id)}
-                    className={`flex items-center gap-2.5 rounded-xl px-3.5 py-3 text-sm font-semibold ${
+                    className={`flex items-center gap-2.5 rounded-xl px-3.5 py-3 text-sm font-normal ${
                       effectiveTab === t.id
-                        ? "bg-[var(--brand)] text-white"
+                        ? "bg-[#f77419] text-white"
                         : "bg-[var(--surface-2)] text-[var(--text)]"
                     }`}
                   >
@@ -1075,7 +1075,7 @@ export function Dashboard({
                       href={l.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-2)] px-3.5 py-3 text-sm font-semibold text-[var(--text)]"
+                      className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-2)] px-3.5 py-3 text-sm font-normal text-[var(--text)]"
                     >
                       {Icons.globe("h-5 w-5")}
                       {l.label}
@@ -1086,7 +1086,7 @@ export function Dashboard({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/10 px-4 py-3 text-sm font-bold text-red-600 dark:text-red-400"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-600 dark:text-red-400"
               >
                 {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
               </button>
@@ -1521,7 +1521,7 @@ function CheckinBonus({ token }: { token: string }) {
     <section className="mb-6 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-6" aria-label="Weekly check-in">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-extrabold">
+          <h2 className="font-display text-xl font-bold">
             📅 {t("Weekly Check-in")}{d ? ` — ${tf("earn up to {0} per 7-day streak", fmt(d.weekTotalCents))}` : ""}
           </h2>
           <p className="mt-1 max-w-md text-sm leading-relaxed text-[var(--dim)]">
@@ -1529,7 +1529,7 @@ function CheckinBonus({ token }: { token: string }) {
             today.
           </p>
         </div>
-        <span className="rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display text-sm font-bold text-[var(--text)] ring-1 ring-[var(--border)]">
+        <span className="rounded-full bg-[#fff3e5] px-3.5 py-1.5 font-display text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)]">
           📅 {tf("Day {0} of 7", d ? d.todayPosition : 1)}
         </span>
       </div>
@@ -1556,15 +1556,15 @@ function CheckinBonus({ token }: { token: string }) {
               day.completed
                 ? "bg-[var(--brand)] text-white"
                 : day.isToday
-                  ? "bg-[var(--pill)] text-[var(--brand-deep)] ring-2 ring-[var(--brand)]"
+                  ? "bg-[#fff3e5] text-[#f77419] ring-2 ring-[var(--brand)]"
                   : day.missed
                     ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
                     : "bg-[var(--surface-2)] text-[var(--dim)]"
             }`}
           >
-            <span className="max-w-full truncate text-xs font-extrabold tracking-wide">{day.label}</span>
+            <span className="max-w-full truncate text-xs font-bold tracking-wide">{day.label}</span>
             <Money cents={day.rewardCents} size="checkin" className="max-w-full font-display font-extrabold leading-none" />
-            <span className="max-w-full truncate text-[9px] font-bold leading-none sm:text-[10px]" aria-hidden="true">
+            <span className="max-w-full truncate text-[9px] font-semibold leading-none sm:text-[10px]" aria-hidden="true">
               {day.completed
                 ? t("✓ Done")
                 : day.missed
@@ -1585,15 +1585,15 @@ function CheckinBonus({ token }: { token: string }) {
         <div className="mt-5 border-t border-[var(--border)] pt-4">
           {d.todayCompleted ? (
             <>
-              <p role="status" className="text-sm font-semibold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+              <p role="status" className="text-sm font-normal text-[#f77419] dark:text-[var(--brand)]">
                 ✓ {tf("Day {0} check-in is complete — {1} was added to your balance.", d.lastCompletedPosition ?? d.todayPosition, fmt(d.todayRewardCents))}
               </p>
               {d.waitingForNext && d.nextDayPosition !== null && nextStartsAt !== null ? (
                 <>
-                  <p className="mt-2 font-display text-base font-extrabold text-[var(--text)]">
+                  <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
                     ⏳ {tf("Day {0} starts in", d.nextDayPosition)} {formatCountdown(remainingMs)}
                   </p>
-                  <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                  <p className="mt-1 text-xs font-normal text-[var(--dim)]">
                     {t("Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.")}
                   </p>
                 </>
@@ -1602,10 +1602,10 @@ function CheckinBonus({ token }: { token: string }) {
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-display text-sm font-bold">
+                <p className="font-display text-sm font-semibold">
                   {tf("Day {0}: {1} of {2} earned", d.todayPosition, fmt(d.todayEarnedCents), fmt(d.goalCents))}
                 </p>
-                <span className="text-xs font-bold text-[var(--dim)]">
+                <span className="text-xs font-normal text-[var(--dim)]">
                   {tf("{0} to go — completes for {1}", fmt(Math.max(0, d.goalCents - d.todayEarnedCents)), fmt(d.todayRewardCents))}
                 </span>
               </div>
@@ -1616,16 +1616,16 @@ function CheckinBonus({ token }: { token: string }) {
                 />
               </div>
               {deadlineEndsAt !== null ? (
-                <p className="mt-2 font-display text-base font-extrabold text-[var(--text)]">
+                <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
                   ⏳ {formatCountdown(deadlineRemainingMs)}
                 </p>
               ) : null}
-              <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
+              <p className="mt-1.5 text-xs font-normal text-[var(--dim)]">
                 {t("Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.")}
               </p>
             </>
           )}
-          <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
+          <p className="mt-3 text-xs font-normal text-[var(--dim)]">
             {tf("Check-in bonuses earned in this streak: {0}", fmt(d.weekBonusCents))}
             {d.totalCheckinCents > 0
               ? tf(" · All time: {0}", fmt(d.totalCheckinCents))
@@ -1654,12 +1654,12 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   // (xl tier: <=8 chars -> text-xl, e.g. "$234.75").
   const moneyCell = (cents: number | undefined): ReactNode =>
     cents == null ? (
-      <span className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">–</span>
+      <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">–</span>
     ) : (
       <Money cents={cents} size="xl" className="font-display font-extrabold text-[var(--brand)]" />
     );
   const countCell = (n: number | undefined): ReactNode => (
-    <span className="font-display text-lg font-extrabold text-[var(--brand)] sm:text-xl">
+    <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">
       {n == null ? "–" : String(n)}
     </span>
   );
@@ -1686,7 +1686,7 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
       {cells.map(([label, value]) => (
         <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
           <p className="min-w-0">{value}</p>
-          <p className="mt-0.5 text-[11px] font-semibold text-[var(--dim)] sm:text-xs">{t(label)}</p>
+          <p className="mt-0.5 text-[11px] font-normal text-[var(--dim)] sm:text-xs">{t(label)}</p>
         </div>
       ))}
     </section>
@@ -1746,7 +1746,7 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
   const inner = (
     <>
       {item.badge && (
-        <span className="absolute right-3 top-3 rounded-full bg-green-500 px-2 py-0.5 text-xs font-extrabold text-white">
+        <span className="absolute right-3 top-3 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-bold text-white">
           {item.badge}
         </span>
       )}
@@ -1761,14 +1761,14 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
           />
         ) : (
           <span
-            className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-2)] font-display text-xl font-extrabold text-[var(--brand)]"
+            className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-2)] font-display text-xl font-bold text-[var(--brand)]"
             aria-hidden="true"
           >
             {name.slice(0, 1).toUpperCase()}
           </span>
         )}
       </span>
-      <span className="mt-3 block truncate text-center font-display text-sm font-bold text-[var(--text)] sm:text-base">
+      <span className="mt-3 block truncate text-center font-display text-sm font-semibold text-[var(--text)] sm:text-base">
         {name}
       </span>
     </>
@@ -1850,7 +1850,7 @@ function ContentSection({
   return (
     <div>
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t(heading ?? meta.title)}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t(heading ?? meta.title)}</h1>
       <div className="mt-5">
         <SectionStats token={token} kind={kind} />
       </div>
@@ -1916,7 +1916,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
   return (
     <div>
       {homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Surveys")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Surveys")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("The latest surveys matched to your account from every survey partner — tap a survey to start it.")}
       </p>
@@ -1934,7 +1934,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
             type="button"
             onClick={() => void query.refetch()}
             disabled={query.isFetching}
-            className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            className="mt-4 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {query.isFetching ? "Trying again…" : "Try again"}
           </button>
@@ -1949,27 +1949,27 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
       ) : (
         <>
           <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
-            <p className="font-display text-lg font-extrabold sm:text-xl">
+            <p className="font-display text-lg font-bold sm:text-xl">
               {tf("{0} Available Surveys", surveys.length)}
             </p>
-            <p className="text-sm font-semibold text-[var(--dim)]">
+            <p className="text-sm font-normal text-[var(--dim)]">
               {t("Total Potential Earnings")}{" "}
               <Money
                 cents={totalPotential}
                 size="lg"
-                className="font-display font-extrabold text-green-600 dark:text-green-400"
+                className="font-display font-extrabold text-[#f77419] dark:text-[#f77419]"
               />
             </p>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <label htmlFor="survey-provider-filter" className="text-sm font-bold">
+            <label htmlFor="survey-provider-filter" className="text-sm font-semibold">
               {t("Filter by Provider")}
             </label>
             <select
               id="survey-provider-filter"
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
-              className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]"
+              className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-normal ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]"
             >
               <option value="all">{t("All Providers")}</option>
               {providers.map((p) => (
@@ -1982,7 +1982,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
               <button
                 type="button"
                 onClick={() => setProvider("all")}
-                className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-red-700"
+                className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700"
               >
                 {t("Show All")}
               </button>
@@ -2008,7 +2008,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
 /**
  * One survey, ORIGINAL card (owner order 2026-11-30 — revert to the
  * pre-LOOK batch scene, 2d45f4d): white card in a 2-column grid
- * (left-right on mobile). Big payout on top with a green chevron
+ * (left-right on mobile). Big payout on top with an orange chevron
  * button, minutes below it, survey title + provider logo at the
  * bottom. The whole card is the survey's own entry link: tapping
  * opens that one survey directly, never the partner's website.
@@ -2030,19 +2030,19 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
           className="font-display font-extrabold text-[var(--text)]"
         />
         <span
-          className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-green-500 text-white"
+          className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-[#f77419] text-white"
           aria-hidden="true"
         >
           {Icons.chevronRight("h-5 w-5")}
         </span>
       </span>
       {survey.minutes != null && (
-        <span className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold text-[var(--dim)]">
+        <span className="mt-1.5 flex items-center gap-1.5 text-sm font-normal text-[var(--dim)]">
           {Icons.clock("h-4 w-4")} {survey.minutes} min
         </span>
       )}
       <span className="mt-auto flex items-end justify-between gap-2 pt-3">
-        <span className="min-w-0 truncate text-xs font-semibold text-[var(--dim)]">
+        <span className="min-w-0 truncate text-xs font-normal text-[var(--dim)]">
           {survey.title ?? ""}
         </span>
         {logo ? (
@@ -2053,7 +2053,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
             loading="lazy"
           />
         ) : (
-          <span className="flex-none text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+          <span className="flex-none text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
             {survey.provider}
           </span>
         )}
@@ -2197,7 +2197,7 @@ function CardMoney({ cents }: { cents: number }) {
   const s = fmtCardPrice(cents);
   return (
     <span
-      className={`${moneyFitClass(s, "card")} block break-words font-display font-extrabold leading-none text-[var(--brand-deep)] dark:text-[var(--brand)]`}
+      className={`${moneyFitClass(s, "card")} block break-words font-display font-extrabold leading-none text-[#f77419] dark:text-[var(--brand)]`}
     >
       {s}
     </span>
@@ -2300,7 +2300,7 @@ function GameCard({
         )}
       </span>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
+        <span className="block truncate font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {item.title}
         </span>
         <span className="mt-2 block">
@@ -2364,7 +2364,7 @@ function FeedGameCard({
         )}
       </span>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block truncate font-display text-[15px] font-bold leading-tight text-[var(--text)] sm:text-[18px]">
+        <span className="block truncate font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {title}
         </span>
         <span className="mt-2 block">
@@ -2408,7 +2408,7 @@ function GamePopup({
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--bg)] shadow-2xl sm:rounded-3xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[#ffffff] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-4 px-5 pt-5">
@@ -2420,7 +2420,7 @@ function GamePopup({
             />
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-xl font-extrabold leading-tight text-[var(--text)]">
+            <h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
               {item.title}
             </h2>
             <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
@@ -2440,14 +2440,14 @@ function GamePopup({
           <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
             {item.provider && (
               <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-                <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+                <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                   {t("Provider:")}
                 </span>
                 {item.provider}
               </p>
             )}
             <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Category:")}
               </span>
               {Icons.game("h-4 w-4 text-[var(--dim)]")}
@@ -2455,7 +2455,7 @@ function GamePopup({
             </p>
           </div>
           <div className="mt-4 flex gap-2">
-            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-extrabold text-white">
+            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white">
               {t("Rewards")}
               <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
             </span>
@@ -2482,7 +2482,7 @@ function GamePopup({
               ))}
             </div>
           ) : total > 0 ? (
-            <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
+            <p className="mt-4 text-sm font-normal text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
             </p>
           ) : null}
@@ -2491,12 +2491,12 @@ function GamePopup({
               href={item.url}
               target="_blank"
               rel="noreferrer"
-              className="mt-4 block rounded-lg bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
+              className="mt-4 block rounded-lg bg-[#f77419] px-6 py-3.5 text-center font-display text-base font-bold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
             >
               {t("Play and Earn")} {fmt(total)}
             </a>
           ) : (
-            <p className="mt-5 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-center text-sm font-semibold text-[var(--dim)]">
+            <p className="mt-5 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-center text-sm font-normal text-[var(--dim)]">
               {t("This game is not open for play yet.")}
             </p>
           )}
@@ -2587,7 +2587,7 @@ function FeedGamePopup({
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--bg)] shadow-2xl sm:rounded-3xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[#ffffff] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-4 px-5 pt-5">
@@ -2599,7 +2599,7 @@ function FeedGamePopup({
             />
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-xl font-extrabold leading-tight text-[var(--text)]">
+            <h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
               {title}
             </h2>
             <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
@@ -2618,7 +2618,7 @@ function FeedGamePopup({
         <div className="px-5 pb-5">
           <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Provider:")}
               </span>
               {game.providerImageUrl && (
@@ -2631,7 +2631,7 @@ function FeedGamePopup({
               {game.provider}
             </p>
             <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-              <span className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Category:")}
               </span>
               {Icons.game("h-4 w-4 text-[var(--dim)]")}
@@ -2639,7 +2639,7 @@ function FeedGamePopup({
             </p>
           </div>
           <div className="mt-4 flex gap-2">
-            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-extrabold text-white">
+            <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white">
               {t("Rewards")}
               <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
             </span>
@@ -2656,12 +2656,12 @@ function FeedGamePopup({
                     <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
                       {m.event}
                       {m.optional && (
-                        <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">
+                        <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--dim)]">
                           {t("Bonus")}
                         </span>
                       )}
                       {done && (
-                        <span className="ml-2 rounded-full bg-[var(--brand)] px-2 py-0.5 text-[11px] font-bold text-white">
+                        <span className="ml-2 rounded-full bg-[#f77419] px-2 py-0.5 text-[11px] font-semibold text-white">
                           {t("✓ Done")}
                         </span>
                       )}
@@ -2674,7 +2674,7 @@ function FeedGamePopup({
               })}
             </div>
           ) : total > 0 ? (
-            <p className="mt-4 text-sm font-semibold text-[var(--dim)]">
+            <p className="mt-4 text-sm font-normal text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
             </p>
           ) : null}
@@ -2682,7 +2682,7 @@ function FeedGamePopup({
             href={playUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-4 block rounded-lg bg-[var(--brand)] px-6 py-3.5 text-center font-display text-base font-extrabold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
+            className="mt-4 block rounded-lg bg-[#f77419] px-6 py-3.5 text-center font-display text-base font-bold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Start Offer")}
           </a>
@@ -2780,7 +2780,7 @@ function GamesSection({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Games")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Games")}</h1>
       <div className="mt-5">
         <SectionStats token={token} kind="game" />
       </div>
@@ -2795,9 +2795,9 @@ function GamesSection({ token }: { token: string }) {
             type="button"
             aria-pressed={platform === p}
             onClick={() => setPlatform(p)}
-            className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold ring-1 transition ${
+            className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 transition ${
               platform === p
-                ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
+                ? "bg-[#f77419] text-white ring-[var(--brand)]"
                 : "bg-[var(--surface)] text-[var(--text)] ring-[var(--border)] hover:ring-[var(--brand)]"
             }`}
           >
@@ -3075,7 +3075,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
 
 // History row look (owner order 2026-12-06 — premium/"4K" redesign of
 // the plain divided list): one tinted icon per entry kind, the amount as
-// a soft pill (green for money in, grey for money out), entries grouped
+// a soft pill (orange for money in, grey for money out), entries grouped
 // by day (Today / Yesterday / date), and each row its own soft card.
 // Design only — the query, order, titles, dates and amounts are
 // untouched, and nothing is clickable.
@@ -3105,18 +3105,18 @@ function MedalIcon({ className }: { className?: string }) {
 }
 
 const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
-  offer_credit: { renderIcon: (c) => Icons.gift(c), box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]" },
+  offer_credit: { renderIcon: (c) => Icons.gift(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[var(--brand)]" },
   affiliate_earning: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
   affiliate_spending: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
   withdrawal_hold: { renderIcon: (c) => Icons.wallet(c), box: "bg-[var(--surface-2)] text-[var(--dim)]" },
-  withdrawal_refund: { renderIcon: (c) => Icons.piggy(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
-  withdrawal_approved: { renderIcon: (c) => Icons.check(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
+  withdrawal_refund: { renderIcon: (c) => Icons.piggy(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
+  withdrawal_approved: { renderIcon: (c) => Icons.check(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
   admin_adjust: { renderIcon: (c) => Icons.arrowUpRight(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
   checkin_bonus: { renderIcon: (c) => Icons.calendar(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
   contest_prize: { renderIcon: (c) => Icons.trophy(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
   affiliate_contest_prize: { renderIcon: (c) => Icons.trophy(c), box: "bg-violet-500/10 text-violet-700 dark:text-violet-400" },
   level_reward: { renderIcon: (c) => <MedalIcon className={c} />, box: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
-  redeem_code: { renderIcon: (c) => Icons.check(c), box: "bg-green-500/10 text-green-700 dark:text-green-400" },
+  redeem_code: { renderIcon: (c) => Icons.check(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
   proof_reward: { renderIcon: (c) => Icons.shield(c), box: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
   welcome_bonus: { renderIcon: (c) => Icons.gift(c), box: "bg-rose-500/10 text-rose-700 dark:text-rose-400" },
   // Demo 7 patch: face-verification approval now writes a 0-amount
@@ -3157,29 +3157,34 @@ function HistoryTab({ token }: { token: string }) {
     [history.data],
   );
   // Entries arrive newest-first, so grouping in order keeps every day's
-  // entries in their original order inside the group.
+  // entries in their original order inside the group. Grouped by day
+  // key in a Map (not "merge into the last group"): the server used to
+  // order by id, and id order is not time order, so same-day entries
+  // could arrive non-contiguous and the "Today" heading appeared twice
+  // (fixed 2026-12-08). A Map guarantees one group per day no matter
+  // the arrival order; first-seen order keeps newest day first.
   const groups = useMemo(() => {
-    const out: { key: string; label: string; entries: typeof entries }[] = [];
+    const byDay = new Map<string, { key: string; label: string; entries: typeof entries }>();
     const today = historyDayKey(new Date().toISOString());
     const yesterdayDate = new Date();
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
     const yesterday = historyDayKey(yesterdayDate.toISOString());
     for (const e of entries) {
       const key = historyDayKey(e.createdAt);
-      const last = out[out.length - 1];
-      if (last && last.key === key) {
-        last.entries.push(e);
-        continue;
+      let g = byDay.get(key);
+      if (!g) {
+        const label =
+          key === today
+            ? "Today"
+            : key === yesterday
+              ? "Yesterday"
+              : new Date(e.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        g = { key, label, entries: [] };
+        byDay.set(key, g);
       }
-      const label =
-        key === today
-          ? "Today"
-          : key === yesterday
-            ? "Yesterday"
-            : new Date(e.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      out.push({ key, label, entries: [e] });
+      g.entries.push(e);
     }
-    return out;
+    return [...byDay.values()];
   }, [entries]);
   // Infinite scroll: when the sentinel at the bottom of the list comes
   // into view, load the next page (if there is one). The observer
@@ -3203,7 +3208,7 @@ function HistoryTab({ token }: { token: string }) {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{tr("History")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{tr("History")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
@@ -3211,7 +3216,7 @@ function HistoryTab({ token }: { token: string }) {
         <div className="mt-5 space-y-5">
           {groups.map((g) => (
             <section key={g.key}>
-              <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-[var(--dim)]">
+              <h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--dim)]">
                 {tr(g.label)}
               </h2>
               <ul className="mt-2 space-y-2">
@@ -3235,7 +3240,7 @@ function HistoryTab({ token }: { token: string }) {
                         <span
                           className={`shrink-0 rounded-full px-2.5 py-1 ${
                             t.amountCents >= 0
-                              ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                              ? "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                           }`}
                         >
@@ -3282,7 +3287,7 @@ function ContestLockedCard({ earnedCents, unlockCents, contestName }: { earnedCe
   const { remainingCents, percent } = contestUnlockProgress(earnedCents, unlockCents);
   return (
     <div className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
-      <p className="font-display text-lg font-extrabold">{tf("Earn {0} to unlock", fmt(unlockCents))}</p>
+      <p className="font-display text-lg font-bold">{tf("Earn {0} to unlock", fmt(unlockCents))}</p>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {tf("{0} earned — {1} left", fmt(earnedCents), fmt(remainingCents))}
       </p>
@@ -3380,7 +3385,7 @@ function ContestBanner({ totalCents, period }: { totalCents: number; period: str
       <p className="font-display font-extrabold tabular-nums text-[#f38e3f]">
         <Money cents={totalCents} size="4xl" />
       </p>
-      <p className="mt-1 font-display text-lg font-bold tracking-[0.25em] text-[var(--brand)] opacity-70">
+      <p className="mt-1 font-display text-lg font-semibold tracking-[0.25em] text-[var(--brand)] opacity-70">
         {period}
       </p>
     </div>
@@ -3415,7 +3420,7 @@ function ContestBoardRow({
     <li
       className={`flex items-center gap-3 px-3 py-2 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
     >
-      <span className="w-8 shrink-0 text-center font-display text-base font-bold tabular-nums text-[var(--dim)]">
+      <span className="w-8 shrink-0 text-center font-display text-base font-semibold tabular-nums text-[var(--dim)]">
         {String(rank).padStart(2, "0")}
       </span>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
@@ -3431,7 +3436,7 @@ function ContestBoardRow({
           </span>
           <FlagBadge flagEmoji={flagEmoji} size="sm" />
         </span>
-        <span className="mt-1 w-full truncate text-center text-xs font-semibold">
+        <span className="mt-1 w-full truncate text-center text-xs font-normal">
           {name}
           {isMe ? ` ${t("(you)")}` : ""}
         </span>
@@ -3593,7 +3598,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   isMe={s.isMe}
                   stat={
                     <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
-                      <span className={s.rank === 1 ? "text-[var(--brand-deep)]" : "text-[var(--dim)]"}>
+                      <span className={s.rank === 1 ? "text-[#f77419]" : "text-[var(--dim)]"}>
                         {Icons.users("h-5 w-5")}
                       </span>
                       <span className="text-[#626262]">{s.validInvites}</span>
@@ -3854,9 +3859,9 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
     : 0;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Level & Privileges")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Level & Privileges")}</h1>
       {d && d.titles.length > 0 && (
-        <p className="mt-2 inline-block rounded-full bg-[var(--pill)] px-3.5 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+        <p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
           {tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
         </p>
       )}
@@ -3874,7 +3879,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 aria-label="Previous title"
                 disabled={titleIdx <= 0}
                 onClick={() => setTitleIdx((i) => Math.max(0, i - 1))}
-                className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-bold text-white transition hover:bg-white/40 disabled:opacity-40"
+                className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ‹
               </button>
@@ -3883,11 +3888,11 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 aria-label="Next title"
                 disabled={titleIdx >= titles.length - 1}
                 onClick={() => setTitleIdx((i) => Math.min(titles.length - 1, i + 1))}
-                className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-bold text-white transition hover:bg-white/40 disabled:opacity-40"
+                className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ›
               </button>
-              <p className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+              <p className="font-display text-2xl font-bold uppercase tracking-wide text-white">
                 {shown.name}
               </p>
               <div className="mt-2 flex justify-center">
@@ -3895,9 +3900,9 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
               </div>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
                 {shown.current && (
-                  <span className="font-display text-lg font-bold">Lv.{d.level}</span>
+                  <span className="font-display text-lg font-semibold">Lv.{d.level}</span>
                 )}
-                <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-bold">
+                <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
                   Unlocks at Level {shown.level.toLocaleString()}
                 </span>
               </p>
@@ -3916,7 +3921,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             <div className="bg-[var(--surface)] px-5 py-5">
               <div className="flex items-center justify-between gap-3">
                 <span>
-                  <span className="block text-sm font-semibold text-[var(--dim)]">One-time reward</span>
+                  <span className="block text-sm font-normal text-[var(--dim)]">One-time reward</span>
                   <span className="block text-xs text-[var(--dim)]">
                     Paid once, the moment you reach {shown.name}
                   </span>
@@ -3930,7 +3935,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
                     <div className="h-full rounded-full" style={{ width: `${shownPct}%`, background: theme.accent }} />
                   </div>
-                  <p className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-[var(--dim)]">
+                  <p className="mt-2 flex items-center justify-between gap-3 text-sm font-normal text-[var(--dim)]">
                     <span>
                       {shown.reached
                         ? `Level ${shown.level.toLocaleString()} reached`
@@ -3941,11 +3946,11 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 </>
               )}
               {shown.current ? (
-                <p className="mt-3 inline-block rounded-full bg-[var(--pill)] px-3 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+                <p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
                   {t("Your title")}
                 </p>
               ) : shown.reached ? (
-                <p className="mt-3 inline-block rounded-full bg-[var(--pill)] px-3 py-1.5 text-sm font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)]">
+                <p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
                   {t("✓ Paid")}
                 </p>
               ) : null}
@@ -3982,7 +3987,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                     <span className="block break-words text-sm font-semibold">{h.note}</span>
                     <span className="mt-0.5 block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
                   </span>
-                  <span className="shrink-0 rounded-full bg-[var(--pill)] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
+                  <span className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
                     +{fmt(h.amountCents)}
                   </span>
                 </li>
@@ -4017,7 +4022,7 @@ function AffiliateTab({ token }: { token: string }) {
   const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Affiliate")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Affiliate")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {tf("Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn {0}% of that withdrawal — once per friend. After that, you earn {1}% of every withdrawal they take — for life, paid in dollars.", aff.data?.firstWithdrawalPct ?? 8, aff.data?.lifetimePct ?? 5)}
       </p>
@@ -4034,10 +4039,10 @@ function AffiliateTab({ token }: { token: string }) {
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.send("h-5 w-5")}
           </span>
-          <p className="text-sm font-semibold text-[var(--dim)]">{t("Your referral link")}</p>
+          <p className="text-sm font-normal text-[var(--dim)]">{t("Your referral link")}</p>
         </div>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <code className="flex-1 truncate rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-semibold">
+          <code className="flex-1 truncate rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-normal">
             {link || "Loading…"}
           </code>
           <button
@@ -4049,14 +4054,14 @@ function AffiliateTab({ token }: { token: string }) {
                 window.setTimeout(() => setCopied(false), 2000);
               });
             }}
-            className="rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            className="rounded-full bg-[#f77419] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {copied ? t("Copied!") : t("Copy link")}
           </button>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
           <span className="text-sm text-[var(--dim)]">{t("Your code:")}</span>
-          <span className="font-display text-xl font-extrabold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+          <span className="font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
         </div>
       </section>
 
@@ -4065,17 +4070,17 @@ function AffiliateTab({ token }: { token: string }) {
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.users("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-extrabold">{aff.data?.referrals.length ?? "–"}</p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Total referrals")}</p>
+          <p className="mt-3 font-display text-2xl font-bold">{aff.data?.referrals.length ?? "–"}</p>
+          <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Total referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.dollar("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-extrabold">
+          <p className="mt-3 font-display text-2xl font-bold">
             {aff.data ? fmt(aff.data.totalCommissionCents) : "–"}
           </p>
-          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{t("Lifetime commission earned")}</p>
+          <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Lifetime commission earned")}</p>
         </div>
       </section>
 
@@ -4104,15 +4109,15 @@ function AffiliateTab({ token }: { token: string }) {
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-sm font-semibold">{r.name}</p>
                       <p className="mt-0.5 text-xs text-[var(--dim)]">{fmtDate(r.joinedAt)}</p>
-                      <span className="mt-2 inline-block rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-semibold text-[var(--dim)]">
+                      <span className="mt-2 inline-block rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-normal text-[var(--dim)]">
                         {t("First withdrawal:")} {r.firstWithdrawalDone ? t("Done ✓") : t("Pending")}
                       </span>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className="text-[11px] font-semibold text-[var(--dim)]">{t("They earned")}</p>
+                      <p className="text-[11px] font-normal text-[var(--dim)]">{t("They earned")}</p>
                       <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
-                      <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">{t("Your commission")}</p>
-                      <p className="mt-0.5 inline-block rounded-full bg-[var(--pill)] px-2.5 py-1 font-display text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                      <p className="mt-2 text-[11px] font-normal text-[var(--dim)]">{t("Your commission")}</p>
+                      <p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                         +{fmt(r.earnedForYouCents)}
                       </p>
                     </div>
@@ -4267,7 +4272,7 @@ function ProfileTab({
   const d = lvl.data;
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Profile")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Profile")}</h1>
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           {user.pictureUrl ? (
@@ -4278,11 +4283,11 @@ function ProfileTab({
             </span>
           )}
           <div className="min-w-0">
-            <p className="font-display text-xl font-bold">
+            <p className="font-display text-xl font-semibold">
               {t(greeting)}, {firstName}
             </p>
             <p className="text-sm text-[var(--dim)]">{user.email}</p>
-            <label className="mt-2 inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+            <label className="mt-2 inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
                 type="file"
@@ -4305,8 +4310,8 @@ function ProfileTab({
         <div className="mt-6 rounded-2xl bg-[var(--surface-2)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--dim)]">{t("Username")}</p>
-              <p className="mt-0.5 truncate font-display text-base font-bold">{user.name}</p>
+              <p className="text-xs font-normal text-[var(--dim)]">{t("Username")}</p>
+              <p className="mt-0.5 truncate font-display text-base font-semibold">{user.name}</p>
             </div>
             {!editingName &&
               (user.nameChangesLeft > 0 ? (
@@ -4317,12 +4322,12 @@ function ProfileTab({
                     setNameError(null);
                     setEditingName(true);
                   }}
-                  className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                  className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
                 >
                   {t("Change username")}
                 </button>
               ) : (
-                <span className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)]">
+                <span className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold text-[var(--dim)] ring-1 ring-[var(--border)]">
                   {t("Username locked")}
                 </span>
               ))}
@@ -4357,14 +4362,14 @@ function ProfileTab({
                 <button
                   type="submit"
                   disabled={saveName.isPending}
-                  className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                  className="rounded-full bg-[#f77419] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                 >
                   {saveName.isPending ? t("Saving…") : t("Save username")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingName(false)}
-                  className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+                  className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
                 >
                   {t("Cancel")}
                 </button>
@@ -4385,14 +4390,14 @@ function ProfileTab({
 
         <div className="mt-4 rounded-2xl bg-[var(--surface-2)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-base font-bold text-[#626262]">
+            <p className="font-display text-base font-semibold text-[#626262]">
               Lv.{d?.level ?? user.level}
               {d?.title && <span className="ml-2 text-[#626262]">{d.title}</span>}
             </p>
             <button
               type="button"
               onClick={() => go("level")}
-              className="text-sm font-bold text-[var(--brand-deep)]"
+              className="text-sm font-semibold text-[#f77419]"
             >
               {t("Privilege →")}
             </button>
@@ -4400,7 +4405,7 @@ function ProfileTab({
           <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface)]">
             <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${d?.progressPct ?? 0}%` }} />
           </div>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
+          <p className="mt-1.5 text-xs font-normal text-[var(--dim)]">
             {d?.nextTitle
               ? tf("Progress to {0} — {1}%", d.nextTitle.name, d.progressPct)
               : t("Highest title reached")}
@@ -4423,14 +4428,14 @@ function ProfileTab({
                   size="2xl"
                   className="block font-display font-extrabold text-[#626262]"
                 />
-                <span className="block text-sm font-semibold text-[var(--dim)]">
+                <span className="block text-sm font-normal text-[var(--dim)]">
                   {t("Main Balance")}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => go("withdraw")}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--brand)]/10 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] transition hover:bg-[var(--brand)]/15 dark:text-[var(--brand)]"
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f77419]/10 px-4 py-2 text-sm font-semibold text-[#f77419] transition hover:bg-[#f77419]/15 dark:text-[var(--brand)]"
               >
                 {Icons.arrowUpRight("h-4 w-4")} {t("Cashout")}
               </button>
@@ -4447,16 +4452,16 @@ function ProfileTab({
                     className="block font-display font-extrabold text-[#626262]"
                   />
                 ) : (
-                  <span className="block font-display text-2xl font-extrabold text-[#626262]">…</span>
+                  <span className="block font-display text-2xl font-bold text-[#626262]">…</span>
                 )}
-                <span className="block text-sm font-semibold text-[var(--dim)]">
+                <span className="block text-sm font-normal text-[var(--dim)]">
                   {t("Total Cashout")}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => go("history")}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--brand)]/10 px-4 py-2 text-sm font-bold text-[var(--brand-deep)] transition hover:bg-[var(--brand)]/15 dark:text-[var(--brand)]"
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f77419]/10 px-4 py-2 text-sm font-semibold text-[#f77419] transition hover:bg-[#f77419]/15 dark:text-[var(--brand)]"
               >
                 {Icons.history("h-4 w-4")} {t("History")}
               </button>
@@ -4467,11 +4472,11 @@ function ProfileTab({
         <dl className="mt-6 divide-y divide-[var(--border)]">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-center justify-between gap-4 py-3">
-              <dt className="flex items-center gap-2.5 text-sm font-semibold text-[var(--dim)]">
+              <dt className="flex items-center gap-2.5 text-sm font-normal text-[var(--dim)]">
                 {rowIcons[label]?.("h-5 w-5 shrink-0 text-[#c1ae9f]")}
                 {t(label)}
               </dt>
-              <dd className="text-right font-display text-sm font-bold">
+              <dd className="text-right font-display text-sm font-semibold">
                 {label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
                     <span className="break-all">{value}</span>
@@ -4484,7 +4489,7 @@ function ProfileTab({
                           window.setTimeout(() => setTokenCopied(false), 2000);
                         });
                       }}
-                      className="shrink-0 rounded-full bg-[var(--pill)] px-3 py-1.5 font-sans text-xs font-bold text-[var(--brand-deep)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                      className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-sans text-xs font-semibold text-[#f77419] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
                     >
                       {tokenCopied ? t("Copied!") : t("Copy")}
                     </button>
@@ -4509,7 +4514,7 @@ function ProfileTab({
               language is English there is only the English
               option. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]">
+            <dt className="flex items-center gap-2 text-sm font-normal text-[var(--dim)]">
               {Icons.globe("h-5 w-5 text-[#c1ae9f]")}
               {t("Language")}
             </dt>
@@ -4519,7 +4524,7 @@ function ProfileTab({
                 aria-haspopup="listbox"
                 aria-expanded={langOpen}
                 onClick={() => setLangOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
                 <FlagImg flagEmoji={currentLangOption?.flag ?? "🇺🇸"} />
                 <span>{LANGUAGE_META[normalizeLang(currentLangOption?.code)].name}</span>
@@ -4549,7 +4554,7 @@ function ProfileTab({
                           if (opt.code !== lang) setLanguage.mutate(normalizeLang(opt.code));
                         }}
                         className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
-                          lang === opt.code ? "text-[var(--brand-deep)]" : ""
+                          lang === opt.code ? "text-[#f77419]" : ""
                         }`}
                       >
                         <FlagImg flagEmoji={opt.flag} />
@@ -4577,7 +4582,7 @@ function ProfileTab({
               changes how amounts are DISPLAYED — balances, earnings
               and withdrawals stay stored in USD cents. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2 text-sm font-semibold text-[var(--dim)]">
+            <dt className="flex items-center gap-2 text-sm font-normal text-[var(--dim)]">
               {Icons.dollar("h-5 w-5 text-[#c1ae9f]")}
               {t("Currency")}
             </dt>
@@ -4587,11 +4592,11 @@ function ProfileTab({
                 aria-haspopup="listbox"
                 aria-expanded={curOpen}
                 onClick={() => setCurOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
                 <FlagImg flagEmoji={currentCurrencyOption?.flag ?? "🇺🇸"} />
                 <span>{currentCurrencyOption?.code ?? "USD"}</span>
-                <span className="font-semibold text-[var(--dim)]">{currentCurrencyOption?.name ?? ""}</span>
+                <span className="font-normal text-[var(--dim)]">{currentCurrencyOption?.name ?? ""}</span>
                 {Icons.chevronDown("h-4 w-4")}
               </button>
               {curOpen && (
@@ -4618,11 +4623,11 @@ function ProfileTab({
                           if (opt.code !== currency) setCurrency.mutate(opt.code);
                         }}
                         className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
-                          currency === opt.code ? "text-[var(--brand-deep)]" : ""
+                          currency === opt.code ? "text-[#f77419]" : ""
                         }`}
                       >
                         <FlagImg flagEmoji={opt.flag} />
-                        <span className="font-bold">{opt.code}</span>
+                        <span className="font-semibold">{opt.code}</span>
                         <span className="flex-1 text-left font-normal text-[var(--dim)]">{opt.name}</span>
                         {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
@@ -4648,13 +4653,13 @@ function ProfileTab({
         <div className="mt-3 divide-y divide-[var(--border)]">
           <div className="flex items-center justify-between gap-4 py-3">
             <span>
-              <span className="block text-sm font-bold">{t("Wallet")}</span>
+              <span className="block text-sm font-semibold">{t("Wallet")}</span>
               <span className="block text-xs text-[var(--dim)]">{t("Your balance and cashout methods")}</span>
             </span>
             <button
               type="button"
               onClick={() => go("withdraw")}
-              className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)]"
+              className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
             >
               {t("Open")}
             </button>
@@ -4663,7 +4668,7 @@ function ProfileTab({
         <button
           type="button"
           onClick={onSignOut}
-          className="mt-5 flex items-center gap-2 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-bold text-red-600 dark:text-red-400"
+          className="mt-5 flex items-center gap-2 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400"
         >
           {Icons.logout("h-4 w-4")} {t("Sign out")}
         </button>
@@ -4893,7 +4898,7 @@ function RedeemTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Redeem Code")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Redeem Code")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
       </p>
@@ -4910,12 +4915,12 @@ function RedeemTab({ token }: { token: string }) {
             >
               <SocialLogo imageUrl={link.imageUrl} label={link.label} />
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-base font-bold">{link.label}</span>
+                <span className="block font-display text-base font-semibold">{link.label}</span>
                 <span className="mt-0.5 block text-sm text-[var(--dim)]">
                   {t(REDEEM_BLURBS[link.platform] ?? "Follow us")}
                 </span>
               </span>
-              <span className="shrink-0 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white">
+              <span className="shrink-0 rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white">
                 {t("Open")}
               </span>
             </a>
@@ -4950,18 +4955,18 @@ function RedeemTab({ token }: { token: string }) {
             placeholder="e.g. TAPONE10"
             autoCapitalize="characters"
             autoComplete="off"
-            className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-bold uppercase outline-none focus:border-[var(--brand)]"
+            className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-semibold uppercase outline-none focus:border-[var(--brand)]"
           />
           <button
             type="submit"
             disabled={redeem.isPending}
-            className="shrink-0 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            className="shrink-0 rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {redeem.isPending ? t("Redeeming…") : t("Redeem")}
           </button>
         </form>
         {redeemed && (
-          <p role="status" className="mt-3 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+          <p role="status" className="mt-3 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
             {tf("Redeemed! {0} from code {1} was added to your balance.", fmt(redeemed.amountCents), redeemed.code)}
           </p>
         )}
@@ -4993,7 +4998,7 @@ function RedeemTab({ token }: { token: string }) {
 
             {proofs.data.facebook !== "approved" && (
               <div className="mt-4 border-t border-[var(--border)] pt-4">
-                <p className="flex items-center gap-2 font-display text-base font-bold">
+                <p className="flex items-center gap-2 font-display text-base font-semibold">
                   <TaskBrandIcon kind="facebook" imageUrl={facebookImageUrl} />
                   <span>
                     {tf("Follow us on Facebook — Get {0}", fmt(proofs.data.facebookAmountCents))}
@@ -5006,7 +5011,7 @@ function RedeemTab({ token }: { token: string }) {
                         href={facebookUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
+                        className="font-semibold text-[#f77419] underline dark:text-[var(--brand)]"
                       >
                         {t("Open our Facebook Page")}
                       </a>{" "}
@@ -5017,7 +5022,7 @@ function RedeemTab({ token }: { token: string }) {
                   )}
                 </p>
                 {proofs.data.facebook === "pending" ? (
-                  <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                  <p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                     {t("Pending review — your proof is waiting for review.")}
                   </p>
                 ) : (
@@ -5042,7 +5047,7 @@ function RedeemTab({ token }: { token: string }) {
                       maxLength={120}
                       className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
                     />
-                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
                       {fbImage ? fbImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
@@ -5062,7 +5067,7 @@ function RedeemTab({ token }: { token: string }) {
                       <button
                         type="submit"
                         disabled={submitProof.isPending}
-                        className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                        className="rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
                         {submitProof.isPending ? t("Sending…") : t("Send proof")}
                       </button>
@@ -5074,7 +5079,7 @@ function RedeemTab({ token }: { token: string }) {
 
             {proofs.data.trustpilot !== "approved" && (
               <div className="mt-4 border-t border-[var(--border)] pt-4">
-                <p className="flex items-center gap-2 font-display text-base font-bold">
+                <p className="flex items-center gap-2 font-display text-base font-semibold">
                   <TaskBrandIcon kind="trustpilot" />
                   <span>
                     {tf("Review us on Trustpilot — Get {0}", fmt(proofs.data.trustpilotAmountCents))}
@@ -5085,14 +5090,14 @@ function RedeemTab({ token }: { token: string }) {
                     href={TRUSTPILOT_REVIEW_URL}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-bold text-[var(--brand-deep)] underline dark:text-[var(--brand)]"
+                    className="font-semibold text-[#f77419] underline dark:text-[var(--brand)]"
                   >
                     {t("Open our Trustpilot page")}
                   </a>{" "}
                   {t("and write a review, then send a screenshot of it as proof. No username needed — just the screenshot.")}
                 </p>
                 {proofs.data.trustpilot === "pending" ? (
-                  <p role="status" className="mt-2 text-sm font-bold text-[var(--brand-deep)] dark:text-[var(--brand)]">
+                  <p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                     {t("Pending review — your proof is waiting for review.")}
                   </p>
                 ) : (
@@ -5110,7 +5115,7 @@ function RedeemTab({ token }: { token: string }) {
                         {t("Your last proof was not accepted — you can send a new one.")}
                       </p>
                     )}
-                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
                       {tpImage ? tpImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
@@ -5130,7 +5135,7 @@ function RedeemTab({ token }: { token: string }) {
                       <button
                         type="submit"
                         disabled={submitProof.isPending}
-                        className="rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                        className="rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
                         {submitProof.isPending ? t("Sending…") : t("Send proof")}
                       </button>
@@ -5146,7 +5151,7 @@ function RedeemTab({ token }: { token: string }) {
               </p>
             )}
             {proofSent && (
-              <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
+              <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
                 {proofSent}
               </p>
             )}
@@ -5230,7 +5235,7 @@ function NotificationBell({
       >
         {Icons.bell("h-5 w-5")}
         {unread > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold text-white">
+          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold text-white">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
@@ -5245,7 +5250,7 @@ function NotificationBell({
           />
           <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <span className="font-display text-sm font-bold">{t("Notifications")}</span>
+              <span className="font-display text-sm font-semibold">{t("Notifications")}</span>
               {/* Always visible (fix round 1): it used to render only
                   while unread > 0. Disabled when nothing is unread —
                   tapping it marks every listed item read at once, the
@@ -5254,7 +5259,7 @@ function NotificationBell({
                 type="button"
                 disabled={mark.isPending || unread === 0}
                 onClick={() => mark.mutate(undefined)}
-                className="text-xs font-bold text-[var(--brand-deep)] disabled:opacity-40"
+                className="text-xs font-semibold text-[#f77419] disabled:opacity-40"
               >
                 {t("Mark all as read")}
               </button>
@@ -5291,11 +5296,11 @@ function NotificationBell({
                   >
                     <span className="flex items-center gap-2">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
                           a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
                             : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message" || a.kind === "face_verification"
-                              ? "bg-[var(--brand)]/15 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                              ? "bg-[#f77419]/15 text-[#f77419] dark:text-[var(--brand)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
                       >
@@ -5314,7 +5319,7 @@ function NotificationBell({
                                     : "Announcement")}
                       </span>
                       {!a.read && (
-                        <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                        <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                           NEW
                         </span>
                       )}
@@ -5322,7 +5327,7 @@ function NotificationBell({
                         {fmtDate(a.createdAt)}
                       </span>
                     </span>
-                    <span className="mt-1 flex items-start gap-1.5 text-sm font-bold">
+                    <span className="mt-1 flex items-start gap-1.5 text-sm font-semibold">
                       {/* Gift icon, fix round 1 (owner order): reward
                           notifications — the proof invite and the
                           proof approval notice, both carrying target
@@ -5336,7 +5341,7 @@ function NotificationBell({
                       {(a.target === "contact" || a.kind === "contest") && (
                         <span
                           aria-hidden="true"
-                          className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                          className="mt-0.5 shrink-0 text-[#f77419] dark:text-[var(--brand)]"
                         >
                           {Icons.gift("h-4 w-4")}
                         </span>
@@ -5349,7 +5354,7 @@ function NotificationBell({
                       {(a.kind === "help" || a.kind === "message") && (
                         <span
                           aria-hidden="true"
-                          className="mt-0.5 shrink-0 text-[var(--brand-deep)] dark:text-[var(--brand)]"
+                          className="mt-0.5 shrink-0 text-[#f77419] dark:text-[var(--brand)]"
                         >
                           {Icons.mail("h-4 w-4")}
                         </span>
@@ -5443,7 +5448,7 @@ function HelpTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-extrabold sm:text-3xl">{t("Help")}</h1>
+      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Help")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("Messages go straight to the TapOne team. Your reply will be sent to your email by TapOne.")}
       </p>
@@ -5481,9 +5486,9 @@ function HelpTab({ token }: { token: string }) {
           send.mutate();
         }}
       >
-        <p className="font-display text-base font-bold">{t("✉️ Help — send a message")}</p>
+        <p className="font-display text-base font-semibold">{t("✉️ Help — send a message")}</p>
         <div className="mt-3">
-          <label htmlFor="help-subject" className="text-sm font-semibold">
+          <label htmlFor="help-subject" className="text-sm font-normal">
             {t("Subject")}
           </label>
           <select
@@ -5505,7 +5510,7 @@ function HelpTab({ token }: { token: string }) {
           </select>
         </div>
         <div className="mt-3">
-          <label htmlFor="help-offer-token" className="text-sm font-semibold">
+          <label htmlFor="help-offer-token" className="text-sm font-normal">
             {t("Offer Token")}
           </label>
           <input
@@ -5520,7 +5525,7 @@ function HelpTab({ token }: { token: string }) {
           <p className="mt-1 text-xs text-[var(--dim)]">{t("Your Offer Token ID is in your Profile.")}</p>
         </div>
         <div className="mt-3">
-          <label htmlFor="help-body" className="text-sm font-semibold">
+          <label htmlFor="help-body" className="text-sm font-normal">
             {t("Message")}
           </label>
           <textarea
@@ -5534,7 +5539,7 @@ function HelpTab({ token }: { token: string }) {
           />
         </div>
         <div className="mt-3">
-          <label htmlFor="help-image" className="text-sm font-semibold">
+          <label htmlFor="help-image" className="text-sm font-normal">
             {t("Photo")}
           </label>
           <input
@@ -5563,7 +5568,7 @@ function HelpTab({ token }: { token: string }) {
                     setImagePreview(null);
                     setImageData(null);
                   }}
-                  className="mt-1 text-sm font-bold text-red-600 dark:text-red-400"
+                  className="mt-1 text-sm font-semibold text-red-600 dark:text-red-400"
                 >
                   {t("Remove photo")}
                 </button>
@@ -5577,14 +5582,14 @@ function HelpTab({ token }: { token: string }) {
           </p>
         )}
         {sent && (
-          <p role="status" className="mt-3 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
+          <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
             {t("Message sent. Your reply will be sent to your email by TapOne.")}
           </p>
         )}
         <button
           type="submit"
           disabled={send.isPending}
-          className="mt-4 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 font-display text-sm font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+          className="mt-4 flex items-center gap-2 rounded-full bg-[#f77419] px-6 py-3 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {Icons.send("h-4 w-4")} {send.isPending ? t("Sending…") : t("Send message")}
         </button>
@@ -5607,13 +5612,13 @@ function ChatRoleBadge({ role }: { role: ChatMsg["role"] }) {
   const t = useT();
   if (role === "owner")
     return (
-      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
         ✓ {t("Official TapOne")}
       </span>
     );
   if (role === "manager")
     return (
-      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
+      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white">
         ✓ {t("Manager")}
       </span>
     );
@@ -5725,12 +5730,12 @@ function LiveChatPanel({ token }: { token: string }) {
           💬
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-display text-base font-bold">{t("Live Chat")}</span>
+          <span className="block font-display text-base font-semibold">{t("Live Chat")}</span>
           <span className="block text-sm text-[var(--dim)]">
             {t("Chat with TapOne team — tap to open.")}
           </span>
         </span>
-        <span className="shrink-0 text-sm font-bold text-[var(--brand)]">
+        <span className="shrink-0 text-sm font-semibold text-[var(--brand)]">
           {open ? t("Close ▲") : t("Open ▼")}
         </span>
       </button>
@@ -5774,7 +5779,7 @@ function LiveChatPanel({ token }: { token: string }) {
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="flex flex-wrap items-center gap-1.5 text-sm">
-                            <span className="font-bold">
+                            <span className="font-semibold">
                               {m.role === "owner" ? "TapOne" : m.name}
                             </span>
                             <ChatRoleBadge role={m.role} />
@@ -5795,7 +5800,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                     setBlockBusy(m.userId);
                                     unblockUser.mutate(m.userId);
                                   }}
-                                  className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                                  className="rounded-full bg-[#f77419] px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
                                 >
                                   {t("Unblock user")}
                                 </button>
@@ -5810,7 +5815,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                       }))
                                     }
                                     aria-label="Block length"
-                                    className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-bold outline-none"
+                                    className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold outline-none"
                                   >
                                     <option value="permanent">{t("Permanent")}</option>
                                     <option value="1">{t("1 day")}</option>
@@ -5828,7 +5833,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                         ...(v === "permanent" ? {} : { days: Number(v) }),
                                       });
                                     }}
-                                    className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                                    className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
                                   >
                                     {t("Block user")}
                                   </button>
@@ -5841,7 +5846,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                   setDeleteBusy(m.id);
                                   deleteMsg.mutate(m.id);
                                 }}
-                                className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                                className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
                               >
                                 {t("Delete")}
                               </button>
@@ -5891,7 +5896,7 @@ function LiveChatPanel({ token }: { token: string }) {
                   <button
                     type="submit"
                     disabled={send.isPending || !draft.trim()}
-                    className="flex shrink-0 items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 font-display text-sm font-bold text-white disabled:opacity-60"
+                    className="flex shrink-0 items-center gap-2 rounded-full bg-[#f77419] px-5 py-2.5 font-display text-sm font-semibold text-white disabled:opacity-60"
                   >
                     {Icons.send("h-4 w-4")} {t("Send")}
                   </button>
