@@ -4284,35 +4284,38 @@ function ProfileTab({
     ["Member since", fmtDate(user.createdAt)],
     ["Country", countryLabel],
   ];
-  // Row icons, immediately LEFT of each label, in the beige tone of the
-  // owner's reference screenshot (#c1ae9f). "Country" has no row in this
-  // patch — it comes from the profile-country patch — but its globe is
-  // mapped here so the icon renders on that row once merged.
-  const rowIcons: Record<string, (c?: string) => ReactNode> = {
-    Email: Icons.mail,
-    Country: Icons.globe,
-    "Offer Token": Icons.user,
-    "Member since": Icons.calendar,
+  // Row icons — Demo 6 (owner order 2026-12-08): the demo's colourful
+  // emoji, same-to-same, NOT the Feather outline icons.
+  const rowIcons: Record<string, ReactNode> = {
+    Email: "✉️",
+    Country: "🌐",
+    "Offer Token": "👤",
+    "Member since": "📅",
   };
   const d = lvl.data;
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Profile")}</h1>
-      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "linear-gradient(160deg,#ffe9d6,#ffd9c2)" }}
+    >
+      <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Profile")}</h1>
+      {/* Demo 6 "Soft Peach Glass" (owner-chosen 2026-12-08): translucent
+          white card over the peach gradient, same as the approved demo. */}
+      <section className="mt-4 rounded-[22px] border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           {user.pictureUrl ? (
             <img src={user.pictureUrl} alt="" className="h-16 w-16 rounded-full object-cover" />
           ) : (
-            <span className={`flex h-16 w-16 items-center justify-center rounded-full avatar-letter text-2xl font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+            <span className="flex h-16 w-16 items-center justify-center rounded-full avatar-letter bg-[#f77419] text-2xl font-extrabold text-white">
               {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
             </span>
           )}
           <div className="min-w-0">
-            <p className="font-display text-xl font-semibold">
+            <p className="font-display text-xl font-semibold text-[#1a1a1a]">
               {t(greeting)}, {firstName}
             </p>
-            <p className="text-sm text-[var(--dim)]">{user.email}</p>
-            <label className="mt-2 inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+            <p className="text-[13.5px] text-[#666]">{user.email}</p>
+            <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
                 type="file"
@@ -4332,11 +4335,11 @@ function ProfileTab({
           </div>
         </div>
 
-        <div className="mt-6 rounded-2xl bg-[var(--surface-2)] p-4">
+        <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-normal text-[var(--dim)]">{t("Username")}</p>
-              <p className="mt-0.5 truncate font-display text-base font-semibold">{user.name}</p>
+              <p className="text-xs font-normal text-[#666]">{t("Username")}</p>
+              <p className="mt-0.5 truncate font-display text-base font-semibold text-[#1a1a1a]">{user.name}</p>
             </div>
             {!editingName &&
               (user.nameChangesLeft > 0 ? (
@@ -4347,12 +4350,12 @@ function ProfileTab({
                     setNameError(null);
                     setEditingName(true);
                   }}
-                  className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                  className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
                 >
                   {t("Change username")}
                 </button>
               ) : (
-                <span className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold text-[var(--dim)] ring-1 ring-[var(--border)]">
+                <span className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#666]">
                   {t("Username locked")}
                 </span>
               ))}
@@ -4377,7 +4380,7 @@ function ProfileTab({
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 autoComplete="off"
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+                className="w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#f77419]"
                 placeholder={t("Your username")}
               />
               {nameError && (
@@ -4394,16 +4397,16 @@ function ProfileTab({
                 <button
                   type="button"
                   onClick={() => setEditingName(false)}
-                  className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
+                  className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-5 py-2 text-sm font-semibold text-[#1a1a1a]"
                 >
                   {t("Cancel")}
                 </button>
               </div>
             </form>
           )}
-          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mt-2 text-xs leading-[1.5] text-[#666]">
             {t("You can change your username 3 times in total —")}{" "}
-            <strong className="text-[var(--text)]">
+            <strong className="text-[#1a1a1a]">
               {user.nameChangesLeft}{" "}
               {t(user.nameChangesLeft === 1 ? "change" : "changes")} {t("left")}
             </strong>
@@ -4413,7 +4416,7 @@ function ProfileTab({
           </p>
         </div>
 
-        <div className="mt-4 rounded-2xl bg-[var(--surface-2)] p-4">
+        <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-display text-base font-semibold text-[#626262]">
               Lv.{d?.level ?? user.level}
@@ -4422,15 +4425,15 @@ function ProfileTab({
             <button
               type="button"
               onClick={() => go("level")}
-              className="text-sm font-semibold text-[#f77419]"
+              className="text-[13.5px] font-semibold text-[#f77419]"
             >
               {t("Privilege →")}
             </button>
           </div>
-          <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--surface)]">
-            <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${d?.progressPct ?? 0}%` }} />
+          <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
+            <div className="h-full rounded-full" style={{ width: `${d?.progressPct ?? 0}%`, background: "linear-gradient(90deg,#fcb91e 0%,#f97516 100%)" }} />
           </div>
-          <p className="mt-1.5 text-xs font-normal text-[var(--dim)]">
+          <p className="mt-1.5 text-xs font-normal text-[#666]">
             {d?.nextTitle
               ? tf("Progress to {0} — {1}%", d.nextTitle.name, d.progressPct)
               : t("Highest title reached")}
@@ -4441,11 +4444,11 @@ function ProfileTab({
             2026-11-30): one white card, two rows; Cashout/History buttons
             keep their exact onClick targets, only the look changed. */}
         <section className="mt-4" aria-label="Performance">
-          <h2 className="font-display text-lg font-bold">Performance</h2>
-          <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+          <h2 className="font-display text-lg font-bold text-[#1a1a1a]">Performance</h2>
+          <div className="mt-3 rounded-2xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.75)] p-4 sm:p-5">
             <div className="flex items-center gap-4">
-              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[#c1ae9f]">
-                {Icons.piggy("h-7 w-7")}
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[rgba(255,255,255,0.85)] text-[26px] leading-none" aria-hidden="true">
+                💰
               </span>
               <span className="min-w-0 flex-1">
                 <Money
@@ -4453,21 +4456,22 @@ function ProfileTab({
                   size="2xl"
                   className="block font-display font-extrabold text-[#626262]"
                 />
-                <span className="block text-sm font-normal text-[var(--dim)]">
+                <span className="block text-[13.5px] font-normal text-[#666]">
                   {t("Main Balance")}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => go("withdraw")}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f77419]/10 px-4 py-2 text-sm font-semibold text-[#f77419] transition hover:bg-[#f77419]/15 dark:text-[var(--brand)]"
+                className="flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white"
+                style={{ background: "linear-gradient(90deg,#f48c06,#e85d04)" }}
               >
-                {Icons.arrowUpRight("h-4 w-4")} {t("Cashout")}
+                ↗ {t("Cashout")}
               </button>
             </div>
             <div className="mt-5 flex items-center gap-4">
-              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[#c1ae9f]">
-                {Icons.wallet("h-7 w-7")}
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[rgba(255,255,255,0.85)] text-[26px] leading-none" aria-hidden="true">
+                💳
               </span>
               <span className="min-w-0 flex-1">
                 {stats.data ? (
@@ -4479,29 +4483,30 @@ function ProfileTab({
                 ) : (
                   <span className="block font-display text-2xl font-bold text-[#626262]">…</span>
                 )}
-                <span className="block text-sm font-normal text-[var(--dim)]">
+                <span className="block text-[13.5px] font-normal text-[#666]">
                   {t("Total Cashout")}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => go("history")}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f77419]/10 px-4 py-2 text-sm font-semibold text-[#f77419] transition hover:bg-[#f77419]/15 dark:text-[var(--brand)]"
+                className="flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white"
+                style={{ background: "linear-gradient(90deg,#f48c06,#e85d04)" }}
               >
-                {Icons.history("h-4 w-4")} {t("History")}
+                ◷ {t("History")}
               </button>
             </div>
           </div>
         </section>
 
-        <dl className="mt-6 divide-y divide-[var(--border)]">
+        <dl className="mt-6 divide-y divide-[rgba(255,255,255,0.9)]">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-center justify-between gap-4 py-3">
-              <dt className="flex items-center gap-2.5 text-sm font-normal text-[var(--dim)]">
-                {rowIcons[label]?.("h-5 w-5 shrink-0 text-[#c1ae9f]")}
+              <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+                <span className="shrink-0 text-base leading-none" aria-hidden="true">{rowIcons[label]}</span>
                 {t(label)}
               </dt>
-              <dd className="text-right font-display text-sm font-semibold">
+              <dd className="text-right font-display text-[13.5px] font-semibold text-[#1a1a1a]">
                 {label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
                     <span className="break-all">{value}</span>
@@ -4514,7 +4519,7 @@ function ProfileTab({
                           window.setTimeout(() => setTokenCopied(false), 2000);
                         });
                       }}
-                      className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-sans text-xs font-semibold text-[#f77419] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                      className="shrink-0 rounded-full border border-[#efe3d3] bg-[#fff3e5] px-3 py-1.5 font-sans text-xs font-semibold text-[#f77419]"
                     >
                       {tokenCopied ? t("Copied!") : t("Copy")}
                     </button>
@@ -4539,8 +4544,8 @@ function ProfileTab({
               language is English there is only the English
               option. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2 text-sm font-normal text-[var(--dim)]">
-              {Icons.globe("h-5 w-5 text-[#c1ae9f]")}
+            <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <span className="text-base leading-none" aria-hidden="true">🌐</span>
               {t("Language")}
             </dt>
             <dd className="relative">
@@ -4549,7 +4554,7 @@ function ProfileTab({
                 aria-haspopup="listbox"
                 aria-expanded={langOpen}
                 onClick={() => setLangOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex items-center gap-2 rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
               >
                 <FlagImg flagEmoji={currentLangOption?.flag ?? "🇺🇸"} />
                 <span>{LANGUAGE_META[normalizeLang(currentLangOption?.code)].name}</span>
@@ -4565,7 +4570,7 @@ function ProfileTab({
                   />
                   <span
                     role="listbox"
-                    className="absolute right-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+                    className="absolute right-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {languageOptions.map((opt) => (
                       <button
@@ -4578,7 +4583,7 @@ function ProfileTab({
                           setLangOpen(false);
                           if (opt.code !== lang) setLanguage.mutate(normalizeLang(opt.code));
                         }}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[#faf5ee] ${
                           lang === opt.code ? "text-[#f77419]" : ""
                         }`}
                       >
@@ -4607,8 +4612,8 @@ function ProfileTab({
               changes how amounts are DISPLAYED — balances, earnings
               and withdrawals stay stored in USD cents. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2 text-sm font-normal text-[var(--dim)]">
-              {Icons.dollar("h-5 w-5 text-[#c1ae9f]")}
+            <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <span className="text-base leading-none" aria-hidden="true">💲</span>
               {t("Currency")}
             </dt>
             <dd className="relative">
@@ -4617,11 +4622,11 @@ function ProfileTab({
                 aria-haspopup="listbox"
                 aria-expanded={curOpen}
                 onClick={() => setCurOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex items-center gap-2 rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
               >
                 <FlagImg flagEmoji={currentCurrencyOption?.flag ?? "🇺🇸"} />
                 <span>{currentCurrencyOption?.code ?? "USD"}</span>
-                <span className="font-normal text-[var(--dim)]">{currentCurrencyOption?.name ?? ""}</span>
+                <span className="font-normal text-[#666]">{currentCurrencyOption?.name ?? ""}</span>
                 {Icons.chevronDown("h-4 w-4")}
               </button>
               {curOpen && (
@@ -4634,7 +4639,7 @@ function ProfileTab({
                   />
                   <span
                     role="listbox"
-                    className="absolute right-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+                    className="absolute right-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {currencyOptions.map((opt) => (
                       <button
@@ -4647,7 +4652,7 @@ function ProfileTab({
                           setCurOpen(false);
                           if (opt.code !== currency) setCurrency.mutate(opt.code);
                         }}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[var(--surface-2)] ${
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[#faf5ee] ${
                           currency === opt.code ? "text-[#f77419]" : ""
                         }`}
                       >
@@ -4668,34 +4673,16 @@ function ProfileTab({
             </dd>
           </div>
         </dl>
-        <p className="mt-4 rounded-xl bg-[var(--surface-2)] px-4 py-3 text-xs leading-relaxed text-[var(--dim)]">
-          {t("Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.")}
-        </p>
-      </section>
-
-      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Settings">
-        <h2 className="font-display text-lg font-bold">{t("Settings")}</h2>
-        <div className="mt-3 divide-y divide-[var(--border)]">
-          <div className="flex items-center justify-between gap-4 py-3">
-            <span>
-              <span className="block text-sm font-semibold">{t("Wallet")}</span>
-              <span className="block text-xs text-[var(--dim)]">{t("Your balance and cashout methods")}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => go("withdraw")}
-              className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
-            >
-              {t("Open")}
-            </button>
-          </div>
-        </div>
+        {/* Demo 6 (owner order 2026-12-08): big full-width Sign out
+            button, directly below the Currency row. The Offer Token
+            note line and the whole Settings card are removed. */}
         <button
           type="button"
           onClick={onSignOut}
-          className="mt-5 flex items-center gap-2 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400"
+          className="mt-5 flex h-[52px] w-full items-center justify-center rounded-full text-base font-bold text-white"
+          style={{ background: "linear-gradient(90deg,#f472b6 0%,#e11d48 100%)" }}
         >
-          {Icons.logout("h-4 w-4")} {t("Sign out")}
+          {t("Sign out")}
         </button>
       </section>
     </div>
