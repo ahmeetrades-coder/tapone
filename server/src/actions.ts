@@ -8369,7 +8369,13 @@ export const Actions = {
             sql`(${schema.transactions.kind} <> 'admin_adjust' OR lower(${schema.transactions.note}) LIKE '%chargeback%')`,
           ),
         )
-        .orderBy(desc(schema.transactions.id))
+        // Order by time, not by id: rows can be backdated (seeded,
+        // settled, or approved later with an earlier timestamp), so
+        // id order is not time order. The client groups entries by
+        // calendar day assuming newest-first; id order split same-day
+        // entries into two groups and the "Today" heading appeared
+        // twice (fixed 2026-12-08). id is only the tiebreak.
+        .orderBy(desc(schema.transactions.createdAt), desc(schema.transactions.id))
         .limit(args.limit)
         .offset(args.offset);
       return {
