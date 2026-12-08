@@ -2823,11 +2823,20 @@ function GamesSection({ token }: { token: string }) {
       />
     );
 
+  // Demo 5 Big Cards (owner pick 2026-12-08, Games only): soft peach
+  // page background #fff5ec, 30px plain heading (no underline bar —
+  // owner correction 2026-12-08), big stat boxes. Game cards stay
+  // EXACTLY live size (owner correction 2026-12-08 — cards are
+  // perfect as they are). The 2 scrolling rows, toggle, data and
+  // links stay live.
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Games")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Games")}</h1>
       <div className="mt-5">
-        <SectionStats token={token} kind="game" />
+        <SectionStats token={token} kind="game" big />
       </div>
       <div
         className="mt-2 flex gap-2"
