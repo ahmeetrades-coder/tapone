@@ -1273,7 +1273,31 @@ export function App() {
   };
 
 const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" : hash === "#/privacy" ? "privacy" : null; const shownStaticPage: StaticPage | null = hashLegalPage ?? staticPage; const openLegal = (page: "terms" | "privacy") => { setStaticPage(null); navigate(`#/${page}`); }; useEffect(() => {
-    captureReferralCode(); if (window.location.pathname === "/terms" || window.location.pathname === "/privacy") { navigate(`#${window.location.pathname}`); }
+    captureReferralCode();
+    // Owner order 2026-12-08: login / refresh always land on the
+    // Dashboard at the top. The browser's built-in scroll
+    // restoration used to bring the page back scrolled down after a
+    // refresh — turn it off and start at the top on every page load.
+    try {
+      if ("scrollRestoration" in window.history) {
+        window.history.scrollRestoration = "manual";
+      }
+    } catch {
+      /* ignore */
+    }
+    window.scrollTo(0, 0);
+    // Same reset for the app's real scroll container (see Dashboard):
+    // the page scrolls inside [data-generated-space-root], not on the
+    // window, so ITS scrollTop is what a refresh restores.
+    try {
+      const scroller = document.querySelector<HTMLElement>(
+        "[data-generated-space-root]",
+      );
+      if (scroller) scroller.scrollTop = 0;
+    } catch {
+      /* ignore */
+    }
+    if (window.location.pathname === "/terms" || window.location.pathname === "/privacy") { navigate(`#${window.location.pathname}`); }
     const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     // Admin logout lands here: back on the public homepage.
@@ -1401,6 +1425,14 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
 
   const goApp = (tab?: DashboardTab) => {
     if (tab) {
+      // One-time deep-link intent for the Dashboard's first mount
+      // (homepage footer: Support / Affiliate / Live Cashout). It
+      // lives only in this page session — a refresh wipes it, so a
+      // refresh always lands on the Dashboard (owner order
+      // 2026-12-08). The Dashboard consumes and clears it on mount.
+      (
+        window as unknown as { __taponeTabIntent?: string }
+      ).__taponeTabIntent = tab;
       try {
         window.localStorage.setItem("tapone3.tab", tab);
       } catch {

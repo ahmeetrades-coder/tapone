@@ -586,9 +586,22 @@ export function Dashboard({
   onSignOut: () => void;
 }) {
   const [tab, setTab] = useState<DashboardTab>(() => {
+    // Owner order 2026-12-08: login and refresh ALWAYS land on the
+    // Dashboard at the top — the saved tab in localStorage
+    // ("tapone3.tab") is never restored any more. The only exception
+    // is a same-session deep link from the homepage footer (Support /
+    // Affiliate / Live Cashout): goApp() hands it over as a one-time
+    // intent that lives only in this page session, so a refresh wipes
+    // it and the next load still lands on the Dashboard.
     try {
-      const saved = window.localStorage.getItem("tapone3.tab");
-      if (saved && TABS.some((t) => t.id === saved)) return saved as DashboardTab;
+      const intent = (
+        window as unknown as { __taponeTabIntent?: string }
+      ).__taponeTabIntent;
+      if (intent && TABS.some((t) => t.id === intent)) {
+        delete (window as unknown as { __taponeTabIntent?: string })
+          .__taponeTabIntent;
+        return intent as DashboardTab;
+      }
     } catch {
       /* ignore */
     }
@@ -729,6 +742,30 @@ export function Dashboard({
       setThemeMode(savedTheme === "dark" ? "dark" : "light");
     }
   }, [savedTheme]);
+
+  // Owner order 2026-12-08: the Dashboard tab NEVER scrolls down —
+  // the page stays straight at the top. While this tab is open the
+  // app's scroll container is locked; leaving for any other tab
+  // restores normal scrolling. Nothing else changes: the dashboard
+  // content, sizes and look are exactly as they were.
+  //
+  // NOTE: the page does NOT scroll on window/document here — the whole
+  // app lives inside the SDK's fixed `[data-generated-space-root]`
+  // div (overflow-y: auto), so THAT element is the scroller. Locking
+  // body/html overflow or calling window.scrollTo would do nothing.
+  useEffect(() => {
+    if (effectiveTab !== "dashboard") return;
+    const scroller = document.querySelector<HTMLElement>(
+      "[data-generated-space-root]",
+    );
+    if (scroller) scroller.scrollTop = 0;
+    window.scrollTo(0, 0);
+    const prevOverflowY = scroller ? scroller.style.overflowY : "";
+    if (scroller) scroller.style.overflowY = "hidden";
+    return () => {
+      if (scroller) scroller.style.overflowY = prevOverflowY;
+    };
+  }, [effectiveTab]);
 
   const pick = (t: DashboardTab) => {
     // A section hidden from Admin cannot be opened — not from the
@@ -3134,7 +3171,7 @@ const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
   affiliate_earning: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
   affiliate_spending: { renderIcon: (c) => Icons.users(c), box: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
   withdrawal_hold: { renderIcon: (c) => Icons.wallet(c), box: "bg-[var(--surface-2)] text-[var(--dim)]" },
-  withdrawal_refund: { renderIcon: (c) => Icons.piggy(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
+  withdrawal_refund: { renderIcon: (c) => Icons.wallet(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
   withdrawal_approved: { renderIcon: (c) => Icons.check(c), box: "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]" },
   admin_adjust: { renderIcon: (c) => Icons.arrowUpRight(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
   checkin_bonus: { renderIcon: (c) => Icons.calendar(c), box: "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]" },
@@ -3177,7 +3214,9 @@ const HISTORY_KIND_EMOJI: Record<string, string> = {
   proof_reward: "✅",
   redeem_code: "🎟️",
   withdrawal_hold: "💼",
-  withdrawal_refund: "🐷",
+  // Owner order 2026-12-08: NO animal anywhere in History — the pig
+  // here was the only one. Money bag instead: money returned.
+  withdrawal_refund: "💰",
   contest_prize: "🏆",
   affiliate_contest_prize: "🥇",
   admin_adjust: "↗️",
