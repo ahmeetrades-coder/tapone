@@ -2823,11 +2823,20 @@ function GamesSection({ token }: { token: string }) {
       />
     );
 
+  // Demo 5 Big Cards (owner pick 2026-12-08, Games only): soft peach
+  // page background #fff5ec, 30px plain heading (no underline bar —
+  // owner correction 2026-12-08), big stat boxes. Game cards stay
+  // EXACTLY live size (owner correction 2026-12-08 — cards are
+  // perfect as they are). The 2 scrolling rows, toggle, data and
+  // links stay live.
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Games")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Games")}</h1>
       <div className="mt-5">
-        <SectionStats token={token} kind="game" />
+        <SectionStats token={token} kind="game" big />
       </div>
       <div
         className="mt-2 flex gap-2"
@@ -2955,7 +2964,10 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
   });
 
   return (
-    <div>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "linear-gradient(160deg,#ffe9d6,#ffd9c2)" }}
+    >
       <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Withdraw")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("Payment methods available for your account.")}{" "}
@@ -2978,7 +2990,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       </section>
 
       {info.data?.faceVerificationStatus === "required" && (
-        <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]" aria-label="Face verification required">
+        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label="Face verification required">
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9.3-8 11-4.5-1.7-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
@@ -2998,7 +3010,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         </section>
       )}
       {info.data?.faceVerificationStatus === "pending" && (
-        <section className="mt-5 rounded-3xl bg-[var(--pill)] p-5 ring-1 ring-[var(--border)]" aria-label="Face verification pending">
+        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label="Face verification pending">
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--brand)] text-white">
               {Icons.check("h-5 w-5")}
@@ -3012,7 +3024,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       )}
 
       <form
-        className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
+        className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
           setFormError(null);
@@ -3072,7 +3084,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
                 />
               </div>
             ))}
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="wd-amount" className="text-sm font-semibold">
                 {t("Amount")} ({cur})
               </label>
@@ -3106,10 +3118,11 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         <button
           type="submit"
           disabled={request.isPending || !selected}
-          className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60 sm:w-auto"
+          className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {request.isPending ? t("Sending…") : t("Withdraw")}
         </button>
+        <p className="mt-3 text-center text-sm text-[var(--dim)]">{t("You will receive your withdrawal within 5 days.")}</p>
       </form>
 
     </div>
@@ -4928,9 +4941,18 @@ function RedeemTab({ token }: { token: string }) {
     },
   });
 
+  // Demo 5 Big Cards (owner pick 2026-12-08, Redeem Code only): soft
+  // peach page background #fff5ec, 30px plain heading (no underline
+  // bar). All cards and proof-task rows stay EXACTLY live size (owner
+  // correction 2026-12-08 — cards are perfect as they are). The
+  // TAPONE10 example is also removed from the hint and the input
+  // placeholder (owner order 2026-12-08 — users would paste it).
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Redeem Code")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Redeem Code")}</h1>
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
       </p>
@@ -4965,7 +4987,7 @@ function RedeemTab({ token }: { token: string }) {
       >
         <h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          {t("Type the code exactly as it was shared — for example TAPONE10.")}
+          {t("Type the code exactly as it was shared.")}
         </p>
         <form
           className="mt-3 flex flex-col gap-2 sm:flex-row"
@@ -4984,7 +5006,6 @@ function RedeemTab({ token }: { token: string }) {
             {...FIELDS.redeemCode.code}
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="e.g. TAPONE10"
             autoCapitalize="characters"
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-semibold uppercase outline-none focus:border-[var(--brand)]"
