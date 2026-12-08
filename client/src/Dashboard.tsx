@@ -1664,7 +1664,7 @@ function CheckinBonus({ token }: { token: string }) {
 
 // ------------------------------------------------------------ section stats
 
-function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "survey" | "game" }) {
+function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" | "survey" | "game"; big?: boolean }) {
   const t = useT();
   const stats = useQuery({
     queryKey: ["my-stats", token],
@@ -1679,12 +1679,12 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   // (xl tier: <=8 chars -> text-xl, e.g. "$234.75").
   const moneyCell = (cents: number | undefined): ReactNode =>
     cents == null ? (
-      <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">–</span>
+      <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>–</span>
     ) : (
-      <Money cents={cents} size="xl" className="font-display font-extrabold text-[var(--brand)]" />
+      <Money cents={cents} size={big ? "2xl" : "xl"} className="font-display font-extrabold text-[var(--brand)]" />
     );
   const countCell = (n: number | undefined): ReactNode => (
-    <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">
+    <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>
       {n == null ? "–" : String(n)}
     </span>
   );
@@ -1709,9 +1709,16 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   return (
     <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Your stats in this section">
       {cells.map(([label, value]) => (
-        <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
+        <div
+          key={label}
+          className={
+            big
+              ? "min-w-0 rounded-[20px] bg-white p-[18px_8px] shadow-[0_6px_18px_rgba(249,117,22,0.10)] ring-1 ring-[#ffe3c2]"
+              : "min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4"
+          }
+        >
           <p className="min-w-0">{value}</p>
-          <p className="mt-0.5 text-[11px] font-normal text-[var(--dim)] sm:text-xs">{t(label)}</p>
+          <p className={`mt-0.5 font-normal text-[var(--dim)] ${big ? "text-xs" : "text-[11px] sm:text-xs"}`}>{t(label)}</p>
         </div>
       ))}
     </section>
@@ -2803,11 +2810,20 @@ function GamesSection({ token }: { token: string }) {
       />
     );
 
+  // Demo 5 Big Cards (owner pick 2026-12-08, Games only): soft peach
+  // page background #fff5ec, 30px plain heading (no underline bar —
+  // owner correction 2026-12-08), big stat boxes. Game cards stay
+  // EXACTLY live size (owner correction 2026-12-08 — cards are
+  // perfect as they are). The 2 scrolling rows, toggle, data and
+  // links stay live.
   return (
-    <div>
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Games")}</h1>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
+      <h1 className="font-display text-[30px] font-bold">{t("Games")}</h1>
       <div className="mt-5">
-        <SectionStats token={token} kind="game" />
+        <SectionStats token={token} kind="game" big />
       </div>
       <div
         className="mt-2 flex gap-2"
