@@ -1664,7 +1664,7 @@ function CheckinBonus({ token }: { token: string }) {
 
 // ------------------------------------------------------------ section stats
 
-function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "survey" | "game" }) {
+function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" | "survey" | "game"; big?: boolean }) {
   const t = useT();
   const stats = useQuery({
     queryKey: ["my-stats", token],
@@ -1679,12 +1679,12 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   // (xl tier: <=8 chars -> text-xl, e.g. "$234.75").
   const moneyCell = (cents: number | undefined): ReactNode =>
     cents == null ? (
-      <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">–</span>
+      <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>–</span>
     ) : (
-      <Money cents={cents} size="xl" className="font-display font-extrabold text-[var(--brand)]" />
+      <Money cents={cents} size={big ? "2xl" : "xl"} className="font-display font-extrabold text-[var(--brand)]" />
     );
   const countCell = (n: number | undefined): ReactNode => (
-    <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">
+    <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>
       {n == null ? "–" : String(n)}
     </span>
   );
@@ -1709,9 +1709,16 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   return (
     <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Your stats in this section">
       {cells.map(([label, value]) => (
-        <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
+        <div
+          key={label}
+          className={
+            big
+              ? "min-w-0 rounded-[20px] bg-white p-[18px_8px] shadow-[0_6px_18px_rgba(249,117,22,0.10)] ring-1 ring-[#ffe3c2]"
+              : "min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4"
+          }
+        >
           <p className="min-w-0">{value}</p>
-          <p className="mt-0.5 text-[11px] font-normal text-[var(--dim)] sm:text-xs">{t(label)}</p>
+          <p className={`mt-0.5 font-normal text-[var(--dim)] ${big ? "text-xs" : "text-[11px] sm:text-xs"}`}>{t(label)}</p>
         </div>
       ))}
     </section>
@@ -1931,22 +1938,26 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
     staleTime: 60_000,
   });
   const surveys = query.data?.surveys ?? [];
-  const [provider, setProvider] = useState("all");
-  const providers = Array.from(new Set(surveys.map((s) => s.provider)));
-  const shown =
-    provider === "all"
-      ? surveys
-      : surveys.filter((s) => s.provider === provider);
   const totalPotential = surveys.reduce((sum, s) => sum + s.payoutCents, 0);
+  // Demo 5 Big Cards (owner pick 2026-12-08, Surveys only): soft peach
+  // page background #fff5ec, 30px plain heading (no underline bar),
+  // big stat boxes. Survey cards stay EXACTLY live size (owner
+  // correction 2026-12-08 — cards are perfect as they are). The
+  // provider filter is REMOVED entirely (owner order 2026-12-08 —
+  // the dropdown shows companies on click; both the label and the
+  // select are gone). CheckinBonus stays live.
   return (
-    <div>
+    <div
+      className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+      style={{ background: "#fff5ec" }}
+    >
       {homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Surveys")}</h1>
+      <h1 className="font-display text-[30px] font-bold">{t("Surveys")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("The latest surveys matched to your account from every survey partner — tap a survey to start it.")}
       </p>
       <div className="mt-5">
-        <SectionStats token={token} kind="survey" />
+        <SectionStats token={token} kind="survey" big />
       </div>
       {query.isPending ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading surveys…")}</p>
@@ -1986,44 +1997,11 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
               />
             </p>
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <label htmlFor="survey-provider-filter" className="text-sm font-semibold">
-              {t("Filter by Provider")}
-            </label>
-            <select
-              id="survey-provider-filter"
-              value={provider}
-              onChange={(e) => setProvider(e.target.value)}
-              className="rounded-xl bg-[var(--surface)] px-3.5 py-2.5 text-sm font-normal ring-1 ring-[var(--border)] outline-none focus:ring-[var(--brand)]"
-            >
-              <option value="all">{t("All Providers")}</option>
-              {providers.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-            {provider !== "all" && (
-              <button
-                type="button"
-                onClick={() => setProvider("all")}
-                className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700"
-              >
-                {t("Show All")}
-              </button>
-            )}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            {surveys.map((s) => (
+              <SurveyCard key={s.key} survey={s} />
+            ))}
           </div>
-          {shown.length > 0 ? (
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-              {shown.map((s) => (
-                <SurveyCard key={s.key} survey={s} />
-              ))}
-            </div>
-          ) : (
-            <p className="mt-6 text-sm text-[var(--dim)]">
-              {tf("No surveys from {0} right now — pick another provider or press Show All.", provider)}
-            </p>
-          )}
         </>
       )}
     </div>
