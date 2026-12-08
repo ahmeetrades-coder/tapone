@@ -1664,7 +1664,7 @@ function CheckinBonus({ token }: { token: string }) {
 
 // ------------------------------------------------------------ section stats
 
-function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "survey" | "game" }) {
+function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" | "survey" | "game"; big?: boolean }) {
   const t = useT();
   const stats = useQuery({
     queryKey: ["my-stats", token],
@@ -1679,12 +1679,12 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   // (xl tier: <=8 chars -> text-xl, e.g. "$234.75").
   const moneyCell = (cents: number | undefined): ReactNode =>
     cents == null ? (
-      <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">–</span>
+      <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>–</span>
     ) : (
-      <Money cents={cents} size="xl" className="font-display font-extrabold text-[var(--brand)]" />
+      <Money cents={cents} size={big ? "2xl" : "xl"} className="font-display font-extrabold text-[var(--brand)]" />
     );
   const countCell = (n: number | undefined): ReactNode => (
-    <span className="font-display text-lg font-bold text-[var(--brand)] sm:text-xl">
+    <span className={`font-display font-bold text-[var(--brand)] ${big ? "text-2xl" : "text-lg sm:text-xl"}`}>
       {n == null ? "–" : String(n)}
     </span>
   );
@@ -1709,9 +1709,16 @@ function SectionStats({ token, kind }: { token: string; kind: "offerwall" | "sur
   return (
     <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Your stats in this section">
       {cells.map(([label, value]) => (
-        <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4">
+        <div
+          key={label}
+          className={
+            big
+              ? "min-w-0 rounded-[20px] bg-white p-[18px_8px] shadow-[0_6px_18px_rgba(249,117,22,0.10)] ring-1 ring-[#ffe3c2]"
+              : "min-w-0 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-4"
+          }
+        >
           <p className="min-w-0">{value}</p>
-          <p className="mt-0.5 text-[11px] font-normal text-[var(--dim)] sm:text-xs">{t(label)}</p>
+          <p className={`mt-0.5 font-normal text-[var(--dim)] ${big ? "text-xs" : "text-[11px] sm:text-xs"}`}>{t(label)}</p>
         </div>
       ))}
     </section>
@@ -1872,12 +1879,24 @@ function ContentSection({
   const allItems = dedupePartners(query.data?.items ?? []);
   const t = useT();
   const loading = query.isPending;
+  // Demo 5 (owner pick 2026-12-08, Offerwalls only):
+  // soft peach page background, 30px heading, big stat boxes.
+  // Wall cards stay exactly live (owner order 2026-12-08:
+  // look only, cards NOT bigger). The grid, data and links stay live.
+  const isOfferwalls = section === "offerwalls";
   return (
-    <div>
+    <div
+      className={
+        isOfferwalls
+          ? "mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
+          : undefined
+      }
+      style={isOfferwalls ? { background: "#fff5ec" } : undefined}
+    >
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t(heading ?? meta.title)}</h1>
+      <h1 className={`font-display font-bold ${isOfferwalls ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
       <div className="mt-5">
-        <SectionStats token={token} kind={kind} />
+        <SectionStats token={token} kind={kind} big={isOfferwalls} />
       </div>
       {loading ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
