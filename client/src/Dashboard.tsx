@@ -801,7 +801,15 @@ export function Dashboard({
     } catch {
       /* ignore */
     }
-    void queryClient.invalidateQueries();
+    // SPEED (owner order 2026-12-09): do NOT invalidate all queries
+    // here. The old blanket invalidateQueries() refetched every
+    // query (getMe, getPublicHome, announcements, the sign-in games
+    // carousel, …) on EVERY tab switch, so each switch waited on
+    // several server round trips. React Query already refetches a
+    // tab's own queries when it mounts (stale data) and shows cached
+    // data instantly, and every mutation invalidates its own keys
+    // (balance, withdraw info, announcements, …), so nothing goes
+    // stale by dropping this.
   };
 
   const navButton = (t: (typeof TABS)[number]) => (

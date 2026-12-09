@@ -1591,6 +1591,15 @@ interface GeoResult {
   vpnSuspected: boolean;
 }
 
+// SPEED (owner order 2026-12-09): geo lookups hit ipwho.is (external,
+// ~150–1100ms per call) and getManyWaysGames calls lookupGeo whenever
+// the visitor's country is not known yet — which used to happen on
+// every tab switch. Cache each IP's result in-process for 5 minutes
+// (a country never changes within minutes); the fallback is cached
+// too, so a down/slow ipwho.is cannot stall every request.
+const geoCache = new Map<string, { at: number; result: GeoResult }>();
+const GEO_CACHE_TTL_MS = 5 * 60 * 1000;
+
 async function lookupGeo(ip: string | null): Promise<GeoResult> {
   const fallback: GeoResult = {
     ip,
@@ -1600,13 +1609,20 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
     isp: null,
     vpnSuspected: false,
   };
+  const cacheKey = ip ?? "self";
+  const cached = geoCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < GEO_CACHE_TTL_MS) return cached.result;
+  const done = (result: GeoResult): GeoResult => {
+    geoCache.set(cacheKey, { at: Date.now(), result });
+    return result;
+  };
   try {
     const url = ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : "https://ipwho.is/";
     const res = await fetch(url, {
       signal: AbortSignal.timeout(5000),
       headers: { accept: "application/json" },
     });
-    if (!res.ok) return fallback;
+    if (!res.ok) return done(fallback);
     const data = (await res.json()) as {
       success?: boolean;
       ip?: string;
@@ -1615,19 +1631,19 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
       flag?: { emoji?: string };
       connection?: { org?: string; isp?: string };
     };
-    if (data.success === false) return fallback;
+    if (data.success === false) return done(fallback);
     const org = `${data.connection?.org ?? ""} ${data.connection?.isp ?? ""}`;
     const lower = org.toLowerCase();
-    return {
+    return done({
       ip: data.ip ?? ip,
       countryCode: data.country_code ?? null,
       countryName: data.country ?? null,
       flagEmoji: data.flag?.emoji ?? null,
       isp: org.trim() || null,
       vpnSuspected: VPN_KEYWORDS.some((k) => lower.includes(k)),
-    };
+    });
   } catch {
-    return fallback;
+    return done(fallback);
   }
 }
 

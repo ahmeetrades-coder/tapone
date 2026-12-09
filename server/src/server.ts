@@ -328,8 +328,20 @@ async function serveStatic(pathname: string): Promise<Response> {
     const st = await stat(filePath);
     if (st.isFile()) {
       const ext = filePath.slice(filePath.lastIndexOf("."));
+      // SPEED (owner order 2026-12-09): files under /assets/ carry a
+      // content hash in their name, so they never change — the browser
+      // may cache them for a year and never re-download the bundle on
+      // repeat visits. index.html itself must stay fresh (no-cache)
+      // so a new deploy is picked up immediately.
+      const cacheControl =
+        rel.startsWith("assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache";
       return new Response(Bun.file(filePath), {
-        headers: { "content-type": MIME[ext] ?? "application/octet-stream" },
+        headers: {
+          "content-type": MIME[ext] ?? "application/octet-stream",
+          "cache-control": cacheControl,
+        },
       });
     }
   }
@@ -337,7 +349,10 @@ async function serveStatic(pathname: string): Promise<Response> {
   const indexPath = join(CLIENT_DIR, "index.html");
   if (existsSync(indexPath)) {
     return new Response(Bun.file(indexPath), {
-      headers: { "content-type": MIME[".html"] ?? "text/html; charset=utf-8" },
+      headers: {
+        "content-type": MIME[".html"] ?? "text/html; charset=utf-8",
+        "cache-control": "no-cache",
+      },
     });
   }
   return new Response(

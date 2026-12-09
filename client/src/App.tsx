@@ -1413,6 +1413,13 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     queryKey: ["many-ways", landingNetwork?.countryCode ?? ""],
     queryFn: () =>
       api.getManyWaysGames({ countryCode: landingNetwork?.countryCode ?? undefined }),
+    // SPEED (owner order 2026-12-09): the carousel is the same 7 games
+    // for every visitor — it must not refetch on every tab switch,
+    // window focus, or blanket invalidation. 10 minutes fresh, then
+    // it refetches once; a new country (query key change) still
+    // fetches immediately.
+    staleTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   if (hash.startsWith("#/admin")) {
