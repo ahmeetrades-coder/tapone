@@ -79,6 +79,7 @@ const KIND_LABELS: Record<string, string> = {
   withdrawal_hold: "Withdrawal requested",
   withdrawal_refund: "Withdrawal refund",
   withdrawal_approved: "Withdrawal approved",
+  withdrawal_rejected: "Withdrawal rejected",
   admin_adjust: "Adjustment",
   checkin_bonus: "Check-in bonus",
   contest_prize: "Daily contest prize",
@@ -86,8 +87,10 @@ const KIND_LABELS: Record<string, string> = {
   level_reward: "Level reward",
   redeem_code: "Redeem code reward",
   proof_reward: "Proof reward",
+  proof_rejected: "Proof rejected",
   welcome_bonus: "Welcome bonus",
   face_verification: "Identity verified",
+  face_verification_rejected: "Identity verification rejected",
 };
 
 // Face verification scan screen (owner order 2026-12-02): TapOne's own
@@ -3208,6 +3211,11 @@ const HISTORY_KIND_STYLE: Record<string, HistoryKindStyle> = {
   // Demo 7 patch: face-verification approval now writes a 0-amount
   // History row (see §3.5 of the Demo 7 spec) — orange tint, no green.
   face_verification: { renderIcon: (c) => Icons.shield(c), box: "bg-[var(--brand)]/10 text-[var(--brand-deep)] dark:text-[var(--brand)]" },
+  // Rejection rows (owner order 2026-12-09): red tint, same as
+  // admin_adjust — a rejection is not an earning.
+  proof_rejected: { renderIcon: (c) => Icons.x(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
+  face_verification_rejected: { renderIcon: (c) => Icons.x(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
+  withdrawal_rejected: { renderIcon: (c) => Icons.x(c), box: "bg-red-500/10 text-red-600 dark:text-red-400" },
 };
 
 const HISTORY_KIND_FALLBACK: HistoryKindStyle = {
@@ -3242,7 +3250,13 @@ const HISTORY_KIND_EMOJI: Record<string, string> = {
   // here was the only one. Money bag instead: money returned.
   withdrawal_refund: "💰",
   contest_prize: "🏆",
-  affiliate_contest_prize: "🥇",
+  // Owner order 2026-12-09: Star, not the gold medal — the medal had
+  // a "1" on it that did not suit.
+  affiliate_contest_prize: "⭐",
+  // Rejection rows (owner order 2026-12-09): ❌, 0-amount, History only.
+  proof_rejected: "❌",
+  face_verification_rejected: "❌",
+  withdrawal_rejected: "❌",
   admin_adjust: "↗️",
 };
 const HISTORY_EMOJI_FALLBACK = "🕐";

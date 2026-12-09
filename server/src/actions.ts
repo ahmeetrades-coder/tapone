@@ -8350,13 +8350,16 @@ export const Actions = {
             // approval row (kind "withdrawal_approved", owner order
             // 2026-12-06) and the face-verification approval row
             // (kind "face_verification", Demo 7 patch, owner order
-            // 2026-12-07): both carry amount 0 on purpose, because
-            // the money already left as the withdrawal_hold at request
-            // time (or, for verification, no money moves at all), and
-            // approving must never double-count. Every other
-            // consumer sums by kind and/or amount > 0, so these rows
-            // change no totals anywhere.
-            sql`(${schema.transactions.amountCents} <> 0 OR ${schema.transactions.kind} = 'withdrawal_approved' OR ${schema.transactions.kind} = 'face_verification')`,
+            // 2026-12-07) and the three rejection rows (kinds
+            // "proof_rejected", "face_verification_rejected" and
+            // "withdrawal_rejected", owner order 2026-12-09): all
+            // carry amount 0 on purpose, because the money already
+            // left as the withdrawal_hold at request time (or, for
+            // verification/rejection, no money moves at all), and
+            // approving/rejecting must never double-count. Every
+            // other consumer sums by kind and/or amount > 0, so these
+            // rows change no totals anywhere.
+            sql`(${schema.transactions.amountCents} <> 0 OR ${schema.transactions.kind} = 'withdrawal_approved' OR ${schema.transactions.kind} = 'face_verification' OR ${schema.transactions.kind} = 'proof_rejected' OR ${schema.transactions.kind} = 'face_verification_rejected' OR ${schema.transactions.kind} = 'withdrawal_rejected')`,
             // Admin balance adjustments are NEVER shown in the
             // user's History (owner order 2026-11-30): the user
             // only sees the changed balance/total. The one
@@ -12351,6 +12354,20 @@ export const Actions = {
               amountCents: w.amountCents,
               note: "Withdrawal rejected — amount returned to balance",
             }),
+            // History row (owner order 2026-12-09): the user sees
+            // the rejection itself in History, IN ADDITION to the
+            // refund row above. Amount 0 on purpose — the money
+            // comes back via the refund row, so this row moves no
+            // money and must change no total. History only: no
+            // extra bell or email — the existing reject bell below
+            // stays exactly as it is. Shown via a targeted
+            // getHistory exception.
+            db.insert(schema.transactions).values({
+              userId: user.id,
+              kind: "withdrawal_rejected",
+              amountCents: 0,
+              note: "Withdrawal rejected",
+            }),
           );
         }
       }
@@ -15094,6 +15111,18 @@ export const Actions = {
           .update(schema.proofSubmissions)
           .set({ status: "rejected", decidedAt: now })
           .where(eq(schema.proofSubmissions.id, row.id));
+        // History row (owner order 2026-12-09): the user sees the
+        // rejection in History. Amount 0 on purpose — rejecting
+        // credits nothing and must change no total. History only:
+        // no bell, no email (same as before — the user just sees
+        // the task open again in Redeem Code and may send a new
+        // proof). Shown via a targeted getHistory exception.
+        await db.insert(schema.transactions).values({
+          userId: row.userId,
+          kind: "proof_rejected",
+          amountCents: 0,
+          note: `Proof rejected — ${row.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}`,
+        });
         ctx.invalidateQueries();
         return { ok: true as const, amountCents: 0 };
       }
@@ -15550,6 +15579,20 @@ export const Actions = {
             .update(schema.users)
             .set({ faceVerificationStatus: "none" })
             .where(eq(schema.users.id, target.id)),
+          // History row (owner order 2026-12-09): the user sees the
+          // rejection in History. Amount 0 on purpose — no money
+          // moves for the rejection itself (a held withdrawal, if
+          // any, is refunded separately above) and it must change no
+          // total. History only for this row: no extra bell or email
+          // is added here — the existing reject bell + email below
+          // stay exactly as they are. Shown via a targeted
+          // getHistory exception.
+          db.insert(schema.transactions).values({
+            userId: target.id,
+            kind: "face_verification_rejected",
+            amountCents: 0,
+            note: "Identity verification rejected",
+          }),
         );
         if (held && held.status === "awaiting_verification") {
           // Refund the held amount (same pattern as a rejected

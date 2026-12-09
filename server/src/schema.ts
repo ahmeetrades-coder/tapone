@@ -288,6 +288,15 @@ export const transactions = sqliteTable("transactions", {
       // change any total. Shown in History via a targeted
       // getHistory exception, same pattern as withdrawal_approved.
       "face_verification",
+      // Rejection rows (owner order 2026-12-09): Admin rejecting a
+      // proof submission, a face verification, or a withdrawal
+      // writes a 0-amount History row so the user sees what
+      // happened. Same pattern as face_verification — amount 0,
+      // shown via a targeted getHistory exception, never counts
+      // toward any total.
+      "proof_rejected",
+      "face_verification_rejected",
+      "withdrawal_rejected",
     ],
   }).notNull(),
   amountCents: integer("amount_cents").notNull(),
