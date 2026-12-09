@@ -1254,6 +1254,14 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
 export function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const [token, setToken] = useState<string | null>(() => getSessionToken());
+  // Owner order 2026-12-09: a signed-in user reopening the site goes
+  // straight to the Dashboard — no homepage, no "Open dashboard" tap.
+  // While a stored token is being verified on boot, hold the homepage
+  // so it never flashes; once the server confirms the session, a root
+  // load redirects to #/app. No stored token → no hold at all.
+  const [sessionChecked, setSessionChecked] = useState(
+    () => getSessionToken() === null,
+  );
   const [staticPage, setStaticPage] = useState<StaticPage | null>(null);
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -1323,16 +1331,45 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
   // hash) a split second after it was created. The dashboard flashed
   // and vanished, or never appeared at all.
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      // No session (e.g. signed out while a check was pending) — never
+      // leave the boot hold on.
+      setSessionChecked(true);
+      return;
+    }
     const verifiedToken = token;
     let alive = true;
+    // Boot hold (see sessionChecked above): if the server is slow or
+    // down, never leave a signed-in user staring at a blank screen —
+    // after 5s fall back to the homepage (with its "Open dashboard"
+    // button). A verification that lands after the fallback no longer
+    // redirects: the user may already be reading the page.
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      setSessionChecked(true);
+    };
+    const fallback = window.setTimeout(finish, 5000);
     api
       .getMe({ token: verifiedToken })
       .then(() => {
         /* session confirmed — nothing to update */
+        if (!alive) return;
+        const wasPending = !settled;
+        finish();
+        // Auto-redirect (owner order 2026-12-09): a root load with a
+        // verified session goes straight to the Dashboard. Only the
+        // plain root (no hash / empty hash) — #/admin, #/terms,
+        // #/privacy and any other hash are left exactly as opened.
+        if (wasPending) {
+          const h = window.location.hash;
+          if (h === "" || h === "#/") navigate("#/app");
+        }
       })
       .catch((e: unknown) => {
         if (!alive) return;
+        finish();
         if (!isAuthError(e)) return; // transient failure — keep the session
         if (tokenRef.current !== verifiedToken) return; // a newer sign-in won
         if (getSessionToken() !== verifiedToken) return; // storage moved on
@@ -1344,6 +1381,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
       });
     return () => {
       alive = false;
+      window.clearTimeout(fallback);
     };
   }, [token]);
 
@@ -1413,6 +1451,22 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           navigate("");
         }}
       />
+    );
+  }
+
+  // Boot hold (owner order 2026-12-09, see sessionChecked above):
+  // while a stored session is still being verified, show a plain
+  // loading screen instead of the homepage — a signed-in user never
+  // sees the sign-in page flash before the redirect to #/app.
+  if (token && !sessionChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
+        <div
+          className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--brand)]"
+          role="status"
+          aria-label="Loading"
+        />
+      </div>
     );
   }
 
