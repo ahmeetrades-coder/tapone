@@ -1606,20 +1606,23 @@ function CheckinBonus({ token }: { token: string }) {
       className="mb-4 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-[#ffd9b3] sm:p-5"
       aria-label="Weekly check-in"
     >
-      {/* Orange look (owner order 2026-12-09 — the gold/brown did not
-          suit): the dashboard's glossy gold coin stays, but the title,
-          "Day X of 7", timer and day cells are site orange. No ribbon,
+      {/* Black + logo-orange look (owner orders 2026-12-09, v2+v4 — the
+          gold/brown did not suit, then the orange did not suit
+          either): the dashboard's glossy gold coin stays, but the
+          title and "Day X of 7" are black, and the day cells are the
+          logo's flat orange #ff7b18 with black text (today ringed
+          black). The timer stays a small orange accent. No ribbon,
           no 24-hours subtitle — the small timer on the progress row
           makes the window clear. */}
       <div className="flex items-center gap-2">
         <span className="relative inline-flex h-7 w-7 shrink-0">
           <Coin className="left-0 top-0 h-7 w-7 text-base" />
         </span>
-        <h2 className="font-display text-xl font-bold text-[#f97516]">
+        <h2 className="font-display text-xl font-bold text-[#1a1a1a]">
           {t("Weekly Check-in")}
         </h2>
       </div>
-      <p className="mt-1 text-sm font-semibold text-[#f97516]">
+      <p className="mt-1 text-sm font-semibold text-[#1a1a1a]">
         {tf("Day {0} of 7", displayPosition)}
       </p>
 
@@ -1657,36 +1660,29 @@ function CheckinBonus({ token }: { token: string }) {
             />
           </div>
 
-          {/* Day cells: gold gradient for today/completed, white +
-              orange ring for the next day while waiting, pale cream +
-              lock/gift for future days. Completed days show ✓ Done. */}
+          {/* Day cells: logo orange #ff7b18 + black text for
+              today/completed (today also gets a black ring so it
+              stays visible next to completed), white + orange ring
+              for the next day while waiting, pale cream + lock/gift
+              for future days. Completed days show ✓ Done. */}
           <div
             className="mt-3 flex gap-1 sm:gap-2"
             aria-label="Your check-in streak, Day 1 to Day 7"
           >
             {(d?.days ?? []).map((day, i) => {
-              const gold = {
-                background:
-                  "linear-gradient(180deg, #ffb347 0%, #f97516 100%)",
-              } as const;
               const cls = day.completed
-                ? "text-black"
+                ? "bg-[#ff7b18] text-black"
                 : day.isToday && d?.waitingForNext
                   ? "bg-white text-[#f77419] ring-2 ring-[#f77419]"
                   : day.isToday
-                    ? "text-black"
+                    ? "bg-[#ff7b18] text-black ring-2 ring-[#1a1a1a]"
                     : day.missed
                       ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
                       : "bg-[#fff9e8] text-black";
-              const style =
-                day.completed || (day.isToday && !d?.waitingForNext)
-                  ? gold
-                  : undefined;
               return (
                 <span
                   key={day.dayKey}
                   className={`flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 text-center sm:px-1 ${cls}`}
-                  style={style}
                 >
                   <span className="max-w-full truncate text-xs font-bold tracking-wide">
                     {day.label}
@@ -5633,7 +5629,7 @@ function HelpTab({ token }: { token: string }) {
           send.mutate();
         }}
       >
-        <p className="font-display text-base font-bold text-[#f97516]">{t("✉️ Help — send a message")}</p>
+        <p className="font-display text-base font-bold text-[#1a1a1a]">{t("✉️ Help — send a message")}</p>
         <div className="mt-3">
           <label htmlFor="help-subject" className="text-[13.5px] font-normal text-[#1a1a1a]">
             {t("Subject")}
