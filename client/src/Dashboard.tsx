@@ -703,9 +703,39 @@ export function Dashboard({
   // bar — Dashboard, Offers, Playtime and Withdraw sit in the bar, so
   // listing them again in More showed each of them twice on mobile.
   // (Desktop sidebar lists every section once; it is untouched.)
-  const moreTabs = visibleTabs.filter(
-    (t) => !bottomTabs.some((b) => b.id === t.id),
-  );
+  // Owner order 2026-12-10: Surveys and Level are ALSO left out of
+  // More — both are already reachable from the Dashboard (surveys tile,
+  // level card) and Level is also in Profile, so listing them again in
+  // More duplicated them and confused users.
+  // Owner order 2026-12-10 (round 2 — order delegated to Muse):
+  // fixed More-sheet order — earning sections first (Surveys partners,
+  // Daily Contest, Affiliate Contest), then Profile, Live Cashout,
+  // History, then Invite Friends, Help, Redeem Code. Sign out is a
+  // separate button below the grid, so it stays last on its own.
+  // (Desktop sidebar lists every section once; it is untouched.)
+  const MORE_ORDER: DashboardTab[] = [
+    "partners",
+    "contest",
+    "affiliate-contest",
+    "profile",
+    "cashout",
+    "history",
+    "invite",
+    "help",
+    "contact",
+  ];
+  const moreRank = (id: DashboardTab) => {
+    const i = MORE_ORDER.indexOf(id);
+    return i === -1 ? MORE_ORDER.length : i;
+  };
+  const moreTabs = visibleTabs
+    .filter(
+      (t) =>
+        !bottomTabs.some((b) => b.id === t.id) &&
+        t.id !== "surveys" &&
+        t.id !== "level",
+    )
+    .sort((a, b) => moreRank(a.id) - moreRank(b.id));
 
   // Sign out ONLY when the session itself is dead (signed out /
   // account gone / blocked). A network error keeps the session and
@@ -1614,11 +1644,15 @@ function CheckinBonus({ token }: { token: string }) {
       className="mb-4 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-[#ffd9b3] sm:p-5"
       aria-label="Weekly check-in"
     >
-      {/* Black + logo-orange look (owner orders 2026-12-09, v2+v4 — the
+      {/* Black + brand-orange look (owner orders 2026-12-09, v2+v4 — the
           gold/brown did not suit, then the orange did not suit
-          either): the dashboard's glossy gold coin stays, but the
+          either; 2026-12-10 the day cells moved to the lighter brand
+          orange #ff8d32, the wordmark "One" colour, then to the even
+          lighter theme orange #ffa25e — a filled box of the same
+          colour looks darker than thin text in it): the dashboard's
+          glossy gold coin stays, but the
           title and "Day X of 7" are black, and the day cells are the
-          logo's flat orange #ff7b18 with black text (today ringed
+          theme orange #ffa25e with black text (today ringed
           black). The timer stays a small orange accent. No ribbon,
           no 24-hours subtitle — the small timer on the progress row
           makes the window clear. */}
@@ -1668,7 +1702,9 @@ function CheckinBonus({ token }: { token: string }) {
             />
           </div>
 
-          {/* Day cells: logo orange #ff7b18 + black text for
+          {/* Day cells: theme orange #ffa25e (owner order
+              2026-12-10 round 2 — #ff8d32 still looked dark as a
+              filled box) + black text for
               today/completed (today also gets a black ring so it
               stays visible next to completed), white + orange ring
               for the next day while waiting, pale cream + lock/gift
@@ -1679,11 +1715,11 @@ function CheckinBonus({ token }: { token: string }) {
           >
             {(d?.days ?? []).map((day, i) => {
               const cls = day.completed
-                ? "bg-[#ff7b18] text-black"
+                ? "bg-[#ffa25e] text-black"
                 : day.isToday && d?.waitingForNext
                   ? "bg-white text-[#f77419] ring-2 ring-[#f77419]"
                   : day.isToday
-                    ? "bg-[#ff7b18] text-black ring-2 ring-[#1a1a1a]"
+                    ? "bg-[#ffa25e] text-black ring-2 ring-[#1a1a1a]"
                     : day.missed
                       ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
                       : "bg-[#fff9e8] text-black";
@@ -4015,8 +4051,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         </p>
       )}
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
-        {t("Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically")}
-        {" "}{t("— and it is saved in your history, not just shown here.")}
+        {t("Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.")}
       </p>
 
       <section className="mt-6" aria-label="Titles">
