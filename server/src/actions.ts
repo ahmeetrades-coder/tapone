@@ -7892,7 +7892,7 @@ export const Actions = {
 
   completeWatchAd: defineAction({
     description:
-      "Watch Ads: credits one completed video view. The pending session flips to credited in a single guarded UPDATE, so a refresh, double tap or replayed request can never credit the same view twice. Sub-cent user shares accumulate in millicents; whole cents move into the balance (as an offer_credit 'Watch Ads' row, counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated.",
+      "Watch Ads: credits one completed video view. The pending session flips to credited in a single guarded UPDATE, so a refresh, double tap or replayed request can never credit the same view twice. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. NO History row is created (owner order 2026-12-11: Watch Ads rows confused users).",
     request: z.object({
       token: z.string().min(1).max(200),
       sessionId: z.string().min(1).max(100),
@@ -7953,9 +7953,10 @@ export const Actions = {
       if (dueCents > 0) {
         // Same ledger shape as every other earning (see
         // applyRewardCredit): postbacks row for audit, balance +
-        // lifetime up, one History row. The batch-credit happens
-        // only when whole cents are due — most single views add
-        // millicents only and credit $0.00 this time.
+        // lifetime up — but NO History row (owner order 2026-12-11:
+        // Watch Ads must not create History rows). The batch-credit
+        // happens only when whole cents are due — most single views
+        // add millicents only and credit $0.00 this time.
         const statements: BatchItem<"sqlite">[] = [
           db.insert(schema.postbacks).values({
             txnId: `watchads-${user.id}-${newPaidTotal}`,
@@ -7979,12 +7980,6 @@ export const Actions = {
               watchAdsPaidCents: newPaidTotal,
             })
             .where(eq(schema.users.id, user.id)),
-          db.insert(schema.transactions).values({
-            userId: user.id,
-            kind: "offer_credit",
-            amountCents: dueCents,
-            note: "Watch Ads",
-          }),
         ];
         const [first, ...rest] = statements;
         if (first) await db.batch([first, ...rest]);
