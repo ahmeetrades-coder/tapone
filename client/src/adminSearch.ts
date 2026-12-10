@@ -1,5 +1,5 @@
 // Admin search index (owner order 2026-12-04): the owner panel has
-// 21 tabs and the owner had to open each one to find things. This
+// 22 tabs and the owner had to open each one to find things. This
 // static client-side index lists every tab plus the important items
 // inside tabs — typing in the search bar filters it, and clicking a
 // result jumps straight to that tab (and scrolls to the field or
@@ -28,6 +28,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Overview", keywords: "home dashboard totals stats users earnings", tab: "overview" },
   { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
   { label: "Challenge Stats", keywords: "challenge leaderboard standings stats", tab: "stats" },
+  { label: "Watch Ads", keywords: "watch ads video hilltopads per user ads watched earnings", tab: "watch-ads" },
   { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
   { label: "Withdraw Methods", keywords: "withdraw payment easypaisa jazzcash paypal binance methods logo", tab: "methods" },
   { label: "Offerwalls / Surveys / Games", keywords: "offerwall survey game partner add wall feed content", tab: "content" },
@@ -80,6 +81,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Proof invite message", keywords: "settings money proof invite notification message", tab: "settings", anchor: "set-proof-msg" },
   { label: "Check-in daily goal ($)", keywords: "settings money checkin daily goal earnings", tab: "settings", anchor: "set-checkin-goal" },
   { label: "User share (%)", keywords: "settings money user share percent revenue split", tab: "settings", anchor: "set-share" },
+  { label: "Watch Ads gross per view ($)", keywords: "settings money watch ads gross per view video hilltopads", tab: "settings", anchor: "set-watch-ads" },
   { label: "First withdrawal commission (%)", keywords: "settings money affiliate first withdrawal commission percent inviter", tab: "settings", anchor: "set-aep" },
   { label: "Lifetime withdrawal commission (%)", keywords: "settings money affiliate lifetime repeat withdrawal commission percent", tab: "settings", anchor: "set-asp" },
 

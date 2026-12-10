@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -40,6 +40,7 @@ export type DashboardTab =
   | "surveys"
   | "playtime"
   | "partners"
+  | "watch-ads"
   | "level"
   | "cashout"
   | "contest"
@@ -57,6 +58,7 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "surveys", label: "Surveys", icon: Icons.survey },
   { id: "playtime", label: "Playtime", icon: Icons.game },
   { id: "partners", label: "Surveys partners", icon: (c?: string) => <img src={surveysPartnersIcon} alt="" className={`${c ?? ""} object-contain`} /> },
+  { id: "watch-ads", label: "Watch Ads", icon: Icons.play },
   { id: "level", label: "Level & Privileges", icon: Icons.chart },
   { id: "cashout", label: "Live Cashout", icon: Icons.clock },
   { id: "contest", label: "Daily Contest", icon: Icons.trophy },
@@ -715,6 +717,7 @@ export function Dashboard({
   // (Desktop sidebar lists every section once; it is untouched.)
   const MORE_ORDER: DashboardTab[] = [
     "partners",
+    "watch-ads",
     "contest",
     "affiliate-contest",
     "profile",
@@ -1051,6 +1054,7 @@ export function Dashboard({
               {effectiveTab === "surveys" && <SurveysSection token={token} controls={controls} />}
               {effectiveTab === "playtime" && <GamesSection token={token} />}
               {effectiveTab === "partners" && <ContentSection token={token} section="partners" heading="Surveys partners" controls={controls} />}
+              {effectiveTab === "watch-ads" && <WatchAdsSection token={token} />}
               {effectiveTab === "cashout" && <LiveCashoutTab onWithdraw={() => pick("withdraw")} />}
               {effectiveTab === "contest" && <DailyContestTab token={token} user={user} />}
               {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} user={user} />}
@@ -2017,6 +2021,233 @@ function ContentSection({
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(meta.empty)}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- Watch Ads
+//
+// Watch Ads (owner order 2026-12-10): ONE HilltopAds VAST video ad at
+// a time, unlimited — watch the full ad, come back, and 50% of the
+// gross value is added to the user's earnings at once (the other 50%
+// stays with TapOne). VAST sends no list of ads, no per-ad title,
+// no per-ad price and no per-ad icon, so: the gross value per view
+// is the Admin setting (default $0.006 gross, $0.003 user share),
+// the card icon is auto-assigned from a fixed set, rotating per ad;
+// the earned ("done") state always shows the 📺 TV emoji, and its
+// content is compacted (smaller icon, gap-1, slimmer button) so the
+// "Watch next ad" button fits fully inside the white video card
+// with equal margins on a 390px screen (owner order 2026-12-10).
+// NO stats pills at the top (owner order 2026-12-10: no use for
+// them). NO duration/seconds, NO "Frameless", NO side ?/! info icon,
+// NO "Unviewed only" toggle.
+// Ads play ONLY here, never anywhere else on the site.
+//
+// The per-view user share is sub-cent, so each completed view shows
+// its own amount (3 decimals, "+$0.003 earned!") while the balance
+// itself only moves in whole cents — every $0.01 reached is added to
+// the balance at once (server-side, idempotent per view session).
+const WATCH_AD_ICONS = ["📺", "🎬", "🎥", "🍿", "🎞️", "📽️"];
+
+type WatchAd = ApiResponse<typeof api, "getWatchAd">;
+
+function WatchAdsSection({ token }: { token: string }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const stats = useQuery({
+    queryKey: ["watch-ads-stats", token],
+    queryFn: () => api.getWatchAdsStats({ token }),
+  });
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [phase, setPhase] = useState<"idle" | "loading" | "playing" | "done" | "empty">("idle");
+  const [ad, setAd] = useState<WatchAd | null>(null);
+  const [muted, setMuted] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [lastEarnedMillicents, setLastEarnedMillicents] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const trackedRef = useRef<string | null>(null);
+  const completedRef = useRef<string | null>(null);
+
+  const adsWatched = stats.data?.adsWatched ?? 0;
+  const perViewMillicents = stats.data?.perViewUserMillicents ?? 0;
+  const icon = WATCH_AD_ICONS[adsWatched % WATCH_AD_ICONS.length] ?? "📺";
+
+  const fireUrls = (urls: string[]) => {
+    for (const u of urls) {
+      try {
+        const img = new Image();
+        img.src = u;
+      } catch {
+        // Tracking pixels are best-effort — a blocked pixel must
+        // never break the reward flow.
+      }
+    }
+  };
+
+  const watch = async () => {
+    setError(null);
+    setProgress(0);
+    setPhase("loading");
+    try {
+      const next = await api.getWatchAd({ token });
+      if (!next.available) {
+        setAd(null);
+        setPhase("empty");
+        return;
+      }
+      trackedRef.current = null;
+      completedRef.current = null;
+      setAd(next);
+      setPhase("playing");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+      setPhase("idle");
+    }
+  };
+
+  const onPlay = () => {
+    if (!ad || trackedRef.current === ad.sessionId) return;
+    trackedRef.current = ad.sessionId;
+    fireUrls(ad.impressionUrls);
+    fireUrls(ad.startUrls);
+  };
+
+  const onEnded = async () => {
+    if (!ad || completedRef.current === ad.sessionId) return;
+    completedRef.current = ad.sessionId;
+    fireUrls(ad.completeUrls);
+    try {
+      const r = await api.completeWatchAd({ token, sessionId: ad.sessionId });
+      setLastEarnedMillicents(ad.perViewUserMillicents);
+      void queryClient.invalidateQueries({ queryKey: ["watch-ads-stats", token] });
+      void queryClient.invalidateQueries({ queryKey: ["me", token] });
+      void queryClient.invalidateQueries({ queryKey: ["history", token] });
+      setPhase("done");
+      void r;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+      setPhase("idle");
+    }
+  };
+
+  return (
+    <div className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
+      <h1 className="font-display text-[30px] font-bold">{t("Watch Ads Unlimited")}</h1>
+      <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
+        {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch — watch the full ad and your share is added at once. Unlimited: watch one ad after another.")}
+      </p>
+
+      <div className="mt-5 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+        <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-white">
+          {phase === "playing" && ad ? (
+            <video
+              key={ad.sessionId}
+              ref={videoRef}
+              src={ad.videoUrl}
+              className="h-full w-full object-contain"
+              playsInline
+              autoPlay
+              muted={muted}
+              onPlay={onPlay}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                if (v.duration > 0) setProgress(v.currentTime / v.duration);
+              }}
+              onEnded={onEnded}
+              onClick={(e) => {
+                const v = e.currentTarget;
+                if (v.paused) void v.play();
+                else v.pause();
+              }}
+            />
+          ) : (
+            <div className={`flex h-full w-full flex-col items-center justify-center px-4 text-center ${phase === "done" || phase === "empty" ? "gap-1" : "gap-3"}`}>
+              <span className={`${phase === "done" || phase === "empty" ? "text-4xl" : "text-5xl"} leading-none`} aria-hidden="true">{phase === "done" ? "📺" : icon}</span>
+              {phase === "loading" ? (
+                <p className="text-sm font-medium text-[var(--dim)]">{t("Loading ad…")}</p>
+              ) : phase === "empty" ? (
+                <>
+                  <p className="text-base font-semibold text-[var(--text)]">{t("No ads right now")}</p>
+                  <p className="max-w-xs text-sm leading-relaxed text-[var(--dim)]">
+                    {t("There are no video ads for you at the moment — try again in a little while.")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void watch()}
+                    className="mt-1 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+                  >
+                    {t("Try again")}
+                  </button>
+                </>
+              ) : phase === "done" ? (
+                <>
+                  <p className="text-lg font-bold text-[var(--text)]">
+                    +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
+                  </p>
+                  <p className="max-w-xs text-sm leading-relaxed text-[var(--dim)]">
+                    {t("Your share from that ad is added. Ready for the next one?")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void watch()}
+                    className="mt-1 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+                  >
+                    {t("Watch next ad")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-base font-semibold text-[var(--text)]">{t("Watch an ad, earn your share")}</p>
+                  <button
+                    type="button"
+                    onClick={() => void watch()}
+                    className="mt-1 rounded-full bg-[#f77419] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+                  >
+                    {t("Watch Ad")}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {phase === "playing" && ad && (
+            <>
+              <button
+                type="button"
+                aria-label={muted ? t("Sound on") : t("Sound off")}
+                onClick={() => {
+                  setMuted((m) => {
+                    const next = !m;
+                    if (videoRef.current) videoRef.current.muted = next;
+                    return next;
+                  });
+                }}
+                className="absolute right-2 top-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {muted ? t("Sound off") : t("Sound on")}
+              </button>
+              <div className="absolute inset-x-0 bottom-0 h-1 bg-black/10">
+                <div className="h-full bg-[#f77419]" style={{ width: `${Math.round(progress * 100)}%` }} />
+              </div>
+            </>
+          )}
+        </div>
+        {phase === "playing" && ad?.clickThrough && (
+          <a
+            href={ad.clickThrough}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-[#f77419] hover:underline"
+          >
+            {t("Advertiser site")} ↗
+          </a>
+        )}
+        {error && (
+          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+        )}
+        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+          {t("Your balance updates in whole cents — every $0.01 your views reach is added to your balance at once. Ads play only here, never anywhere else on TapOne.")}
+        </p>
+      </div>
     </div>
   );
 }

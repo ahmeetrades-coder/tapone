@@ -80,6 +80,17 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   admin_password: "tapone-admin-2026",
   min_withdraw_cents: "500",
   user_share_pct: "70",
+  // Watch Ads (owner order 2026-12-10, HilltopAds VAST): the GROSS
+  // value of ONE completed video view, in MILLICENTS (thousandths of
+  // a cent). Default 600 = $0.006 gross per view; the user keeps 50%
+  // ($0.003) and TapOne keeps 50%. PLACEHOLDER — VAST sends no price,
+  // so this is an Admin-set value the owner must confirm: at real
+  // video-ad rates the per-view value is sub-cent, which is why
+  // views accumulate in millicents and only whole cents ever reach
+  // the balance (see watch_ad_views / users.watch_ads_paid_cents).
+  // 0 disables Watch Ads rewards (the section still opens, but no
+  // view earns anything).
+  watch_ads_gross_millicents: "600",
   // Affiliate commissions (owner order 2026-11-28 — withdrawal-based,
   // REPLACES the old 8%-of-earnings model): affiliate_earning_pct is
   // the inviter's % of an invitee's FIRST approved withdrawal
@@ -427,6 +438,7 @@ const SITE_CONTROL_TABS: { id: string; label: string; canHide: boolean }[] = [
   { id: "surveys", label: "Surveys", canHide: true },
   { id: "playtime", label: "Playtime", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
+  { id: "watch-ads", label: "Watch Ads", canHide: true },
   { id: "level", label: "Level & Privileges", canHide: true },
   { id: "cashout", label: "Live Cashout", canHide: true },
   { id: "contest", label: "Daily Contest", canHide: true },
@@ -6771,6 +6783,155 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 
 // ------------------------------------------------------------------ actions
 
+// ------------------------------------------------------- Watch Ads
+//
+// Watch Ads (owner order 2026-12-10): the user watches ONE HilltopAds
+// VAST video ad at a time inside the Watch Ads section and is paid
+// for each completed view — 50% of the gross value to the user, 50%
+// kept by TapOne. VAST is a one-ad-per-request protocol: the tag
+// below returns ONE video ad (XML + video file + tracking), never a
+// list of ads with titles/prices and never a per-ad icon — so the
+// gross value per view is an Admin setting
+// (watch_ads_gross_millicents), NOT a number from the network, and
+// the card icon is auto-assigned by TapOne from a fixed set
+// (client-side, rotating per ad).
+//
+// The VAST tag is fetched SERVER-side (fetch with no Origin header):
+// a browser fetch sends Origin and the tag endpoint answers 404 to
+// that (verified 2026-12-10), so the client cannot fetch the tag
+// itself. Consequence to be honest about: the ad HilltopAds returns
+// is matched to the SERVER's region/IP (FadeHost), not the user's
+// own IP — the video file, impression and tracking pixels still
+// load in the user's browser. The signed media URL in the VAST
+// response expires, so the tag is fetched fresh for EVERY view and
+// the client starts playback at once.
+//
+// Money is SUB-CENT: at the default $0.006 gross the user share is
+// $0.003 per view, which cannot live in integer balance cents. Views
+// therefore accumulate in MILLICENTS (thousandths of a cent) on
+// watch_ad_views, and whole cents move into the balance only once
+// 1,000 millicents have accumulated (users.watch_ads_paid_cents is
+// the high-water mark). The section shows the true accumulated
+// amount (3 decimals); the balance moves in whole cents.
+//
+// Idempotency: getWatchAd mints a pending session row; completeWatchAd
+// flips it pending -> credited in one guarded UPDATE — a refresh, a
+// double tap or a replayed request can never credit the same view
+// twice. A completion claimed less than 10s after the session was
+// minted is refused (real ads run 15s+), so the client cannot just
+// call complete without playing.
+const HILLTOPADS_VAST_TAG =
+  "https://troubled-entertainment.com/d/m/F/zZd.GoNIv/ZoGTUD/Fe/mf9_ubZsUal/khPvTMcK3XMOTuMc5nNMj/k/tCNQzkcWxKMBz/k/3tM/wf";
+const WATCH_ADS_USER_SHARE_PCT = 50;
+const WATCH_ADS_MIN_WATCH_SECONDS = 10;
+const WATCH_ADS_FETCH_TIMEOUT_MS = 10_000;
+
+function watchAdsGrossMillicentsFrom(settings: Record<string, string>): number {
+  const n = settingInt(settings, "watch_ads_gross_millicents");
+  // A missing, zero or negative value falls back to the $0.006
+  // default — 0 in the DB means "rewards off" only when the owner
+  // saves 0 explicitly through Admin, which stores "0" and this
+  // helper must NOT override. settingInt returns 0 for both missing
+  // and "0", so tell them apart by reading the raw value.
+  const raw = (settings["watch_ads_gross_millicents"] ?? "").trim();
+  if (raw === "") return 600;
+  return Number.isFinite(n) && n >= 0 ? n : 600;
+}
+
+function stripCdata(s: string): string {
+  return s.replace(/<!\[CDATA\[/g, "").replace(/\]\]>/g, "").trim();
+}
+
+function parseVastDuration(s: string | null): number {
+  if (!s) return 0;
+  const m = s.trim().match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
+  if (!m) return 0;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+type VastAd = {
+  adId: string;
+  videoUrl: string;
+  durationSeconds: number;
+  clickThrough: string | null;
+  impressionUrls: string[];
+  startUrls: string[];
+  completeUrls: string[];
+};
+
+// Minimal VAST 3.0 parse (no XML library in this repo): take the
+// first <Ad> with a Linear creative that has an mp4 MediaFile.
+// Prefer the smaller (<=854px) mp4 for phones, else the first mp4.
+function parseVastXml(xml: string): VastAd | null {
+  const adBlocks = [...xml.matchAll(/<Ad\s+id="([^"]*)">([\s\S]*?)<\/Ad>/g)];
+  for (const [, adId, body] of adBlocks) {
+    const bodyText = body ?? "";
+    const linear = bodyText.match(/<Linear[^>]*>([\s\S]*?)<\/Linear>/);
+    if (!linear) continue;
+    const linearBody = linear[1] ?? "";
+    const mediaFiles = [...linearBody.matchAll(/<MediaFile([^>]*)>([\s\S]*?)<\/MediaFile>/g)];
+    const mp4s = mediaFiles
+      .map((m) => {
+        const attrs = m[1] ?? "";
+        const url = stripCdata(m[2] ?? "");
+        const width = Number((attrs.match(/width="(\d+)"/) ?? [])[1] ?? 0);
+        return { url, width, isMp4: /type="video\/mp4"/.test(attrs) };
+      })
+      .filter((f) => f.isMp4 && /^https?:\/\//.test(f.url));
+    if (mp4s.length === 0) continue;
+    const picked =
+      mp4s.find((f) => f.width > 0 && f.width <= 854) ?? mp4s[0];
+    if (!picked) continue;
+    const duration = parseVastDuration(
+      (linearBody.match(/<Duration>([^<]*)<\/Duration>/) ?? [])[1] ?? null,
+    );
+    const clickThrough = stripCdata(
+      (linearBody.match(/<ClickThrough>([\s\S]*?)<\/ClickThrough>/) ?? [])[1] ?? "",
+    ) || null;
+    const impressionUrls = [...bodyText.matchAll(/<Impression>([\s\S]*?)<\/Impression>/g)]
+      .map((m) => stripCdata(m[1] ?? ""))
+      .filter((u) => /^https?:\/\//.test(u));
+    const track = (event: string) =>
+      [...linearBody.matchAll(new RegExp(`<Tracking event="${event}">([\\s\\S]*?)<\\/Tracking>`, "g"))]
+        .map((m) => stripCdata(m[1] ?? ""))
+        .filter((u) => /^https?:\/\//.test(u));
+    return {
+      adId: adId ?? "",
+      videoUrl: picked.url,
+      durationSeconds: duration,
+      clickThrough,
+      impressionUrls,
+      startUrls: track("start"),
+      completeUrls: track("complete"),
+    };
+  }
+  return null;
+}
+
+async function watchAdsTotals(
+  db: DB,
+  userId: number,
+): Promise<{ adsWatched: number; earnedMillicents: number }> {
+  const rows = await db
+    .select({
+      count: sql<number>`count(*)`,
+      total: sql<number>`coalesce(sum(${schema.watchAdViews.userMillicents}), 0)`,
+    })
+    .from(schema.watchAdViews)
+    .where(
+      and(
+        eq(schema.watchAdViews.userId, userId),
+        eq(schema.watchAdViews.status, "credited"),
+      ),
+    );
+  const row = rows[0];
+  return {
+    adsWatched: Number(row?.count ?? 0),
+    earnedMillicents: Number(row?.total ?? 0),
+  };
+}
+
+
 export const Actions = {
   getPublicHome: defineAction({
     description:
@@ -7618,6 +7779,225 @@ export const Actions = {
         .delete(schema.sessions)
         .where(eq(schema.sessions.token, args.token));
       return { ok: true };
+    },
+  }),
+
+  getWatchAdsStats: defineAction({
+    description:
+      "Watch Ads totals for the signed-in user: ads watched, total earned (millicents — thousandths of a cent, because the per-view user share is sub-cent), and the current per-view user share.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      adsWatched: z.number(),
+      earnedMillicents: z.number(),
+      paidCents: z.number(),
+      perViewGrossMillicents: z.number(),
+      perViewUserMillicents: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const settings = await getSettings(db);
+      const gross = watchAdsGrossMillicentsFrom(settings);
+      const totals = await watchAdsTotals(db, user.id);
+      return {
+        adsWatched: totals.adsWatched,
+        earnedMillicents: totals.earnedMillicents,
+        paidCents: user.watchAdsPaidCents,
+        perViewGrossMillicents: gross,
+        perViewUserMillicents: Math.floor((gross * WATCH_ADS_USER_SHARE_PCT) / 100),
+      };
+    },
+  }),
+
+  getWatchAd: defineAction({
+    description:
+      "Watch Ads: fetches one fresh HilltopAds VAST video ad for the signed-in user and mints a pending view session. Returns available:false when the network has no ad right now (or rewards are off in Admin) — the client shows 'No ads right now' instead of an error.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      available: z.boolean(),
+      sessionId: z.string(),
+      adId: z.string(),
+      videoUrl: z.string(),
+      durationSeconds: z.number(),
+      clickThrough: z.string().nullable(),
+      impressionUrls: z.array(z.string()),
+      startUrls: z.array(z.string()),
+      completeUrls: z.array(z.string()),
+      perViewUserMillicents: z.number(),
+      adsWatched: z.number(),
+      earnedMillicents: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const settings = await getSettings(db);
+      const gross = watchAdsGrossMillicentsFrom(settings);
+      const userMillicents = Math.floor((gross * WATCH_ADS_USER_SHARE_PCT) / 100);
+      const totals = await watchAdsTotals(db, user.id);
+      const unavailable = {
+        available: false as const,
+        sessionId: "",
+        adId: "",
+        videoUrl: "",
+        durationSeconds: 0,
+        clickThrough: null as string | null,
+        impressionUrls: [] as string[],
+        startUrls: [] as string[],
+        completeUrls: [] as string[],
+        perViewUserMillicents: userMillicents,
+        adsWatched: totals.adsWatched,
+        earnedMillicents: totals.earnedMillicents,
+      };
+      // Rewards off in Admin (gross 0) or a zero user share: no ad
+      // is handed out, so nothing can be earned by mistake.
+      if (gross <= 0 || userMillicents <= 0) return unavailable;
+      let xml: string;
+      try {
+        const res = await fetch(HILLTOPADS_VAST_TAG, {
+          headers: { "User-Agent": "TapOne/1.0 (VAST player)" },
+          signal: AbortSignal.timeout(WATCH_ADS_FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) return unavailable;
+        xml = await res.text();
+      } catch {
+        return unavailable;
+      }
+      const ad = parseVastXml(xml);
+      if (!ad) return unavailable;
+      const sessionId = `wa_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+      await db.insert(schema.watchAdViews).values({
+        id: sessionId,
+        userId: user.id,
+        adId: ad.adId,
+        grossMillicents: gross,
+        userMillicents,
+        status: "pending",
+      });
+      return {
+        available: true,
+        sessionId,
+        adId: ad.adId,
+        videoUrl: ad.videoUrl,
+        durationSeconds: ad.durationSeconds,
+        clickThrough: ad.clickThrough,
+        impressionUrls: ad.impressionUrls,
+        startUrls: ad.startUrls,
+        completeUrls: ad.completeUrls,
+        perViewUserMillicents: userMillicents,
+        adsWatched: totals.adsWatched,
+        earnedMillicents: totals.earnedMillicents,
+      };
+    },
+  }),
+
+  completeWatchAd: defineAction({
+    description:
+      "Watch Ads: credits one completed video view. The pending session flips to credited in a single guarded UPDATE, so a refresh, double tap or replayed request can never credit the same view twice. Sub-cent user shares accumulate in millicents; whole cents move into the balance (as an offer_credit 'Watch Ads' row, counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      sessionId: z.string().min(1).max(100),
+    }),
+    response: z.object({
+      credited: z.boolean(),
+      alreadyCredited: z.boolean(),
+      creditedCents: z.number(),
+      adsWatched: z.number(),
+      earnedMillicents: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const totals = async () => {
+        const t = await watchAdsTotals(db, user.id);
+        return {
+          credited: false,
+          alreadyCredited: true,
+          creditedCents: 0,
+          adsWatched: t.adsWatched,
+          earnedMillicents: t.earnedMillicents,
+        };
+      };
+      const sessionRows = await db
+        .select()
+        .from(schema.watchAdViews)
+        .where(eq(schema.watchAdViews.id, args.sessionId));
+      const session = sessionRows[0];
+      if (!session || session.userId !== user.id)
+        throw new Error("Ad session not found — please watch a new ad.");
+      if (session.status === "credited") return totals();
+      // Anti-abuse floor: a completion claimed within 10s of the ad
+      // being handed out is not a watched ad (real ads run 15s+).
+      if (Date.now() - new Date(session.createdAt).getTime() < WATCH_ADS_MIN_WATCH_SECONDS * 1000)
+        throw new Error("Please watch the full ad first.");
+      // The guarded flip: only a still-pending row changes. If this
+      // returns nothing, a concurrent request already credited it.
+      const flipped = await db
+        .update(schema.watchAdViews)
+        .set({ status: "credited", creditedAt: new Date() })
+        .where(
+          and(
+            eq(schema.watchAdViews.id, args.sessionId),
+            eq(schema.watchAdViews.status, "pending"),
+          ),
+        )
+        .returning({ id: schema.watchAdViews.id });
+      if (flipped.length === 0) return totals();
+      const fresh = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, user.id));
+      const freshUser = fresh[0] ?? user;
+      const after = await watchAdsTotals(db, user.id);
+      const newPaidTotal = Math.floor(after.earnedMillicents / 1000);
+      const dueCents = newPaidTotal - (freshUser.watchAdsPaidCents ?? 0);
+      if (dueCents > 0) {
+        // Same ledger shape as every other earning (see
+        // applyRewardCredit): postbacks row for audit, balance +
+        // lifetime up, one History row. The batch-credit happens
+        // only when whole cents are due — most single views add
+        // millicents only and credit $0.00 this time.
+        const statements: BatchItem<"sqlite">[] = [
+          db.insert(schema.postbacks).values({
+            txnId: `watchads-${user.id}-${newPaidTotal}`,
+            network: "watch_ads",
+            userId: user.id,
+            payout: dueCents / 100,
+            creditedCents: dueCents,
+            status: "credited",
+            rawJson: JSON.stringify({
+              views: after.adsWatched,
+              earnedMillicents: after.earnedMillicents,
+            }),
+            offerTitle: "Watch Ads",
+            kind: "offer",
+          }),
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: freshUser.balanceCents + dueCents,
+              totalEarnedCents: freshUser.totalEarnedCents + dueCents,
+              watchAdsPaidCents: newPaidTotal,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "offer_credit",
+            amountCents: dueCents,
+            note: "Watch Ads",
+          }),
+        ];
+        const [first, ...rest] = statements;
+        if (first) await db.batch([first, ...rest]);
+        await checkLevelUps(db, user.id);
+        await syncWeeklyCheckin(db, user.id);
+      }
+      return {
+        credited: true,
+        alreadyCredited: false,
+        creditedCents: dueCents,
+        adsWatched: after.adsWatched,
+        earnedMillicents: after.earnedMillicents,
+      };
     },
   }),
 
@@ -10630,6 +11010,10 @@ export const Actions = {
         adminUsername: z.string(),
         minWithdrawCents: z.number(),
         userSharePct: z.number(),
+        // Watch Ads (owner order 2026-12-10): gross value of one
+        // completed video view, in millicents (thousandths of a
+        // cent). Default 600 = $0.006 gross; the user keeps 50% ($0.003).
+        watchAdsGrossMillicents: z.number(),
         affiliateEarningPct: z.number(),
         affiliateSpendingPct: z.number(),
         postbackSecretSet: z.boolean(),
@@ -10796,6 +11180,7 @@ export const Actions = {
           adminUsername: settings["admin_username"] ?? "",
           minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
           userSharePct: settingInt(settings, "user_share_pct"),
+          watchAdsGrossMillicents: watchAdsGrossMillicentsFrom(settings),
           affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),
           affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
           postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
@@ -10832,6 +11217,80 @@ export const Actions = {
           siteControls: parseSiteControls(settings),
           faceVerificationEnabled: faceVerificationEnabledFrom(settings),
         },
+      };
+    },
+  }),
+
+  // Watch Ads per-user totals (owner order 2026-12-10): how many ads
+  // each user completed and what they earned from Watch Ads. Earned
+  // is in millicents (thousandths of a cent — the per-view user
+  // share is sub-cent); paidCents is the whole cents already moved
+  // into the user's balance. Only users with at least one completed
+  // ad appear, most ads first.
+  adminListWatchAds: defineAction({
+    description:
+      "Admin Watch Ads totals: per user, ads completed and Watch Ads earnings (millicents), plus the whole cents already paid into their balance.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      totals: z.object({
+        users: z.number(),
+        adsWatched: z.number(),
+        earnedMillicents: z.number(),
+        paidCents: z.number(),
+      }),
+      rows: z.array(
+        z.object({
+          userId: z.number(),
+          name: z.string(),
+          email: z.string(),
+          adsWatched: z.number(),
+          earnedMillicents: z.number(),
+          paidCents: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const agg = await db
+        .select({
+          userId: schema.watchAdViews.userId,
+          ads: sql<number>`count(*)`,
+          earned: sql<number>`coalesce(sum(${schema.watchAdViews.userMillicents}), 0)`,
+        })
+        .from(schema.watchAdViews)
+        .where(eq(schema.watchAdViews.status, "credited"))
+        .groupBy(schema.watchAdViews.userId)
+        .orderBy(desc(sql`count(*)`));
+      const ids = agg.map((a) => a.userId);
+      const usersById = new Map<number, { name: string; email: string; paidCents: number }>();
+      if (ids.length > 0) {
+        const users = await db
+          .select()
+          .from(schema.users)
+          .where(inArray(schema.users.id, ids));
+        for (const u of users)
+          usersById.set(u.id, { name: u.name, email: u.email, paidCents: u.watchAdsPaidCents });
+      }
+      const rows = agg.map((a) => {
+        const u = usersById.get(a.userId);
+        return {
+          userId: a.userId,
+          name: u?.name ?? "Unknown user",
+          email: u?.email ?? "",
+          adsWatched: Number(a.ads ?? 0),
+          earnedMillicents: Number(a.earned ?? 0),
+          paidCents: u?.paidCents ?? 0,
+        };
+      });
+      return {
+        totals: {
+          users: rows.length,
+          adsWatched: rows.reduce((s, r) => s + r.adsWatched, 0),
+          earnedMillicents: rows.reduce((s, r) => s + r.earnedMillicents, 0),
+          paidCents: rows.reduce((s, r) => s + r.paidCents, 0),
+        },
+        rows,
       };
     },
   }),
@@ -14280,7 +14739,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), and the 7 picked games for the sign-in page games carousel.",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), the 7 picked games for the sign-in page games carousel, and the Watch Ads gross value per completed video view (millicents).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -14324,6 +14783,12 @@ export const Actions = {
       // not bump it, so nobody gets a repeat.
       proofNotificationMessage: z.string().trim().max(2000).optional(),
       userSharePct: z.number().int().min(1).max(100).optional(),
+      // Watch Ads (owner order 2026-12-10): gross value of ONE
+      // completed video view, in millicents (thousandths of a cent).
+      // Default 600 = $0.006 gross; the user keeps 50% ($0.003).
+      // 0 = Watch Ads rewards off (the section still opens, but no
+      // view earns anything). Max 100,000 = $1.00 gross per view.
+      watchAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
       postbackSecret: z.string().max(200).optional(),
@@ -14426,6 +14891,8 @@ export const Actions = {
         updates.push(["many_ways_games_json", JSON.stringify(args.manyWaysGames)]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
+      if (args.watchAdsGrossMillicents !== undefined)
+        updates.push(["watch_ads_gross_millicents", String(args.watchAdsGrossMillicents)]);
       if (args.affiliateEarningPct !== undefined)
         updates.push(["affiliate_earning_pct", String(args.affiliateEarningPct)]);
       if (args.affiliateSpendingPct !== undefined)
