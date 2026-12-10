@@ -2037,11 +2037,79 @@ function ContentSection({
 // the earned ("done") state always shows the 📺 TV emoji, and its
 // content is compacted (smaller icon, gap-1, slimmer button) so the
 // "Watch next ad" button fits fully inside the white video card
-// with equal margins on a 390px screen (owner order 2026-12-10).
-// NO stats pills at the top (owner order 2026-12-10: no use for
-// them). NO duration/seconds, NO "Frameless", NO side ?/! info icon,
-// NO "Unviewed only" toggle.
-// Ads play ONLY here, never anywhere else on the site.
+// FULLSCREEN AD (owner order 2026-12-10/11, game/app revive ad
+// style): the ad does NOT play embedded in the page. Clicking
+// Watch Ads opens a FULL-SCREEN overlay — fixed inset-0, black
+// background, the video fills the whole screen like a new page —
+// with a countdown on top ("Ad ends in Xs") the whole time. The X
+// (close) button appears ONLY in the last 2 seconds (or the ad
+// ends on its own); closing then, or the ad ending, closes the
+// overlay and the user is back in the Watch Ads section with
+// "+$0.003 earned!" + "Watch next ad" + the Total earning total
+// updated. There is NO close before that — closing early would
+// skip the watch, so there is no credit for it. No Fullscreen API
+// (requestFullscreen) is used: a fixed overlay works on every
+// device, gesture/async issues included; the video plays WITH
+// sound (playsInline + autoPlay, muted fallback only if the
+// browser blocks sound autoplay — no mute button, no "Sound off"
+// text anywhere) and fills the whole screen with object-cover
+// (no letterbox/black bars — a landscape creative's sides crop).
+// NO progress bar, NO "Advertiser site" link in the overlay
+// (owner corrections 2026-12-11): the countdown + X on top are
+// all the chrome the ad needs.
+//
+// DIRECT-PLAY (owner order 2026-12-10): the section opens
+// STRAIGHT into an ad — no idle card, no "Watch Ad" button, no
+// second tap. Opening Watch Ads fetches an ad at once and the
+// fullscreen overlay opens directly; the white loading overlay
+// covers the video area until the first frame (black-screen fix
+// below, kept). After the ad completes, "+$0.003 earned!" shows
+// with a "Watch next ad" button, and tapping it plays the next ad
+// straight away.
+// TOTAL EARNING (owner order 2026-12-10): a section below the
+// status card shows the user's lifetime Watch Ads earning
+// (getWatchAdsStats earnedMillicents) — $0.000 at the start,
+// growing with every completed ad. A proper section, NOT pills.
+// The per-ad rate ($0.003 per ad) does NOT show in this box
+// (owner correction 2026-12-11: people would think all ads pay
+// that — the box shows ONLY the total). The rate still shows in
+// the top "Earn $0.003 per ad you watch" line and in the
+// "+$0.003 earned!" after each ad.
+//
+// BLACK SCREEN FIX (2026-12-10, owner reported on live iPhone 11):
+// the old code mounted a bare <video> the moment the API answered,
+// with no loading state and no error handler. Until the video file
+// (a ~2.3MB mp4) delivers its first frame the video box is empty —
+// and on iOS Safari an unloaded <video> paints BLACK, so on a slow
+// mobile connection the user stared at a black box for seconds; if
+// the file failed to load at all, the box stayed black FOREVER with
+// no message and no way back. Now the white loading state stays
+// OVER the video until its first frame arrives (onLoadedData /
+// onCanPlay), and a failed video shows a clean "couldn't load"
+// state with a "Try next ad" button instead of a dead black box.
+//
+// SECOND BLACK SCREEN (found 2026-12-10 while verifying the fix):
+// some creatives HilltopAds serves ARE themselves a black screen —
+// e.g. ad 425827 is 29s of pure black with a fake play button and
+// fake control bar baked into the mp4 (92% of pixels near-black at
+// every timestamp). The video "plays" and credits, but the user
+// watches black for 29s and thinks the site is broken. So the
+// player now samples the playing frame (canvas, crossOrigin — the
+// CDN sends Access-Control-Allow-Origin: *, verified on 4
+// creatives) and auto-skips a creative that stays near-black for
+// 3 samples in a row, loading a fresh ad instead (max 2 auto-skips
+// per tap, then "No ads right now"). A legit dark scene is never
+// pure black for 6 seconds, and sampling that throws (CORS) fails
+// open — the ad just plays normally. DUPLICATE CREATIVE (2026-12-11,
+// found by verify): the VAST tag has a small pool, so the
+// replacement fetch can return the SAME video URL as the black
+// creative just skipped — the persistent video element would not
+// reload it, the loading cover would stick, and the black ad would
+// play to the end and get credited under the new session. So the
+// replacement fetch loops (bounded by the auto-skip budget) until
+// a DIFFERENT creative arrives, and the sound effect force-reloads
+// (video.load()) when a tap returns the same creative as the
+// previous ad.
 //
 // The per-view user share is sub-cent, so each completed view shows
 // its own amount (3 decimals, "+$0.003 earned!") while the balance
@@ -2053,24 +2121,60 @@ type WatchAd = ApiResponse<typeof api, "getWatchAd">;
 
 function WatchAdsSection({ token }: { token: string }) {
   const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const stats = useQuery({
     queryKey: ["watch-ads-stats", token],
     queryFn: () => api.getWatchAdsStats({ token }),
   });
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [phase, setPhase] = useState<"idle" | "loading" | "playing" | "done" | "empty">("idle");
+  const [phase, setPhase] = useState<"loading" | "playing" | "done" | "empty" | "failed">("loading");
   const [ad, setAd] = useState<WatchAd | null>(null);
-  const [muted, setMuted] = useState(true);
-  const [progress, setProgress] = useState(0);
+  // True once the current ad's video has its first frame. Until then
+  // the white loading state covers the video area (see black-screen
+  // note above) — never show a bare, frameless <video> to the user.
+  const [videoReady, setVideoReady] = useState(false);
+  // Seconds left in the current ad (video duration minus
+  // currentTime). Drives the "Ad ends in Xs" countdown in the
+  // fullscreen overlay and the X button, which only appears in the
+  // last 2 seconds. Null until the video metadata loads.
+  const [remaining, setRemaining] = useState<number | null>(null);
   const [lastEarnedMillicents, setLastEarnedMillicents] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const trackedRef = useRef<string | null>(null);
   const completedRef = useRef<string | null>(null);
+  // Black-creative auto-skip (see note above): consecutive
+  // near-black frame samples for the current ad, and how many ads
+  // were auto-skipped for the user's current tap.
+  const blackStreakRef = useRef(0);
+  const autoSkipsRef = useRef(0);
+  // URL of the creative that was just auto-skipped (black). The
+  // replacement fetch must NOT return this same URL (see watch()).
+  const skippedUrlRef = useRef<string | null>(null);
+  // URL of the ad the sound effect last (re)loaded for — used to
+  // spot the same creative coming back (see the effect below).
+  const prevVideoUrlRef = useRef<string | null>(null);
 
   const adsWatched = stats.data?.adsWatched ?? 0;
   const perViewMillicents = stats.data?.perViewUserMillicents ?? 0;
   const icon = WATCH_AD_ICONS[adsWatched % WATCH_AD_ICONS.length] ?? "📺";
+
+  // The ad plays in a FULLSCREEN overlay (fixed inset-0, black) —
+  // never embedded in the page. The overlay is open while an ad is
+  // being fetched or playing; it closes when the ad completes (or
+  // the user taps the X in the last 2 seconds), when there are no
+  // ads, or when the video fails to load — in those last two cases
+  // the section shows the empty/failed card instead.
+  const overlayOpen = phase === "loading" || phase === "playing";
+  // X appears only in the last 2 seconds of the ad (never when the
+  // duration is unknown — then the ad simply ends and the overlay
+  // closes on its own). No close before that: closing early would
+  // skip the watch, so there is no credit for it.
+  const showClose = phase === "playing" && videoReady && remaining !== null && remaining <= 2;
+  // White loading cover (black-screen fix) inside the fullscreen
+  // overlay: while the ad is being fetched, and until the video's
+  // first frame arrives — never a bare black video box.
+  const showLoadingCover = phase === "loading" || (phase === "playing" && ad !== null && !videoReady);
 
   const fireUrls = (urls: string[]) => {
     for (const u of urls) {
@@ -2086,33 +2190,209 @@ function WatchAdsSection({ token }: { token: string }) {
 
   const watch = async () => {
     setError(null);
-    setProgress(0);
+    setRemaining(null);
+    setVideoReady(false);
     setPhase("loading");
     try {
-      const next = await api.getWatchAd({ token });
+      let next = await api.getWatchAd({ token });
+      // DUPLICATE CREATIVE (2026-12-11, found by verify): the VAST
+      // tag has a small pool, so the replacement fetch can return
+      // the SAME video URL as the creative just skipped. The
+      // video element is persistent — setting src to the same URL
+      // does NOT reload it, so the loading cover would stick and
+      // the black creative would play to the end and get credited
+      // under the new session. So: if this fetch was an auto-skip
+      // replacement (skippedUrlRef set) and it returns that same
+      // URL, fetch again (bounded by the auto-skip budget). If the
+      // tag only ever returns the same one, show "No ads right
+      // now" instead of replaying black.
+      while (next.available && skippedUrlRef.current && next.videoUrl === skippedUrlRef.current) {
+        if (autoSkipsRef.current >= 2) {
+          skippedUrlRef.current = null;
+          setAd(null);
+          setPhase("empty");
+          return;
+        }
+        autoSkipsRef.current += 1;
+        next = await api.getWatchAd({ token });
+      }
       if (!next.available) {
         setAd(null);
         setPhase("empty");
+        skippedUrlRef.current = null;
         return;
       }
+      skippedUrlRef.current = null;
       trackedRef.current = null;
       completedRef.current = null;
       setAd(next);
       setPhase("playing");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
-      setPhase("idle");
+      setPhase("failed");
     }
   };
 
-  const onPlay = () => {
+  // Explicit user tap (Watch next ad / Try next ad / Try again):
+  // a fresh tap resets the auto-skip budget — and gesture-unlocks
+  // the video element for sound (see unlockVideo above).
+  const watchFresh = () => {
+    autoSkipsRef.current = 0;
+    skippedUrlRef.current = null;
+    unlockVideo();
+    void watch();
+  };
+
+  // Direct-play (owner order 2026-12-10): fetch the first ad the
+  // moment the section opens — no idle card, no second tap. The
+  // startedRef guard keeps a remount/StrictMode double-invoke from
+  // minting a second session.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void watch();
+    // watch is intentionally not a dep: this runs once, on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Black-creative auto-skip: while an ad is playing with its first
+  // frame up, sample the frame every 2s (first sample 1.5s in). A
+  // frame is "black" when its average luma is under 10/255 — the
+  // fake-player creative measures ~3. Three black samples in a row
+  // (~6s of pure black) means the creative itself is a black
+  // screen, so load a fresh ad instead of making the user watch
+  // black. After 2 auto-skips for one tap, stop at "No ads right
+  // now" rather than looping forever. Sampling that throws (e.g.
+  // CORS) fails open — the ad just plays normally.
+  useEffect(() => {
+    if (phase !== "playing" || !videoReady || !ad) return;
+    blackStreakRef.current = 0;
+    const sample = () => {
+      const v = videoRef.current;
+      if (!v || v.paused || v.readyState < 2) return;
+      let luma: number | null = null;
+      try {
+        const c = document.createElement("canvas");
+        c.width = 32;
+        c.height = 18;
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(v, 0, 0, 32, 18);
+        const d = ctx.getImageData(0, 0, 32, 18).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += ((d[i] ?? 0) + (d[i + 1] ?? 0) + (d[i + 2] ?? 0)) / 3;
+        luma = sum / (d.length / 4);
+      } catch {
+        return;
+      }
+      if (luma !== null && luma < 10) {
+        blackStreakRef.current += 1;
+        if (blackStreakRef.current >= 3) {
+          blackStreakRef.current = 0;
+          if (autoSkipsRef.current >= 2) {
+            autoSkipsRef.current = 0;
+            setAd(null);
+            setPhase("empty");
+          } else {
+            autoSkipsRef.current += 1;
+            // Remember the black creative's URL: the replacement
+            // fetch must not return this same URL (see watch()).
+            skippedUrlRef.current = ad?.videoUrl ?? null;
+            void watch();
+          }
+        }
+      } else {
+        blackStreakRef.current = 0;
+      }
+    };
+    const t1 = window.setTimeout(sample, 1500);
+    const iv = window.setInterval(sample, 2000);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearInterval(iv);
+    };
+    // watch is intentionally not a dep: the effect re-runs on every
+    // phase/videoReady/ad change, which is when a fresh watch starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, videoReady, ad]);
+
+  // SOUND ON (owner order 2026-12-11): the ad plays WITH sound —
+  // no mute button, no "Sound off" text anywhere. Sound is
+  // attempted first, always. If the browser blocks autoplay WITH
+  // sound (iOS Safari does this after an async fetch — the play()
+  // promise rejects), fall back to muted playback SILENTLY so the
+  // ad still plays and credits; nothing about the fallback is
+  // shown to the user. dataset.soundAttempt records which path
+  // fired (verify only — invisible).
+  useEffect(() => {
+    if (phase !== "playing" || !ad) return;
+    const v = videoRef.current;
+    if (!v) return;
+    // SAME CREATIVE AGAIN (user tap returning the same URL as the
+    // previous ad): the src attribute is unchanged, so the video
+    // would NOT reload on its own — play() would restart the old
+    // (ended) video but loadeddata would never fire, leaving the
+    // loading cover stuck. Force a reload so playback restarts
+    // from 0 and the first frame arrives. The sessionId guard
+    // keeps this to once per ad (the effect can re-run).
+    if (v.dataset.loadedFor !== ad.sessionId) {
+      if (prevVideoUrlRef.current === ad.videoUrl) v.load();
+      prevVideoUrlRef.current = ad.videoUrl;
+      v.dataset.loadedFor = ad.sessionId;
+    }
+    v.muted = false;
+    v.dataset.soundAttempt = "unmuted";
+    const p = v.play();
+    if (p) {
+      p.catch(() => {
+        v.muted = true;
+        v.dataset.soundAttempt = "muted-fallback";
+        void v.play();
+      });
+    }
+    // Runs when a fresh ad mounts (phase/ad change).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, ad]);
+
+  // GESTURE UNLOCK (iOS/Safari sound-on, owner order 2026-12-11):
+  // the video element is persistent, so a tap can unlock it IN
+  // the gesture handler — play it muted right here. The
+  // sound-attempt effect above then unmutes it when the fresh ad
+  // loads, and iOS keeps the sound. (The very first ad has no
+  // tap inside this section — its tap is the Watch Ads row in the
+  // More sheet, before this section mounts — so it relies on that
+  // tap itself: Safari allows sound autoplay once the document
+  // has had user interaction, and Chrome's transient activation
+  // covers the fetch gap; the sound-attempt effect above still
+  // tries unmuted first there too.)
+  const unlockVideo = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.dataset.gestureUnlock = "1";
+    v.muted = true;
+    const p = v.play();
+    if (p) p.catch(() => undefined);
+  };
+
+  // Fire the VAST tracking pixels when the ad ACTUALLY starts
+  // playing — the `playing` event, NOT `play`: `play` fires the
+  // moment play() is called, even if the resource then fails to
+  // load, which would count a view that never played (a failed
+  // CDN would look like an impression). `playing` only fires once
+  // playback has really begun. Idempotent per session.
+  const onPlaying = () => {
     if (!ad || trackedRef.current === ad.sessionId) return;
     trackedRef.current = ad.sessionId;
     fireUrls(ad.impressionUrls);
     fireUrls(ad.startUrls);
   };
 
-  const onEnded = async () => {
+  // Shared completion path: the video ending naturally AND the X
+  // button in the last 2 seconds both run this. Idempotent per
+  // session (completedRef) — the reward is credited exactly once.
+  // The overlay closes as soon as the credit lands (phase "done").
+  const completeAd = async () => {
     if (!ad || completedRef.current === ad.sessionId) return;
     completedRef.current = ad.sessionId;
     fireUrls(ad.completeUrls);
@@ -2126,7 +2406,17 @@ function WatchAdsSection({ token }: { token: string }) {
       void r;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
-      setPhase("idle");
+      setPhase("failed");
+    }
+  };
+
+  const onEnded = () => {
+    void completeAd();
+  };
+
+  const onTimeUpdate = (v: HTMLVideoElement) => {
+    if (v.duration > 0) {
+      setRemaining(Math.max(0, Math.round(v.duration - v.currentTime)));
     }
   };
 
@@ -2137,22 +2427,154 @@ function WatchAdsSection({ token }: { token: string }) {
         {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch — watch the full ad and your share is added at once. Unlimited: watch one ad after another.")}
       </p>
 
-      <div className="mt-5 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-        <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-white">
-          {phase === "playing" && ad ? (
+      {/* Status card — only after an ad finishes (or there are no
+          ads, or the video failed). While an ad is loading or
+          playing the fullscreen overlay covers the screen, so
+          nothing shows here. */}
+      {phase === "done" && (
+        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
+          <span className="text-4xl leading-none" aria-hidden="true">📺</span>
+          <p className="mt-2 text-lg font-bold text-[var(--text)]">
+            +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
+          </p>
+          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
+            {t("Your share from that ad is added. Ready for the next one?")}
+          </p>
+          <button
+            type="button"
+            onClick={() => watchFresh()}
+            className="mt-3 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+          >
+            {t("Watch next ad")}
+          </button>
+        </div>
+      )}
+      {phase === "empty" && (
+        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
+          <span className="text-4xl leading-none" aria-hidden="true">{icon}</span>
+          <p className="mt-2 text-base font-semibold text-[var(--text)]">{t("No ads right now")}</p>
+          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
+            {t("There are no video ads for you at the moment — try again in a little while.")}
+          </p>
+          <button
+            type="button"
+            onClick={() => watchFresh()}
+            className="mt-3 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+          >
+            {t("Try again")}
+          </button>
+        </div>
+      )}
+      {phase === "failed" && (
+        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
+          <span className="text-4xl leading-none" aria-hidden="true">📺</span>
+          <p className="mt-2 text-base font-semibold text-[var(--text)]">{t("This ad couldn't load")}</p>
+          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
+            {t("The video didn't load — try the next ad.")}
+          </p>
+          <button
+            type="button"
+            onClick={() => watchFresh()}
+            className="mt-3 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+          >
+            {t("Try next ad")}
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+      )}
+      <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+        {t("Your balance updates in whole cents — every $0.01 your views reach is added to your balance at once. Ads play only here, never anywhere else on TapOne.")}
+      </p>
+
+      {/* Total earning (owner order 2026-12-10): the user's lifetime
+          Watch Ads earning — $0.000 at the start, grows with every
+          completed ad. A proper section below the status card, NOT
+          pills (pills were removed by owner order). The box shows
+          ONLY the total — no per-ad line here (owner correction
+          2026-12-11: a $0.003 line in this box would make people
+          think all ads pay that). Reads the lifetime total from
+          getWatchAdsStats, which is refreshed after every completed
+          ad. Amount uses the site's 3-decimal millicents format so
+          sub-cent growth is visible. */}
+      <div className="mt-4 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+        <p className="text-sm font-medium text-[var(--dim)]">{t("Total earning")}</p>
+        <p className="mt-1 font-display text-[26px] font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
+        <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+          {t("Your lifetime earning from Watch Ads — it grows with every ad you complete.")}
+        </p>
+      </div>
+
+      {/* FULLSCREEN AD OVERLAY (owner order 2026-12-11): the ad
+          plays here — fixed inset-0, black background, video fills
+          the whole screen like a new page — never embedded in the
+          section. No Fullscreen API: a fixed overlay works on every
+          device. The video plays WITH sound (muted fallback only
+          if the browser blocks sound autoplay) and fills the whole
+          screen with object-cover — no black bars. The countdown
+          sits on top the whole ad; the X button appears only in
+          the last 2 seconds. NO progress bar, NO "Advertiser site"
+          link, NO mute button in this overlay. */}
+      {/* The overlay — and its <video> — stay mounted even when
+          closed (display:none), so the video element is persistent:
+          a tap can gesture-unlock it (see unlockVideo), and the
+          same element plays every ad (no remount per ad). When
+          closed nothing shows. */}
+      <div
+        className={`fixed inset-0 z-50 flex flex-col bg-black ${overlayOpen ? "" : "hidden"}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("Watch ad")}
+      >
+          <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
+            {remaining !== null ? (
+              <span className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white">
+                {tf("Ad ends in {0}s", remaining)}
+              </span>
+            ) : (
+              <span />
+            )}
+            {showClose && (
+              <button
+                type="button"
+                aria-label={t("Close ad")}
+                onClick={() => void completeAd()}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-base font-bold leading-none text-white"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          <div className="relative min-h-0 flex-1 bg-black">
+            {/* Persistent video element (no key, no conditional
+                mount): the SAME element plays every ad, so a tap
+                can gesture-unlock it for sound (see unlockVideo).
+                src is empty until an ad loads. */}
             <video
-              key={ad.sessionId}
               ref={videoRef}
-              src={ad.videoUrl}
-              className="h-full w-full object-contain"
+              src={ad?.videoUrl}
+              crossOrigin="anonymous"
+              className="h-full w-full bg-black object-cover"
+              preload="auto"
               playsInline
               autoPlay
-              muted={muted}
-              onPlay={onPlay}
-              onTimeUpdate={(e) => {
+              onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
-                if (v.duration > 0) setProgress(v.currentTime / v.duration);
+                if (v.duration > 0) setRemaining(Math.max(0, Math.round(v.duration)));
               }}
+              onLoadedData={() => setVideoReady(true)}
+              onCanPlay={() => setVideoReady(true)}
+              onError={() => {
+                // The video file failed to load (slow/blocked CDN):
+                // show a clean retry state, never a dead black box.
+                setVideoReady(false);
+                setPhase("failed");
+              }}
+              onPlaying={onPlaying}
+              onTimeUpdate={(e) => onTimeUpdate(e.currentTarget)}
+              onSeeked={(e) => onTimeUpdate(e.currentTarget)}
               onEnded={onEnded}
               onClick={(e) => {
                 const v = e.currentTarget;
@@ -2160,94 +2582,15 @@ function WatchAdsSection({ token }: { token: string }) {
                 else v.pause();
               }}
             />
-          ) : (
-            <div className={`flex h-full w-full flex-col items-center justify-center px-4 text-center ${phase === "done" || phase === "empty" ? "gap-1" : "gap-3"}`}>
-              <span className={`${phase === "done" || phase === "empty" ? "text-4xl" : "text-5xl"} leading-none`} aria-hidden="true">{phase === "done" ? "📺" : icon}</span>
-              {phase === "loading" ? (
+            {showLoadingCover && (
+              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white px-4 text-center">
+                <span className="text-5xl leading-none" aria-hidden="true">📺</span>
                 <p className="text-sm font-medium text-[var(--dim)]">{t("Loading ad…")}</p>
-              ) : phase === "empty" ? (
-                <>
-                  <p className="text-base font-semibold text-[var(--text)]">{t("No ads right now")}</p>
-                  <p className="max-w-xs text-sm leading-relaxed text-[var(--dim)]">
-                    {t("There are no video ads for you at the moment — try again in a little while.")}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void watch()}
-                    className="mt-1 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-                  >
-                    {t("Try again")}
-                  </button>
-                </>
-              ) : phase === "done" ? (
-                <>
-                  <p className="text-lg font-bold text-[var(--text)]">
-                    +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
-                  </p>
-                  <p className="max-w-xs text-sm leading-relaxed text-[var(--dim)]">
-                    {t("Your share from that ad is added. Ready for the next one?")}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void watch()}
-                    className="mt-1 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-                  >
-                    {t("Watch next ad")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <p className="text-base font-semibold text-[var(--text)]">{t("Watch an ad, earn your share")}</p>
-                  <button
-                    type="button"
-                    onClick={() => void watch()}
-                    className="mt-1 rounded-full bg-[#f77419] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-                  >
-                    {t("Watch Ad")}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          {phase === "playing" && ad && (
-            <>
-              <button
-                type="button"
-                aria-label={muted ? t("Sound on") : t("Sound off")}
-                onClick={() => {
-                  setMuted((m) => {
-                    const next = !m;
-                    if (videoRef.current) videoRef.current.muted = next;
-                    return next;
-                  });
-                }}
-                className="absolute right-2 top-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold text-white"
-              >
-                {muted ? t("Sound off") : t("Sound on")}
-              </button>
-              <div className="absolute inset-x-0 bottom-0 h-1 bg-black/10">
-                <div className="h-full bg-[#f77419]" style={{ width: `${Math.round(progress * 100)}%` }} />
+                <span className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--border)] border-t-[#f77419]" aria-hidden="true" />
               </div>
-            </>
-          )}
+            )}
+          </div>
         </div>
-        {phase === "playing" && ad?.clickThrough && (
-          <a
-            href={ad.clickThrough}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-[#f77419] hover:underline"
-          >
-            {t("Advertiser site")} ↗
-          </a>
-        )}
-        {error && (
-          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
-        )}
-        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-          {t("Your balance updates in whole cents — every $0.01 your views reach is added to your balance at once. Ads play only here, never anywhere else on TapOne.")}
-        </p>
-      </div>
     </div>
   );
 }
