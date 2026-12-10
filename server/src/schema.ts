@@ -89,6 +89,13 @@ export const users = sqliteTable("users", {
   isp: text("isp"),
   balanceCents: integer("balance_cents").notNull().default(0),
   totalEarnedCents: integer("total_earned_cents").notNull().default(0),
+  // Watch Ads (owner order 2026-12-10): whole cents already paid out
+  // to this user from Watch Ads. The per-view user share is SUB-CENT
+  // ($0.003 at the default gross), so views accumulate in
+  // thousandths of a cent (millicents) on watch_ad_views and only
+  // whole cents ever move into the balance — this column is the
+  // high-water mark so the same millicents are never paid twice.
+  watchAdsPaidCents: integer("watch_ads_paid_cents").notNull().default(0),
   // Contest unlock gate (owner order 2026-12-04): 1 once the user has
   // unlocked the Daily + Affiliate contests by reaching the Admin-set
   // lifetime amount (default $1.00). Stays 1 forever — raising the
@@ -305,6 +312,30 @@ export const transactions = sqliteTable("transactions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+// watch_ad_views — one row per Watch Ads view (owner order
+// 2026-12-10, HilltopAds VAST). The server mints a session when it
+// hands the user a fresh ad and flips it to "credited" when the
+// client reports the video finished — the flip is the idempotency
+// guard: a refresh, a double tap or a replayed request can never
+// credit the same view twice. Amounts are in MILLICENTS
+// (thousandths of a cent): the per-view user share is sub-cent
+// ($0.003 at the default gross), so whole cents are only ever paid
+// into the balance once 1,000 millicents have accumulated (see
+// users.watch_ads_paid_cents). grossMillicents is the Admin-set gross
+// value at view time, so a later Admin change never rewrites history.
+export const watchAdViews = sqliteTable("watch_ad_views", {
+  id: text("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  adId: text("ad_id").notNull().default(""),
+  grossMillicents: integer("gross_millicents").notNull().default(0),
+  userMillicents: integer("user_millicents").notNull().default(0),
+  status: text("status", { enum: ["pending", "credited"] }).notNull().default("pending"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  creditedAt: integer("credited_at", { mode: "timestamp_ms" }),
 });
 
 export const withdrawals = sqliteTable("withdrawals", {
