@@ -86,6 +86,16 @@ export function fmt(cents: number): string {
   return fmtIn(cents, displayCurrency, displayRate);
 }
 
+// Watch Ads amounts (owner order 2026-12-10): the per-view user
+// share is SUB-CENT, so Watch Ads money is stored in MILLICENTS
+// (thousandths of a cent) and shown in USD with 3 decimals —
+// "$0.003", "$0.022". Always USD (no display-currency conversion):
+// at these sizes a conversion would only add noise, and the balance
+// itself only ever moves in whole cents.
+export function fmtMillicents(millicents: number): string {
+  return `$${(millicents / 100000).toFixed(3)}`;
+}
+
 // Length-adaptive money sizing (owner order 2026-12-02 — currency
 // amounts overflow): a converted amount is much longer than its USD
 // form ("PKR 26,844.77" is 14 chars vs "$97.00" at 6), and the
@@ -1016,6 +1026,15 @@ export const Icons = {
   dollar: (c?: string) => (
     <Icon className={c}>
       <path d="M12 2v20M17 6.5C16.2 5.4 14.3 4.8 12 4.8c-2.8 0-5 1.5-5 3.7 0 5 10 2.6 10 7.3 0 2.2-2.2 3.7-5 3.7-2.3 0-4.2-.7-5-1.8" />
+    </Icon>
+  ),
+  // Watch Ads (owner order 2026-12-10): play button in a rounded
+  // rectangle, same feather outline style as the other icons — the
+  // More-sheet tile and the Watch Ads section use it.
+  play: (c?: string) => (
+    <Icon className={c}>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <path d="M10 9.3v5.4l4.8-2.7z" fill="currentColor" stroke="none" />
     </Icon>
   ),
 };

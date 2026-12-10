@@ -25,6 +25,7 @@ export type SiteControlTabId =
   | "surveys"
   | "playtime"
   | "partners"
+  | "watch-ads"
   | "level"
   | "cashout"
   | "contest"
@@ -44,6 +45,7 @@ export const SITE_CONTROL_TABS: { id: SiteControlTabId; label: string; canHide: 
   { id: "surveys", label: "Surveys", canHide: true },
   { id: "playtime", label: "Playtime", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
+  { id: "watch-ads", label: "Watch Ads", canHide: true },
   { id: "level", label: "Level & Privileges", canHide: true },
   { id: "cashout", label: "Live Cashout", canHide: true },
   { id: "contest", label: "Daily Contest", canHide: true },
