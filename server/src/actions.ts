@@ -6820,11 +6820,22 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 // twice. A completion claimed less than 10s after the session was
 // minted is refused (real ads run 15s+), so the client cannot just
 // call complete without playing.
+//
+// CLIENT-SIDE VAST FETCH (owner fix 2026-12-11): the tag used to be
+// fetched HERE, server-side, with a bot User-Agent from the server
+// IP — and HilltopAds returns DIFFERENT ads per requester, so the
+// impression the user's phone then fired belonged to a tracking URL
+// issued to the server's session, and HilltopAds never counted it
+// (Statistics stayed at zero for days). Now the server only hands
+// the browser the tag URL (getWatchAd) and the BROWSER fetches and
+// parses the VAST itself, with the user's real UA/IP/cookies — the
+// ad, its tracking URLs and the impression all belong to the same
+// real user. The tag endpoint sends Access-Control-Allow-Origin: *,
+// so the browser fetch is allowed.
 const HILLTOPADS_VAST_TAG =
   "https://troubled-entertainment.com/d/m/F/zZd.GoNIv/ZoGTUD/Fe/mf9_ubZsUal/khPvTMcK3XMOTuMc5nNMj/k/tCNQzkcWxKMBz/k/3tM/wf";
 const WATCH_ADS_USER_SHARE_PCT = 50;
 const WATCH_ADS_MIN_WATCH_SECONDS = 10;
-const WATCH_ADS_FETCH_TIMEOUT_MS = 10_000;
 
 function watchAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   const n = settingInt(settings, "watch_ads_gross_millicents");
@@ -6836,76 +6847,6 @@ function watchAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   const raw = (settings["watch_ads_gross_millicents"] ?? "").trim();
   if (raw === "") return 600;
   return Number.isFinite(n) && n >= 0 ? n : 600;
-}
-
-function stripCdata(s: string): string {
-  return s.replace(/<!\[CDATA\[/g, "").replace(/\]\]>/g, "").trim();
-}
-
-function parseVastDuration(s: string | null): number {
-  if (!s) return 0;
-  const m = s.trim().match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
-  if (!m) return 0;
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
-}
-
-type VastAd = {
-  adId: string;
-  videoUrl: string;
-  durationSeconds: number;
-  clickThrough: string | null;
-  impressionUrls: string[];
-  startUrls: string[];
-  completeUrls: string[];
-};
-
-// Minimal VAST 3.0 parse (no XML library in this repo): take the
-// first <Ad> with a Linear creative that has an mp4 MediaFile.
-// Prefer the smaller (<=854px) mp4 for phones, else the first mp4.
-function parseVastXml(xml: string): VastAd | null {
-  const adBlocks = [...xml.matchAll(/<Ad\s+id="([^"]*)">([\s\S]*?)<\/Ad>/g)];
-  for (const [, adId, body] of adBlocks) {
-    const bodyText = body ?? "";
-    const linear = bodyText.match(/<Linear[^>]*>([\s\S]*?)<\/Linear>/);
-    if (!linear) continue;
-    const linearBody = linear[1] ?? "";
-    const mediaFiles = [...linearBody.matchAll(/<MediaFile([^>]*)>([\s\S]*?)<\/MediaFile>/g)];
-    const mp4s = mediaFiles
-      .map((m) => {
-        const attrs = m[1] ?? "";
-        const url = stripCdata(m[2] ?? "");
-        const width = Number((attrs.match(/width="(\d+)"/) ?? [])[1] ?? 0);
-        return { url, width, isMp4: /type="video\/mp4"/.test(attrs) };
-      })
-      .filter((f) => f.isMp4 && /^https?:\/\//.test(f.url));
-    if (mp4s.length === 0) continue;
-    const picked =
-      mp4s.find((f) => f.width > 0 && f.width <= 854) ?? mp4s[0];
-    if (!picked) continue;
-    const duration = parseVastDuration(
-      (linearBody.match(/<Duration>([^<]*)<\/Duration>/) ?? [])[1] ?? null,
-    );
-    const clickThrough = stripCdata(
-      (linearBody.match(/<ClickThrough>([\s\S]*?)<\/ClickThrough>/) ?? [])[1] ?? "",
-    ) || null;
-    const impressionUrls = [...bodyText.matchAll(/<Impression>([\s\S]*?)<\/Impression>/g)]
-      .map((m) => stripCdata(m[1] ?? ""))
-      .filter((u) => /^https?:\/\//.test(u));
-    const track = (event: string) =>
-      [...linearBody.matchAll(new RegExp(`<Tracking event="${event}">([\\s\\S]*?)<\\/Tracking>`, "g"))]
-        .map((m) => stripCdata(m[1] ?? ""))
-        .filter((u) => /^https?:\/\//.test(u));
-    return {
-      adId: adId ?? "",
-      videoUrl: picked.url,
-      durationSeconds: duration,
-      clickThrough,
-      impressionUrls,
-      startUrls: track("start"),
-      completeUrls: track("complete"),
-    };
-  }
-  return null;
 }
 
 async function watchAdsTotals(
@@ -7827,18 +7768,12 @@ export const Actions = {
 
   getWatchAd: defineAction({
     description:
-      "Watch Ads: fetches one fresh HilltopAds VAST video ad for the signed-in user and mints a pending view session. Returns available:false when the network has no ad right now (or rewards are off in Admin) — the client shows 'No ads right now' instead of an error.",
+      "Watch Ads: mints a pending view session for the signed-in user and hands the browser the HilltopAds VAST tag URL. The BROWSER fetches and parses the VAST itself (client-side fetch, owner fix 2026-12-11 — the old server-side fetch made HilltopAds issue tracking URLs to the server's session, which the user's phone then fired, so impressions were never counted). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       available: z.boolean(),
       sessionId: z.string(),
-      adId: z.string(),
-      videoUrl: z.string(),
-      durationSeconds: z.number(),
-      clickThrough: z.string().nullable(),
-      impressionUrls: z.array(z.string()),
-      startUrls: z.array(z.string()),
-      completeUrls: z.array(z.string()),
+      vastTagUrl: z.string(),
       perViewUserMillicents: z.number(),
       adsWatched: z.number(),
       earnedMillicents: z.number(),
@@ -7853,13 +7788,7 @@ export const Actions = {
       const unavailable = {
         available: false as const,
         sessionId: "",
-        adId: "",
-        videoUrl: "",
-        durationSeconds: 0,
-        clickThrough: null as string | null,
-        impressionUrls: [] as string[],
-        startUrls: [] as string[],
-        completeUrls: [] as string[],
+        vastTagUrl: "",
         perViewUserMillicents: userMillicents,
         adsWatched: totals.adsWatched,
         earnedMillicents: totals.earnedMillicents,
@@ -7867,24 +7796,15 @@ export const Actions = {
       // Rewards off in Admin (gross 0) or a zero user share: no ad
       // is handed out, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
-      let xml: string;
-      try {
-        const res = await fetch(HILLTOPADS_VAST_TAG, {
-          headers: { "User-Agent": "TapOne/1.0 (VAST player)" },
-          signal: AbortSignal.timeout(WATCH_ADS_FETCH_TIMEOUT_MS),
-        });
-        if (!res.ok) return unavailable;
-        xml = await res.text();
-      } catch {
-        return unavailable;
-      }
-      const ad = parseVastXml(xml);
-      if (!ad) return unavailable;
       const sessionId = `wa_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
       await db.insert(schema.watchAdViews).values({
         id: sessionId,
         userId: user.id,
-        adId: ad.adId,
+        // The server never learns which ad the browser picks — the
+        // browser fetches the VAST itself, so adId stays empty. The
+        // session row only has to identify the view for the guarded
+        // pending -> credited flip in completeWatchAd.
+        adId: "",
         grossMillicents: gross,
         userMillicents,
         status: "pending",
@@ -7892,13 +7812,7 @@ export const Actions = {
       return {
         available: true,
         sessionId,
-        adId: ad.adId,
-        videoUrl: ad.videoUrl,
-        durationSeconds: ad.durationSeconds,
-        clickThrough: ad.clickThrough,
-        impressionUrls: ad.impressionUrls,
-        startUrls: ad.startUrls,
-        completeUrls: ad.completeUrls,
+        vastTagUrl: HILLTOPADS_VAST_TAG,
         perViewUserMillicents: userMillicents,
         adsWatched: totals.adsWatched,
         earnedMillicents: totals.earnedMillicents,
