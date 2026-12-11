@@ -82,15 +82,15 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   user_share_pct: "70",
   // Watch Ads (owner order 2026-12-10, HilltopAds VAST): the GROSS
   // value of ONE completed video view, in MILLICENTS (thousandths of
-  // a cent). Default 600 = $0.006 gross per view; the user keeps 50%
-  // ($0.003) and TapOne keeps 50%. PLACEHOLDER — VAST sends no price,
+  // a cent). Default 200 = $0.002 gross per view; the user keeps 50%
+  // ($0.001) and TapOne keeps 50%. PLACEHOLDER — VAST sends no price,
   // so this is an Admin-set value the owner must confirm: at real
   // video-ad rates the per-view value is sub-cent, which is why
   // views accumulate in millicents and only whole cents ever reach
   // the balance (see watch_ad_views / users.watch_ads_paid_cents).
   // 0 disables Watch Ads rewards (the section still opens, but no
   // view earns anything).
-  watch_ads_gross_millicents: "600",
+  watch_ads_gross_millicents: "200",
   // Affiliate commissions (owner order 2026-11-28 — withdrawal-based,
   // REPLACES the old 8%-of-earnings model): affiliate_earning_pct is
   // the inviter's % of an invitee's FIRST approved withdrawal
@@ -6806,8 +6806,8 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 // response expires, so the tag is fetched fresh for EVERY view and
 // the client starts playback at once.
 //
-// Money is SUB-CENT: at the default $0.006 gross the user share is
-// $0.003 per view, which cannot live in integer balance cents. Views
+// Money is SUB-CENT: at the default $0.002 gross the user share is
+// $0.001 per view, which cannot live in integer balance cents. Views
 // therefore accumulate in MILLICENTS (thousandths of a cent) on
 // watch_ad_views, and whole cents move into the balance only once
 // 1,000 millicents have accumulated (users.watch_ads_paid_cents is
@@ -6836,17 +6836,20 @@ const HILLTOPADS_VAST_TAG =
   "https://troubled-entertainment.com/d/m/F/zZd.GoNIv/ZoGTUD/Fe/mf9_ubZsUal/khPvTMcK3XMOTuMc5nNMj/k/tCNQzkcWxKMBz/k/3tM/wf";
 const WATCH_ADS_USER_SHARE_PCT = 50;
 const WATCH_ADS_MIN_WATCH_SECONDS = 10;
+// Hourly cap (owner order 2026-12-11): at most this many completed
+// Watch Ads per user per rolling 1-hour window.
+const WATCH_ADS_PER_HOUR = 20;
 
 function watchAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   const n = settingInt(settings, "watch_ads_gross_millicents");
-  // A missing, zero or negative value falls back to the $0.006
+  // A missing, zero or negative value falls back to the $0.002
   // default — 0 in the DB means "rewards off" only when the owner
   // saves 0 explicitly through Admin, which stores "0" and this
   // helper must NOT override. settingInt returns 0 for both missing
   // and "0", so tell them apart by reading the raw value.
   const raw = (settings["watch_ads_gross_millicents"] ?? "").trim();
-  if (raw === "") return 600;
-  return Number.isFinite(n) && n >= 0 ? n : 600;
+  if (raw === "") return 200;
+  return Number.isFinite(n) && n >= 0 ? n : 200;
 }
 
 async function watchAdsTotals(
@@ -6870,6 +6873,37 @@ async function watchAdsTotals(
     adsWatched: Number(row?.count ?? 0),
     earnedMillicents: Number(row?.total ?? 0),
   };
+}
+
+// Hourly cap (owner order 2026-12-11): at most WATCH_ADS_PER_HOUR
+// completed Watch Ads per user per rolling 1-hour window. Only
+// CREDITED views count — a pending session that never completes
+// does not use a slot. Returns how many the user still has this
+// hour and, when none are left, the moment the next slot frees up
+// (oldest credited view in the window + 1 hour).
+async function getWatchAdsHourlyUsage(
+  db: DB,
+  userId: number,
+): Promise<{ remaining: number; resetAtMs: number | null }> {
+  const windowStart = new Date(Date.now() - 3_600_000);
+  const rows = await db
+    .select({ creditedAt: schema.watchAdViews.creditedAt })
+    .from(schema.watchAdViews)
+    .where(
+      and(
+        eq(schema.watchAdViews.userId, userId),
+        eq(schema.watchAdViews.status, "credited"),
+        gte(schema.watchAdViews.creditedAt, windowStart),
+      ),
+    )
+    .orderBy(asc(schema.watchAdViews.creditedAt));
+  const count = rows.length;
+  const remaining = Math.max(0, WATCH_ADS_PER_HOUR - count);
+  const resetAtMs =
+    remaining === 0 && rows[0]?.creditedAt
+      ? rows[0].creditedAt.getTime() + 3_600_000
+      : null;
+  return { remaining, resetAtMs };
 }
 
 
@@ -7766,9 +7800,24 @@ export const Actions = {
     },
   }),
 
+  getWatchAdsStatus: defineAction({
+    description:
+      "Watch Ads hourly limit (owner order 2026-12-11): how many ads the signed-in user still has this hour and when the next one frees up. No session is minted — the client calls this when the section opens, after each completion, and when the timer expires.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      remaining: z.number(),
+      resetAtMs: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      return getWatchAdsHourlyUsage(db, user.id);
+    },
+  }),
+
   getWatchAd: defineAction({
     description:
-      "Watch Ads: mints a pending view session for the signed-in user and hands the browser the HilltopAds VAST tag URL. The BROWSER fetches and parses the VAST itself (client-side fetch, owner fix 2026-12-11 — the old server-side fetch made HilltopAds issue tracking URLs to the server's session, which the user's phone then fired, so impressions were never counted). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error.",
+      "Watch Ads: mints a pending view session for the signed-in user and hands the browser the HilltopAds VAST tag URL. The BROWSER fetches and parses the VAST itself (client-side fetch, owner fix 2026-12-11 — the old server-side fetch made HilltopAds issue tracking URLs to the server's session, which the user's phone then fired, so impressions were never counted). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the hourly limit state when the user has already completed 20 ads this hour — no session is minted then, so no 21st ad can start.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       available: z.boolean(),
@@ -7777,6 +7826,8 @@ export const Actions = {
       perViewUserMillicents: z.number(),
       adsWatched: z.number(),
       earnedMillicents: z.number(),
+      remaining: z.number(),
+      resetAtMs: z.number().nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -7785,6 +7836,7 @@ export const Actions = {
       const gross = watchAdsGrossMillicentsFrom(settings);
       const userMillicents = Math.floor((gross * WATCH_ADS_USER_SHARE_PCT) / 100);
       const totals = await watchAdsTotals(db, user.id);
+      const usage = await getWatchAdsHourlyUsage(db, user.id);
       const unavailable = {
         available: false as const,
         sessionId: "",
@@ -7792,10 +7844,15 @@ export const Actions = {
         perViewUserMillicents: userMillicents,
         adsWatched: totals.adsWatched,
         earnedMillicents: totals.earnedMillicents,
+        remaining: usage.remaining,
+        resetAtMs: usage.resetAtMs,
       };
       // Rewards off in Admin (gross 0) or a zero user share: no ad
       // is handed out, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
+      // Hourly cap reached: no session is minted, so the 21st ad
+      // cannot start at all.
+      if (usage.remaining <= 0) return unavailable;
       const sessionId = `wa_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
       await db.insert(schema.watchAdViews).values({
         id: sessionId,
@@ -7816,6 +7873,8 @@ export const Actions = {
         perViewUserMillicents: userMillicents,
         adsWatched: totals.adsWatched,
         earnedMillicents: totals.earnedMillicents,
+        remaining: usage.remaining,
+        resetAtMs: usage.resetAtMs,
       };
     },
   }),
@@ -7833,6 +7892,10 @@ export const Actions = {
       creditedCents: z.number(),
       adsWatched: z.number(),
       earnedMillicents: z.number(),
+      // True when the completion was refused by the hourly cap (20
+      // completed ads this hour) — nothing was credited. The client
+      // shows the limit/timer state instead of "+$0.001 earned!".
+      limitReached: z.boolean(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -7845,6 +7908,7 @@ export const Actions = {
           creditedCents: 0,
           adsWatched: t.adsWatched,
           earnedMillicents: t.earnedMillicents,
+          limitReached: false,
         };
       };
       const sessionRows = await db
@@ -7859,6 +7923,23 @@ export const Actions = {
       // being handed out is not a watched ad (real ads run 15s+).
       if (Date.now() - new Date(session.createdAt).getTime() < WATCH_ADS_MIN_WATCH_SECONDS * 1000)
         throw new Error("Please watch the full ad first.");
+      // Hourly cap, re-checked before crediting (defense in depth):
+      // pending sessions do not reduce `remaining`, so a user could
+      // mint several sessions while 1 slot was left and complete
+      // them all. Any completion that would exceed 20 credited
+      // views in the window is refused — no flip, no credit.
+      const usage = await getWatchAdsHourlyUsage(db, user.id);
+      if (usage.remaining <= 0) {
+        const t = await watchAdsTotals(db, user.id);
+        return {
+          credited: false,
+          alreadyCredited: false,
+          creditedCents: 0,
+          adsWatched: t.adsWatched,
+          earnedMillicents: t.earnedMillicents,
+          limitReached: true,
+        };
+      }
       // The guarded flip: only a still-pending row changes. If this
       // returns nothing, a concurrent request already credited it.
       const flipped = await db
@@ -7922,6 +8003,7 @@ export const Actions = {
         creditedCents: dueCents,
         adsWatched: after.adsWatched,
         earnedMillicents: after.earnedMillicents,
+        limitReached: false,
       };
     },
   }),
@@ -10937,7 +11019,7 @@ export const Actions = {
         userSharePct: z.number(),
         // Watch Ads (owner order 2026-12-10): gross value of one
         // completed video view, in millicents (thousandths of a
-        // cent). Default 600 = $0.006 gross; the user keeps 50% ($0.003).
+        // cent). Default 200 = $0.002 gross; the user keeps 50% ($0.001).
         watchAdsGrossMillicents: z.number(),
         affiliateEarningPct: z.number(),
         affiliateSpendingPct: z.number(),
@@ -14776,7 +14858,7 @@ export const Actions = {
       userSharePct: z.number().int().min(1).max(100).optional(),
       // Watch Ads (owner order 2026-12-10): gross value of ONE
       // completed video view, in millicents (thousandths of a cent).
-      // Default 600 = $0.006 gross; the user keeps 50% ($0.003).
+      // Default 200 = $0.002 gross; the user keeps 50% ($0.001).
       // 0 = Watch Ads rewards off (the section still opens, but no
       // view earns anything). Max 100,000 = $1.00 gross per view.
       watchAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
