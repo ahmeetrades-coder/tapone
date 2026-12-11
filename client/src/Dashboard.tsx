@@ -2028,11 +2028,14 @@ function ContentSection({
 // ------------------------------------------------------------- Watch Ads
 //
 // Watch Ads (owner order 2026-12-10): ONE HilltopAds VAST video ad at
-// a time, unlimited — watch the full ad, come back, and 50% of the
+// a time — watch the full ad, come back, and 50% of the
 // gross value is added to the user's earnings at once (the other 50%
-// stays with TapOne). VAST sends no list of ads, no per-ad title,
+// stays with TapOne). HOURLY CAP (owner order 2026-12-11): at most
+// 20 completed ads per user per rolling 1-hour window — when the 20
+// are used up the button disables and a 1-hour countdown shows until
+// the next 20 free up. VAST sends no list of ads, no per-ad title,
 // no per-ad price and no per-ad icon, so: the gross value per view
-// is the Admin setting (default $0.006 gross, $0.003 user share),
+// is the Admin setting (default $0.002 gross, $0.001 user share),
 // the card icon is ONE fixed icon per state — 🍿 popcorn in every
 // state before the ad completes, 🎬 movie clapperboard once it
 // completes (owner order 2026-12-11, corrected twice: NOT the 📺 TV,
@@ -2048,7 +2051,7 @@ function ContentSection({
 // (close) button appears ONLY in the last 2 seconds (or the ad
 // ends on its own); closing then, or the ad ending, closes the
 // overlay and the user is back in the Watch Ads section with
-// "+$0.003 earned!" + "Watch next ad" + the Total earning total
+// "+$0.001 earned!" + "Watch next ad" + the Total earning total
 // updated. There is NO close before that — closing early would
 // skip the watch, so there is no credit for it. No Fullscreen API
 // (requestFullscreen) is used: a fixed overlay works on every
@@ -2063,9 +2066,9 @@ function ContentSection({
 //
 // ENTRY (Demo 7 look, owner order 2026-12-11 — replaces the
 // 2026-12-10 direct-play order): the section opens on an entry
-// card — 🍿 + "Watch an ad to earn $0.003" + a big "Watch Ad"
+// card — 🍿 + "Watch an ad to earn $0.001" + a big "Watch Ad"
 // button — and the first ad starts on THAT tap. After the ad
-// completes, "+$0.003 earned!" shows with a "Watch next ad"
+// completes, "+$0.001 earned!" shows with a "Watch next ad"
 // button, and tapping it plays the next ad straight away. The
 // white loading overlay covers the video area until the first
 // frame (black-screen fix below, kept).
@@ -2076,10 +2079,10 @@ function ContentSection({
 // below the card first; the owner said it looked bad there
 // ("kahin aur lagao"), so it moved up here as a small pill.
 // The pill shows ONLY the total — no per-ad line here (owner
-// correction 2026-12-11: a $0.003 line in this box would make
+// correction 2026-12-11: a $0.001 line in this box would make
 // people think all ads pay that). The rate still shows in the
-// top "Earn $0.003 per ad you watch" line and in the
-// "+$0.003 earned!" after each ad.
+// top "Earn $0.001 per ad you watch" line and in the
+// "+$0.001 earned!" after each ad.
 //
 // BLACK SCREEN FIX (2026-12-10, owner reported on live iPhone 11):
 // the old code mounted a bare <video> the moment the API answered,
@@ -2117,7 +2120,7 @@ function ContentSection({
 // previous ad.
 //
 // The per-view user share is sub-cent, so each completed view shows
-// its own amount (3 decimals, "+$0.003 earned!") while the balance
+// its own amount (3 decimals, "+$0.001 earned!") while the balance
 // itself only moves in whole cents — every $0.01 reached is added to
 // the balance at once (server-side, idempotent per view session).
 // Owner order 2026-12-11 (corrected twice same day): ONE fixed icon
@@ -2231,6 +2234,42 @@ function WatchAdsSection({ token }: { token: string }) {
     queryKey: ["watch-ads-stats", token],
     queryFn: () => api.getWatchAdsStats({ token }),
   });
+  // Hourly cap (owner order 2026-12-11): how many ads the user
+  // still has this hour and when the next slot frees up. A separate
+  // lightweight call — getWatchAd mints a pending session row, so
+  // it must NOT be called just to read the count.
+  const status = useQuery({
+    queryKey: ["watch-ads-status", token],
+    queryFn: () => api.getWatchAdsStatus({ token }),
+  });
+  // Undefined until the first status load — the count line stays
+  // hidden and the button stays enabled until then (the server
+  // still enforces the cap on getWatchAd).
+  const adsLeftThisHour = status.data?.remaining;
+  const resetAtMs = status.data?.resetAtMs ?? null;
+  // Live 1-second tick for the hourly-limit countdown. Only runs
+  // while a reset is pending.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (resetAtMs === null) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [resetAtMs]);
+  const limitMsLeft = resetAtMs === null ? 0 : Math.max(0, resetAtMs - nowMs);
+  // When the countdown hits zero the hour has refreshed: refetch
+  // the status once (count back to 20) and return to the entry
+  // card. Guarded per resetAtMs so it fires exactly once.
+  const statusRefetchRef = useRef(status.refetch);
+  statusRefetchRef.current = status.refetch;
+  const limitRefetchedForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (resetAtMs !== null && limitMsLeft <= 0 && limitRefetchedForRef.current !== resetAtMs) {
+      limitRefetchedForRef.current = resetAtMs;
+      void statusRefetchRef.current();
+      setPhase("idle");
+      setError(null);
+    }
+  }, [resetAtMs, limitMsLeft]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [phase, setPhase] = useState<"idle" | "loading" | "playing" | "done" | "empty" | "failed">("idle");
   const [ad, setAd] = useState<WatchAd | null>(null);
@@ -2298,6 +2337,13 @@ function WatchAdsSection({ token }: { token: string }) {
   // Admin). Throws when the tag fetch or the parse fails.
   const fetchAd = async (): Promise<WatchAd | null> => {
     const session = await api.getWatchAd({ token });
+    // Keep the hourly-limit state fresh even when no ad is handed
+    // out (limit reached or rewards off) — the status query would
+    // otherwise lag behind the server's count.
+    queryClient.setQueryData(["watch-ads-status", token], {
+      remaining: session.remaining,
+      resetAtMs: session.resetAtMs,
+    });
     if (!session.available) return null;
     const res = await fetch(session.vastTagUrl, {
       signal: AbortSignal.timeout(10_000),
@@ -2342,7 +2388,15 @@ function WatchAdsSection({ token }: { token: string }) {
       }
       if (!next) {
         setAd(null);
-        setPhase("empty");
+        // Limit reached (not "no ads"): stay on the entry card so
+        // the countdown + disabled button show, instead of the
+        // "No ads right now" card. The status cache was just
+        // updated in fetchAd, so this reads the fresh count.
+        const s = queryClient.getQueryData<{ remaining: number; resetAtMs: number | null }>([
+          "watch-ads-status",
+          token,
+        ]);
+        setPhase(s?.remaining === 0 ? "idle" : "empty");
         skippedUrlRef.current = null;
         return;
       }
@@ -2361,6 +2415,9 @@ function WatchAdsSection({ token }: { token: string }) {
   // a fresh tap resets the auto-skip budget — and gesture-unlocks
   // the video element for sound (see unlockVideo above).
   const watchFresh = () => {
+    // Hourly cap reached: the button is disabled too, but guard
+    // here as well so a stale enabled button cannot start an ad.
+    if (adsLeftThisHour === 0) return;
     autoSkipsRef.current = 0;
     skippedUrlRef.current = null;
     unlockVideo();
@@ -2369,7 +2426,7 @@ function WatchAdsSection({ token }: { token: string }) {
 
   // ENTRY (Demo 7 look, owner order 2026-12-11 — replaces direct-play):
   // the section opens on the entry card — 🍿 + "Watch an ad to
-  // earn $0.003" + a big "Watch Ad" button — and the first ad
+  // earn $0.001" + a big "Watch Ad" button — and the first ad
   // starts on THAT tap. No ad is fetched on mount. The tap also
   // gesture-unlocks the video element for sound (see unlockVideo),
   // so the first ad's sound is reliable on iOS too.
@@ -2512,12 +2569,23 @@ function WatchAdsSection({ token }: { token: string }) {
     fireUrls(ad.completeUrls);
     try {
       const r = await api.completeWatchAd({ token, sessionId: ad.sessionId });
+      if (r.limitReached) {
+        // Hourly cap was hit by a race (another session completed
+        // first): no credit for this view. Refresh the limit state
+        // so the countdown + disabled button show, and stay on the
+        // entry card — never show "+$0.001 earned!" for it.
+        void queryClient.invalidateQueries({ queryKey: ["watch-ads-status", token] });
+        void queryClient.invalidateQueries({ queryKey: ["watch-ads-stats", token] });
+        setError("You've reached 20 ads this hour — try again later.");
+        setPhase("idle");
+        return;
+      }
       setLastEarnedMillicents(ad.perViewUserMillicents);
       void queryClient.invalidateQueries({ queryKey: ["watch-ads-stats", token] });
+      void queryClient.invalidateQueries({ queryKey: ["watch-ads-status", token] });
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
       void queryClient.invalidateQueries({ queryKey: ["history", token] });
       setPhase("done");
-      void r;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
       setPhase("failed");
@@ -2551,6 +2619,18 @@ function WatchAdsSection({ token }: { token: string }) {
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch")}
       </p>
+      {/* Hourly cap (owner order 2026-12-11): ads left this hour,
+          or the countdown until the next 20 when the hour is used
+          up. Ticks every second while the timer runs. */}
+      {adsLeftThisHour !== undefined && (
+        <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
+          {adsLeftThisHour > 0
+            ? tf("{0} ads left this hour", adsLeftThisHour)
+            : resetAtMs !== null
+              ? `⏳ ${t("Come back in")} ${formatCountdown(limitMsLeft)}`
+              : t("No ads left this hour")}
+        </p>
+      )}
 
       {/* State box — ONE box, same size and place in every state
           (Demo 7 look, owner order 2026-12-11, "same to same": the
@@ -2608,7 +2688,8 @@ function WatchAdsSection({ token }: { token: string }) {
       <button
         type="button"
         onClick={() => watchFresh()}
-        className="mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+        disabled={adsLeftThisHour === 0}
+        className="mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40"
       >
         {phase === "done"
           ? t("Watch next ad")

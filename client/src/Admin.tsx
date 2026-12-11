@@ -113,7 +113,7 @@ function toCents(dollars: string): number | null {
 }
 
 // Watch Ads gross (owner order 2026-12-10): dollars → millicents
-// (thousandths of a cent). $0.006 = 600 millicents.
+// (thousandths of a cent). $0.002 = 200 millicents.
 function toMillicents(dollars: string): number | null {
   const n = Number.parseFloat(dollars);
   if (!Number.isFinite(n) || n < 0) return null;
@@ -4007,8 +4007,8 @@ function WatchAdsAdminTab({ token }: { token: string }) {
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Per user: how many video ads each person completed and what they
         earned from Watch Ads. The per-view user share is 50% of the
-        gross value set in Settings → Money (default $0.006 gross,
-        $0.003 to the user) — sub-cent, so earnings add up in
+        gross value set in Settings → Money (default $0.002 gross,
+        $0.001 to the user) — sub-cent, so earnings add up in
         thousandths of a cent and whole cents reach the balance once
         they total $0.01.
       </p>
@@ -6272,7 +6272,7 @@ function SettingsTab({ token }: { token: string }) {
   const [userSharePct, setUserSharePct] = useState("");
   // Watch Ads (owner order 2026-12-10): gross value of ONE completed
   // video view, in dollars (4 decimals in the field, stored as
-  // millicents). Default $0.006 gross; the user keeps 50% ($0.003).
+  // millicents). Default $0.002 gross; the user keeps 50% ($0.001).
   const [watchAdsGross, setWatchAdsGross] = useState("");
   // Affiliate commission rates (owner order 2026-11-28): the first
   // rate is the inviter's % of an invitee's FIRST approved
@@ -6785,7 +6785,7 @@ function SettingsTab({ token }: { token: string }) {
               <label htmlFor="set-watch-ads" className="text-sm font-normal">Watch Ads gross per view ($)</label>
               <input id="set-watch-ads" value={watchAdsGross} onChange={(e) => setWatchAdsGross(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                What ONE completed video view is worth in total. The user keeps 50% ($0.003 at the $0.006
+                What ONE completed video view is worth in total. The user keeps 50% ($0.001 at the $0.002
                 default). Views add up in thousandths of a cent; whole cents reach the balance once they
                 total $0.01. 0 = Watch Ads pays nothing.
               </p>
