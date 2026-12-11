@@ -1254,6 +1254,22 @@ function UsersTab({ token }: { token: string }) {
     onError: (e) => setRowError(e.message),
   });
 
+  // "Backfill VPN flags" (owner order 2026-12-11): one-time check for
+  // users whose sign-up connection was never checked (rows created
+  // before the VPN flag existed). Small batch per click; run it again
+  // until nothing is left to check.
+  const backfillVpn = useMutation({
+    mutationFn: async () =>
+      api.adminBackfillVpnFlags({ adminToken: token, limit: 25 }),
+    onSuccess: (d) => {
+      setRowOk(
+        `Checked ${d.checked} users — ${d.flagged} use VPN, ${d.remaining} left to check.`,
+      );
+      refresh();
+    },
+    onError: (e) => setRowError(e.message),
+  });
+
   const filtered = (users.data?.users ?? []).filter((u) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -1268,13 +1284,27 @@ function UsersTab({ token }: { token: string }) {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Users</h1>
-        <input
-          aria-label="Search users"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search username, email or ID…"
-          className="w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setRowError(null);
+              setRowOk(null);
+              backfillVpn.mutate();
+            }}
+            disabled={backfillVpn.isPending}
+            className="rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
+          >
+            {backfillVpn.isPending ? "Checking…" : "Backfill VPN flags"}
+          </button>
+          <input
+            aria-label="Search users"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search username, email or ID…"
+            className="w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+          />
+        </div>
       </div>
       {rowError && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{rowError}</p>
@@ -1307,6 +1337,15 @@ function UsersTab({ token }: { token: string }) {
                       {u.blocked && (
                         <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600 dark:text-red-400">
                           BLOCKED
+                        </span>
+                      )}
+                      {u.vpnSuspected ? (
+                        <span className="ml-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                          VPN use
+                        </span>
+                      ) : (
+                        <span className="ml-1 text-xs font-normal text-[var(--dim)]">
+                          No VPN use
                         </span>
                       )}
                     </p>

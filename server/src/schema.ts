@@ -87,6 +87,17 @@ export const users = sqliteTable("users", {
   countryName: text("country_name"),
   flagEmoji: text("flag_emoji"),
   isp: text("isp"),
+  // VPN flag (owner order 2026-12-11): 1 if the sign-up connection
+  // looked like a VPN (lookupGeo keyword check on the ISP/org name).
+  // Display-only in Admin → Users — VPN sign-ups are allowed and the
+  // account works normally. Set at sign-up; old rows are backfilled
+  // by adminBackfillVpnFlags.
+  vpnSuspected: integer("vpn_suspected").notNull().default(0),
+  // 1 once the sign-up connection has been checked for VPN use (at
+  // sign-up or by the admin backfill). Lets the backfill skip users
+  // it already checked, so its "remaining" count can reach 0 — a
+  // checked user with no VPN would otherwise look unchecked forever.
+  vpnChecked: integer("vpn_checked").notNull().default(0),
   balanceCents: integer("balance_cents").notNull().default(0),
   totalEarnedCents: integer("total_earned_cents").notNull().default(0),
   // Watch Ads (owner order 2026-12-10): whole cents already paid out

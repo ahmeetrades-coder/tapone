@@ -12,7 +12,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import {
@@ -7245,6 +7245,11 @@ export const Actions = {
             countryName: geo.countryName,
             flagEmoji: geo.flagEmoji,
             isp: geo.isp,
+            // VPN flag (owner order 2026-12-11): 1 when the sign-up
+            // connection looks like a VPN. Display-only in Admin →
+            // Users; the account is created normally either way.
+            vpnSuspected: geo.vpnSuspected ? 1 : 0,
+            vpnChecked: 1,
             referralCode: randomCode(8),
             offerToken: await uniqueOfferToken(db),
             referredById,
@@ -7469,6 +7474,11 @@ export const Actions = {
           countryName: geo.countryName,
           flagEmoji: geo.flagEmoji,
           isp: geo.isp,
+          // VPN flag (owner order 2026-12-11): 1 when the sign-up
+          // connection looks like a VPN. Display-only in Admin →
+          // Users; the account is created normally either way.
+          vpnSuspected: geo.vpnSuspected ? 1 : 0,
+          vpnChecked: 1,
           referralCode: randomCode(8),
           offerToken: await uniqueOfferToken(db),
           referredById,
@@ -7520,13 +7530,19 @@ export const Actions = {
         return { status: "blocked", token: null, user: null };
       }
       if (user.emailVerified === 0) {
-        await db
-          .update(schema.users)
-          .set({ emailVerified: 1 })
-          .where(eq(schema.users.id, user.id));
         // Registration alert for the owner — the account becomes a
         // real account only now, when the email is proven.
         const geo = await lookupGeo(args.ip?.trim() ? args.ip.trim() : null);
+        await db
+          .update(schema.users)
+          .set({
+            emailVerified: 1,
+            // VPN flag (owner order 2026-12-11): refreshed from the
+            // activation connection, same check as at sign-up.
+            vpnSuspected: geo.vpnSuspected ? 1 : 0,
+            vpnChecked: 1,
+          })
+          .where(eq(schema.users.id, user.id));
         await db.insert(schema.adminNotifications).values({
           type: "registration",
           userId: user.id,
@@ -11685,6 +11701,9 @@ export const Actions = {
           // response identical.)
           ip: z.string().nullable(),
           isp: z.string().nullable(),
+          // VPN flag (owner order 2026-12-11): admin-only, like IP/ISP
+          // — never sent to the user's own client.
+          vpnSuspected: z.boolean(),
           countryCode: z.string().nullable(),
           countryName: z.string().nullable(),
           flagEmoji: z.string().nullable(),
@@ -11729,6 +11748,7 @@ export const Actions = {
           ),
           ip: u.ip ?? null,
           isp: u.isp ?? null,
+          vpnSuspected: u.vpnSuspected === 1,
           countryCode: u.countryCode ?? null,
           countryName: u.countryName ?? null,
           flagEmoji: u.flagEmoji ?? null,
@@ -11738,6 +11758,68 @@ export const Actions = {
               : null,
           lastSeenAt: u.lastSeenAt.toISOString(),
         })),
+      };
+    },
+  }),
+
+  // VPN FLAG BACKFILL (owner order 2026-12-11): one-time check for
+  // users whose sign-up connection was never checked (rows created
+  // before the vpn_suspected column existed). Re-runs the same
+  // keyword check on each stored sign-up IP and stores the result.
+  // Small batch per call so one click never stalls on slow ipwho.is
+  // lookups (5s timeout each, 5 at a time; the 5-minute geo cache is
+  // reused). Idempotent: skips users already checked (vpnChecked)
+  // and users with no stored IP. Run it again until `remaining` is 0.
+  adminBackfillVpnFlags: defineAction({
+    description:
+      "Admin-only backfill for the VPN flag: checks the stored sign-up IP of users who were never checked and stores whether it looks like a VPN. Small batch per call; idempotent.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      limit: z.number().int().positive().max(100).default(25),
+    }),
+    response: z.object({
+      checked: z.number(),
+      flagged: z.number(),
+      remaining: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const pending = and(
+        eq(schema.users.vpnChecked, 0),
+        isNotNull(schema.users.ip),
+      );
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(pending)
+        .orderBy(asc(schema.users.id))
+        .limit(args.limit);
+      let flagged = 0;
+      for (let i = 0; i < rows.length; i += 5) {
+        const chunk = rows.slice(i, i + 5);
+        const results = await Promise.all(
+          chunk.map(async (u) => ({ id: u.id, geo: await lookupGeo(u.ip) })),
+        );
+        for (const { id, geo } of results) {
+          await db
+            .update(schema.users)
+            .set({
+              vpnSuspected: geo.vpnSuspected ? 1 : 0,
+              vpnChecked: 1,
+            })
+            .where(eq(schema.users.id, id));
+          if (geo.vpnSuspected) flagged += 1;
+        }
+      }
+      const remainingRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.users)
+        .where(pending);
+      return {
+        checked: rows.length,
+        flagged,
+        remaining: Number(remainingRows[0]?.n ?? 0),
       };
     },
   }),
