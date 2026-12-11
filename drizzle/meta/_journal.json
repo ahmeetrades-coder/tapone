@@ -165,6 +165,13 @@
       "when": 1796932446312,
       "tag": "0046_remove_watch_ads_history_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1796997156626,
+      "tag": "0047_vpn_suspected",
+      "breakpoints": true
     }
   ]
 }
