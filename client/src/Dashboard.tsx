@@ -2285,6 +2285,11 @@ function WatchAdsSection({ token }: { token: string }) {
   const [lastEarnedMillicents, setLastEarnedMillicents] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const trackedRef = useRef<string | null>(null);
+  // Persistent Image beacons (impression fix, owner order
+  // 2026-12-11): a throwaway `new Image()` can be
+  // garbage-collected before its request completes, aborting the
+  // pixel. Keeping the objects in a ref keeps the requests alive.
+  const pixelImgsRef = useRef<HTMLImageElement[]>([]);
   const completedRef = useRef<string | null>(null);
   // Black-creative auto-skip (see note above): consecutive
   // near-black frame samples for the current ad, and how many ads
@@ -2318,14 +2323,33 @@ function WatchAdsSection({ token }: { token: string }) {
   // first frame arrives — never a bare black video box.
   const showLoadingCover = phase === "loading" || (phase === "playing" && ad !== null && !videoReady);
 
+  // Fire VAST tracking pixels redundantly via Image + fetch +
+  // sendBeacon (owner order 2026-12-11 — HilltopAds only counts an
+  // impression when the user taps the video: the single background
+  // Image beacon is a third-party request without their session
+  // cookie, so it is not counted. Redundancy maximises the chance
+  // the request reaches them and is logged). Best-effort: a blocked
+  // pixel must never break the reward flow.
   const fireUrls = (urls: string[]) => {
     for (const u of urls) {
       try {
         const img = new Image();
+        pixelImgsRef.current.push(img);
         img.src = u;
       } catch {
-        // Tracking pixels are best-effort — a blocked pixel must
-        // never break the reward flow.
+        // best-effort
+      }
+      try {
+        void fetch(u, { mode: "no-cors", credentials: "include", keepalive: true }).catch(() => undefined);
+      } catch {
+        // best-effort
+      }
+      try {
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+          navigator.sendBeacon(u);
+        }
+      } catch {
+        // best-effort
       }
     }
   };
@@ -2546,17 +2570,25 @@ function WatchAdsSection({ token }: { token: string }) {
     if (p) p.catch(() => undefined);
   };
 
-  // Fire the VAST tracking pixels when the ad ACTUALLY starts
-  // playing — the `playing` event, NOT `play`: `play` fires the
-  // moment play() is called, even if the resource then fails to
-  // load, which would count a view that never played (a failed
-  // CDN would look like an impression). `playing` only fires once
-  // playback has really begun. Idempotent per session.
-  const onPlaying = () => {
+  // Fire the VAST impression + start pixels for the current ad.
+  // Idempotent per session (trackedRef): the earliest of (first
+  // frame loaded, playback started) fires them, the other is a
+  // no-op — so a slow-to-start video still sends its impression at
+  // load instead of waiting for `playing`. `playing` (not `play`)
+  // is the play-side trigger: `play` fires the moment play() is
+  // called, even if the resource then fails to load, which would
+  // count a view that never played (a failed CDN would look like
+  // an impression). `playing` only fires once playback has really
+  // begun.
+  const fireImpression = () => {
     if (!ad || trackedRef.current === ad.sessionId) return;
     trackedRef.current = ad.sessionId;
     fireUrls(ad.impressionUrls);
     fireUrls(ad.startUrls);
+  };
+
+  const onPlaying = () => {
+    fireImpression();
   };
 
   // Shared completion path: the video ending naturally AND the X
@@ -2758,8 +2790,8 @@ function WatchAdsSection({ token }: { token: string }) {
                 const v = e.currentTarget;
                 if (v.duration > 0) setRemaining(Math.max(0, Math.round(v.duration)));
               }}
-              onLoadedData={() => setVideoReady(true)}
-              onCanPlay={() => setVideoReady(true)}
+              onLoadedData={() => { setVideoReady(true); fireImpression(); }}
+              onCanPlay={() => { setVideoReady(true); fireImpression(); }}
               onError={() => {
                 // The video file failed to load (slow/blocked CDN):
                 // show a clean retry state, never a dead black box.
