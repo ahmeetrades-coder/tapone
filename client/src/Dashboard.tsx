@@ -2061,22 +2061,24 @@ function ContentSection({
 // (owner corrections 2026-12-11): the countdown + X on top are
 // all the chrome the ad needs.
 //
-// DIRECT-PLAY (owner order 2026-12-10): the section opens
-// STRAIGHT into an ad — no idle card, no "Watch Ad" button, no
-// second tap. Opening Watch Ads fetches an ad at once and the
-// fullscreen overlay opens directly; the white loading overlay
-// covers the video area until the first frame (black-screen fix
-// below, kept). After the ad completes, "+$0.003 earned!" shows
-// with a "Watch next ad" button, and tapping it plays the next ad
-// straight away.
-// TOTAL EARNING (owner order 2026-12-10): a section below the
-// status card shows the user's lifetime Watch Ads earning
-// (getWatchAdsStats earnedMillicents) — $0.000 at the start,
-// growing with every completed ad. A proper section, NOT pills.
-// The per-ad rate ($0.003 per ad) does NOT show in this box
-// (owner correction 2026-12-11: people would think all ads pay
-// that — the box shows ONLY the total). The rate still shows in
-// the top "Earn $0.003 per ad you watch" line and in the
+// ENTRY (Demo 7 look, owner order 2026-12-11 — replaces the
+// 2026-12-10 direct-play order): the section opens on an entry
+// card — 🍿 + "Watch an ad to earn $0.003" + a big "Watch Ad"
+// button — and the first ad starts on THAT tap. After the ad
+// completes, "+$0.003 earned!" shows with a "Watch next ad"
+// button, and tapping it plays the next ad straight away. The
+// white loading overlay covers the video area until the first
+// frame (black-screen fix below, kept).
+// TOTAL EARNING (owner order 2026-12-10/11): a small pill at the
+// top-right of the section shows the user's lifetime Watch Ads
+// earning (getWatchAdsStats earnedMillicents) — $0.000 at the
+// start, growing with every completed ad. It was a big section
+// below the card first; the owner said it looked bad there
+// ("kahin aur lagao"), so it moved up here as a small pill.
+// The pill shows ONLY the total — no per-ad line here (owner
+// correction 2026-12-11: a $0.003 line in this box would make
+// people think all ads pay that). The rate still shows in the
+// top "Earn $0.003 per ad you watch" line and in the
 // "+$0.003 earned!" after each ad.
 //
 // BLACK SCREEN FIX (2026-12-10, owner reported on live iPhone 11):
@@ -2137,7 +2139,7 @@ function WatchAdsSection({ token }: { token: string }) {
     queryFn: () => api.getWatchAdsStats({ token }),
   });
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [phase, setPhase] = useState<"loading" | "playing" | "done" | "empty" | "failed">("loading");
+  const [phase, setPhase] = useState<"idle" | "loading" | "playing" | "done" | "empty" | "failed">("idle");
   const [ad, setAd] = useState<WatchAd | null>(null);
   // True once the current ad's video has its first frame. Until then
   // the white loading state covers the video area (see black-screen
@@ -2251,18 +2253,12 @@ function WatchAdsSection({ token }: { token: string }) {
     void watch();
   };
 
-  // Direct-play (owner order 2026-12-10): fetch the first ad the
-  // moment the section opens — no idle card, no second tap. The
-  // startedRef guard keeps a remount/StrictMode double-invoke from
-  // minting a second session.
-  const startedRef = useRef(false);
-  useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    void watch();
-    // watch is intentionally not a dep: this runs once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // ENTRY (Demo 7 look, owner order 2026-12-11 — replaces direct-play):
+  // the section opens on the entry card — 🍿 + "Watch an ad to
+  // earn $0.003" + a big "Watch Ad" button — and the first ad
+  // starts on THAT tap. No ad is fetched on mount. The tap also
+  // gesture-unlocks the video element for sound (see unlockVideo),
+  // so the first ad's sound is reliable on iOS too.
 
   // Black-creative auto-skip: while an ad is playing with its first
   // frame up, sample the frame every 2s (first sample 1.5s in). A
@@ -2367,13 +2363,9 @@ function WatchAdsSection({ token }: { token: string }) {
   // the video element is persistent, so a tap can unlock it IN
   // the gesture handler — play it muted right here. The
   // sound-attempt effect above then unmutes it when the fresh ad
-  // loads, and iOS keeps the sound. (The very first ad has no
-  // tap inside this section — its tap is the Watch Ads row in the
-  // More sheet, before this section mounts — so it relies on that
-  // tap itself: Safari allows sound autoplay once the document
-  // has had user interaction, and Chrome's transient activation
-  // covers the fetch gap; the sound-attempt effect above still
-  // tries unmuted first there too.)
+  // loads, and iOS keeps the sound. (Every ad here has a tap
+  // before it — "Watch Ad" for the first ad, "Watch next ad"
+  // after each one — so the gesture unlock always runs.)
   const unlockVideo = () => {
     const v = videoRef.current;
     if (!v) return;
@@ -2429,90 +2421,88 @@ function WatchAdsSection({ token }: { token: string }) {
   };
 
   return (
-    <div className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
-      <h1 className="font-display text-[30px] font-bold">{t("Watch Ads Unlimited")}</h1>
-      <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
-        {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch — watch the full ad and your share is added at once. Unlimited: watch one ad after another.")}
-      </p>
-
-      {/* Status card — only after an ad finishes (or there are no
-          ads, or the video failed). While an ad is loading or
-          playing the fullscreen overlay covers the screen, so
-          nothing shows here. */}
-      {phase === "done" && (
-        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
-          <span className="text-4xl leading-none" aria-hidden="true">🎬</span>
-          <p className="mt-2 text-lg font-bold text-[var(--text)]">
-            +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
-          </p>
-          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
-            {t("Your share from that ad is added. Ready for the next one?")}
-          </p>
-          <button
-            type="button"
-            onClick={() => watchFresh()}
-            className="mt-3 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-          >
-            {t("Watch next ad")}
-          </button>
+    <div className="mx-[-12px] -mt-4 flex min-h-[calc(100dvh-180px)] flex-col px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
+      {/* Header row — title left, Total earning pill right (Demo 7
+          look, owner order 2026-12-11: the pill is the ONLY place
+          the total shows; it was a big section below the card
+          before, and the owner said it looked bad there — "kahin
+          aur lagao" — so it moved up here, small, top-right). */}
+      <div className="flex items-start justify-between gap-3">
+        <h1 className="font-display text-[38px] font-bold leading-tight">{t("Watch Ads")}</h1>
+        <div className="mt-1 shrink-0 rounded-2xl bg-white px-3 py-2 text-center shadow-[0_8px_20px_rgba(255,141,50,0.28)] ring-1 ring-[#ffe3c2]">
+          <p className="text-xs font-medium text-[var(--dim)]">{t("Total earning")}</p>
+          <p className="font-display text-sm font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
         </div>
-      )}
-      {phase === "empty" && (
-        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
-          <span className="text-4xl leading-none" aria-hidden="true">{icon}</span>
-          <p className="mt-2 text-base font-semibold text-[var(--text)]">{t("No ads right now")}</p>
-          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
-            {t("There are no video ads for you at the moment — try again in a little while.")}
-          </p>
-          <button
-            type="button"
-            onClick={() => watchFresh()}
-            className="mt-3 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-          >
-            {t("Try again")}
-          </button>
-        </div>
-      )}
-      {phase === "failed" && (
-        <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
-          <span className="text-4xl leading-none" aria-hidden="true">🍿</span>
-          <p className="mt-2 text-base font-semibold text-[var(--text)]">{t("This ad couldn't load")}</p>
-          <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
-            {t("The video didn't load — try the next ad.")}
-          </p>
-          <button
-            type="button"
-            onClick={() => watchFresh()}
-            className="mt-3 rounded-full bg-[#f77419] px-6 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-          >
-            {t("Try next ad")}
-          </button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
-      )}
-      <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-        {t("Your balance updates in whole cents — every $0.01 your views reach is added to your balance at once. Ads play only here, never anywhere else on TapOne.")}
-      </p>
-
-      {/* Total earning (owner order 2026-12-10): the user's lifetime
-          Watch Ads earning — $0.000 at the start, grows with every
-          completed ad. A proper section below the status card, NOT
-          pills (pills were removed by owner order). The box shows
-          ONLY the total — no per-ad line here (owner correction
-          2026-12-11: a $0.003 line in this box would make people
-          think all ads pay that). Reads the lifetime total from
-          getWatchAdsStats, which is refreshed after every completed
-          ad. Amount uses the site's 3-decimal millicents format so
-          sub-cent growth is visible. */}
-      <div className="mt-4 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-        <p className="text-sm font-medium text-[var(--dim)]">{t("Total earning")}</p>
-        <p className="mt-1 font-display text-[26px] font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
-        <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-          {t("Your lifetime earning from Watch Ads — it grows with every ad you complete.")}
-        </p>
       </div>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+        {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch")}
+      </p>
+
+      {/* State box — ONE box, same size and place in every state
+          (Demo 7 look, owner order 2026-12-11, "same to same": the
+          box is vertically centred in the free space, extra-rounded,
+          white, with the thick warm orange glow; only the icon and
+          the text change between states. The box is 325x230 CSS
+          (650x460 at 2x) with a 36px radius and a 48px icon, the
+          text is 28px bold brand orange — measured off the approved
+          Demo 7 picture, not guessed. While an ad is loading or
+          playing the fullscreen overlay covers the screen, so the
+          idle content behind it never shows. */}
+      <div className="flex flex-1 items-center justify-center py-6">
+        <div className="flex h-[230px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
+          {phase === "done" ? (
+            <>
+              <span className="text-[48px] leading-none" aria-hidden="true">🎬</span>
+              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
+                +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
+              </p>
+            </>
+          ) : phase === "empty" ? (
+            <>
+              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
+              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">{t("No ads right now")}</p>
+            </>
+          ) : phase === "failed" ? (
+            <>
+              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
+              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">{t("This ad couldn't load")}</p>
+            </>
+          ) : (
+            <>
+              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
+              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
+                {t("Watch an ad to earn")} {fmtMillicents(perViewMillicents)}
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="mb-3 text-center text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+      )}
+
+      {/* Big button below the box — full width, same 325px as the
+          box, 80px tall, brand orange, rounded-full (Demo 7 look).
+          Its label is the only thing that changes with the state:
+          "Watch Ad" on the entry card, "Watch next ad" after an
+          ad completes, "Try again" / "Try next ad" on the empty
+          and failed cards. Every tap is a fresh tap (watchFresh):
+          it resets the auto-skip budget, gesture-unlocks the video
+          for sound, and fetches the next ad — which then opens
+          fullscreen like a new page. */}
+      <button
+        type="button"
+        onClick={() => watchFresh()}
+        className="mx-auto h-20 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+      >
+        {phase === "done"
+          ? t("Watch next ad")
+          : phase === "empty"
+            ? t("Try again")
+            : phase === "failed"
+              ? t("Try next ad")
+              : t("Watch Ad")}
+      </button>
 
       {/* FULLSCREEN AD OVERLAY (owner order 2026-12-11): the ad
           plays here — fixed inset-0, black background, video fills
