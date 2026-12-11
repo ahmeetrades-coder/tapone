@@ -2128,7 +2128,100 @@ function ContentSection({
 // suddenly when an ad finished, which looked broken. No rotation
 // anywhere now. The completed ("done") state shows 🎬 — see below.
 
-type WatchAd = ApiResponse<typeof api, "getWatchAd">;
+// The ad the section is playing: the server-minted session
+// (sessionId + per-view amount) joined with the VAST the BROWSER
+// fetched and parsed itself (videoUrl, tracking URLs, ClickThrough).
+// CLIENT-SIDE VAST FETCH (owner fix 2026-12-11): HilltopAds returns
+// different ads per requester — the old server-side fetch (bot UA +
+// server IP) handed the phone tracking URLs issued to the server's
+// session, so HilltopAds never counted the impression and Statistics
+// stayed at zero. The browser fetch carries the user's real UA/IP/
+// cookies, so the ad, its tracking URLs and the impression all
+// belong to the same real user. The tag endpoint sends
+// Access-Control-Allow-Origin: *, so the browser may fetch it.
+type WatchAd = {
+  sessionId: string;
+  adId: string;
+  videoUrl: string;
+  durationSeconds: number;
+  clickThrough: string | null;
+  impressionUrls: string[];
+  startUrls: string[];
+  completeUrls: string[];
+  perViewUserMillicents: number;
+};
+
+// The VAST the browser fetched, before the session is joined on.
+type ParsedVastAd = {
+  adId: string;
+  videoUrl: string;
+  durationSeconds: number;
+  clickThrough: string | null;
+  impressionUrls: string[];
+  startUrls: string[];
+  completeUrls: string[];
+};
+
+function parseVastDurationText(s: string | null): number {
+  if (!s) return 0;
+  const m = s.trim().match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
+  if (!m) return 0;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+// Minimal VAST 3.0 parse with the browser's own DOMParser (no new
+// dependency): take the first <Ad> with a Linear creative that has
+// an mp4 MediaFile. Prefer the smaller (<=854px) mp4 for phones,
+// else the first mp4 — the same picking rule the server used to
+// apply. textContent already unwraps CDATA and decodes entities.
+function parseClientVast(xml: string): ParsedVastAd | null {
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(xml, "text/xml");
+  } catch {
+    return null;
+  }
+  if (doc.getElementsByTagName("parsererror").length > 0) return null;
+  const ads = Array.from(doc.getElementsByTagName("Ad"));
+  for (const adEl of ads) {
+    const adId = adEl.getAttribute("id") ?? "";
+    const linear = adEl.getElementsByTagName("Linear")[0];
+    if (!linear) continue;
+    const mp4s = Array.from(linear.getElementsByTagName("MediaFile"))
+      .map((m) => ({
+        url: (m.textContent ?? "").trim(),
+        width: Number(m.getAttribute("width") ?? 0),
+        isMp4: (m.getAttribute("type") ?? "") === "video/mp4",
+      }))
+      .filter((f) => f.isMp4 && /^https?:\/\//.test(f.url));
+    if (mp4s.length === 0) continue;
+    const picked = mp4s.find((f) => f.width > 0 && f.width <= 854) ?? mp4s[0];
+    if (!picked) continue;
+    const duration = parseVastDurationText(
+      linear.getElementsByTagName("Duration")[0]?.textContent ?? null,
+    );
+    const clickThrough =
+      (linear.getElementsByTagName("ClickThrough")[0]?.textContent ?? "").trim() || null;
+    const impressionUrls = Array.from(adEl.getElementsByTagName("Impression"))
+      .map((el) => (el.textContent ?? "").trim())
+      .filter((u) => /^https?:\/\//.test(u));
+    const track = (event: string) =>
+      Array.from(linear.getElementsByTagName("Tracking"))
+        .filter((el) => el.getAttribute("event") === event)
+        .map((el) => (el.textContent ?? "").trim())
+        .filter((u) => /^https?:\/\//.test(u));
+    return {
+      adId,
+      videoUrl: picked.url,
+      durationSeconds: duration,
+      clickThrough,
+      impressionUrls,
+      startUrls: track("start"),
+      completeUrls: track("complete"),
+    };
+  }
+  return null;
+}
 
 function WatchAdsSection({ token }: { token: string }) {
   const t = useT();
@@ -2198,13 +2291,34 @@ function WatchAdsSection({ token }: { token: string }) {
     }
   };
 
+  // Fetch one fresh ad: mint a session on the server (which hands
+  // back the VAST tag URL), then fetch + parse the VAST tag IN THIS
+  // BROWSER — see the client-side fetch note on WatchAd. Returns
+  // null when the server has no ad to hand out (rewards off in
+  // Admin). Throws when the tag fetch or the parse fails.
+  const fetchAd = async (): Promise<WatchAd | null> => {
+    const session = await api.getWatchAd({ token });
+    if (!session.available) return null;
+    const res = await fetch(session.vastTagUrl, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error("Could not load the ad — please try again.");
+    const vast = parseClientVast(await res.text());
+    if (!vast) throw new Error("Could not load the ad — please try again.");
+    return {
+      ...vast,
+      sessionId: session.sessionId,
+      perViewUserMillicents: session.perViewUserMillicents,
+    };
+  };
+
   const watch = async () => {
     setError(null);
     setRemaining(null);
     setVideoReady(false);
     setPhase("loading");
     try {
-      let next = await api.getWatchAd({ token });
+      let next = await fetchAd();
       // DUPLICATE CREATIVE (2026-12-11, found by verify): the VAST
       // tag has a small pool, so the replacement fetch can return
       // the SAME video URL as the creative just skipped. The
@@ -2216,7 +2330,7 @@ function WatchAdsSection({ token }: { token: string }) {
       // URL, fetch again (bounded by the auto-skip budget). If the
       // tag only ever returns the same one, show "No ads right
       // now" instead of replaying black.
-      while (next.available && skippedUrlRef.current && next.videoUrl === skippedUrlRef.current) {
+      while (next && skippedUrlRef.current && next.videoUrl === skippedUrlRef.current) {
         if (autoSkipsRef.current >= 2) {
           skippedUrlRef.current = null;
           setAd(null);
@@ -2224,9 +2338,9 @@ function WatchAdsSection({ token }: { token: string }) {
           return;
         }
         autoSkipsRef.current += 1;
-        next = await api.getWatchAd({ token });
+        next = await fetchAd();
       }
-      if (!next.available) {
+      if (!next) {
         setAd(null);
         setPhase("empty");
         skippedUrlRef.current = null;
@@ -2442,14 +2556,14 @@ function WatchAdsSection({ token }: { token: string }) {
           (Demo 7 look, owner order 2026-12-11, "same to same": the
           box is vertically centred in the free space, extra-rounded,
           white, with the thick warm orange glow; only the icon and
-          the text change between states. The box is 325x230 CSS
-          (650x460 at 2x) with a 36px radius and a 48px icon, the
+          the text change between states. The box is 325x190 CSS
+          (650x380 at 2x) with a 36px radius and a 48px icon, the
           text is 28px bold brand orange — measured off the approved
           Demo 7 picture, not guessed. While an ad is loading or
           playing the fullscreen overlay covers the screen, so the
           idle content behind it never shows. */}
       <div className="flex flex-1 items-center justify-center py-6">
-        <div className="flex h-[230px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
+        <div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
           {phase === "done" ? (
             <>
               <span className="text-[48px] leading-none" aria-hidden="true">🎬</span>
@@ -2482,7 +2596,8 @@ function WatchAdsSection({ token }: { token: string }) {
       )}
 
       {/* Big button below the box — full width, same 325px as the
-          box, 80px tall, brand orange, rounded-full (Demo 7 look).
+          box, 64px tall (owner order 2026-12-11: thinner button),
+          brand orange, rounded-full (Demo 7 look).
           Its label is the only thing that changes with the state:
           "Watch Ad" on the entry card, "Watch next ad" after an
           ad completes, "Try again" / "Try next ad" on the empty
@@ -2493,7 +2608,7 @@ function WatchAdsSection({ token }: { token: string }) {
       <button
         type="button"
         onClick={() => watchFresh()}
-        className="mx-auto h-20 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+        className="mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)]"
       >
         {phase === "done"
           ? t("Watch next ad")
@@ -2574,10 +2689,15 @@ function WatchAdsSection({ token }: { token: string }) {
               onTimeUpdate={(e) => onTimeUpdate(e.currentTarget)}
               onSeeked={(e) => onTimeUpdate(e.currentTarget)}
               onEnded={onEnded}
-              onClick={(e) => {
-                const v = e.currentTarget;
-                if (v.paused) void v.play();
-                else v.pause();
+              onClick={() => {
+                // CLICKTHROUGH (owner order 2026-12-11): tapping the
+                // video opens the advertiser's site (the VAST
+                // ClickThrough URL) in a new tab. Null ClickThrough
+                // = no-op. The tap never pauses, completes or
+                // credits the ad — credit stays on video end or the
+                // X in the last 2 seconds.
+                const url = ad?.clickThrough;
+                if (url) window.open(url, "_blank", "noopener");
               }}
             />
             {showLoadingCover && (
