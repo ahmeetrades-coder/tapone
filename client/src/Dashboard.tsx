@@ -2033,8 +2033,11 @@ function ContentSection({
 // stays with TapOne). VAST sends no list of ads, no per-ad title,
 // no per-ad price and no per-ad icon, so: the gross value per view
 // is the Admin setting (default $0.006 gross, $0.003 user share),
-// the card icon is auto-assigned from a fixed set, rotating per ad;
-// the earned ("done") state always shows the 📺 TV emoji, and its
+// the card icon is ONE fixed icon per state — 🍿 popcorn in every
+// state before the ad completes, 🎬 movie clapperboard once it
+// completes (owner order 2026-12-11, corrected twice: NOT the 📺 TV,
+// and the icons are this way round, NOT 🎬 first / 🍿 on done); the
+// earned ("done") state always shows the 🎬 movie clapperboard, and its
 // content is compacted (smaller icon, gap-1, slimmer button) so the
 // "Watch next ad" button fits fully inside the white video card
 // FULLSCREEN AD (owner order 2026-12-10/11, game/app revive ad
@@ -2115,7 +2118,13 @@ function ContentSection({
 // its own amount (3 decimals, "+$0.003 earned!") while the balance
 // itself only moves in whole cents — every $0.01 reached is added to
 // the balance at once (server-side, idempotent per view session).
-const WATCH_AD_ICONS = ["📺", "🎬", "🎥", "🍿", "🎞️", "📽️"];
+// Owner order 2026-12-11 (corrected twice same day): ONE fixed icon
+// per state — 🍿 popcorn in every state before the ad completes
+// (loading / playing / idle / empty / failed), 🎬 movie clapperboard
+// on the completed ("done") state. NOT the 📺 TV. The old rotating
+// set (📺 🎬 🎥 🍿 🎞️ 📽️, one per ad watched) made the icon jump
+// suddenly when an ad finished, which looked broken. No rotation
+// anywhere now. The completed ("done") state shows 🎬 — see below.
 
 type WatchAd = ApiResponse<typeof api, "getWatchAd">;
 
@@ -2155,9 +2164,8 @@ function WatchAdsSection({ token }: { token: string }) {
   // spot the same creative coming back (see the effect below).
   const prevVideoUrlRef = useRef<string | null>(null);
 
-  const adsWatched = stats.data?.adsWatched ?? 0;
   const perViewMillicents = stats.data?.perViewUserMillicents ?? 0;
-  const icon = WATCH_AD_ICONS[adsWatched % WATCH_AD_ICONS.length] ?? "📺";
+  const icon = "🍿";
 
   // The ad plays in a FULLSCREEN overlay (fixed inset-0, black) —
   // never embedded in the page. The overlay is open while an ad is
@@ -2433,7 +2441,7 @@ function WatchAdsSection({ token }: { token: string }) {
           nothing shows here. */}
       {phase === "done" && (
         <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
-          <span className="text-4xl leading-none" aria-hidden="true">📺</span>
+          <span className="text-4xl leading-none" aria-hidden="true">🎬</span>
           <p className="mt-2 text-lg font-bold text-[var(--text)]">
             +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
           </p>
@@ -2467,7 +2475,7 @@ function WatchAdsSection({ token }: { token: string }) {
       )}
       {phase === "failed" && (
         <div className="mt-5 rounded-3xl bg-[var(--surface)] p-5 text-center ring-1 ring-[var(--border)] sm:p-6">
-          <span className="text-4xl leading-none" aria-hidden="true">📺</span>
+          <span className="text-4xl leading-none" aria-hidden="true">🍿</span>
           <p className="mt-2 text-base font-semibold text-[var(--text)]">{t("This ad couldn't load")}</p>
           <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-[var(--dim)]">
             {t("The video didn't load — try the next ad.")}
@@ -2584,7 +2592,7 @@ function WatchAdsSection({ token }: { token: string }) {
             />
             {showLoadingCover && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white px-4 text-center">
-                <span className="text-5xl leading-none" aria-hidden="true">📺</span>
+                <span className="text-5xl leading-none" aria-hidden="true">🍿</span>
                 <p className="text-sm font-medium text-[var(--dim)]">{t("Loading ad…")}</p>
                 <span className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--border)] border-t-[#f77419]" aria-hidden="true" />
               </div>
