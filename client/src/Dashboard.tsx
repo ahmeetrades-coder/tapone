@@ -2058,23 +2058,40 @@ function ContentSection({
 // the signed-in dashboard mounts, and the tap fires it immediately — the
 // server session mint runs in PARALLEL with the tap, never awaited
 // before firing, and the visible 10-second countdown starts at the
-// tap moment. Scoping: a guard listener on <html> (bubble phase,
-// after the app's own root handlers have run) stops click/touch/
-// mouse/pointer events from ever reaching the script's document
-// listeners unless they come from the Click Ad button itself in an
-// allowed state (one pass per event type for the tap sequence, so
-// repeat taps while counting cannot re-fire it). The guard stays
-// installed for the signed-in session and blocks everything while
-// the section is closed; both are removed on sign-out. Honest limits:
-// removing the script element cannot uninstall listeners the
-// third-party script installed while it ran (the guard is what
-// keeps them from firing off-button while the section is open, and
-// any capture-phase listeners inside the script itself are outside
-// the guard's reach), the script must have finished loading before
-// the tap to fire instantly, and the 10 seconds measure time away
-// from this tab (the browser cannot see inside the advertiser's
-// tab) — the owner's live test after redeploy is the final proof
-// the pop-under opens and credits as intended.
+// tap moment. Scoping (emergency fix 2026-12-12, owner live test:
+// the ad opened on ANY tap anywhere): the REAL Adsterra script
+// defeats a bubble-phase guard two ways, both verified against
+// the real script bytes — (1) it registers CAPTURE-phase
+// touchstart/mousedown listeners on document (bubble
+// touchstart/touchend on iPhone), so it runs before any bubble
+// guard on <html> ever sees the event, and (2) it injects a
+// full-screen transparent overlay layer (position:fixed, inset 0,
+// z-index 2147483647, opacity 0.01) containing an advertiser
+// <a target="_blank">, so every tap anywhere lands on that link.
+// A capture-phase stopPropagation guard is not an option either:
+// it would stop the event before it reaches the app's own
+// buttons. So the script is gated at registration time instead:
+// before the script is ever injected, EventTarget.addEventListener
+// is wrapped so handlers the pop-under script registers (identified
+// by its host in the registration stack) only run when the Click
+// Ads section's allow decision approves the event — the Click Ad
+// button itself, in an allowed state, one pass per event type for
+// the tap sequence so repeat taps while counting cannot re-fire
+// it — and a MutationObserver removes the overlay layer the moment
+// the script injects it (and every time it re-injects it). The
+// old bubble guard on <html> stays as defence in depth. The gate
+// and observer are installed once and kept for the page session
+// (removing the script element cannot uninstall its listeners, so
+// the gate must outlive it); with no section open the allow
+// decision is null and every script handler is a no-op, on the
+// sign-in page, the dashboard, and every other section. Honest
+// limits: the script must have finished loading before the tap to
+// fire instantly, its own frequency cap (4 pop-unders per user
+// per 2 hours, cookie-gated) can still refuse a button tap, and
+// the 10 seconds measure time away from this tab (the browser
+// cannot see inside the advertiser's tab) — the owner's live test
+// after redeploy is the final proof the pop-under opens and
+// credits as intended.
 //
 // Look: the approved Demo 7 look, same-to-same — white background,
 // state box 325x190 CSS px, 36px radius, strong orange glow, 48px
@@ -2108,6 +2125,28 @@ const CLICK_ADS_GUARDED_EVENTS = [
   "pointerdown",
   "pointerup",
 ] as const;
+// Event types gated at registration time: the guarded set plus the
+// movement types the script's iPhone tap detection listens to
+// (touchstart/touchmove/touchend, mousemove). Verified against the
+// real script on Android, iPhone and desktop user agents.
+const CLICK_ADS_GATED_EVENTS = new Set<string>([
+  ...CLICK_ADS_GUARDED_EVENTS,
+  "touchmove",
+  "mousemove",
+]);
+// Hosts the pop-under script registers its handlers from: its own
+// dedicated domain (derived from the script URL, so a domain
+// rotation that updates the URL updates this too) and the
+// advertiser-link host observed in its overlay layer.
+const CLICK_ADS_SCRIPT_HOSTS = [
+  new URL(CLICK_ADS_POPUNDER_SRC).hostname,
+  "ardance.org",
+];
+// Placement key from the script URL path; the overlay link's href
+// carries it, which identifies the layer even if hosts rotate.
+const CLICK_ADS_PLACEMENT_KEY =
+  new URL(CLICK_ADS_POPUNDER_SRC).pathname.split("/").filter(Boolean).pop() ??
+  "";
 
 function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
@@ -2135,10 +2174,165 @@ function clickAdsGuard(event: Event) {
     event.stopPropagation();
 }
 
+// --- Registration-time gate + overlay removal (emergency fix) ---
+//
+// Installed once, before the script is first injected, and kept
+// for the whole page session: the script's listeners cannot be
+// uninstalled by removing its element, and it re-injects its
+// overlay layer after taps and re-arms, so the gate and the
+// observer must outlive every script load. Only handlers whose
+// registration stack names the pop-under script's hosts are
+// gated — the app's own handlers and other third parties (e.g.
+// Google sign-in) are untouched.
+let clickAdsGateInstalled = false;
+// Fallback identification for browsers whose Error stack carries
+// no URLs: while a script load is in flight (plus a short tail),
+// a capture-phase gated-type registration on document/window is
+// treated as the script's. The app itself registers no such
+// handler (its one document mousedown, in Admin, is bubble).
+let clickAdsGateWindowUntilMs = 0;
+type ClickAdsGatedEntry = {
+  target: EventTarget;
+  type: string;
+  original: EventListenerOrEventListenerObject;
+  wrapped: EventListener;
+  capture: boolean;
+};
+const clickAdsGatedEntries: ClickAdsGatedEntry[] = [];
+// One delivery per event object + type: re-injected script loads
+// stack fresh handlers next to spent ones, and the iPhone path
+// registers several handler sets — without this, one allowed tap
+// could run several pop attempts. The first gated handler to see
+// an approved event runs; the rest no-op for that event.
+const clickAdsDeliveredEvents = new WeakMap<Event, Set<string>>();
+
+function clickAdsCaptureOf(
+  options?: boolean | AddEventListenerOptions | EventListenerOptions,
+): boolean {
+  return options === true || Boolean(options && options.capture);
+}
+
+// The script's full-screen transparent overlay layer: a fixed
+// element at the maximum z-index, or a body-level element whose
+// direct child link (or the element itself) points at the
+// advertiser with this placement's key/hosts. The app root is
+// never a match.
+function isClickAdsOverlay(node: Node): boolean {
+  if (!(node instanceof HTMLElement)) return false;
+  if (node.hasAttribute("data-generated-space-root")) return false;
+  const zIndex = Number.parseInt(node.style.zIndex || "0", 10);
+  if (node.style.position === "fixed" && zIndex >= 2147483640) return true;
+  const parent = node.parentElement;
+  if (parent !== document.body && parent !== document.documentElement)
+    return false;
+  const anchors: HTMLAnchorElement[] =
+    node instanceof HTMLAnchorElement
+      ? [node]
+      : Array.from(node.children).filter(
+          (child): child is HTMLAnchorElement =>
+            child instanceof HTMLAnchorElement,
+        );
+  return anchors.some(
+    (anchor) =>
+      (CLICK_ADS_PLACEMENT_KEY !== "" &&
+        anchor.href.includes(CLICK_ADS_PLACEMENT_KEY)) ||
+      CLICK_ADS_SCRIPT_HOSTS.some((host) => anchor.href.includes(host)),
+  );
+}
+
+function sweepClickAdsOverlay() {
+  for (const child of Array.from(document.body?.children ?? []))
+    if (isClickAdsOverlay(child)) child.remove();
+}
+
+function installClickAdsGate() {
+  if (clickAdsGateInstalled) return;
+  clickAdsGateInstalled = true;
+  const originalAdd = EventTarget.prototype.addEventListener;
+  const originalRemove = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.addEventListener = function (
+    this: EventTarget,
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    if (listener && CLICK_ADS_GATED_EVENTS.has(type)) {
+      const stack = new Error().stack ?? "";
+      const fromScript = CLICK_ADS_SCRIPT_HOSTS.some((host) =>
+        stack.includes(host),
+      );
+      const fallback =
+        stack === "" &&
+        (this === document || this === window) &&
+        clickAdsCaptureOf(options) &&
+        Date.now() < clickAdsGateWindowUntilMs;
+      if (fromScript || fallback) {
+        const original = listener;
+        const wrapped: EventListener = function (this: EventTarget, event) {
+          const delivered = clickAdsDeliveredEvents.get(event);
+          if (delivered?.has(event.type)) return;
+          if (!clickAdsAllowHandler || !clickAdsAllowHandler(event)) return;
+          if (delivered) delivered.add(event.type);
+          else clickAdsDeliveredEvents.set(event, new Set([event.type]));
+          if (typeof original === "function")
+            return original.call(this, event);
+          return original.handleEvent(event);
+        };
+        clickAdsGatedEntries.push({
+          target: this,
+          type,
+          original,
+          wrapped,
+          capture: clickAdsCaptureOf(options),
+        });
+        return originalAdd.call(this, type, wrapped, options);
+      }
+    }
+    return originalAdd.call(this, type, listener, options);
+  };
+  // The script removes its own opener handler after a pop; map
+  // that removal onto the wrapped handler it actually registered.
+  EventTarget.prototype.removeEventListener = function (
+    this: EventTarget,
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ) {
+    const capture = clickAdsCaptureOf(options);
+    const index = clickAdsGatedEntries.findIndex(
+      (entry) =>
+        entry.target === this &&
+        entry.type === type &&
+        entry.original === listener &&
+        entry.capture === capture,
+    );
+    if (index >= 0) {
+      const entry = clickAdsGatedEntries.splice(index, 1)[0];
+      if (entry)
+        return originalRemove.call(this, type, entry.wrapped, options);
+    }
+    return originalRemove.call(this, type, listener, options);
+  };
+  // Remove the overlay layer the moment it is injected (the
+  // script re-injects it after taps and re-arms; every injection
+  // is removed the same way, before any tap can land on it).
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations)
+      mutation.addedNodes.forEach((node) => {
+        if (isClickAdsOverlay(node)) (node as HTMLElement).remove();
+      });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  sweepClickAdsOverlay();
+}
+
 function injectClickAdsScript() {
+  installClickAdsGate();
   removeClickAdsScript();
+  sweepClickAdsOverlay();
   clickAdsScriptStatus = "loading";
   clickAdsScriptSpent = false;
+  // Cover the load + execution window for the stackless fallback.
+  clickAdsGateWindowUntilMs = Date.now() + 30000;
   const script = document.createElement("script");
   script.id = CLICK_ADS_SCRIPT_ID;
   script.dataset.cfasync = "false";
@@ -2146,6 +2340,7 @@ function injectClickAdsScript() {
   script.async = true;
   script.onload = () => {
     clickAdsScriptStatus = "ready";
+    clickAdsGateWindowUntilMs = Date.now() + 5000;
   };
   script.onerror = () => {
     clickAdsScriptStatus = "failed";
@@ -2158,16 +2353,18 @@ function injectClickAdsScript() {
   document.body.appendChild(script);
 }
 
-// Arm the pop-under: guard FIRST (synchronously, before the script
-// can load and register its document listeners), then inject the
-// script so it is ready before the tap. The guard sits on <html>
-// in the bubble phase: the app's own handlers (React root, inside
-// <body>) have already run by the time an event reaches it, so
-// normal site interaction is untouched, but an event the guard
-// stops never reaches the script's document/window listeners.
-// Only events the section's allow handler approves pass through;
-// with no section open, everything is blocked.
+// Arm the pop-under: gate + overlay observer FIRST (synchronously,
+// before the script can load, register its capture-phase document
+// listeners, or inject its overlay layer), then the bubble guard,
+// then inject the script so it is ready before the tap. The gate
+// is what scopes the script to the Click Ad button; the bubble
+// guard on <html> is defence in depth (the app's own handlers,
+// inside <body>, have already run by the time an event reaches
+// it, so normal site interaction is untouched). Only events the
+// section's allow handler approves reach the script; with no
+// section open, everything is blocked.
 export function ensureClickAdsArmed() {
+  installClickAdsGate();
   if (!clickAdsGuardInstalled) {
     clickAdsGuardInstalled = true;
     for (const type of CLICK_ADS_GUARDED_EVENTS)
@@ -2188,6 +2385,12 @@ function rearmClickAdsScript() {
 }
 
 function disarmClickAds() {
+  // Allow decision cleared: every gated script handler is now a
+  // no-op everywhere. The gate and overlay observer deliberately
+  // stay installed for the page session — the script's listeners
+  // and layer cannot be uninstalled, only gated/removed — while
+  // the bubble guard comes off so other screens (Admin) keep
+  // their own document listeners.
   clickAdsAllowHandler = null;
   if (clickAdsRetryTimer !== null) {
     window.clearTimeout(clickAdsRetryTimer);
@@ -2199,6 +2402,7 @@ function disarmClickAds() {
       document.documentElement.removeEventListener(type, clickAdsGuard);
   }
   removeClickAdsScript();
+  sweepClickAdsOverlay();
   clickAdsScriptStatus = "idle";
 }
 
@@ -2297,27 +2501,47 @@ function ClickAdsSection({ token }: { token: string }) {
   // Guard decision for the armed pop-under script: only the Click
   // Ad button's own events may reach it, only in an allowed state
   // (not while counting past the tap sequence, not at the hourly
-  // limit, not when rewards are known off in Admin).
+  // limit, not when rewards are known off in Admin). The decision
+  // is cached per event object: both the registration gate and
+  // the bubble guard ask about the same event (in either order —
+  // capture handlers reach the gate first, the script's iPhone
+  // bubble touchend reaches the guard first), and the once-per-
+  // type rule must not let the first asker consume the pass and
+  // the second refuse the script.
+  const allowDecisionCacheRef = useRef(new WeakMap<Event, boolean>());
   const allowButtonEventRef = useRef((event: Event): boolean => {
-    const target = event.target;
-    if (
-      !(target instanceof Element) ||
-      !target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`)
-    )
-      return false;
-    const active = activeClickRef.current;
-    if (active) {
-      // The tap sequence itself: let each event type through once
-      // in the first moments after the tap so the script receives
-      // the tap that started the click; block everything after.
-      if (Date.now() - active.startedAtMs > 2000) return false;
-      if (passedButtonEventsRef.current.has(event.type)) return false;
-      passedButtonEventsRef.current.add(event.type);
+    const cached = allowDecisionCacheRef.current.get(event);
+    if (cached !== undefined) return cached;
+    const decide = (): boolean => {
+      const target = event.target;
+      if (
+        !(target instanceof Element) ||
+        !target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`)
+      )
+        return false;
+      const active = activeClickRef.current;
+      if (active) {
+        // The tap sequence itself: let each event type through
+        // once in the first moments after the tap so the script
+        // receives the tap that started the click; block
+        // everything after. Movement types are exempt from the
+        // once rule: the script's iPhone tap detection tracks
+        // touchmove, and movement alone cannot fire a pop without
+        // the touchend that stays gated.
+        if (Date.now() - active.startedAtMs > 2000) return false;
+        if (event.type === "touchmove" || event.type === "mousemove")
+          return true;
+        if (passedButtonEventsRef.current.has(event.type)) return false;
+        passedButtonEventsRef.current.add(event.type);
+        return true;
+      }
+      if (clicksLeftRef.current === 0) return false;
+      if (rewardsKnownOffRef.current) return false;
       return true;
-    }
-    if (clicksLeftRef.current === 0) return false;
-    if (rewardsKnownOffRef.current) return false;
-    return true;
+    };
+    const decision = decide();
+    allowDecisionCacheRef.current.set(event, decision);
+    return decision;
   });
 
   // The script was preloaded/armed when the dashboard mounted;
