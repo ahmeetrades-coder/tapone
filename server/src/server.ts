@@ -229,12 +229,15 @@ const blobs: BlobClient = {
 
 // --------------------------------------------------------------------- ctx
 
-function makeCtx(): Ctx {
+function makeCtx(clientIp: string | null = null): Ctx {
   const unavailable = (what: string) => () => {
     throw new Error(`${what} is not available on the standalone server.`);
   };
   return {
     slug: "tapone-3",
+    // Click Ads hourly cap is counted by IP (owner order
+    // 2026-12-12): the request IP rides on ctx for the actions.
+    clientIp,
     invocationId: globalThis.crypto.randomUUID(),
     spaceDir: process.cwd(),
     // The bun-sqlite Drizzle instance (plus the batch shim above) exposes
@@ -255,7 +258,7 @@ function makeCtx(): Ctx {
     ) as Ctx["tool"],
     emit: () => {},
     invalidateQueries: () => {},
-  };
+  } as Ctx;
 }
 
 // ---------------------------------------------------------------- dispatch
@@ -266,7 +269,11 @@ type AnyAction = {
 };
 const actionTable = Actions as unknown as Record<string, AnyAction>;
 
-async function dispatch(actionName: string, rawArgs: unknown): Promise<unknown> {
+async function dispatch(
+  actionName: string,
+  rawArgs: unknown,
+  clientIp: string | null = null,
+): Promise<unknown> {
   const def = actionTable[actionName];
   if (!def) throw Object.assign(new Error(`Unknown action: ${actionName}`), { status: 404 });
   const parsed = def.request.safeParse(rawArgs ?? {});
@@ -282,7 +289,7 @@ async function dispatch(actionName: string, rawArgs: unknown): Promise<unknown> 
       ),
     });
   }
-  return await def.handler(makeCtx(), parsed.data as never);
+  return await def.handler(makeCtx(clientIp), parsed.data as never);
 }
 
 function errorResponse(err: unknown): Response {
@@ -392,7 +399,7 @@ try {
 const server = Bun.serve({
   port: PORT,
   hostname: HOST,
-  async fetch(req) {
+  async fetch(req, srv) {
     const url = new URL(req.url);
     if (url.pathname === "/actions" || url.pathname === "/actions/") {
       if (req.method !== "POST") {
@@ -417,7 +424,20 @@ const server = Bun.serve({
         );
       }
       try {
-        const data = await dispatch(body.action, body.args);
+        // Click Ads counts its hourly cap by IP: forwarded
+        // headers first (the host proxy sets them), then the
+        // socket address.
+        const forwardedFor = req.headers
+          .get("x-forwarded-for")
+          ?.split(",")[0]
+          ?.trim();
+        const clientIp =
+          req.headers.get("cf-connecting-ip")?.trim() ||
+          req.headers.get("x-real-ip")?.trim() ||
+          forwardedFor ||
+          srv.requestIP(req)?.address ||
+          null;
+        const data = await dispatch(body.action, body.args, clientIp);
         return Response.json({ data: data ?? null });
       } catch (err) {
         return errorResponse(err);
