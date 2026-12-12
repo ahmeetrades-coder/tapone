@@ -2113,6 +2113,20 @@ const CLICK_ADS_POPUNDER_SRC =
   "https://accountut.com/1/d1c792e5e1d6cc240c098ef52d19a0d2";
 const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
 const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
+const CLICK_ADS_OVERLAY_ATTR = "data-tapone-click-ads-overlay";
+// iPhone third-party browsers (Chrome/Firefox/Edge/Opera on iOS):
+// verified with the REAL script 2026-12-12 — under a CriOS user
+// agent a button tap opens NO pop (the script's handler path does
+// not fire there; its overlay anchor is the only opener), while
+// iPhone Safari, Android Chrome and laptop Chrome pop from the
+// handler with the overlay removed. Owner live test matched:
+// Safari OK, laptop OK, iPhone Chrome no ad even with pop-ups
+// allowed. So on those iOS browsers only, the overlay is adopted
+// and clipped exactly over the Click Ad button (below); every
+// other browser keeps the overlay removed/hidden as before.
+const CLICK_ADS_NEEDS_OVERLAY =
+  typeof navigator !== "undefined" &&
+  /(CriOS|FxiOS|EdgiOS|OPiOS)\//.test(navigator.userAgent);
 // Event types the pop-under script can trigger from. The guard
 // intercepts all of them so no off-button interaction in the
 // section (or anywhere else while it is open) can fire the ad.
@@ -2185,6 +2199,19 @@ function clickAdsGuard(event: Event) {
 // gated — the app's own handlers and other third parties (e.g.
 // Google sign-in) are untouched.
 let clickAdsGateInstalled = false;
+// Pop-opened signal (owner bug 2026-12-12: sometimes "Click next
+// ad" opened no ad yet the timer ran and credited anyway — the
+// re-armed script had not loaded yet, was spent, or refused).
+// Verified with the real script per user agent: handler-path
+// browsers (Safari/Android/laptop) pop via window.open returning
+// a window; iOS third-party browsers pop via the overlay anchor
+// click. Either signal, timestamped during a click, proves the
+// ad opened for THAT click; finishClick refuses credit without
+// it and shows the redo state instead.
+let clickAdsPopSignalAtMs = 0;
+function noteClickAdsPopSignal() {
+  clickAdsPopSignalAtMs = Date.now();
+}
 // Fallback identification for browsers whose Error stack carries
 // no URLs: while a script load is in flight (plus a short tail),
 // a capture-phase gated-type registration on document/window is
@@ -2240,9 +2267,179 @@ function isClickAdsOverlay(node: Node): boolean {
   );
 }
 
-function sweepClickAdsOverlay() {
-  for (const child of Array.from(document.body?.children ?? []))
-    if (isClickAdsOverlay(child)) child.remove();
+// --- Overlay adoption for iOS third-party browsers ---
+// The adopted overlay is kept HIDDEN except while the Click Ads
+// section is open, the button is in a clickable state, and it is
+// positioned exactly over the button's rect (re-synced every
+// animation frame by the section, so scroll/resize/layout shifts
+// cannot leave it covering anything else). A tap on it is a tap
+// on the button: capture listeners start the same countdown/mint
+// flow, and the anchor's own default action opens the ad — the
+// only opener that works in those browsers. A click that did not
+// start a fresh click (repeat tap while counting, limit, rewards
+// off) is preventDefault-ed so it can never open a second ad.
+let clickAdsOverlayEl: HTMLElement | null = null;
+let clickAdsOverlayTapHandler: (() => boolean) | null = null;
+let clickAdsOverlayArmed = false;
+let clickAdsOverlayHoldUntilMs = 0;
+let clickAdsOverlayApplyingStyle = false;
+
+function clickAdsOverlayAnchor(): HTMLAnchorElement | null {
+  if (!clickAdsOverlayEl) return null;
+  if (clickAdsOverlayEl instanceof HTMLAnchorElement)
+    return clickAdsOverlayEl;
+  return clickAdsOverlayEl.querySelector("a");
+}
+
+function setClickAdsOverlayStyle(apply: (el: HTMLElement) => void) {
+  if (!clickAdsOverlayEl) return;
+  clickAdsOverlayApplyingStyle = true;
+  try {
+    apply(clickAdsOverlayEl);
+  } finally {
+    // MutationObserver callbacks are microtasks: clear the flag
+    // after they have run so our own writes are not "corrected".
+    queueMicrotask(() => {
+      clickAdsOverlayApplyingStyle = false;
+    });
+  }
+}
+
+function hideClickAdsOverlay() {
+  clickAdsOverlayArmed = false;
+  setClickAdsOverlayStyle((el) => {
+    el.style.display = "none";
+    el.style.pointerEvents = "none";
+  });
+}
+
+// Position the adopted overlay exactly over the Click Ad button,
+// or hide it. `wantVisible` is the section's clickable-state
+// decision; a short hold after the tap keeps it in place until
+// the anchor click has fired (hiding it on pointerdown could
+// cancel that click and the ad with it).
+function syncClickAdsOverlay(wantVisible: boolean) {
+  if (!clickAdsOverlayEl) return;
+  if (!CLICK_ADS_NEEDS_OVERLAY) {
+    hideClickAdsOverlay();
+    return;
+  }
+  const held = Date.now() < clickAdsOverlayHoldUntilMs;
+  const button = document.querySelector<HTMLElement>(
+    `[${CLICK_ADS_BUTTON_ATTR}]`,
+  );
+  if ((!wantVisible && !held) || !button) {
+    hideClickAdsOverlay();
+    return;
+  }
+  const rect = button.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) {
+    hideClickAdsOverlay();
+    return;
+  }
+  setClickAdsOverlayStyle((el) => {
+    el.style.position = "fixed";
+    el.style.left = `${rect.left}px`;
+    el.style.top = `${rect.top}px`;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.width = `${rect.width}px`;
+    el.style.height = `${rect.height}px`;
+    el.style.margin = "0";
+    el.style.padding = "0";
+    el.style.display = "block";
+    el.style.visibility = "visible";
+    el.style.opacity = "0.01";
+    el.style.overflow = "hidden";
+    el.style.borderRadius = "9999px";
+    el.style.pointerEvents = "auto";
+    el.style.cursor = "pointer";
+    el.style.background = "transparent";
+    el.style.zIndex = "2147483647";
+  });
+  const anchor = clickAdsOverlayAnchor();
+  if (anchor && anchor !== clickAdsOverlayEl) {
+    anchor.style.display = "block";
+    anchor.style.width = "100%";
+    anchor.style.height = "100%";
+    anchor.style.margin = "0";
+    anchor.style.padding = "0";
+  }
+  if (anchor) {
+    if (!anchor.target) anchor.target = "_blank";
+    anchor.tabIndex = -1;
+    anchor.setAttribute("aria-hidden", "true");
+  }
+}
+
+function adoptClickAdsOverlay(node: HTMLElement) {
+  if (clickAdsOverlayEl === node) return;
+  if (clickAdsOverlayEl) clickAdsOverlayEl.remove();
+  clickAdsOverlayEl = node;
+  clickAdsOverlayArmed = false;
+  node.setAttribute(CLICK_ADS_OVERLAY_ATTR, "");
+  // Hidden the moment it is adopted, before any tap can land on
+  // its original full-screen layer.
+  hideClickAdsOverlay();
+  node.addEventListener(
+    "pointerdown",
+    () => {
+      if (clickAdsOverlayTapHandler?.()) {
+        clickAdsOverlayArmed = true;
+        clickAdsOverlayHoldUntilMs = Date.now() + 1200;
+      }
+    },
+    true,
+  );
+  node.addEventListener(
+    "click",
+    (event) => {
+      if (clickAdsOverlayArmed) {
+        // The tap that started this click: let the anchor open
+        // the ad, then hide so repeat taps hit the button (whose
+        // allow decision blocks re-firing while counting).
+        clickAdsOverlayArmed = false;
+        clickAdsOverlayHoldUntilMs = Date.now() + 150;
+        return;
+      }
+      // Click without a preceding pointerdown (keyboard, mouse
+      // oddities): start the click flow now if it can start.
+      if (clickAdsOverlayTapHandler?.()) {
+        clickAdsOverlayHoldUntilMs = Date.now() + 150;
+        return;
+      }
+      // Repeat tap while counting / limit / rewards off: the
+      // anchor must never open another ad.
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  // If the script restyles its layer back to full-screen, put it
+  // back: hidden, or clipped to the button by the section sync.
+  new MutationObserver(() => {
+    if (clickAdsOverlayApplyingStyle) return;
+    if (clickAdsOverlayEl !== node) return;
+    if (node.style.display !== "none" && !clickAdsOverlayTapHandler)
+      hideClickAdsOverlay();
+  }).observe(node, { attributes: true, attributeFilter: ["style"] });
+}
+
+function sweepClickAdsOverlay(adoptExisting = false) {
+  for (const child of Array.from(document.body?.children ?? [])) {
+    if (!isClickAdsOverlay(child) || child === clickAdsOverlayEl) continue;
+    if (adoptExisting && CLICK_ADS_NEEDS_OVERLAY && !clickAdsOverlayEl)
+      adoptClickAdsOverlay(child as HTMLElement);
+    else child.remove();
+  }
+  if (!adoptExisting && clickAdsOverlayEl) {
+    // Sweep means "no overlay may intercept anything now" (fresh
+    // script injection, sign-out): drop the adopted one too; the
+    // next injection's layer is adopted by the observer.
+    clickAdsOverlayEl.remove();
+    clickAdsOverlayEl = null;
+    clickAdsOverlayArmed = false;
+  }
 }
 
 function installClickAdsGate() {
@@ -2268,23 +2465,46 @@ function installClickAdsGate() {
         Date.now() < clickAdsGateWindowUntilMs;
       if (fromScript || fallback) {
         const original = listener;
+        const entry: ClickAdsGatedEntry = {
+          target: this,
+          type,
+          original,
+          // Replaced below once `wrapped` exists.
+          wrapped: () => undefined,
+          capture: clickAdsCaptureOf(options),
+        };
         const wrapped: EventListener = function (this: EventTarget, event) {
           const delivered = clickAdsDeliveredEvents.get(event);
           if (delivered?.has(event.type)) return;
           if (!clickAdsAllowHandler || !clickAdsAllowHandler(event)) return;
+          // Only the FRESHEST script load's handler for this
+          // target/type/capture may run (owner bug 2026-12-12,
+          // intermittent no-pop on "Click next ad"): re-injected
+          // loads stack new handlers beside spent ones, and
+          // first-handler-wins delivery could hand the tap to a
+          // spent handler that no longer opens anything, starving
+          // the fresh load. Latest registration wins; older loads
+          // stay gated no-ops.
+          for (let i = clickAdsGatedEntries.length - 1; i >= 0; i--) {
+            const candidate = clickAdsGatedEntries[i];
+            if (
+              candidate &&
+              candidate.target === entry.target &&
+              candidate.type === entry.type &&
+              candidate.capture === entry.capture
+            ) {
+              if (candidate !== entry) return;
+              break;
+            }
+          }
           if (delivered) delivered.add(event.type);
           else clickAdsDeliveredEvents.set(event, new Set([event.type]));
           if (typeof original === "function")
             return original.call(this, event);
           return original.handleEvent(event);
         };
-        clickAdsGatedEntries.push({
-          target: this,
-          type,
-          original,
-          wrapped,
-          capture: clickAdsCaptureOf(options),
-        });
+        entry.wrapped = wrapped;
+        clickAdsGatedEntries.push(entry);
         return originalAdd.call(this, type, wrapped, options);
       }
     }
@@ -2313,16 +2533,51 @@ function installClickAdsGate() {
     }
     return originalRemove.call(this, type, listener, options);
   };
-  // Remove the overlay layer the moment it is injected (the
+  // Pop-opened signals: a window.open that actually returned a
+  // window (a blocked open returns null and is NOT an ad shown),
+  // or a click on an advertiser anchor (the overlay path). Only
+  // recorded while the Click Ads section's allow decision is
+  // registered, so other screens' opens never count.
+  const originalOpen = window.open.bind(window);
+  window.open = function (...args: Parameters<typeof window.open>) {
+    const result = originalOpen(...args);
+    if (result && clickAdsAllowHandler) noteClickAdsPopSignal();
+    return result;
+  };
+  originalAdd.call(
+    document,
+    "click",
+    (event: Event) => {
+      if (!clickAdsAllowHandler) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a");
+      if (
+        anchor &&
+        ((CLICK_ADS_PLACEMENT_KEY !== "" &&
+          anchor.href.includes(CLICK_ADS_PLACEMENT_KEY)) ||
+          CLICK_ADS_SCRIPT_HOSTS.some((host) => anchor.href.includes(host)))
+      )
+        noteClickAdsPopSignal();
+    },
+    true,
+  );
+  // Neutralise the overlay layer the moment it is injected (the
   // script re-injects it after taps and re-arms; every injection
-  // is removed the same way, before any tap can land on it).
+  // is handled the same way, before any tap can land on it):
+  // removed outright, except on iOS third-party browsers where it
+  // is adopted hidden and later clipped over the button — there
+  // the anchor is the only ad opener.
   new MutationObserver((mutations) => {
     for (const mutation of mutations)
       mutation.addedNodes.forEach((node) => {
-        if (isClickAdsOverlay(node)) (node as HTMLElement).remove();
+        if (!isClickAdsOverlay(node)) return;
+        if (CLICK_ADS_NEEDS_OVERLAY)
+          adoptClickAdsOverlay(node as HTMLElement);
+        else (node as HTMLElement).remove();
       });
   }).observe(document.documentElement, { childList: true, subtree: true });
-  sweepClickAdsOverlay();
+  sweepClickAdsOverlay(true);
 }
 
 function injectClickAdsScript() {
@@ -2392,6 +2647,8 @@ function disarmClickAds() {
   // the bubble guard comes off so other screens (Admin) keep
   // their own document listeners.
   clickAdsAllowHandler = null;
+  clickAdsOverlayTapHandler = null;
+  clickAdsOverlayArmed = false;
   if (clickAdsRetryTimer !== null) {
     window.clearTimeout(clickAdsRetryTimer);
     clickAdsRetryTimer = null;
@@ -2471,6 +2728,7 @@ function ClickAdsSection({ token }: { token: string }) {
   const amountRef = useRef(0);
   const completingRef = useRef(false);
   const autoTimerRef = useRef<number | null>(null);
+  const noPopTimerRef = useRef<number | null>(null);
   const perClickMillicents = stats.data?.perClickUserMillicents ?? 0;
   // One in-progress click. The tap starts it synchronously (pop-
   // under fires from the same tap, countdown starts at the tap);
@@ -2495,6 +2753,9 @@ function ClickAdsSection({ token }: { token: string }) {
   const passedButtonEventsRef = useRef<Set<string>>(new Set());
   const clicksLeftRef = useRef<number | undefined>(undefined);
   clicksLeftRef.current = clicksLeftThisHour;
+  const phaseRef = useRef<ClickAdsPhase>("entry");
+  phaseRef.current = phase;
+  const startClickRef = useRef<() => boolean>(() => false);
   const rewardsKnownOffRef = useRef(false);
   rewardsKnownOffRef.current = stats.data !== undefined && perClickMillicents <= 0;
 
@@ -2514,11 +2775,36 @@ function ClickAdsSection({ token }: { token: string }) {
     if (cached !== undefined) return cached;
     const decide = (): boolean => {
       const target = event.target;
-      if (
-        !(target instanceof Element) ||
-        !target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`)
-      )
-        return false;
+      if (!(target instanceof Element)) return false;
+      const onButton = target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`);
+      const onOverlay = target.closest(`[${CLICK_ADS_OVERLAY_ATTR}]`);
+      if (!onButton && !onOverlay) return false;
+      if (onOverlay && !onButton) {
+        // The adopted overlay is clipped to the button, so its
+        // taps are button taps — but verify the coordinates are
+        // really inside the button rect, so a mispositioned or
+        // script-restyled layer can never let an outside tap
+        // through to the script.
+        const button = document.querySelector<HTMLElement>(
+          `[${CLICK_ADS_BUTTON_ATTR}]`,
+        );
+        if (!button) return false;
+        const rect = button.getBoundingClientRect();
+        const point =
+          event instanceof TouchEvent
+            ? (event.touches[0] ?? event.changedTouches[0])
+            : event instanceof MouseEvent
+              ? event
+              : null;
+        if (
+          point &&
+          (point.clientX < rect.left - 2 ||
+            point.clientX > rect.right + 2 ||
+            point.clientY < rect.top - 2 ||
+            point.clientY > rect.bottom + 2)
+        )
+          return false;
+      }
       const active = activeClickRef.current;
       if (active) {
         // The tap sequence itself: let each event type through
@@ -2561,8 +2847,29 @@ function ClickAdsSection({ token }: { token: string }) {
     if (clickAdsScriptSpent && clickAdsScriptStatus === "ready")
       rearmClickAdsScript();
     clickAdsAllowHandler = (event) => allowButtonEventRef.current(event);
+    // iOS third-party browsers: the adopted overlay clipped over
+    // the button is the ad opener; its taps start the same flow.
+    // Re-sync its rect every frame while the section is open so
+    // scroll/resize/layout shifts can never leave it covering
+    // anything but the button, and hide it in every non-clickable
+    // state (counting past the tap hold, limit, rewards off).
+    clickAdsOverlayTapHandler = () => startClickRef.current();
+    let raf = 0;
+    const syncLoop = () => {
+      const p = phaseRef.current;
+      syncClickAdsOverlay(
+        (p === "entry" || p === "won" || p === "early") &&
+          clicksLeftRef.current !== 0 &&
+          !rewardsKnownOffRef.current,
+      );
+      raf = requestAnimationFrame(syncLoop);
+    };
+    raf = requestAnimationFrame(syncLoop);
     return () => {
+      cancelAnimationFrame(raf);
       clickAdsAllowHandler = null;
+      clickAdsOverlayTapHandler = null;
+      hideClickAdsOverlay();
     };
   }, []);
 
@@ -2585,7 +2892,23 @@ function ClickAdsSection({ token }: { token: string }) {
       window.clearTimeout(autoTimerRef.current);
       autoTimerRef.current = null;
     }
+    if (noPopTimerRef.current !== null) {
+      window.clearTimeout(noPopTimerRef.current);
+      noPopTimerRef.current = null;
+    }
     try {
+      // No pop, no credit (owner bug 2026-12-12): if neither pop
+      // signal fired during this click, the ad never opened —
+      // re-armed script still loading, spent, or refused. Show
+      // the redo state, credit nothing, and let the finally
+      // re-arm a fresh script so the next tap opens the ad.
+      if (clickAdsPopSignalAtMs < active.startedAtMs - 250) {
+        activeClickRef.current = null;
+        setWaitEndsAtMs(null);
+        setPhase("early");
+        refresh();
+        return;
+      }
       // Never let a hung mint/complete wedge the section: without
       // a timeout one stuck request left activeClick set forever
       // and every later tap did nothing (no ad, no countdown).
@@ -2704,6 +3027,8 @@ function ClickAdsSection({ token }: { token: string }) {
       window.removeEventListener("focus", onFocus);
       if (autoTimerRef.current !== null)
         window.clearTimeout(autoTimerRef.current);
+      if (noPopTimerRef.current !== null)
+        window.clearTimeout(noPopTimerRef.current);
     };
   }, []);
 
@@ -2714,8 +3039,10 @@ function ClickAdsSection({ token }: { token: string }) {
   // mint runs in parallel, reconciling into the active record.
   // Started on pointerdown so the click record exists before the
   // script's touchend/click trigger; the click handler is the
-  // keyboard fallback and dedupes on the active record.
-  const startClick = () => {
+  // keyboard fallback and dedupes on the active record. Returns
+  // whether a click actually started (the adopted-overlay click
+  // gate depends on it to decide if the anchor may open).
+  const startClick = (): boolean => {
     // Self-heal a wedged click record (hung request, missed
     // return): a stale active record must never eat later taps.
     const stale = activeClickRef.current;
@@ -2735,8 +3062,8 @@ function ClickAdsSection({ token }: { token: string }) {
       setPhase("entry");
     }
     if (activeClickRef.current || (phase === "waiting" && !healedStale))
-      return;
-    if (clicksLeftThisHour === 0) return;
+      return false;
+    if (clicksLeftThisHour === 0) return false;
     setError(null);
     if (stats.data !== undefined && perClickMillicents <= 0) {
       // Rewards off in Admin: no pop-under (guard blocks it too),
@@ -2744,7 +3071,7 @@ function ClickAdsSection({ token }: { token: string }) {
       // back on.
       setPhase("empty");
       refresh();
-      return;
+      return false;
     }
     const startedAtMs = Date.now();
     const active: ActiveClick = {
@@ -2771,6 +3098,20 @@ function ClickAdsSection({ token }: { token: string }) {
     autoTimerRef.current = window.setTimeout(() => {
       void finishRef.current();
     }, 10200);
+    // No-pop fast redo: a real pop signals within moments of the
+    // tap (window.open / overlay anchor click). If nothing has
+    // signalled after 2.5s the ad did not open — finish now with
+    // the redo state and no credit instead of making the user
+    // wait out a countdown for an ad that never showed.
+    if (noPopTimerRef.current !== null)
+      window.clearTimeout(noPopTimerRef.current);
+    noPopTimerRef.current = window.setTimeout(() => {
+      if (
+        activeClickRef.current === active &&
+        clickAdsPopSignalAtMs < active.startedAtMs - 250
+      )
+        void finishRef.current();
+    }, 2500);
     // Parallel mint — never blocks the ad opening.
     active.mint = (async () => {
       try {
@@ -2793,7 +3134,9 @@ function ClickAdsSection({ token }: { token: string }) {
         return null;
       }
     })();
+    return true;
   };
+  startClickRef.current = startClick;
 
   return (
     <div className="mx-[-12px] -mt-4 flex min-h-[calc(100dvh-180px)] flex-col px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
