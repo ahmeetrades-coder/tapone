@@ -40,7 +40,7 @@ export type DashboardTab =
   | "surveys"
   | "playtime"
   | "partners"
-  | "watch-ads"
+  | "click-ads"
   | "level"
   | "cashout"
   | "contest"
@@ -58,7 +58,7 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "surveys", label: "Surveys", icon: Icons.survey },
   { id: "playtime", label: "Playtime", icon: Icons.game },
   { id: "partners", label: "Surveys partners", icon: (c?: string) => <img src={surveysPartnersIcon} alt="" className={`${c ?? ""} object-contain`} /> },
-  { id: "watch-ads", label: "Watch Ads", icon: Icons.play },
+  { id: "click-ads", label: "Click Ads", icon: Icons.play },
   { id: "level", label: "Level & Privileges", icon: Icons.chart },
   { id: "cashout", label: "Live Cashout", icon: Icons.clock },
   { id: "contest", label: "Daily Contest", icon: Icons.trophy },
@@ -717,7 +717,7 @@ export function Dashboard({
   // (Desktop sidebar lists every section once; it is untouched.)
   const MORE_ORDER: DashboardTab[] = [
     "partners",
-    "watch-ads",
+    "click-ads",
     "contest",
     "affiliate-contest",
     "profile",
@@ -1054,7 +1054,7 @@ export function Dashboard({
               {effectiveTab === "surveys" && <SurveysSection token={token} controls={controls} />}
               {effectiveTab === "playtime" && <GamesSection token={token} />}
               {effectiveTab === "partners" && <ContentSection token={token} section="partners" heading="Surveys partners" controls={controls} />}
-              {effectiveTab === "watch-ads" && <WatchAdsSection token={token} />}
+              {effectiveTab === "click-ads" && <ClickAdsSection token={token} />}
               {effectiveTab === "cashout" && <LiveCashoutTab onWithdraw={() => pick("withdraw")} />}
               {effectiveTab === "contest" && <DailyContestTab token={token} user={user} />}
               {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} user={user} />}
@@ -2025,227 +2025,129 @@ function ContentSection({
   );
 }
 
-// ------------------------------------------------------------- Watch Ads
+// ------------------------------------------------------------- Click Ads
 //
-// Watch Ads (owner order 2026-12-10): ONE HilltopAds VAST video ad at
-// a time — watch the full ad, come back, and 50% of the
-// gross value is added to the user's earnings at once (the other 50%
-// stays with TapOne). HOURLY CAP (owner order 2026-12-11): at most
-// 20 completed ads per user per rolling 1-hour window — when the 20
-// are used up the button disables and a 1-hour countdown shows until
-// the next 20 free up. VAST sends no list of ads, no per-ad title,
-// no per-ad price and no per-ad icon, so: the gross value per view
-// is the Admin setting (default $0.002 gross, $0.001 user share),
-// the card icon is ONE fixed icon per state — 🍿 popcorn in every
-// state before the ad completes, 🎬 movie clapperboard once it
-// completes (owner order 2026-12-11, corrected twice: NOT the 📺 TV,
-// and the icons are this way round, NOT 🎬 first / 🍿 on done); the
-// earned ("done") state always shows the 🎬 movie clapperboard, and its
-// content is compacted (smaller icon, gap-1, slimmer button) so the
-// "Watch next ad" button fits fully inside the white video card
-// FULLSCREEN AD (owner order 2026-12-10/11, game/app revive ad
-// style): the ad does NOT play embedded in the page. Clicking
-// Watch Ads opens a FULL-SCREEN overlay — fixed inset-0, black
-// background, the video fills the whole screen like a new page —
-// with a countdown on top ("Ad ends in Xs") the whole time. The X
-// (close) button appears ONLY in the last 2 seconds (or the ad
-// ends on its own); closing then, or the ad ending, closes the
-// overlay and the user is back in the Watch Ads section with
-// "+$0.001 earned!" + "Watch next ad" + the Total earning total
-// updated. There is NO close before that — closing early would
-// skip the watch, so there is no credit for it. No Fullscreen API
-// (requestFullscreen) is used: a fixed overlay works on every
-// device, gesture/async issues included; the video plays WITH
-// sound (playsInline + autoPlay, muted fallback only if the
-// browser blocks sound autoplay — no mute button, no "Sound off"
-// text anywhere) and fills the whole screen with object-cover
-// (no letterbox/black bars — a landscape creative's sides crop).
-// NO progress bar, NO "Advertiser site" link in the overlay
-// (owner corrections 2026-12-11): the countdown + X on top are
-// all the chrome the ad needs.
+// Click Ads (owner order 2026-12-12, replaces the old video-ad
+// section): the user taps "Click Ad", an Adsterra pop-under opens
+// the advertiser in a new tab, and the user must stay away for
+// 10 seconds. Returning after 10+ seconds credits $0.001 and shows
+// "You won $0.001"; returning sooner credits nothing and shows
+// "You came back from the ad, click again". The ad NEVER opens on
+// its own — only on the button tap. LIMIT: at most 20 completed
+// clicks per IP per rolling 1-hour window (tracked by IP, not
+// account — the same WiFi/IP shares the same 20 even across
+// accounts; deliberate, owner-confirmed). When the 20 are used up
+// the button disables and a 1-hour countdown shows until the next
+// 20 free up. The server enforces both the 10-second floor and
+// the IP limit; the client timers here only mirror them.
 //
-// ENTRY (Demo 7 look, owner order 2026-12-11 — replaces the
-// 2026-12-10 direct-play order): the section opens on an entry
-// card — 🍿 + "Watch an ad to earn $0.001" + a big "Watch Ad"
-// button — and the first ad starts on THAT tap. After the ad
-// completes, "+$0.001 earned!" shows with a "Watch next ad"
-// button, and tapping it plays the next ad straight away. The
-// white loading overlay covers the video area until the first
-// frame (black-screen fix below, kept).
-// TOTAL EARNING (owner order 2026-12-10/11): a small pill at the
-// top-right of the section shows the user's lifetime Watch Ads
-// earning (getWatchAdsStats earnedMillicents) — $0.000 at the
-// start, growing with every completed ad. It was a big section
-// below the card first; the owner said it looked bad there
-// ("kahin aur lagao"), so it moved up here as a small pill.
-// The pill shows ONLY the total — no per-ad line here (owner
-// correction 2026-12-11: a $0.001 line in this box would make
-// people think all ads pay that). The rate still shows in the
-// top "Earn $0.001 per ad you watch" line and in the
-// "+$0.001 earned!" after each ad.
+// DIRECT OPEN (owner order 2026-12-12): no loading step between
+// the tap and the ad. The pop-under script is preloaded/armed when
+// this section mounts, and the tap fires it immediately — the
+// server session mint runs in PARALLEL with the tap, never awaited
+// before firing, and the visible 10-second countdown starts at the
+// tap moment. Scoping: a guard listener on <html> (bubble phase,
+// after the app's own root handlers have run) stops click/touch/
+// mouse/pointer events from ever reaching the script's document
+// listeners unless they come from the Click Ad button itself in an
+// allowed state (one pass per event type for the tap sequence, so
+// repeat taps while counting cannot re-fire it). The script and
+// guard are removed when the section unmounts. Honest limits:
+// removing the script element cannot uninstall listeners the
+// third-party script installed while it ran (the guard is what
+// keeps them from firing off-button while the section is open, and
+// any capture-phase listeners inside the script itself are outside
+// the guard's reach), the script must have finished loading before
+// the tap to fire instantly, and the 10 seconds measure time away
+// from this tab (the browser cannot see inside the advertiser's
+// tab) — the owner's live test after redeploy is the final proof
+// the pop-under opens and credits as intended.
 //
-// BLACK SCREEN FIX (2026-12-10, owner reported on live iPhone 11):
-// the old code mounted a bare <video> the moment the API answered,
-// with no loading state and no error handler. Until the video file
-// (a ~2.3MB mp4) delivers its first frame the video box is empty —
-// and on iOS Safari an unloaded <video> paints BLACK, so on a slow
-// mobile connection the user stared at a black box for seconds; if
-// the file failed to load at all, the box stayed black FOREVER with
-// no message and no way back. Now the white loading state stays
-// OVER the video until its first frame arrives (onLoadedData /
-// onCanPlay), and a failed video shows a clean "couldn't load"
-// state with a "Try next ad" button instead of a dead black box.
-//
-// SECOND BLACK SCREEN (found 2026-12-10 while verifying the fix):
-// some creatives HilltopAds serves ARE themselves a black screen —
-// e.g. ad 425827 is 29s of pure black with a fake play button and
-// fake control bar baked into the mp4 (92% of pixels near-black at
-// every timestamp). The video "plays" and credits, but the user
-// watches black for 29s and thinks the site is broken. So the
-// player now samples the playing frame (canvas, crossOrigin — the
-// CDN sends Access-Control-Allow-Origin: *, verified on 4
-// creatives) and auto-skips a creative that stays near-black for
-// 3 samples in a row, loading a fresh ad instead (max 2 auto-skips
-// per tap, then "No ads right now"). A legit dark scene is never
-// pure black for 6 seconds, and sampling that throws (CORS) fails
-// open — the ad just plays normally. DUPLICATE CREATIVE (2026-12-11,
-// found by verify): the VAST tag has a small pool, so the
-// replacement fetch can return the SAME video URL as the black
-// creative just skipped — the persistent video element would not
-// reload it, the loading cover would stick, and the black ad would
-// play to the end and get credited under the new session. So the
-// replacement fetch loops (bounded by the auto-skip budget) until
-// a DIFFERENT creative arrives, and the sound effect force-reloads
-// (video.load()) when a tap returns the same creative as the
-// previous ad.
-//
-// The per-view user share is sub-cent, so each completed view shows
-// its own amount (3 decimals, "+$0.001 earned!") while the balance
-// itself only moves in whole cents — every $0.01 reached is added to
-// the balance at once (server-side, idempotent per view session).
-// Owner order 2026-12-11 (corrected twice same day): ONE fixed icon
-// per state — 🍿 popcorn in every state before the ad completes
-// (loading / playing / idle / empty / failed), 🎬 movie clapperboard
-// on the completed ("done") state. NOT the 📺 TV. The old rotating
-// set (📺 🎬 🎥 🍿 🎞️ 📽️, one per ad watched) made the icon jump
-// suddenly when an ad finished, which looked broken. No rotation
-// anywhere now. The completed ("done") state shows 🎬 — see below.
+// Look: the approved Demo 7 look, same-to-same — white background,
+// state box 325x190 CSS px, 36px radius, strong orange glow, 48px
+// icon, 28px bold brand-orange text, big button 325x64, and the
+// Total earning pill top-right (3 decimals, $0.000 at the start,
+// growing $0.001 per completed click). Icons keep the old section's
+// rule (owner order 2026-12-12): 🍿 popcorn in every state before
+// completion (entry, counting, early return, limit), 🎬 clapperboard
+// on the won state. While the 10 seconds run, the box shows the
+// countdown ticking down live ("Wait 9s" …) so the user can see how
+// many seconds are happening; the credit rules are unchanged —
+// back before the full 10 seconds means no money, click again.
+// The per-click user share is sub-cent, so clicks accumulate in
+// millicents and whole cents reach the balance once $0.01 (10
+// clicks) has accumulated. No History rows (sub-cent rows would
+// confuse users into thinking each click pays $0.01).
 
-// The ad the section is playing: the server-minted session
-// (sessionId + per-view amount) joined with the VAST the BROWSER
-// fetched and parsed itself (videoUrl, tracking URLs, ClickThrough).
-// CLIENT-SIDE VAST FETCH (owner fix 2026-12-11): HilltopAds returns
-// different ads per requester — the old server-side fetch (bot UA +
-// server IP) handed the phone tracking URLs issued to the server's
-// session, so HilltopAds never counted the impression and Statistics
-// stayed at zero. The browser fetch carries the user's real UA/IP/
-// cookies, so the ad, its tracking URLs and the impression all
-// belong to the same real user. The tag endpoint sends
-// Access-Control-Allow-Origin: *, so the browser may fetch it.
-type WatchAd = {
-  sessionId: string;
-  adId: string;
-  videoUrl: string;
-  durationSeconds: number;
-  clickThrough: string | null;
-  impressionUrls: string[];
-  startUrls: string[];
-  completeUrls: string[];
-  perViewUserMillicents: number;
-};
+const CLICK_ADS_POPUNDER_SRC =
+  "https://accountut.com/1/d1c792e5e1d6cc240c098ef52d19a0d2";
+const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
+const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
+// Event types the pop-under script can trigger from. The guard
+// intercepts all of them so no off-button interaction in the
+// section (or anywhere else while it is open) can fire the ad.
+const CLICK_ADS_GUARDED_EVENTS = [
+  "click",
+  "touchstart",
+  "touchend",
+  "mousedown",
+  "mouseup",
+  "pointerdown",
+  "pointerup",
+] as const;
 
-// The VAST the browser fetched, before the session is joined on.
-type ParsedVastAd = {
-  adId: string;
-  videoUrl: string;
-  durationSeconds: number;
-  clickThrough: string | null;
-  impressionUrls: string[];
-  startUrls: string[];
-  completeUrls: string[];
-};
-
-function parseVastDurationText(s: string | null): number {
-  if (!s) return 0;
-  const m = s.trim().match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
-  if (!m) return 0;
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+function removeClickAdsScript() {
+  document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
 }
 
-// Minimal VAST 3.0 parse with the browser's own DOMParser (no new
-// dependency): take the first <Ad> with a Linear creative that has
-// an mp4 MediaFile. Prefer the smaller (<=854px) mp4 for phones,
-// else the first mp4 — the same picking rule the server used to
-// apply. textContent already unwraps CDATA and decodes entities.
-function parseClientVast(xml: string): ParsedVastAd | null {
-  let doc: Document;
-  try {
-    doc = new DOMParser().parseFromString(xml, "text/xml");
-  } catch {
-    return null;
-  }
-  if (doc.getElementsByTagName("parsererror").length > 0) return null;
-  const ads = Array.from(doc.getElementsByTagName("Ad"));
-  for (const adEl of ads) {
-    const adId = adEl.getAttribute("id") ?? "";
-    const linear = adEl.getElementsByTagName("Linear")[0];
-    if (!linear) continue;
-    const mp4s = Array.from(linear.getElementsByTagName("MediaFile"))
-      .map((m) => ({
-        url: (m.textContent ?? "").trim(),
-        width: Number(m.getAttribute("width") ?? 0),
-        isMp4: (m.getAttribute("type") ?? "") === "video/mp4",
-      }))
-      .filter((f) => f.isMp4 && /^https?:\/\//.test(f.url));
-    if (mp4s.length === 0) continue;
-    const picked = mp4s.find((f) => f.width > 0 && f.width <= 854) ?? mp4s[0];
-    if (!picked) continue;
-    const duration = parseVastDurationText(
-      linear.getElementsByTagName("Duration")[0]?.textContent ?? null,
-    );
-    const clickThrough =
-      (linear.getElementsByTagName("ClickThrough")[0]?.textContent ?? "").trim() || null;
-    const impressionUrls = Array.from(adEl.getElementsByTagName("Impression"))
-      .map((el) => (el.textContent ?? "").trim())
-      .filter((u) => /^https?:\/\//.test(u));
-    const track = (event: string) =>
-      Array.from(linear.getElementsByTagName("Tracking"))
-        .filter((el) => el.getAttribute("event") === event)
-        .map((el) => (el.textContent ?? "").trim())
-        .filter((u) => /^https?:\/\//.test(u));
-    return {
-      adId,
-      videoUrl: picked.url,
-      durationSeconds: duration,
-      clickThrough,
-      impressionUrls,
-      startUrls: track("start"),
-      completeUrls: track("complete"),
-    };
-  }
-  return null;
+// Arm the pop-under: guard FIRST (synchronously, before the script
+// can load and register its document listeners), then inject the
+// script so it is ready before the tap. The guard sits on <html>
+// in the bubble phase: the app's own handlers (React root, inside
+// <body>) have already run by the time an event reaches it, so
+// normal site interaction is untouched, but an event the guard
+// stops never reaches the script's document/window listeners.
+// Only events from the Click Ad button that the controller allows
+// pass through. Returns the disarm cleanup for unmount.
+function armClickAdsScript(allowButtonEvent: (event: Event) => boolean) {
+  const guard = (event: Event) => {
+    if (!allowButtonEvent(event)) event.stopPropagation();
+  };
+  for (const type of CLICK_ADS_GUARDED_EVENTS)
+    document.documentElement.addEventListener(type, guard);
+  removeClickAdsScript();
+  const script = document.createElement("script");
+  script.id = CLICK_ADS_SCRIPT_ID;
+  script.dataset.cfasync = "false";
+  script.src = CLICK_ADS_POPUNDER_SRC;
+  script.async = true;
+  document.body.appendChild(script);
+  return () => {
+    for (const type of CLICK_ADS_GUARDED_EVENTS)
+      document.documentElement.removeEventListener(type, guard);
+    removeClickAdsScript();
+  };
 }
 
-function WatchAdsSection({ token }: { token: string }) {
+type ClickAdsPhase = "entry" | "waiting" | "won" | "early" | "empty";
+
+function ClickAdsSection({ token }: { token: string }) {
   const t = useT();
   const tf = useTf();
   const queryClient = useQueryClient();
   const stats = useQuery({
-    queryKey: ["watch-ads-stats", token],
-    queryFn: () => api.getWatchAdsStats({ token }),
+    queryKey: ["click-ads-stats", token],
+    queryFn: () => api.getClickAdsStats({ token }),
   });
-  // Hourly cap (owner order 2026-12-11): how many ads the user
-  // still has this hour and when the next slot frees up. A separate
-  // lightweight call — getWatchAd mints a pending session row, so
-  // it must NOT be called just to read the count.
+  // Hourly IP cap: how many completed clicks this IP still has
+  // this hour and when the next slot frees up. A separate
+  // lightweight call — startClickAd mints a pending session row,
+  // so it must NOT be called just to read the count.
   const status = useQuery({
-    queryKey: ["watch-ads-status", token],
-    queryFn: () => api.getWatchAdsStatus({ token }),
+    queryKey: ["click-ads-status", token],
+    queryFn: () => api.getClickAdsStatus({ token }),
   });
-  // Undefined until the first status load — the count line stays
-  // hidden and the button stays enabled until then (the server
-  // still enforces the cap on getWatchAd).
-  const adsLeftThisHour = status.data?.remaining;
+  const clicksLeftThisHour = status.data?.remaining;
   const resetAtMs = status.data?.resetAtMs ?? null;
   // Live 1-second tick for the hourly-limit countdown. Only runs
   // while a reset is pending.
@@ -2257,571 +2159,359 @@ function WatchAdsSection({ token }: { token: string }) {
   }, [resetAtMs]);
   const limitMsLeft = resetAtMs === null ? 0 : Math.max(0, resetAtMs - nowMs);
   // When the countdown hits zero the hour has refreshed: refetch
-  // the status once (count back to 20) and return to the entry
-  // card. Guarded per resetAtMs so it fires exactly once.
-  const statusRefetchRef = useRef(status.refetch);
-  statusRefetchRef.current = status.refetch;
-  const limitRefetchedForRef = useRef<number | null>(null);
+  // the status once (count back to 20).
+  const refetchedForRef = useRef<number | null>(null);
   useEffect(() => {
-    if (resetAtMs !== null && limitMsLeft <= 0 && limitRefetchedForRef.current !== resetAtMs) {
-      limitRefetchedForRef.current = resetAtMs;
-      void statusRefetchRef.current();
-      setPhase("idle");
-      setError(null);
+    if (
+      resetAtMs !== null &&
+      Date.now() >= resetAtMs &&
+      refetchedForRef.current !== resetAtMs
+    ) {
+      refetchedForRef.current = resetAtMs;
+      void queryClient.invalidateQueries({ queryKey: ["click-ads-status", token] });
     }
-  }, [resetAtMs, limitMsLeft]);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [phase, setPhase] = useState<"idle" | "loading" | "playing" | "done" | "empty" | "failed">("idle");
-  const [ad, setAd] = useState<WatchAd | null>(null);
-  // True once the current ad's video has its first frame. Until then
-  // the white loading state covers the video area (see black-screen
-  // note above) — never show a bare, frameless <video> to the user.
-  const [videoReady, setVideoReady] = useState(false);
-  // Seconds left in the current ad (video duration minus
-  // currentTime). Drives the "Ad ends in Xs" countdown in the
-  // fullscreen overlay and the X button, which only appears in the
-  // last 2 seconds. Null until the video metadata loads.
-  const [remaining, setRemaining] = useState<number | null>(null);
-  const [lastEarnedMillicents, setLastEarnedMillicents] = useState(0);
+  }, [nowMs, resetAtMs, queryClient, token]);
+
+  const [phase, setPhase] = useState<ClickAdsPhase>("entry");
+  // Visible 10-second countdown (owner order 2026-12-12): when the
+  // click starts, the box counts the seconds down live so the user
+  // can see how many seconds are happening. Display only — the
+  // server's 10-second floor still decides the credit.
+  const [waitEndsAtMs, setWaitEndsAtMs] = useState<number | null>(null);
+  const [waitNowMs, setWaitNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (phase !== "waiting") return;
+    setWaitNowMs(Date.now());
+    const id = setInterval(() => setWaitNowMs(Date.now()), 200);
+    return () => clearInterval(id);
+  }, [phase]);
+  const waitSecondsLeft =
+    waitEndsAtMs === null
+      ? 10
+      : Math.max(0, Math.ceil((waitEndsAtMs - waitNowMs) / 1000));
   const [error, setError] = useState<string | null>(null);
-  const trackedRef = useRef<string | null>(null);
-  // Persistent Image beacons (impression fix, owner order
-  // 2026-12-11): a throwaway `new Image()` can be
-  // garbage-collected before its request completes, aborting the
-  // pixel. Keeping the objects in a ref keeps the requests alive.
-  const pixelImgsRef = useRef<HTMLImageElement[]>([]);
-  const completedRef = useRef<string | null>(null);
-  // Black-creative auto-skip (see note above): consecutive
-  // near-black frame samples for the current ad, and how many ads
-  // were auto-skipped for the user's current tap.
-  const blackStreakRef = useRef(0);
-  const autoSkipsRef = useRef(0);
-  // URL of the creative that was just auto-skipped (black). The
-  // replacement fetch must NOT return this same URL (see watch()).
-  const skippedUrlRef = useRef<string | null>(null);
-  // URL of the ad the sound effect last (re)loaded for — used to
-  // spot the same creative coming back (see the effect below).
-  const prevVideoUrlRef = useRef<string | null>(null);
+  const [lastEarnedMillicents, setLastEarnedMillicents] = useState(0);
+  const amountRef = useRef(0);
+  const completingRef = useRef(false);
+  const autoTimerRef = useRef<number | null>(null);
+  const perClickMillicents = stats.data?.perClickUserMillicents ?? 0;
+  // One in-progress click. The tap starts it synchronously (pop-
+  // under fires from the same tap, countdown starts at the tap);
+  // the server mint runs in parallel and reconciles into this
+  // record when it resolves.
+  type ActiveClick = {
+    id: number;
+    startedAtMs: number;
+    left: boolean;
+    sessionId: string | null;
+    mint: Promise<ApiResponse<typeof api, "startClickAd"> | null> | null;
+    mintError: unknown;
+  };
+  const activeClickRef = useRef<ActiveClick | null>(null);
+  const clickSeqRef = useRef(0);
+  // Event types of the current tap sequence already let through
+  // the guard (pointerdown -> touchend -> click …): each type
+  // passes once per tap, so repeat taps while counting are stopped
+  // before they can re-fire the pop-under.
+  const passedButtonEventsRef = useRef<Set<string>>(new Set());
+  const clicksLeftRef = useRef<number | undefined>(undefined);
+  clicksLeftRef.current = clicksLeftThisHour;
+  const rewardsKnownOffRef = useRef(false);
+  rewardsKnownOffRef.current = stats.data !== undefined && perClickMillicents <= 0;
 
-  const perViewMillicents = stats.data?.perViewUserMillicents ?? 0;
-  const icon = "🍿";
-
-  // The ad plays in a FULLSCREEN overlay (fixed inset-0, black) —
-  // never embedded in the page. The overlay is open while an ad is
-  // being fetched or playing; it closes when the ad completes (or
-  // the user taps the X in the last 2 seconds), when there are no
-  // ads, or when the video fails to load — in those last two cases
-  // the section shows the empty/failed card instead.
-  const overlayOpen = phase === "loading" || phase === "playing";
-  // X appears only in the last 2 seconds of the ad (never when the
-  // duration is unknown — then the ad simply ends and the overlay
-  // closes on its own). No close before that: closing early would
-  // skip the watch, so there is no credit for it.
-  const showClose = phase === "playing" && videoReady && remaining !== null && remaining <= 2;
-  // White loading cover (black-screen fix) inside the fullscreen
-  // overlay: while the ad is being fetched, and until the video's
-  // first frame arrives — never a bare black video box.
-  const showLoadingCover = phase === "loading" || (phase === "playing" && ad !== null && !videoReady);
-
-  // Fire VAST tracking pixels redundantly via Image + fetch +
-  // sendBeacon (owner order 2026-12-11 — HilltopAds only counts an
-  // impression when the user taps the video: the single background
-  // Image beacon is a third-party request without their session
-  // cookie, so it is not counted. Redundancy maximises the chance
-  // the request reaches them and is logged). Best-effort: a blocked
-  // pixel must never break the reward flow.
-  const fireUrls = (urls: string[]) => {
-    for (const u of urls) {
-      try {
-        const img = new Image();
-        pixelImgsRef.current.push(img);
-        img.src = u;
-      } catch {
-        // best-effort
-      }
-      try {
-        void fetch(u, { mode: "no-cors", credentials: "include", keepalive: true }).catch(() => undefined);
-      } catch {
-        // best-effort
-      }
-      try {
-        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-          navigator.sendBeacon(u);
-        }
-      } catch {
-        // best-effort
-      }
+  // Guard decision for the armed pop-under script: only the Click
+  // Ad button's own events may reach it, only in an allowed state
+  // (not while counting past the tap sequence, not at the hourly
+  // limit, not when rewards are known off in Admin).
+  const allowButtonEventRef = useRef((event: Event): boolean => {
+    const target = event.target;
+    if (
+      !(target instanceof Element) ||
+      !target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`)
+    )
+      return false;
+    const active = activeClickRef.current;
+    if (active) {
+      // The tap sequence itself: let each event type through once
+      // in the first moments after the tap so the script receives
+      // the tap that started the click; block everything after.
+      if (Date.now() - active.startedAtMs > 2000) return false;
+      if (passedButtonEventsRef.current.has(event.type)) return false;
+      passedButtonEventsRef.current.add(event.type);
+      return true;
     }
+    if (clicksLeftRef.current === 0) return false;
+    if (rewardsKnownOffRef.current) return false;
+    return true;
+  });
+
+  // Preload/arm on mount so the tap opens the ad directly; disarm
+  // (guard + script element) on unmount.
+  useEffect(
+    () => armClickAdsScript((event) => allowButtonEventRef.current(event)),
+    [],
+  );
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["click-ads-stats", token] });
+    void queryClient.invalidateQueries({ queryKey: ["click-ads-status", token] });
   };
 
-  // Fetch one fresh ad: mint a session on the server (which hands
-  // back the VAST tag URL), then fetch + parse the VAST tag IN THIS
-  // BROWSER — see the client-side fetch note on WatchAd. Returns
-  // null when the server has no ad to hand out (rewards off in
-  // Admin). Throws when the tag fetch or the parse fails.
-  const fetchAd = async (): Promise<WatchAd | null> => {
-    const session = await api.getWatchAd({ token });
-    // Keep the hourly-limit state fresh even when no ad is handed
-    // out (limit reached or rewards off) — the status query would
-    // otherwise lag behind the server's count.
-    queryClient.setQueryData(["watch-ads-status", token], {
-      remaining: session.remaining,
-      resetAtMs: session.resetAtMs,
-    });
-    if (!session.available) return null;
-    const res = await fetch(session.vastTagUrl, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error("Could not load the ad — please try again.");
-    const vast = parseClientVast(await res.text());
-    if (!vast) throw new Error("Could not load the ad — please try again.");
-    return {
-      ...vast,
-      sessionId: session.sessionId,
-      perViewUserMillicents: session.perViewUserMillicents,
-    };
-  };
-
-  const watch = async () => {
-    setError(null);
-    setRemaining(null);
-    setVideoReady(false);
-    setPhase("loading");
+  // Finish the current click: reconcile with the parallel mint
+  // first (it may still be in flight if the user returned fast),
+  // then the server decides — credited (10+ seconds away),
+  // tooEarly (back sooner, no credit), or limitReached (the IP's
+  // 20 for this hour are used up). A refused/failed mint credits
+  // nothing and lands on the limit/empty/error state.
+  const finishClick = async () => {
+    const active = activeClickRef.current;
+    if (!active || completingRef.current) return;
+    completingRef.current = true;
+    if (autoTimerRef.current !== null) {
+      window.clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
     try {
-      let next = await fetchAd();
-      // DUPLICATE CREATIVE (2026-12-11, found by verify): the VAST
-      // tag has a small pool, so the replacement fetch can return
-      // the SAME video URL as the creative just skipped. The
-      // video element is persistent — setting src to the same URL
-      // does NOT reload it, so the loading cover would stick and
-      // the black creative would play to the end and get credited
-      // under the new session. So: if this fetch was an auto-skip
-      // replacement (skippedUrlRef set) and it returns that same
-      // URL, fetch again (bounded by the auto-skip budget). If the
-      // tag only ever returns the same one, show "No ads right
-      // now" instead of replaying black.
-      while (next && skippedUrlRef.current && next.videoUrl === skippedUrlRef.current) {
-        if (autoSkipsRef.current >= 2) {
-          skippedUrlRef.current = null;
-          setAd(null);
-          setPhase("empty");
-          return;
+      const session = active.mint ? await active.mint : null;
+      if (activeClickRef.current !== active) return;
+      if (!session?.available) {
+        activeClickRef.current = null;
+        setWaitEndsAtMs(null);
+        if (active.mintError) {
+          setError(
+            active.mintError instanceof Error
+              ? active.mintError.message
+              : "Something went wrong.",
+          );
+          setPhase("entry");
+        } else {
+          // Limit reached shows the timer state; rewards off shows
+          // the empty card. No credit either way.
+          setPhase(session && session.remaining <= 0 ? "entry" : "empty");
         }
-        autoSkipsRef.current += 1;
-        next = await fetchAd();
-      }
-      if (!next) {
-        setAd(null);
-        // Limit reached (not "no ads"): stay on the entry card so
-        // the countdown + disabled button show, instead of the
-        // "No ads right now" card. The status cache was just
-        // updated in fetchAd, so this reads the fresh count.
-        const s = queryClient.getQueryData<{ remaining: number; resetAtMs: number | null }>([
-          "watch-ads-status",
-          token,
-        ]);
-        setPhase(s?.remaining === 0 ? "idle" : "empty");
-        skippedUrlRef.current = null;
+        refresh();
         return;
       }
-      skippedUrlRef.current = null;
-      trackedRef.current = null;
-      completedRef.current = null;
-      setAd(next);
-      setPhase("playing");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
-      setPhase("failed");
-    }
-  };
-
-  // Explicit user tap (Watch next ad / Try next ad / Try again):
-  // a fresh tap resets the auto-skip budget — and gesture-unlocks
-  // the video element for sound (see unlockVideo above).
-  const watchFresh = () => {
-    // Hourly cap reached: the button is disabled too, but guard
-    // here as well so a stale enabled button cannot start an ad.
-    if (adsLeftThisHour === 0) return;
-    autoSkipsRef.current = 0;
-    skippedUrlRef.current = null;
-    unlockVideo();
-    void watch();
-  };
-
-  // ENTRY (Demo 7 look, owner order 2026-12-11 — replaces direct-play):
-  // the section opens on the entry card — 🍿 + "Watch an ad to
-  // earn $0.001" + a big "Watch Ad" button — and the first ad
-  // starts on THAT tap. No ad is fetched on mount. The tap also
-  // gesture-unlocks the video element for sound (see unlockVideo),
-  // so the first ad's sound is reliable on iOS too.
-
-  // Black-creative auto-skip: while an ad is playing with its first
-  // frame up, sample the frame every 2s (first sample 1.5s in). A
-  // frame is "black" when its average luma is under 10/255 — the
-  // fake-player creative measures ~3. Three black samples in a row
-  // (~6s of pure black) means the creative itself is a black
-  // screen, so load a fresh ad instead of making the user watch
-  // black. After 2 auto-skips for one tap, stop at "No ads right
-  // now" rather than looping forever. Sampling that throws (e.g.
-  // CORS) fails open — the ad just plays normally.
-  useEffect(() => {
-    if (phase !== "playing" || !videoReady || !ad) return;
-    blackStreakRef.current = 0;
-    const sample = () => {
-      const v = videoRef.current;
-      if (!v || v.paused || v.readyState < 2) return;
-      let luma: number | null = null;
-      try {
-        const c = document.createElement("canvas");
-        c.width = 32;
-        c.height = 18;
-        const ctx = c.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return;
-        ctx.drawImage(v, 0, 0, 32, 18);
-        const d = ctx.getImageData(0, 0, 32, 18).data;
-        let sum = 0;
-        for (let i = 0; i < d.length; i += 4) sum += ((d[i] ?? 0) + (d[i + 1] ?? 0) + (d[i + 2] ?? 0)) / 3;
-        luma = sum / (d.length / 4);
-      } catch {
-        return;
-      }
-      if (luma !== null && luma < 10) {
-        blackStreakRef.current += 1;
-        if (blackStreakRef.current >= 3) {
-          blackStreakRef.current = 0;
-          if (autoSkipsRef.current >= 2) {
-            autoSkipsRef.current = 0;
-            setAd(null);
-            setPhase("empty");
-          } else {
-            autoSkipsRef.current += 1;
-            // Remember the black creative's URL: the replacement
-            // fetch must not return this same URL (see watch()).
-            skippedUrlRef.current = ad?.videoUrl ?? null;
-            void watch();
-          }
-        }
-      } else {
-        blackStreakRef.current = 0;
-      }
-    };
-    const t1 = window.setTimeout(sample, 1500);
-    const iv = window.setInterval(sample, 2000);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearInterval(iv);
-    };
-    // watch is intentionally not a dep: the effect re-runs on every
-    // phase/videoReady/ad change, which is when a fresh watch starts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, videoReady, ad]);
-
-  // SOUND ON (owner order 2026-12-11): the ad plays WITH sound —
-  // no mute button, no "Sound off" text anywhere. Sound is
-  // attempted first, always. If the browser blocks autoplay WITH
-  // sound (iOS Safari does this after an async fetch — the play()
-  // promise rejects), fall back to muted playback SILENTLY so the
-  // ad still plays and credits; nothing about the fallback is
-  // shown to the user. dataset.soundAttempt records which path
-  // fired (verify only — invisible).
-  useEffect(() => {
-    if (phase !== "playing" || !ad) return;
-    const v = videoRef.current;
-    if (!v) return;
-    // SAME CREATIVE AGAIN (user tap returning the same URL as the
-    // previous ad): the src attribute is unchanged, so the video
-    // would NOT reload on its own — play() would restart the old
-    // (ended) video but loadeddata would never fire, leaving the
-    // loading cover stuck. Force a reload so playback restarts
-    // from 0 and the first frame arrives. The sessionId guard
-    // keeps this to once per ad (the effect can re-run).
-    if (v.dataset.loadedFor !== ad.sessionId) {
-      if (prevVideoUrlRef.current === ad.videoUrl) v.load();
-      prevVideoUrlRef.current = ad.videoUrl;
-      v.dataset.loadedFor = ad.sessionId;
-    }
-    v.muted = false;
-    v.dataset.soundAttempt = "unmuted";
-    const p = v.play();
-    if (p) {
-      p.catch(() => {
-        v.muted = true;
-        v.dataset.soundAttempt = "muted-fallback";
-        void v.play();
+      const res = await api.completeClickAd({
+        token,
+        sessionId: session.sessionId,
       });
-    }
-    // Runs when a fresh ad mounts (phase/ad change).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, ad]);
-
-  // GESTURE UNLOCK (iOS/Safari sound-on, owner order 2026-12-11):
-  // the video element is persistent, so a tap can unlock it IN
-  // the gesture handler — play it muted right here. The
-  // sound-attempt effect above then unmutes it when the fresh ad
-  // loads, and iOS keeps the sound. (Every ad here has a tap
-  // before it — "Watch Ad" for the first ad, "Watch next ad"
-  // after each one — so the gesture unlock always runs.)
-  const unlockVideo = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.dataset.gestureUnlock = "1";
-    v.muted = true;
-    const p = v.play();
-    if (p) p.catch(() => undefined);
-  };
-
-  // Fire the VAST impression + start pixels for the current ad.
-  // Idempotent per session (trackedRef): the earliest of (first
-  // frame loaded, playback started) fires them, the other is a
-  // no-op — so a slow-to-start video still sends its impression at
-  // load instead of waiting for `playing`. `playing` (not `play`)
-  // is the play-side trigger: `play` fires the moment play() is
-  // called, even if the resource then fails to load, which would
-  // count a view that never played (a failed CDN would look like
-  // an impression). `playing` only fires once playback has really
-  // begun.
-  const fireImpression = () => {
-    if (!ad || trackedRef.current === ad.sessionId) return;
-    trackedRef.current = ad.sessionId;
-    fireUrls(ad.impressionUrls);
-    fireUrls(ad.startUrls);
-  };
-
-  const onPlaying = () => {
-    fireImpression();
-  };
-
-  // Shared completion path: the video ending naturally AND the X
-  // button in the last 2 seconds both run this. Idempotent per
-  // session (completedRef) — the reward is credited exactly once.
-  // The overlay closes as soon as the credit lands (phase "done").
-  const completeAd = async () => {
-    if (!ad || completedRef.current === ad.sessionId) return;
-    completedRef.current = ad.sessionId;
-    fireUrls(ad.completeUrls);
-    try {
-      const r = await api.completeWatchAd({ token, sessionId: ad.sessionId });
-      if (r.limitReached) {
-        // Hourly cap was hit by a race (another session completed
-        // first): no credit for this view. Refresh the limit state
-        // so the countdown + disabled button show, and stay on the
-        // entry card — never show "+$0.001 earned!" for it.
-        void queryClient.invalidateQueries({ queryKey: ["watch-ads-status", token] });
-        void queryClient.invalidateQueries({ queryKey: ["watch-ads-stats", token] });
-        setError("You've reached 20 ads this hour — try again later.");
-        setPhase("idle");
-        return;
+      if (activeClickRef.current !== active) return;
+      activeClickRef.current = null;
+      setWaitEndsAtMs(null);
+      if (res.credited || res.alreadyCredited) {
+        setLastEarnedMillicents(amountRef.current);
+        setPhase("won");
+      } else if (res.tooEarly) {
+        setPhase("early");
+      } else {
+        // limitReached — the count line + timer show the state.
+        setPhase("entry");
       }
-      setLastEarnedMillicents(ad.perViewUserMillicents);
-      void queryClient.invalidateQueries({ queryKey: ["watch-ads-stats", token] });
-      void queryClient.invalidateQueries({ queryKey: ["watch-ads-status", token] });
-      void queryClient.invalidateQueries({ queryKey: ["me", token] });
-      void queryClient.invalidateQueries({ queryKey: ["history", token] });
-      setPhase("done");
+      refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
-      setPhase("failed");
+      if (activeClickRef.current === active) {
+        activeClickRef.current = null;
+        setWaitEndsAtMs(null);
+        setError(e instanceof Error ? e.message : "Something went wrong.");
+        setPhase("entry");
+        refresh();
+      }
+    } finally {
+      completingRef.current = false;
     }
   };
+  const finishRef = useRef(finishClick);
+  finishRef.current = finishClick;
 
-  const onEnded = () => {
-    void completeAd();
-  };
+  // Return detection: leaving (tab hidden / window blurred) arms
+  // the return; coming back (visible / focused) finishes the
+  // click. Tracked on the active click record, not the session id,
+  // because the parallel mint may not have resolved yet when the
+  // pop-under tab takes focus. Cleanup clears the auto timer when
+  // the section unmounts (script/guard disarm is the arm effect).
+  useEffect(() => {
+    const onVisibility = () => {
+      const active = activeClickRef.current;
+      if (!active) return;
+      if (document.visibilityState === "hidden") {
+        active.left = true;
+      } else if (document.visibilityState === "visible" && active.left) {
+        void finishRef.current();
+      }
+    };
+    const onBlur = () => {
+      const active = activeClickRef.current;
+      if (active) active.left = true;
+    };
+    const onFocus = () => {
+      const active = activeClickRef.current;
+      if (active && active.left) void finishRef.current();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      if (autoTimerRef.current !== null)
+        window.clearTimeout(autoTimerRef.current);
+    };
+  }, []);
 
-  const onTimeUpdate = (v: HTMLVideoElement) => {
-    if (v.duration > 0) {
-      setRemaining(Math.max(0, Math.round(v.duration - v.currentTime)));
+  // DIRECT OPEN: synchronous tap handler. The armed pop-under
+  // receives this same tap (guard lets the button's tap sequence
+  // through) and opens the ad immediately — nothing is awaited
+  // first. The countdown starts at the tap moment and the server
+  // mint runs in parallel, reconciling into the active record.
+  // Started on pointerdown so the click record exists before the
+  // script's touchend/click trigger; the click handler is the
+  // keyboard fallback and dedupes on the active record.
+  const startClick = () => {
+    if (activeClickRef.current || phase === "waiting") return;
+    if (clicksLeftThisHour === 0) return;
+    setError(null);
+    if (stats.data !== undefined && perClickMillicents <= 0) {
+      // Rewards off in Admin: no pop-under (guard blocks it too),
+      // show the empty card and refresh in case they were turned
+      // back on.
+      setPhase("empty");
+      refresh();
+      return;
     }
+    const startedAtMs = Date.now();
+    const active: ActiveClick = {
+      id: ++clickSeqRef.current,
+      startedAtMs,
+      left: false,
+      sessionId: null,
+      mint: null,
+      mintError: null,
+    };
+    activeClickRef.current = active;
+    passedButtonEventsRef.current = new Set();
+    amountRef.current = perClickMillicents;
+    setWaitEndsAtMs(startedAtMs + 10000);
+    setWaitNowMs(startedAtMs);
+    setPhase("waiting");
+    // If the user never leaves this tab (pop-under opened behind
+    // it), the 10 seconds still run: finish on time so nobody is
+    // stuck on the counting card. 10.2s from the tap keeps the
+    // client just past the server's 10s floor.
+    autoTimerRef.current = window.setTimeout(() => {
+      void finishRef.current();
+    }, 10200);
+    // Parallel mint — never blocks the ad opening.
+    active.mint = (async () => {
+      try {
+        const session = await api.startClickAd({ token });
+        if (activeClickRef.current !== active) return session;
+        if (session.available) {
+          active.sessionId = session.sessionId;
+          amountRef.current = session.perClickUserMillicents;
+        } else if (!completingRef.current) {
+          // Refused (limit race / rewards off): end the click
+          // gracefully with no credit. If finishClick is already
+          // reconciling, it handles the refusal instead.
+          if (autoTimerRef.current !== null) {
+            window.clearTimeout(autoTimerRef.current);
+            autoTimerRef.current = null;
+          }
+          activeClickRef.current = null;
+          setWaitEndsAtMs(null);
+          setPhase(session.remaining <= 0 ? "entry" : "empty");
+          refresh();
+        }
+        return session;
+      } catch (e) {
+        active.mintError = e;
+        if (activeClickRef.current === active && !completingRef.current) {
+          if (autoTimerRef.current !== null) {
+            window.clearTimeout(autoTimerRef.current);
+            autoTimerRef.current = null;
+          }
+          activeClickRef.current = null;
+          setWaitEndsAtMs(null);
+          setError(e instanceof Error ? e.message : "Something went wrong.");
+          setPhase("entry");
+          refresh();
+        }
+        return null;
+      }
+    })();
   };
 
   return (
     <div className="mx-[-12px] -mt-4 flex min-h-[calc(100dvh-180px)] flex-col px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
       {/* Header row — title left, Total earning pill right (Demo 7
-          look, owner order 2026-12-11: the pill is the ONLY place
-          the total shows; it was a big section below the card
-          before, and the owner said it looked bad there — "kahin
-          aur lagao" — so it moved up here, small, top-right). */}
+          look: the pill is the ONLY place the total shows). */}
       <div className="flex items-start justify-between gap-3">
-        <h1 className="font-display text-[38px] font-bold leading-tight">{t("Watch Ads")}</h1>
+        <h1 className="font-display text-[38px] font-bold leading-tight">{t("Click Ads")}</h1>
         <div className="mt-1 shrink-0 rounded-2xl bg-white px-3 py-2 text-center shadow-[0_8px_20px_rgba(255,141,50,0.28)] ring-1 ring-[#ffe3c2]">
           <p className="text-xs font-medium text-[var(--dim)]">{t("Total earning")}</p>
           <p className="font-display text-sm font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
         </div>
       </div>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        {t("Earn")} {fmtMillicents(perViewMillicents)} {t("per ad you watch")}
+        {t("Earn")} {fmtMillicents(perClickMillicents)} {t("per click")}
       </p>
-      {/* Hourly cap (owner order 2026-12-11): ads left this hour,
-          or the countdown until the next 20 when the hour is used
-          up. Ticks every second while the timer runs. */}
-      {adsLeftThisHour !== undefined && (
+      {/* Hourly IP cap: clicks left this hour, or the countdown
+          until the next 20 when the hour is used up. Ticks every
+          second while the timer runs. */}
+      {clicksLeftThisHour !== undefined && (
         <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
-          {adsLeftThisHour > 0
-            ? tf("{0} ads left this hour", adsLeftThisHour)
+          {clicksLeftThisHour > 0
+            ? tf("{0} clicks left this hour", clicksLeftThisHour)
             : resetAtMs !== null
               ? `⏳ ${t("Come back in")} ${formatCountdown(limitMsLeft)}`
-              : t("No ads left this hour")}
+              : t("No clicks left this hour")}
         </p>
       )}
 
       {/* State box — ONE box, same size and place in every state
-          (Demo 7 look, owner order 2026-12-11, "same to same": the
-          box is vertically centred in the free space, extra-rounded,
-          white, with the thick warm orange glow; only the icon and
-          the text change between states. The box is 325x190 CSS
-          (650x380 at 2x) with a 36px radius and a 48px icon, the
-          text is 28px bold brand orange — measured off the approved
-          Demo 7 picture, not guessed. While an ad is loading or
-          playing the fullscreen overlay covers the screen, so the
-          idle content behind it never shows. */}
+          (Demo 7 look, "same to same"): 325x190 CSS px, 36px
+          radius, white, thick warm orange glow, 48px icon, 28px
+          bold brand-orange text. Only the text changes. */}
       <div className="flex flex-1 items-center justify-center py-6">
         <div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
-          {phase === "done" ? (
-            <>
-              <span className="text-[48px] leading-none" aria-hidden="true">🎬</span>
-              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
-                +{fmtMillicents(lastEarnedMillicents)} {t("earned!")}
-              </p>
-            </>
-          ) : phase === "empty" ? (
-            <>
-              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
-              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">{t("No ads right now")}</p>
-            </>
-          ) : phase === "failed" ? (
-            <>
-              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
-              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">{t("This ad couldn't load")}</p>
-            </>
-          ) : (
-            <>
-              <span className="text-[48px] leading-none" aria-hidden="true">{icon}</span>
-              <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
-                {t("Watch an ad to earn")} {fmtMillicents(perViewMillicents)}
-              </p>
-            </>
-          )}
+          <span className="text-[48px] leading-none" aria-hidden="true">{phase === "won" ? "🎬" : "🍿"}</span>
+          <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
+            {phase === "won"
+              ? `${t("You won")} ${fmtMillicents(lastEarnedMillicents)}`
+              : phase === "early"
+                ? t("You came back from the ad, click again")
+                : phase === "empty"
+                  ? t("No ads right now")
+                  : phase === "waiting"
+                    ? `${t("Wait")} ${waitSecondsLeft}s`
+                    : `${t("Click an ad to earn")} ${fmtMillicents(perClickMillicents)}`}
+          </p>
         </div>
       </div>
       {error && (
         <p role="alert" className="mb-3 text-center text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
 
-      {/* Big button below the box — full width, same 325px as the
-          box, 64px tall (owner order 2026-12-11: thinner button),
-          brand orange, rounded-full (Demo 7 look).
-          Its label is the only thing that changes with the state:
-          "Watch Ad" on the entry card, "Watch next ad" after an
-          ad completes, "Try again" / "Try next ad" on the empty
-          and failed cards. Every tap is a fresh tap (watchFresh):
-          it resets the auto-skip budget, gesture-unlocks the video
-          for sound, and fetches the next ad — which then opens
-          fullscreen like a new page. */}
+      {/* Big button below the box — same 325px as the box, 64px
+          tall, brand orange, rounded-full (Demo 7 look). Its label
+          is the only thing that changes with the state. */}
       <button
         type="button"
-        onClick={() => watchFresh()}
-        disabled={adsLeftThisHour === 0}
+        data-tapone-click-ads-button=""
+        onPointerDown={startClick}
+        onClick={startClick}
+        disabled={clicksLeftThisHour === 0 || phase === "waiting"}
         className="mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {phase === "done"
-          ? t("Watch next ad")
+        {phase === "won"
+          ? t("Click next ad")
           : phase === "empty"
             ? t("Try again")
-            : phase === "failed"
-              ? t("Try next ad")
-              : t("Watch Ad")}
+            : phase === "waiting"
+              ? `${t("Wait")} ${waitSecondsLeft}s`
+              : t("Click Ad")}
       </button>
-
-      {/* FULLSCREEN AD OVERLAY (owner order 2026-12-11): the ad
-          plays here — fixed inset-0, black background, video fills
-          the whole screen like a new page — never embedded in the
-          section. No Fullscreen API: a fixed overlay works on every
-          device. The video plays WITH sound (muted fallback only
-          if the browser blocks sound autoplay) and fills the whole
-          screen with object-cover — no black bars. The countdown
-          sits on top the whole ad; the X button appears only in
-          the last 2 seconds. NO progress bar, NO "Advertiser site"
-          link, NO mute button in this overlay. */}
-      {/* The overlay — and its <video> — stay mounted even when
-          closed (display:none), so the video element is persistent:
-          a tap can gesture-unlock it (see unlockVideo), and the
-          same element plays every ad (no remount per ad). When
-          closed nothing shows. */}
-      <div
-        className={`fixed inset-0 z-50 flex flex-col bg-black ${overlayOpen ? "" : "hidden"}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("Watch ad")}
-      >
-          <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
-            {remaining !== null ? (
-              <span className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white">
-                {tf("Ad ends in {0}s", remaining)}
-              </span>
-            ) : (
-              <span />
-            )}
-            {showClose && (
-              <button
-                type="button"
-                aria-label={t("Close ad")}
-                onClick={() => void completeAd()}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-base font-bold leading-none text-white"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-
-          <div className="relative min-h-0 flex-1 bg-black">
-            {/* Persistent video element (no key, no conditional
-                mount): the SAME element plays every ad, so a tap
-                can gesture-unlock it for sound (see unlockVideo).
-                src is empty until an ad loads. */}
-            <video
-              ref={videoRef}
-              src={ad?.videoUrl}
-              crossOrigin="anonymous"
-              className="h-full w-full bg-black object-cover"
-              preload="auto"
-              playsInline
-              autoPlay
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                if (v.duration > 0) setRemaining(Math.max(0, Math.round(v.duration)));
-              }}
-              onLoadedData={() => { setVideoReady(true); fireImpression(); }}
-              onCanPlay={() => { setVideoReady(true); fireImpression(); }}
-              onError={() => {
-                // The video file failed to load (slow/blocked CDN):
-                // show a clean retry state, never a dead black box.
-                setVideoReady(false);
-                setPhase("failed");
-              }}
-              onPlaying={onPlaying}
-              onTimeUpdate={(e) => onTimeUpdate(e.currentTarget)}
-              onSeeked={(e) => onTimeUpdate(e.currentTarget)}
-              onEnded={onEnded}
-              onClick={() => {
-                // CLICKTHROUGH (owner order 2026-12-11): tapping the
-                // video opens the advertiser's site (the VAST
-                // ClickThrough URL) in a new tab. Null ClickThrough
-                // = no-op. The tap never pauses, completes or
-                // credits the ad — credit stays on video end or the
-                // X in the last 2 seconds.
-                const url = ad?.clickThrough;
-                if (url) window.open(url, "_blank", "noopener");
-              }}
-            />
-            {showLoadingCover && (
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white px-4 text-center">
-                <span className="text-5xl leading-none" aria-hidden="true">🍿</span>
-                <p className="text-sm font-medium text-[var(--dim)]">{t("Loading ad…")}</p>
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--border)] border-t-[#f77419]" aria-hidden="true" />
-              </div>
-            )}
-          </div>
-        </div>
     </div>
   );
 }

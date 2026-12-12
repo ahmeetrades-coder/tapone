@@ -80,17 +80,17 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   admin_password: "tapone-admin-2026",
   min_withdraw_cents: "500",
   user_share_pct: "70",
-  // Watch Ads (owner order 2026-12-10, HilltopAds VAST): the GROSS
-  // value of ONE completed video view, in MILLICENTS (thousandths of
-  // a cent). Default 200 = $0.002 gross per view; the user keeps 50%
-  // ($0.001) and TapOne keeps 50%. PLACEHOLDER — VAST sends no price,
-  // so this is an Admin-set value the owner must confirm: at real
-  // video-ad rates the per-view value is sub-cent, which is why
-  // views accumulate in millicents and only whole cents ever reach
-  // the balance (see watch_ad_views / users.watch_ads_paid_cents).
-  // 0 disables Watch Ads rewards (the section still opens, but no
-  // view earns anything).
-  watch_ads_gross_millicents: "200",
+  // Click Ads (owner order 2026-12-12, Adsterra pop-under): the
+  // GROSS value of ONE completed click, in MILLICENTS (thousandths
+  // of a cent). Default 200 = $0.002 gross per click; the user
+  // keeps 50% ($0.001) and TapOne keeps 50%. The pop-under network
+  // sends no per-click price, so this is an Admin-set value: the
+  // per-click share is sub-cent, which is why clicks accumulate in
+  // millicents and only whole cents ever reach the balance (see
+  // click_ad_clicks / users.click_ads_paid_cents). 0 disables
+  // Click Ads rewards (the section still opens, but no click earns
+  // anything).
+  click_ads_gross_millicents: "200",
   // Affiliate commissions (owner order 2026-11-28 — withdrawal-based,
   // REPLACES the old 8%-of-earnings model): affiliate_earning_pct is
   // the inviter's % of an invitee's FIRST approved withdrawal
@@ -438,7 +438,7 @@ const SITE_CONTROL_TABS: { id: string; label: string; canHide: boolean }[] = [
   { id: "surveys", label: "Surveys", canHide: true },
   { id: "playtime", label: "Playtime", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
-  { id: "watch-ads", label: "Watch Ads", canHide: true },
+  { id: "click-ads", label: "Click Ads", canHide: true },
   { id: "level", label: "Level & Privileges", canHide: true },
   { id: "cashout", label: "Live Cashout", canHide: true },
   { id: "contest", label: "Daily Contest", canHide: true },
@@ -6783,129 +6783,127 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 
 // ------------------------------------------------------------------ actions
 
-// ------------------------------------------------------- Watch Ads
+// ------------------------------------------------------- Click Ads
 //
-// Watch Ads (owner order 2026-12-10): the user watches ONE HilltopAds
-// VAST video ad at a time inside the Watch Ads section and is paid
-// for each completed view — 50% of the gross value to the user, 50%
-// kept by TapOne. VAST is a one-ad-per-request protocol: the tag
-// below returns ONE video ad (XML + video file + tracking), never a
-// list of ads with titles/prices and never a per-ad icon — so the
-// gross value per view is an Admin setting
-// (watch_ads_gross_millicents), NOT a number from the network, and
-// the card icon is auto-assigned by TapOne from a fixed set
-// (client-side, rotating per ad).
+// Click Ads (owner order 2026-12-12, replaces the old video-ad
+// section): the user taps "Click Ad", an Adsterra pop-under opens
+// the advertiser in a new tab, and the user must stay away for
+// 10 seconds. Returning after 10+ seconds credits 50% of the
+// gross value ($0.001 at the default $0.002 gross); returning
+// sooner credits nothing. The ad never opens on its own — only
+// on the button tap (the client injects the pop-under script
+// only on that tap and removes it when the click finishes).
 //
-// The VAST tag is fetched SERVER-side (fetch with no Origin header):
-// a browser fetch sends Origin and the tag endpoint answers 404 to
-// that (verified 2026-12-10), so the client cannot fetch the tag
-// itself. Consequence to be honest about: the ad HilltopAds returns
-// is matched to the SERVER's region/IP (FadeHost), not the user's
-// own IP — the video file, impression and tracking pixels still
-// load in the user's browser. The signed media URL in the VAST
-// response expires, so the tag is fetched fresh for EVERY view and
-// the client starts playback at once.
+// LIMIT: at most 20 COMPLETED clicks per IP per rolling 1-hour
+// window — counted by IP, not account, so the same WiFi/IP shares
+// the same 20 even across accounts (deliberate, owner-confirmed).
+// Only credited clicks count. The IP comes from the standalone
+// server's request (forwarded headers / socket address, threaded
+// through ctx.clientIp in server.ts); when no IP is available the
+// bucket falls back to the account, so the cap still applies
+// per user instead of locking everyone into one shared bucket.
 //
-// Money is SUB-CENT: at the default $0.002 gross the user share is
-// $0.001 per view, which cannot live in integer balance cents. Views
-// therefore accumulate in MILLICENTS (thousandths of a cent) on
-// watch_ad_views, and whole cents move into the balance only once
-// 1,000 millicents have accumulated (users.watch_ads_paid_cents is
-// the high-water mark). The section shows the true accumulated
-// amount (3 decimals); the balance moves in whole cents.
+// Money is SUB-CENT: at the default $0.002 gross the user share
+// is $0.001 per click, which cannot live in integer balance
+// cents. Clicks therefore accumulate in MILLICENTS on
+// click_ad_clicks, and whole cents move into the balance only
+// once 1,000 millicents have accumulated
+// (users.click_ads_paid_cents is the high-water mark). The
+// section shows the true accumulated amount (3 decimals); the
+// balance moves in whole cents. No History rows (sub-cent rows
+// would confuse users into thinking each click pays $0.01).
 //
-// Idempotency: getWatchAd mints a pending session row; completeWatchAd
-// flips it pending -> credited in one guarded UPDATE — a refresh, a
-// double tap or a replayed request can never credit the same view
-// twice. A completion claimed less than 10s after the session was
-// minted is refused (real ads run 15s+), so the client cannot just
-// call complete without playing.
-//
-// CLIENT-SIDE VAST FETCH (owner fix 2026-12-11): the tag used to be
-// fetched HERE, server-side, with a bot User-Agent from the server
-// IP — and HilltopAds returns DIFFERENT ads per requester, so the
-// impression the user's phone then fired belonged to a tracking URL
-// issued to the server's session, and HilltopAds never counted it
-// (Statistics stayed at zero for days). Now the server only hands
-// the browser the tag URL (getWatchAd) and the BROWSER fetches and
-// parses the VAST itself, with the user's real UA/IP/cookies — the
-// ad, its tracking URLs and the impression all belong to the same
-// real user. The tag endpoint sends Access-Control-Allow-Origin: *,
-// so the browser fetch is allowed.
-const HILLTOPADS_VAST_TAG =
-  "https://troubled-entertainment.com/d/m/F/zZd.GoNIv/ZoGTUD/Fe/mf9_ubZsUal/khPvTMcK3XMOTuMc5nNMj/k/tCNQzkcWxKMBz/k/3tM/wf";
-const WATCH_ADS_USER_SHARE_PCT = 50;
-const WATCH_ADS_MIN_WATCH_SECONDS = 10;
-// Hourly cap (owner order 2026-12-11): at most this many completed
-// Watch Ads per user per rolling 1-hour window.
-const WATCH_ADS_PER_HOUR = 20;
+// Idempotency: startClickAd mints a pending session row;
+// completeClickAd flips it pending -> credited in one guarded
+// UPDATE — a refresh, a double tap or a replayed request can
+// never credit the same click twice. A completion claimed less
+// than 10s after the session was minted flips it to "rejected"
+// instead (terminal, no credit): coming back early ends that
+// click, and the user clicks again for a fresh one.
+const CLICK_ADS_USER_SHARE_PCT = 50;
+const CLICK_ADS_MIN_SECONDS = 10;
+// Hourly cap (owner order 2026-12-12): at most this many
+// completed Click Ads clicks per IP per rolling 1-hour window.
+const CLICK_ADS_PER_IP_PER_HOUR = 20;
 
-function watchAdsGrossMillicentsFrom(settings: Record<string, string>): number {
-  const n = settingInt(settings, "watch_ads_gross_millicents");
+function clickAdsGrossMillicentsFrom(settings: Record<string, string>): number {
+  const n = settingInt(settings, "click_ads_gross_millicents");
   // A missing, zero or negative value falls back to the $0.002
   // default — 0 in the DB means "rewards off" only when the owner
   // saves 0 explicitly through Admin, which stores "0" and this
-  // helper must NOT override. settingInt returns 0 for both missing
-  // and "0", so tell them apart by reading the raw value.
-  const raw = (settings["watch_ads_gross_millicents"] ?? "").trim();
+  // helper must NOT override. settingInt returns 0 for both
+  // missing and "0", so tell them apart by reading the raw value.
+  const raw = (settings["click_ads_gross_millicents"] ?? "").trim();
   if (raw === "") return 200;
   return Number.isFinite(n) && n >= 0 ? n : 200;
 }
 
-async function watchAdsTotals(
+// The connection IP for the hourly cap, threaded through ctx by
+// the standalone server (server.ts reads the forwarded headers /
+// socket address). Falls back to a per-account bucket when the
+// runtime provides no IP, so the cap degrades to per-user rather
+// than one global bucket for everybody.
+function clickAdsIpFromCtx(ctx: Ctx, userId: number): string {
+  const ip = (ctx as { clientIp?: unknown }).clientIp;
+  if (typeof ip === "string" && ip.trim() !== "")
+    return ip.trim().slice(0, 64);
+  return `user:${userId}`;
+}
+
+async function clickAdsTotals(
   db: DB,
   userId: number,
-): Promise<{ adsWatched: number; earnedMillicents: number }> {
+): Promise<{ clicksCompleted: number; earnedMillicents: number }> {
   const rows = await db
     .select({
       count: sql<number>`count(*)`,
-      total: sql<number>`coalesce(sum(${schema.watchAdViews.userMillicents}), 0)`,
+      total: sql<number>`coalesce(sum(${schema.clickAdClicks.userMillicents}), 0)`,
     })
-    .from(schema.watchAdViews)
+    .from(schema.clickAdClicks)
     .where(
       and(
-        eq(schema.watchAdViews.userId, userId),
-        eq(schema.watchAdViews.status, "credited"),
+        eq(schema.clickAdClicks.userId, userId),
+        eq(schema.clickAdClicks.status, "credited"),
       ),
     );
   const row = rows[0];
   return {
-    adsWatched: Number(row?.count ?? 0),
+    clicksCompleted: Number(row?.count ?? 0),
     earnedMillicents: Number(row?.total ?? 0),
   };
 }
 
-// Hourly cap (owner order 2026-12-11): at most WATCH_ADS_PER_HOUR
-// completed Watch Ads per user per rolling 1-hour window. Only
-// CREDITED views count — a pending session that never completes
-// does not use a slot. Returns how many the user still has this
-// hour and, when none are left, the moment the next slot frees up
-// (oldest credited view in the window + 1 hour).
-async function getWatchAdsHourlyUsage(
+// Hourly IP cap (owner order 2026-12-12): at most
+// CLICK_ADS_PER_IP_PER_HOUR completed clicks per IP per rolling
+// 1-hour window. Only CREDITED clicks count — a pending or
+// rejected session does not use a slot. Returns how many the IP
+// still has this hour and, when none are left, the moment the
+// next slot frees up (oldest credited click in the window + 1
+// hour).
+async function getClickAdsHourlyUsage(
   db: DB,
-  userId: number,
+  ip: string,
 ): Promise<{ remaining: number; resetAtMs: number | null }> {
   const windowStart = new Date(Date.now() - 3_600_000);
   const rows = await db
-    .select({ creditedAt: schema.watchAdViews.creditedAt })
-    .from(schema.watchAdViews)
+    .select({ creditedAt: schema.clickAdClicks.creditedAt })
+    .from(schema.clickAdClicks)
     .where(
       and(
-        eq(schema.watchAdViews.userId, userId),
-        eq(schema.watchAdViews.status, "credited"),
-        gte(schema.watchAdViews.creditedAt, windowStart),
+        eq(schema.clickAdClicks.ip, ip),
+        eq(schema.clickAdClicks.status, "credited"),
+        gte(schema.clickAdClicks.creditedAt, windowStart),
       ),
     )
-    .orderBy(asc(schema.watchAdViews.creditedAt));
+    .orderBy(asc(schema.clickAdClicks.creditedAt));
   const count = rows.length;
-  const remaining = Math.max(0, WATCH_ADS_PER_HOUR - count);
+  const remaining = Math.max(0, CLICK_ADS_PER_IP_PER_HOUR - count);
   const resetAtMs =
     remaining === 0 && rows[0]?.creditedAt
       ? rows[0].creditedAt.getTime() + 3_600_000
       : null;
   return { remaining, resetAtMs };
 }
-
 
 export const Actions = {
   getPublicHome: defineAction({
@@ -7773,36 +7771,36 @@ export const Actions = {
     },
   }),
 
-  getWatchAdsStats: defineAction({
+  getClickAdsStats: defineAction({
     description:
-      "Watch Ads totals for the signed-in user: ads watched, total earned (millicents — thousandths of a cent, because the per-view user share is sub-cent), and the current per-view user share.",
+      "Click Ads totals for the signed-in user: clicks completed, total earned (millicents — thousandths of a cent, because the per-click user share is sub-cent), and the current per-click user share.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
-      adsWatched: z.number(),
+      clicksCompleted: z.number(),
       earnedMillicents: z.number(),
       paidCents: z.number(),
-      perViewGrossMillicents: z.number(),
-      perViewUserMillicents: z.number(),
+      perClickGrossMillicents: z.number(),
+      perClickUserMillicents: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       const settings = await getSettings(db);
-      const gross = watchAdsGrossMillicentsFrom(settings);
-      const totals = await watchAdsTotals(db, user.id);
+      const gross = clickAdsGrossMillicentsFrom(settings);
+      const totals = await clickAdsTotals(db, user.id);
       return {
-        adsWatched: totals.adsWatched,
+        clicksCompleted: totals.clicksCompleted,
         earnedMillicents: totals.earnedMillicents,
-        paidCents: user.watchAdsPaidCents,
-        perViewGrossMillicents: gross,
-        perViewUserMillicents: Math.floor((gross * WATCH_ADS_USER_SHARE_PCT) / 100),
+        paidCents: user.clickAdsPaidCents,
+        perClickGrossMillicents: gross,
+        perClickUserMillicents: Math.floor((gross * CLICK_ADS_USER_SHARE_PCT) / 100),
       };
     },
   }),
 
-  getWatchAdsStatus: defineAction({
+  getClickAdsStatus: defineAction({
     description:
-      "Watch Ads hourly limit (owner order 2026-12-11): how many ads the signed-in user still has this hour and when the next one frees up. No session is minted — the client calls this when the section opens, after each completion, and when the timer expires.",
+      "Click Ads hourly IP limit (owner order 2026-12-12): how many completed clicks this connection's IP still has this hour and when the next one frees up. No session is minted — the client calls this when the section opens, after each completion, and when the timer expires.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       remaining: z.number(),
@@ -7811,20 +7809,19 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      return getWatchAdsHourlyUsage(db, user.id);
+      return getClickAdsHourlyUsage(db, clickAdsIpFromCtx(ctx, user.id));
     },
   }),
 
-  getWatchAd: defineAction({
+  startClickAd: defineAction({
     description:
-      "Watch Ads: mints a pending view session for the signed-in user and hands the browser the HilltopAds VAST tag URL. The BROWSER fetches and parses the VAST itself (client-side fetch, owner fix 2026-12-11 — the old server-side fetch made HilltopAds issue tracking URLs to the server's session, which the user's phone then fired, so impressions were never counted). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the hourly limit state when the user has already completed 20 ads this hour — no session is minted then, so no 21st ad can start.",
+      "Click Ads: mints a pending click session for the signed-in user when they tap Click Ad (the client fires the preloaded Adsterra pop-under directly from the tap and runs this mint in parallel, never awaiting it before the ad opens). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the hourly limit state when this IP has already completed 20 clicks this hour — no session is minted then, so no 21st click can start.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       available: z.boolean(),
       sessionId: z.string(),
-      vastTagUrl: z.string(),
-      perViewUserMillicents: z.number(),
-      adsWatched: z.number(),
+      perClickUserMillicents: z.number(),
+      clicksCompleted: z.number(),
       earnedMillicents: z.number(),
       remaining: z.number(),
       resetAtMs: z.number().nullable(),
@@ -7833,35 +7830,31 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       const settings = await getSettings(db);
-      const gross = watchAdsGrossMillicentsFrom(settings);
-      const userMillicents = Math.floor((gross * WATCH_ADS_USER_SHARE_PCT) / 100);
-      const totals = await watchAdsTotals(db, user.id);
-      const usage = await getWatchAdsHourlyUsage(db, user.id);
+      const gross = clickAdsGrossMillicentsFrom(settings);
+      const userMillicents = Math.floor((gross * CLICK_ADS_USER_SHARE_PCT) / 100);
+      const totals = await clickAdsTotals(db, user.id);
+      const ip = clickAdsIpFromCtx(ctx, user.id);
+      const usage = await getClickAdsHourlyUsage(db, ip);
       const unavailable = {
         available: false as const,
         sessionId: "",
-        vastTagUrl: "",
-        perViewUserMillicents: userMillicents,
-        adsWatched: totals.adsWatched,
+        perClickUserMillicents: userMillicents,
+        clicksCompleted: totals.clicksCompleted,
         earnedMillicents: totals.earnedMillicents,
         remaining: usage.remaining,
         resetAtMs: usage.resetAtMs,
       };
-      // Rewards off in Admin (gross 0) or a zero user share: no ad
-      // is handed out, so nothing can be earned by mistake.
+      // Rewards off in Admin (gross 0) or a zero user share: no
+      // session is minted, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
-      // Hourly cap reached: no session is minted, so the 21st ad
-      // cannot start at all.
+      // Hourly IP cap reached: no session is minted, so the 21st
+      // click cannot start at all.
       if (usage.remaining <= 0) return unavailable;
-      const sessionId = `wa_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
-      await db.insert(schema.watchAdViews).values({
+      const sessionId = `ca_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+      await db.insert(schema.clickAdClicks).values({
         id: sessionId,
         userId: user.id,
-        // The server never learns which ad the browser picks — the
-        // browser fetches the VAST itself, so adId stays empty. The
-        // session row only has to identify the view for the guarded
-        // pending -> credited flip in completeWatchAd.
-        adId: "",
+        ip,
         grossMillicents: gross,
         userMillicents,
         status: "pending",
@@ -7869,9 +7862,8 @@ export const Actions = {
       return {
         available: true,
         sessionId,
-        vastTagUrl: HILLTOPADS_VAST_TAG,
-        perViewUserMillicents: userMillicents,
-        adsWatched: totals.adsWatched,
+        perClickUserMillicents: userMillicents,
+        clicksCompleted: totals.clicksCompleted,
         earnedMillicents: totals.earnedMillicents,
         remaining: usage.remaining,
         resetAtMs: usage.resetAtMs,
@@ -7879,9 +7871,9 @@ export const Actions = {
     },
   }),
 
-  completeWatchAd: defineAction({
+  completeClickAd: defineAction({
     description:
-      "Watch Ads: credits one completed video view. The pending session flips to credited in a single guarded UPDATE, so a refresh, double tap or replayed request can never credit the same view twice. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. NO History row is created (owner order 2026-12-11: Watch Ads rows confused users).",
+      "Click Ads: finishes one click when the user returns. Returning 10+ seconds after the tap credits the click (guarded pending -> credited flip, so a refresh, double tap or replayed request can never credit twice); returning sooner flips it to rejected with no credit. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. NO History row is created (sub-cent rows would confuse users).",
     request: z.object({
       token: z.string().min(1).max(200),
       sessionId: z.string().min(1).max(100),
@@ -7889,98 +7881,160 @@ export const Actions = {
     response: z.object({
       credited: z.boolean(),
       alreadyCredited: z.boolean(),
-      creditedCents: z.number(),
-      adsWatched: z.number(),
-      earnedMillicents: z.number(),
-      // True when the completion was refused by the hourly cap (20
-      // completed ads this hour) — nothing was credited. The client
-      // shows the limit/timer state instead of "+$0.001 earned!".
+      // True when the user came back before 10 seconds — the
+      // click is rejected, nothing was credited.
+      tooEarly: z.boolean(),
+      // True when the completion was refused by the hourly IP cap
+      // (20 completed clicks from this IP this hour) — nothing
+      // was credited. The client shows the limit/timer state.
       limitReached: z.boolean(),
+      creditedCents: z.number(),
+      clicksCompleted: z.number(),
+      earnedMillicents: z.number(),
+      remaining: z.number(),
+      resetAtMs: z.number().nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      const totals = async () => {
-        const t = await watchAdsTotals(db, user.id);
+      const result = async (flags: {
+        credited: boolean;
+        alreadyCredited: boolean;
+        tooEarly: boolean;
+        limitReached: boolean;
+        creditedCents: number;
+      }) => {
+        const t = await clickAdsTotals(db, user.id);
+        const usage = await getClickAdsHourlyUsage(
+          db,
+          clickAdsIpFromCtx(ctx, user.id),
+        );
         return {
-          credited: false,
-          alreadyCredited: true,
-          creditedCents: 0,
-          adsWatched: t.adsWatched,
+          ...flags,
+          clicksCompleted: t.clicksCompleted,
           earnedMillicents: t.earnedMillicents,
-          limitReached: false,
+          remaining: usage.remaining,
+          resetAtMs: usage.resetAtMs,
         };
       };
       const sessionRows = await db
         .select()
-        .from(schema.watchAdViews)
-        .where(eq(schema.watchAdViews.id, args.sessionId));
+        .from(schema.clickAdClicks)
+        .where(eq(schema.clickAdClicks.id, args.sessionId));
       const session = sessionRows[0];
       if (!session || session.userId !== user.id)
-        throw new Error("Ad session not found — please watch a new ad.");
-      if (session.status === "credited") return totals();
-      // Anti-abuse floor: a completion claimed within 10s of the ad
-      // being handed out is not a watched ad (real ads run 15s+).
-      if (Date.now() - new Date(session.createdAt).getTime() < WATCH_ADS_MIN_WATCH_SECONDS * 1000)
-        throw new Error("Please watch the full ad first.");
-      // Hourly cap, re-checked before crediting (defense in depth):
-      // pending sessions do not reduce `remaining`, so a user could
-      // mint several sessions while 1 slot was left and complete
-      // them all. Any completion that would exceed 20 credited
-      // views in the window is refused — no flip, no credit.
-      const usage = await getWatchAdsHourlyUsage(db, user.id);
-      if (usage.remaining <= 0) {
-        const t = await watchAdsTotals(db, user.id);
-        return {
+        throw new Error("Ad session not found — please click a new ad.");
+      if (session.status === "credited")
+        return result({
+          credited: false,
+          alreadyCredited: true,
+          tooEarly: false,
+          limitReached: false,
+          creditedCents: 0,
+        });
+      if (session.status === "rejected")
+        return result({
           credited: false,
           alreadyCredited: false,
+          tooEarly: true,
+          limitReached: false,
           creditedCents: 0,
-          adsWatched: t.adsWatched,
-          earnedMillicents: t.earnedMillicents,
-          limitReached: true,
-        };
+        });
+      // 10-second rule: coming back sooner ends the click with no
+      // credit (terminal — the user clicks again for a fresh one).
+      if (
+        Date.now() - new Date(session.createdAt).getTime() <
+        CLICK_ADS_MIN_SECONDS * 1000
+      ) {
+        await db
+          .update(schema.clickAdClicks)
+          .set({ status: "rejected" })
+          .where(
+            and(
+              eq(schema.clickAdClicks.id, args.sessionId),
+              eq(schema.clickAdClicks.status, "pending"),
+            ),
+          );
+        return result({
+          credited: false,
+          alreadyCredited: false,
+          tooEarly: true,
+          limitReached: false,
+          creditedCents: 0,
+        });
       }
-      // The guarded flip: only a still-pending row changes. If this
-      // returns nothing, a concurrent request already credited it.
+      // Hourly IP cap, re-checked before crediting (defense in
+      // depth): pending sessions do not reduce `remaining`, so
+      // several sessions minted while 1 slot was left (e.g. two
+      // accounts on one WiFi) could otherwise all complete. The
+      // cap is counted on the IP the click STARTED from.
+      const usage = await getClickAdsHourlyUsage(db, session.ip);
+      if (usage.remaining <= 0) {
+        await db
+          .update(schema.clickAdClicks)
+          .set({ status: "rejected" })
+          .where(
+            and(
+              eq(schema.clickAdClicks.id, args.sessionId),
+              eq(schema.clickAdClicks.status, "pending"),
+            ),
+          );
+        return result({
+          credited: false,
+          alreadyCredited: false,
+          tooEarly: false,
+          limitReached: true,
+          creditedCents: 0,
+        });
+      }
+      // The guarded flip: only a still-pending row changes. If
+      // this returns nothing, a concurrent request already
+      // finished it.
       const flipped = await db
-        .update(schema.watchAdViews)
+        .update(schema.clickAdClicks)
         .set({ status: "credited", creditedAt: new Date() })
         .where(
           and(
-            eq(schema.watchAdViews.id, args.sessionId),
-            eq(schema.watchAdViews.status, "pending"),
+            eq(schema.clickAdClicks.id, args.sessionId),
+            eq(schema.clickAdClicks.status, "pending"),
           ),
         )
-        .returning({ id: schema.watchAdViews.id });
-      if (flipped.length === 0) return totals();
+        .returning({ id: schema.clickAdClicks.id });
+      if (flipped.length === 0)
+        return result({
+          credited: false,
+          alreadyCredited: true,
+          tooEarly: false,
+          limitReached: false,
+          creditedCents: 0,
+        });
       const fresh = await db
         .select()
         .from(schema.users)
         .where(eq(schema.users.id, user.id));
       const freshUser = fresh[0] ?? user;
-      const after = await watchAdsTotals(db, user.id);
+      const after = await clickAdsTotals(db, user.id);
       const newPaidTotal = Math.floor(after.earnedMillicents / 1000);
-      const dueCents = newPaidTotal - (freshUser.watchAdsPaidCents ?? 0);
+      const dueCents = newPaidTotal - (freshUser.clickAdsPaidCents ?? 0);
       if (dueCents > 0) {
-        // Same ledger shape as every other earning (see
-        // applyRewardCredit): postbacks row for audit, balance +
-        // lifetime up — but NO History row (owner order 2026-12-11:
-        // Watch Ads must not create History rows). The batch-credit
-        // happens only when whole cents are due — most single views
-        // add millicents only and credit $0.00 this time.
+        // Same ledger shape as every other earning: postbacks row
+        // for audit, balance + lifetime up — but NO History row.
+        // The batch-credit happens only when whole cents are due
+        // — most single clicks add millicents only and credit
+        // $0.00 this time.
         const statements: BatchItem<"sqlite">[] = [
           db.insert(schema.postbacks).values({
-            txnId: `watchads-${user.id}-${newPaidTotal}`,
-            network: "watch_ads",
+            txnId: `clickads-${user.id}-${newPaidTotal}`,
+            network: "click_ads",
             userId: user.id,
             payout: dueCents / 100,
             creditedCents: dueCents,
             status: "credited",
             rawJson: JSON.stringify({
-              views: after.adsWatched,
+              clicks: after.clicksCompleted,
               earnedMillicents: after.earnedMillicents,
             }),
-            offerTitle: "Watch Ads",
+            offerTitle: "Click Ads",
             kind: "offer",
           }),
           db
@@ -7988,7 +8042,7 @@ export const Actions = {
             .set({
               balanceCents: freshUser.balanceCents + dueCents,
               totalEarnedCents: freshUser.totalEarnedCents + dueCents,
-              watchAdsPaidCents: newPaidTotal,
+              clickAdsPaidCents: newPaidTotal,
             })
             .where(eq(schema.users.id, user.id)),
         ];
@@ -7997,14 +8051,13 @@ export const Actions = {
         await checkLevelUps(db, user.id);
         await syncWeeklyCheckin(db, user.id);
       }
-      return {
+      return result({
         credited: true,
         alreadyCredited: false,
-        creditedCents: dueCents,
-        adsWatched: after.adsWatched,
-        earnedMillicents: after.earnedMillicents,
+        tooEarly: false,
         limitReached: false,
-      };
+        creditedCents: dueCents,
+      });
     },
   }),
 
@@ -11017,10 +11070,10 @@ export const Actions = {
         adminUsername: z.string(),
         minWithdrawCents: z.number(),
         userSharePct: z.number(),
-        // Watch Ads (owner order 2026-12-10): gross value of one
-        // completed video view, in millicents (thousandths of a
-        // cent). Default 200 = $0.002 gross; the user keeps 50% ($0.001).
-        watchAdsGrossMillicents: z.number(),
+        // Click Ads (owner order 2026-12-12): gross value of one
+        // completed click, in millicents (thousandths of a cent).
+        // Default 200 = $0.002 gross; the user keeps 50% ($0.001).
+        clickAdsGrossMillicents: z.number(),
         affiliateEarningPct: z.number(),
         affiliateSpendingPct: z.number(),
         postbackSecretSet: z.boolean(),
@@ -11187,7 +11240,7 @@ export const Actions = {
           adminUsername: settings["admin_username"] ?? "",
           minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
           userSharePct: settingInt(settings, "user_share_pct"),
-          watchAdsGrossMillicents: watchAdsGrossMillicentsFrom(settings),
+          clickAdsGrossMillicents: clickAdsGrossMillicentsFrom(settings),
           affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),
           affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
           postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
@@ -11228,20 +11281,20 @@ export const Actions = {
     },
   }),
 
-  // Watch Ads per-user totals (owner order 2026-12-10): how many ads
-  // each user completed and what they earned from Watch Ads. Earned
-  // is in millicents (thousandths of a cent — the per-view user
-  // share is sub-cent); paidCents is the whole cents already moved
-  // into the user's balance. Only users with at least one completed
-  // ad appear, most ads first.
-  adminListWatchAds: defineAction({
+  // Click Ads per-user totals (owner order 2026-12-12): how many
+  // ad clicks each user completed and what they earned from Click
+  // Ads. Earned is in millicents (thousandths of a cent — the
+  // per-click user share is sub-cent); paidCents is the whole
+  // cents already moved into the user's balance. Only users with
+  // at least one completed click appear, most clicks first.
+  adminListClickAds: defineAction({
     description:
-      "Admin Watch Ads totals: per user, ads completed and Watch Ads earnings (millicents), plus the whole cents already paid into their balance.",
+      "Admin Click Ads totals: per user, clicks completed and Click Ads earnings (millicents), plus the whole cents already paid into their balance.",
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({
       totals: z.object({
         users: z.number(),
-        adsWatched: z.number(),
+        clicksCompleted: z.number(),
         earnedMillicents: z.number(),
         paidCents: z.number(),
       }),
@@ -11250,7 +11303,7 @@ export const Actions = {
           userId: z.number(),
           name: z.string(),
           email: z.string(),
-          adsWatched: z.number(),
+          clicksCompleted: z.number(),
           earnedMillicents: z.number(),
           paidCents: z.number(),
         }),
@@ -11261,13 +11314,13 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const agg = await db
         .select({
-          userId: schema.watchAdViews.userId,
-          ads: sql<number>`count(*)`,
-          earned: sql<number>`coalesce(sum(${schema.watchAdViews.userMillicents}), 0)`,
+          userId: schema.clickAdClicks.userId,
+          clicks: sql<number>`count(*)`,
+          earned: sql<number>`coalesce(sum(${schema.clickAdClicks.userMillicents}), 0)`,
         })
-        .from(schema.watchAdViews)
-        .where(eq(schema.watchAdViews.status, "credited"))
-        .groupBy(schema.watchAdViews.userId)
+        .from(schema.clickAdClicks)
+        .where(eq(schema.clickAdClicks.status, "credited"))
+        .groupBy(schema.clickAdClicks.userId)
         .orderBy(desc(sql`count(*)`));
       const ids = agg.map((a) => a.userId);
       const usersById = new Map<number, { name: string; email: string; paidCents: number }>();
@@ -11277,7 +11330,7 @@ export const Actions = {
           .from(schema.users)
           .where(inArray(schema.users.id, ids));
         for (const u of users)
-          usersById.set(u.id, { name: u.name, email: u.email, paidCents: u.watchAdsPaidCents });
+          usersById.set(u.id, { name: u.name, email: u.email, paidCents: u.clickAdsPaidCents });
       }
       const rows = agg.map((a) => {
         const u = usersById.get(a.userId);
@@ -11285,7 +11338,7 @@ export const Actions = {
           userId: a.userId,
           name: u?.name ?? "Unknown user",
           email: u?.email ?? "",
-          adsWatched: Number(a.ads ?? 0),
+          clicksCompleted: Number(a.clicks ?? 0),
           earnedMillicents: Number(a.earned ?? 0),
           paidCents: u?.paidCents ?? 0,
         };
@@ -11293,7 +11346,7 @@ export const Actions = {
       return {
         totals: {
           users: rows.length,
-          adsWatched: rows.reduce((s, r) => s + r.adsWatched, 0),
+          clicksCompleted: rows.reduce((s, r) => s + r.clicksCompleted, 0),
           earnedMillicents: rows.reduce((s, r) => s + r.earnedMillicents, 0),
           paidCents: rows.reduce((s, r) => s + r.paidCents, 0),
         },
@@ -14812,7 +14865,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), the 7 picked games for the sign-in page games carousel, and the Watch Ads gross value per completed video view (millicents).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), the 7 picked games for the sign-in page games carousel, and the Click Ads gross value per completed click (millicents).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -14856,12 +14909,13 @@ export const Actions = {
       // not bump it, so nobody gets a repeat.
       proofNotificationMessage: z.string().trim().max(2000).optional(),
       userSharePct: z.number().int().min(1).max(100).optional(),
-      // Watch Ads (owner order 2026-12-10): gross value of ONE
-      // completed video view, in millicents (thousandths of a cent).
+      // Click Ads (owner order 2026-12-12): gross value of ONE
+      // completed click, in millicents (thousandths of a cent).
       // Default 200 = $0.002 gross; the user keeps 50% ($0.001).
-      // 0 = Watch Ads rewards off (the section still opens, but no
-      // view earns anything). Max 100,000 = $1.00 gross per view.
-      watchAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
+      // 0 = Click Ads rewards off (the section still opens, but
+      // no click earns anything). Max 100,000 = $1.00 gross per
+      // click.
+      clickAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
       postbackSecret: z.string().max(200).optional(),
@@ -14964,8 +15018,8 @@ export const Actions = {
         updates.push(["many_ways_games_json", JSON.stringify(args.manyWaysGames)]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
-      if (args.watchAdsGrossMillicents !== undefined)
-        updates.push(["watch_ads_gross_millicents", String(args.watchAdsGrossMillicents)]);
+      if (args.clickAdsGrossMillicents !== undefined)
+        updates.push(["click_ads_gross_millicents", String(args.clickAdsGrossMillicents)]);
       if (args.affiliateEarningPct !== undefined)
         updates.push(["affiliate_earning_pct", String(args.affiliateEarningPct)]);
       if (args.affiliateSpendingPct !== undefined)

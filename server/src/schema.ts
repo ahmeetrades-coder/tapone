@@ -100,13 +100,14 @@ export const users = sqliteTable("users", {
   vpnChecked: integer("vpn_checked").notNull().default(0),
   balanceCents: integer("balance_cents").notNull().default(0),
   totalEarnedCents: integer("total_earned_cents").notNull().default(0),
-  // Watch Ads (owner order 2026-12-10): whole cents already paid out
-  // to this user from Watch Ads. The per-view user share is SUB-CENT
-  // ($0.003 at the default gross), so views accumulate in
-  // thousandths of a cent (millicents) on watch_ad_views and only
-  // whole cents ever move into the balance — this column is the
-  // high-water mark so the same millicents are never paid twice.
-  watchAdsPaidCents: integer("watch_ads_paid_cents").notNull().default(0),
+  // Click Ads (owner order 2026-12-12): whole cents already paid
+  // out to this user from Click Ads. The per-click user share is
+  // SUB-CENT ($0.001 at the default gross), so clicks accumulate
+  // in thousandths of a cent (millicents) on click_ad_clicks and
+  // only whole cents ever move into the balance — this column is
+  // the high-water mark so the same millicents are never paid
+  // twice.
+  clickAdsPaidCents: integer("click_ads_paid_cents").notNull().default(0),
   // Contest unlock gate (owner order 2026-12-04): 1 once the user has
   // unlocked the Daily + Affiliate contests by reaching the Admin-set
   // lifetime amount (default $1.00). Stays 1 forever — raising the
@@ -325,24 +326,28 @@ export const transactions = sqliteTable("transactions", {
     .$defaultFn(() => new Date()),
 });
 
-// watch_ad_views — one row per Watch Ads view (owner order
-// 2026-12-10, HilltopAds VAST). The server mints a session when it
-// hands the user a fresh ad and flips it to "credited" when the
-// client reports the video finished — the flip is the idempotency
-// guard: a refresh, a double tap or a replayed request can never
-// credit the same view twice. Amounts are in MILLICENTS
-// (thousandths of a cent): the per-view user share is sub-cent
-// ($0.003 at the default gross), so whole cents are only ever paid
-// into the balance once 1,000 millicents have accumulated (see
-// users.watch_ads_paid_cents). grossMillicents is the Admin-set gross
-// value at view time, so a later Admin change never rewrites history.
-export const watchAdViews = sqliteTable("watch_ad_views", {
+// click_ad_clicks — one row per Click Ads click (owner order
+// 2026-12-12, Adsterra pop-under). The server mints a session when
+// the user taps "Click Ad" and flips it to "credited" when the
+// user returns after 10+ seconds — the flip is the idempotency
+// guard: a refresh, double tap or replayed request can never
+// credit the same click twice. Returning sooner flips it to
+// "rejected" (terminal, no credit). ip is the connection IP the
+// click started from — the 20-completed-clicks-per-hour cap is
+// counted by IP, not account. Amounts are in MILLICENTS
+// (thousandths of a cent): the per-click user share is sub-cent
+// ($0.001 at the default gross), so whole cents are only ever
+// paid into the balance once 1,000 millicents have accumulated
+// (see users.click_ads_paid_cents). grossMillicents is the
+// Admin-set gross value at click time, so a later Admin change
+// never rewrites history.
+export const clickAdClicks = sqliteTable("click_ad_clicks", {
   id: text("id").primaryKey(),
   userId: integer("user_id").notNull(),
-  adId: text("ad_id").notNull().default(""),
+  ip: text("ip").notNull().default(""),
   grossMillicents: integer("gross_millicents").notNull().default(0),
   userMillicents: integer("user_millicents").notNull().default(0),
-  status: text("status", { enum: ["pending", "credited"] }).notNull().default("pending"),
+  status: text("status", { enum: ["pending", "credited", "rejected"] }).notNull().default("pending"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
