@@ -644,7 +644,7 @@ export function Dashboard({
   // signed-in dashboard below (balance, contests, levels, Top 100,
   // Live Cashout, Withdraw, History) converts through it. The
   // cleanup resets to USD when this dashboard unmounts (sign-out,
-  // or leaving for #/admin), so the pre-login homepage and the Admin
+  // or leaving for the admin route), so the pre-login homepage and the Admin
   // panel always stay in USD.
   if (user) setDisplayMoney(user.currency, me.data?.currencyRate ?? 1);
   useEffect(() => () => resetDisplayMoney(), []);

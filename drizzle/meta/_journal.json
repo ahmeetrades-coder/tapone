@@ -186,6 +186,13 @@
       "when": 1797013264311,
       "tag": "0049_click_ads",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797016864311,
+      "tag": "0050_promoter_panels",
+      "breakpoints": true
     }
   ]
 }

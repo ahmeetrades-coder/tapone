@@ -27,6 +27,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   // ---- tabs ----
   { label: "Overview", keywords: "home dashboard totals stats users earnings", tab: "overview" },
   { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
+  { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password", tab: "promoter-panels" },
   { label: "Challenge Stats", keywords: "challenge leaderboard standings stats", tab: "stats" },
   { label: "Click Ads", keywords: "click ads popunder adsterra per user clicks earnings", tab: "click-ads" },
   { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
@@ -98,6 +99,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "PubScale secret", keywords: "settings pubscale secret key s2s", tab: "settings", anchor: "set-ps-secret" },
   { label: "GemiAd secret key", keywords: "settings gemiad secret key games api", tab: "settings", anchor: "set-gm-secret" },
   { label: "Admin login username & password", keywords: "settings admin login username password change", tab: "settings", anchor: "set-admuser" },
+  { label: "Route words (Admin + panel links)", keywords: "settings route words admin link ahmee panel link secret word change", tab: "settings", anchor: "set-route-words" },
+  { label: "Create a promoter panel", keywords: "promoter panel create search user panel id password", tab: "promoter-panels", anchor: "promoter-create" },
 
   // ---- Site Controls ----
   { label: "Dashboard sections", keywords: "site controls dashboard sections show hide rename", tab: "sitecontrols", anchor: "sc-sections" },

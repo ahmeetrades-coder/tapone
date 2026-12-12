@@ -20,6 +20,7 @@ resetDisplayMoney,
 setAdminToken,
 } from "./lib";
 import { Wordmark, goHome } from "./App";
+import { PromoterPanelsTab, RouteWordsCard } from "./PromoterPanelsAdmin";
 import {
   SITE_CONTROL_HOME,
   SITE_CONTROL_TABS,
@@ -30,11 +31,12 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "stats" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
+type AdminTab = "overview" | "users" | "promoter-panels" | "stats" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "users", label: "Users" },
+  { id: "promoter-panels", label: "Promoter Panels" },
   { id: "stats", label: "Challenge Stats" },
   { id: "click-ads", label: "Click Ads" },
   { id: "withdrawals", label: "Withdrawals" },
@@ -285,7 +287,27 @@ function affiliateContestLadderPreview(totalCents: number): number[] {
 
 export function Admin() {
   const [token, setToken] = useState<string | null>(() => getAdminToken());
-  const [tab, setTab] = useState<AdminTab>("overview");
+  // The open tab survives a remount (e.g. saving new route words in
+  // Settings jumps the hash to the new Admin word) so the owner
+  // lands back on the same tab instead of Overview.
+  const [tab, setTabState] = useState<AdminTab>(() => {
+    try {
+      const saved = window.sessionStorage.getItem("tapone3.adminTab");
+      if (saved && ADMIN_TABS.some((t) => t.id === saved))
+        return saved as AdminTab;
+    } catch {
+      /* storage unavailable */
+    }
+    return "overview";
+  });
+  const setTab = useCallback((next: AdminTab) => {
+    setTabState(next);
+    try {
+      window.sessionStorage.setItem("tapone3.adminTab", next);
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
 
   // Admin search (owner order 2026-12-04): jump to a tab, then to
   // the field/section the result points at. The tab's content
@@ -391,6 +413,7 @@ export function Admin() {
       <main className="mx-auto w-full max-w-6xl px-3 py-5 pb-16 sm:px-4 sm:py-6">
         {tab === "overview" && <Overview token={token} onAuthFail={signOut} />}
         {tab === "users" && <UsersTab token={token} />}
+        {tab === "promoter-panels" && <PromoterPanelsTab token={token} />}
         {tab === "stats" && <StatsTab token={token} />}
         {tab === "click-ads" && <ClickAdsAdminTab token={token} />}
         {tab === "withdrawals" && <WithdrawalsTab token={token} />}
@@ -6548,6 +6571,9 @@ function SettingsTab({ token }: { token: string }) {
       {okMsg && (
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
+      <div className="mt-5">
+        <RouteWordsCard token={token} />
+      </div>
       <form
         className="mt-5 space-y-6"
         onSubmit={(e) => {
