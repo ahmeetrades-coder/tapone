@@ -396,10 +396,10 @@ try {
 
 // -------------------------------------------------------------------- main
 
-const server = Bun.serve({
-  port: PORT,
-  hostname: HOST,
-  async fetch(req, srv) {
+async function handleRequest(
+  req: Request,
+  srv: Bun.Server<undefined>,
+): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/actions" || url.pathname === "/actions/") {
       if (req.method !== "POST") {
@@ -622,6 +622,29 @@ const server = Bun.serve({
       return new Response("Method not allowed", { status: 405 });
     }
     return serveStatic(url.pathname);
+}
+
+const server = Bun.serve({
+  port: PORT,
+  hostname: HOST,
+  async fetch(req, srv) {
+    let response: Response;
+    try {
+      response = await handleRequest(req, srv);
+    } catch (err) {
+      response = errorResponse(err);
+    }
+    // QUIC fix (owner order 2026-12-12): the edge in front of the
+    // site advertises HTTP/3 (alt-svc h3), and Chrome's QUIC
+    // connection fails for many visitors with
+    // ERR_QUIC_PROTOCOL_ERROR — refresh keeps retrying QUIC because
+    // the advertisement is cached. "Alt-Svc: clear" tells the
+    // browser to drop that cached alternative and connect over
+    // HTTP/2. Sent on every response so any successful load clears
+    // it. (If the edge overwrites this header with its own h3
+    // advertisement, only the host can disable HTTP/3.)
+    response.headers.set("alt-svc", "clear");
+    return response;
   },
 });
 
