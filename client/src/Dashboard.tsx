@@ -618,6 +618,18 @@ export function Dashboard({
   const [themeMode, setThemeMode] = useState<"light" | "dark">(() => getThemeMode());
   const queryClient = useQueryClient();
 
+  // Click Ads reliability (owner live test 2026-12-12): preload/arm
+  // the pop-under as soon as the signed-in dashboard mounts, not
+  // when the Click Ads section opens — a tap right after opening
+  // the section used to race the script download and sometimes
+  // opened nothing. The guard blocks every event from reaching
+  // the script until the Click Ads section registers its allow
+  // handler and a real Click Ad tap happens.
+  useEffect(() => {
+    ensureClickAdsArmed();
+    return () => disarmClickAds();
+  }, []);
+
   const me = useQuery({
     queryKey: ["me", token],
     queryFn: () => api.getMe({ token }),
@@ -2043,7 +2055,7 @@ function ContentSection({
 //
 // DIRECT OPEN (owner order 2026-12-12): no loading step between
 // the tap and the ad. The pop-under script is preloaded/armed when
-// this section mounts, and the tap fires it immediately — the
+// the signed-in dashboard mounts, and the tap fires it immediately — the
 // server session mint runs in PARALLEL with the tap, never awaited
 // before firing, and the visible 10-second countdown starts at the
 // tap moment. Scoping: a guard listener on <html> (bubble phase,
@@ -2051,8 +2063,9 @@ function ContentSection({
 // mouse/pointer events from ever reaching the script's document
 // listeners unless they come from the Click Ad button itself in an
 // allowed state (one pass per event type for the tap sequence, so
-// repeat taps while counting cannot re-fire it). The script and
-// guard are removed when the section unmounts. Honest limits:
+// repeat taps while counting cannot re-fire it). The guard stays
+// installed for the signed-in session and blocks everything while
+// the section is closed; both are removed on sign-out. Honest limits:
 // removing the script element cannot uninstall listeners the
 // third-party script installed while it ran (the guard is what
 // keeps them from firing off-button while the section is open, and
@@ -2100,6 +2113,51 @@ function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
 }
 
+// Module-level pop-under controller (reliability fix 2026-12-12).
+// The script is armed once when the signed-in dashboard mounts
+// (preloaded long before the user reaches Click Ads), the guard
+// stays installed for the whole signed-in session, and the Click
+// Ads section only registers/unregisters its allow decision.
+// After every finished click the script is re-injected fresh so
+// the next tap always has a newly loaded script ready (a script
+// that spent itself on the previous pop, or failed to load, used
+// to leave later taps dead). A failed load retries on its own.
+let clickAdsGuardInstalled = false;
+let clickAdsAllowHandler: ((event: Event) => boolean) | null = null;
+let clickAdsScriptStatus: "idle" | "loading" | "ready" | "failed" = "idle";
+// True once a Click Ad tap has been let through to the current
+// script load — that load may have spent itself on the pop.
+let clickAdsScriptSpent = false;
+let clickAdsRetryTimer: number | null = null;
+
+function clickAdsGuard(event: Event) {
+  if (!clickAdsAllowHandler || !clickAdsAllowHandler(event))
+    event.stopPropagation();
+}
+
+function injectClickAdsScript() {
+  removeClickAdsScript();
+  clickAdsScriptStatus = "loading";
+  clickAdsScriptSpent = false;
+  const script = document.createElement("script");
+  script.id = CLICK_ADS_SCRIPT_ID;
+  script.dataset.cfasync = "false";
+  script.src = CLICK_ADS_POPUNDER_SRC;
+  script.async = true;
+  script.onload = () => {
+    clickAdsScriptStatus = "ready";
+  };
+  script.onerror = () => {
+    clickAdsScriptStatus = "failed";
+    if (clickAdsRetryTimer !== null) window.clearTimeout(clickAdsRetryTimer);
+    clickAdsRetryTimer = window.setTimeout(() => {
+      clickAdsRetryTimer = null;
+      if (clickAdsGuardInstalled) injectClickAdsScript();
+    }, 4000);
+  };
+  document.body.appendChild(script);
+}
+
 // Arm the pop-under: guard FIRST (synchronously, before the script
 // can load and register its document listeners), then inject the
 // script so it is ready before the tap. The guard sits on <html>
@@ -2107,26 +2165,41 @@ function removeClickAdsScript() {
 // <body>) have already run by the time an event reaches it, so
 // normal site interaction is untouched, but an event the guard
 // stops never reaches the script's document/window listeners.
-// Only events from the Click Ad button that the controller allows
-// pass through. Returns the disarm cleanup for unmount.
-function armClickAdsScript(allowButtonEvent: (event: Event) => boolean) {
-  const guard = (event: Event) => {
-    if (!allowButtonEvent(event)) event.stopPropagation();
-  };
-  for (const type of CLICK_ADS_GUARDED_EVENTS)
-    document.documentElement.addEventListener(type, guard);
-  removeClickAdsScript();
-  const script = document.createElement("script");
-  script.id = CLICK_ADS_SCRIPT_ID;
-  script.dataset.cfasync = "false";
-  script.src = CLICK_ADS_POPUNDER_SRC;
-  script.async = true;
-  document.body.appendChild(script);
-  return () => {
+// Only events the section's allow handler approves pass through;
+// with no section open, everything is blocked.
+export function ensureClickAdsArmed() {
+  if (!clickAdsGuardInstalled) {
+    clickAdsGuardInstalled = true;
     for (const type of CLICK_ADS_GUARDED_EVENTS)
-      document.documentElement.removeEventListener(type, guard);
-    removeClickAdsScript();
-  };
+      document.documentElement.addEventListener(type, clickAdsGuard);
+  }
+  if (
+    clickAdsScriptStatus === "idle" ||
+    clickAdsScriptStatus === "failed" ||
+    !document.getElementById(CLICK_ADS_SCRIPT_ID)
+  )
+    injectClickAdsScript();
+}
+
+// Fresh script for the next tap, injected right after a click
+// finishes so it has the whole idle time to load.
+function rearmClickAdsScript() {
+  if (clickAdsGuardInstalled) injectClickAdsScript();
+}
+
+function disarmClickAds() {
+  clickAdsAllowHandler = null;
+  if (clickAdsRetryTimer !== null) {
+    window.clearTimeout(clickAdsRetryTimer);
+    clickAdsRetryTimer = null;
+  }
+  if (clickAdsGuardInstalled) {
+    clickAdsGuardInstalled = false;
+    for (const type of CLICK_ADS_GUARDED_EVENTS)
+      document.documentElement.removeEventListener(type, clickAdsGuard);
+  }
+  removeClickAdsScript();
+  clickAdsScriptStatus = "idle";
 }
 
 type ClickAdsPhase = "entry" | "waiting" | "won" | "early" | "empty";
@@ -2203,6 +2276,8 @@ function ClickAdsSection({ token }: { token: string }) {
     id: number;
     startedAtMs: number;
     left: boolean;
+    leftAtMs: number;
+    leftViaHidden: boolean;
     sessionId: string | null;
     mint: Promise<ApiResponse<typeof api, "startClickAd"> | null> | null;
     mintError: unknown;
@@ -2245,12 +2320,27 @@ function ClickAdsSection({ token }: { token: string }) {
     return true;
   });
 
-  // Preload/arm on mount so the tap opens the ad directly; disarm
-  // (guard + script element) on unmount.
-  useEffect(
-    () => armClickAdsScript((event) => allowButtonEventRef.current(event)),
-    [],
-  );
+  // The script was preloaded/armed when the dashboard mounted;
+  // the section registers its allow decision while open. If a
+  // script is already present it may be spent (the user left the
+  // section mid-count, so finishClick never re-armed it, and the
+  // next tap ran the countdown and credited with NO ad opening —
+  // caught in stress testing 2026-12-12): inject a fresh one on
+  // every section open so the next tap always has a live script.
+  useEffect(() => {
+    ensureClickAdsArmed();
+    // Re-arm only a READY script a tap already spent. A ready
+    // unspent preload is used as-is (reloading it could delay
+    // readiness on a slow connection), and a still-loading one
+    // must not be restarted (re-injecting the same URL mid-load
+    // can coalesce with the in-flight request).
+    if (clickAdsScriptSpent && clickAdsScriptStatus === "ready")
+      rearmClickAdsScript();
+    clickAdsAllowHandler = (event) => allowButtonEventRef.current(event);
+    return () => {
+      clickAdsAllowHandler = null;
+    };
+  }, []);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["click-ads-stats", token] });
@@ -2272,7 +2362,22 @@ function ClickAdsSection({ token }: { token: string }) {
       autoTimerRef.current = null;
     }
     try {
-      const session = active.mint ? await active.mint : null;
+      // Never let a hung mint/complete wedge the section: without
+      // a timeout one stuck request left activeClick set forever
+      // and every later tap did nothing (no ad, no countdown).
+      const withTimeout = async <T,>(promise: Promise<T>, ms: number) =>
+        Promise.race([
+          promise,
+          new Promise<never>((_, reject) =>
+            window.setTimeout(() => reject(new Error("Network timeout.")), ms),
+          ),
+        ]);
+      const session = active.mint
+        ? await withTimeout(active.mint, 8000).catch((e) => {
+            active.mintError = e;
+            return null;
+          })
+        : null;
       if (activeClickRef.current !== active) return;
       if (!session?.available) {
         activeClickRef.current = null;
@@ -2292,10 +2397,10 @@ function ClickAdsSection({ token }: { token: string }) {
         refresh();
         return;
       }
-      const res = await api.completeClickAd({
-        token,
-        sessionId: session.sessionId,
-      });
+      const res = await withTimeout(
+        api.completeClickAd({ token, sessionId: session.sessionId }),
+        10000,
+      );
       if (activeClickRef.current !== active) return;
       activeClickRef.current = null;
       setWaitEndsAtMs(null);
@@ -2319,6 +2424,8 @@ function ClickAdsSection({ token }: { token: string }) {
       }
     } finally {
       completingRef.current = false;
+      // Fresh script loaded during idle time, ready for next tap.
+      rearmClickAdsScript();
     }
   };
   const finishRef = useRef(finishClick);
@@ -2335,18 +2442,34 @@ function ClickAdsSection({ token }: { token: string }) {
       const active = activeClickRef.current;
       if (!active) return;
       if (document.visibilityState === "hidden") {
+        if (!active.left) active.leftAtMs = Date.now();
         active.left = true;
+        active.leftViaHidden = true;
       } else if (document.visibilityState === "visible" && active.left) {
         void finishRef.current();
       }
     };
     const onBlur = () => {
       const active = activeClickRef.current;
-      if (active) active.left = true;
+      if (active && !active.left) {
+        active.left = true;
+        active.leftAtMs = Date.now();
+        active.leftViaHidden = false;
+      }
     };
     const onFocus = () => {
       const active = activeClickRef.current;
-      if (active && active.left) void finishRef.current();
+      if (!active || !active.left) return;
+      // Spurious blur/refocus (the pop-under opening behind this
+      // tab, browser chrome, a notification): the tab was never
+      // hidden and focus came back almost instantly. That is not
+      // a return from the ad — keep the countdown running; the
+      // 10.2s auto-finish still credits a full wait.
+      if (!active.leftViaHidden && Date.now() - active.leftAtMs < 1000) {
+        active.left = false;
+        return;
+      }
+      void finishRef.current();
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
@@ -2369,7 +2492,26 @@ function ClickAdsSection({ token }: { token: string }) {
   // script's touchend/click trigger; the click handler is the
   // keyboard fallback and dedupes on the active record.
   const startClick = () => {
-    if (activeClickRef.current || phase === "waiting") return;
+    // Self-heal a wedged click record (hung request, missed
+    // return): a stale active record must never eat later taps.
+    const stale = activeClickRef.current;
+    let healedStale = false;
+    if (
+      stale &&
+      !completingRef.current &&
+      Date.now() - stale.startedAtMs > 15000
+    ) {
+      healedStale = true;
+      activeClickRef.current = null;
+      if (autoTimerRef.current !== null) {
+        window.clearTimeout(autoTimerRef.current);
+        autoTimerRef.current = null;
+      }
+      setWaitEndsAtMs(null);
+      setPhase("entry");
+    }
+    if (activeClickRef.current || (phase === "waiting" && !healedStale))
+      return;
     if (clicksLeftThisHour === 0) return;
     setError(null);
     if (stats.data !== undefined && perClickMillicents <= 0) {
@@ -2385,11 +2527,14 @@ function ClickAdsSection({ token }: { token: string }) {
       id: ++clickSeqRef.current,
       startedAtMs,
       left: false,
+      leftAtMs: 0,
+      leftViaHidden: false,
       sessionId: null,
       mint: null,
       mintError: null,
     };
     activeClickRef.current = active;
+    clickAdsScriptSpent = true;
     passedButtonEventsRef.current = new Set();
     amountRef.current = perClickMillicents;
     setWaitEndsAtMs(startedAtMs + 10000);
@@ -2410,33 +2555,17 @@ function ClickAdsSection({ token }: { token: string }) {
         if (session.available) {
           active.sessionId = session.sessionId;
           amountRef.current = session.perClickUserMillicents;
-        } else if (!completingRef.current) {
-          // Refused (limit race / rewards off): end the click
-          // gracefully with no credit. If finishClick is already
-          // reconciling, it handles the refusal instead.
-          if (autoTimerRef.current !== null) {
-            window.clearTimeout(autoTimerRef.current);
-            autoTimerRef.current = null;
-          }
-          activeClickRef.current = null;
-          setWaitEndsAtMs(null);
-          setPhase(session.remaining <= 0 ? "entry" : "empty");
-          refresh();
         }
+        // Refused (limit race / rewards off): do NOT cancel the
+        // countdown mid-tap — the ad may already be open and the
+        // seconds vanishing looked broken in the owner's live
+        // test. finishClick (return or 10.2s auto-finish) shows
+        // the limit/empty state with no credit.
         return session;
       } catch (e) {
+        // Same rule on mint failure: countdown runs its full
+        // 10 seconds, then finishClick shows the error.
         active.mintError = e;
-        if (activeClickRef.current === active && !completingRef.current) {
-          if (autoTimerRef.current !== null) {
-            window.clearTimeout(autoTimerRef.current);
-            autoTimerRef.current = null;
-          }
-          activeClickRef.current = null;
-          setWaitEndsAtMs(null);
-          setError(e instanceof Error ? e.message : "Something went wrong.");
-          setPhase("entry");
-          refresh();
-        }
         return null;
       }
     })();
@@ -2501,8 +2630,9 @@ function ClickAdsSection({ token }: { token: string }) {
         data-tapone-click-ads-button=""
         onPointerDown={startClick}
         onClick={startClick}
-        disabled={clicksLeftThisHour === 0 || phase === "waiting"}
-        className="mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40"
+        disabled={clicksLeftThisHour === 0}
+        aria-disabled={phase === "waiting"}
+        className={`mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40${phase === "waiting" ? " cursor-not-allowed opacity-40" : ""}`}
       >
         {phase === "won"
           ? t("Click next ad")

@@ -21,7 +21,7 @@ renderGoogleButton,
 setSessionToken,
 type NetworkInfo,
 } from "./lib";
-import { Dashboard, type DashboardTab } from "./Dashboard";
+import { Dashboard, ensureClickAdsArmed, type DashboardTab } from "./Dashboard";
 import { Admin } from "./Admin";
 import { PromoterPanel } from "./PromoterPanel";
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
@@ -1285,6 +1285,13 @@ export function App() {
   };
 
 const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" : hash === "#/privacy" ? "privacy" : null; const shownStaticPage: StaticPage | null = hashLegalPage ?? staticPage; const openLegal = (page: "terms" | "privacy") => { setStaticPage(null); navigate(`#/${page}`); }; useEffect(() => {
+    // Click Ads reliability (2026-12-12): preload/arm the pop-under
+    // script at app mount — even on the sign-in page — so it has
+    // the whole login + navigation time to load before the first
+    // Click Ad tap. The guard blocks every event from reaching the
+    // script until the Click Ads section registers its allow
+    // handler, so nothing can fire it outside that button.
+    ensureClickAdsArmed();
     captureReferralCode();
     // Owner order 2026-12-08: login / refresh always land on the
     // Dashboard at the top. The browser's built-in scroll
