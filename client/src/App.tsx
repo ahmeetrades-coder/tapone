@@ -23,6 +23,7 @@ type NetworkInfo,
 } from "./lib";
 import { Dashboard, type DashboardTab } from "./Dashboard";
 import { Admin } from "./Admin";
+import { PromoterPanel } from "./PromoterPanel";
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
 
 
@@ -953,9 +954,12 @@ export function FooterThemePill({ token }: { token?: string | null }) {
 // --------------------------------------------------------- owner entry
 
 // The owner reaches the Owner sign-in panel by typing
-// https://www.tapone.store/#/admin directly (see the hash check in
-// App below). The footer's inert RSS/WiFi icon was removed by the
-// 2026-12-07 audit fix (D3) — it showed but did nothing.
+// https://www.tapone.store/#/<admin route word> directly — the word
+// defaults to "ahmee" and the owner can change it in Admin →
+// Settings → Route words (see the hash check in App below). The old
+// guessable admin route no longer opens anything. The footer's inert
+// RSS/WiFi icon was removed by the 2026-12-07 audit fix (D3) — it
+// showed but did nothing.
 
 export const GO_HOME_EVENT = "tapone:go-home";
 
@@ -1360,8 +1364,9 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         finish();
         // Auto-redirect (owner order 2026-12-09): a root load with a
         // verified session goes straight to the Dashboard. Only the
-        // plain root (no hash / empty hash) — #/admin, #/terms,
-        // #/privacy and any other hash are left exactly as opened.
+        // plain root (no hash / empty hash) — the admin route,
+        // #/terms, #/privacy and any other hash are left exactly as
+        // opened.
         if (wasPending) {
           const h = window.location.hash;
           if (h === "" || h === "#/") navigate("#/app");
@@ -1422,8 +1427,35 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     refetchOnWindowFocus: false,
   });
 
-  if (hash.startsWith("#/admin")) {
+  // Owner-changeable route words (owner order 2026-12-12): Admin
+  // opens at /#/<admin word> (default "ahmee") and the promoter
+  // panel at /#/<panel word> (default "panel"). The words come from
+  // the server at load; until they arrive, an unknown hash shows a
+  // plain loading screen instead of flashing the homepage (the
+  // homepage must never flash for the owner/promoter links, and an
+  // old/unknown word must fall back to the normal site with no hint).
+  const routeWords = useQuery({
+    queryKey: ["route-words"],
+    queryFn: () => api.getRouteWords({}),
+    staleTime: 60 * 1000,
+  });
+  const adminRouteWord = routeWords.data?.adminRouteWord ?? "ahmee";
+  const panelRouteWord = routeWords.data?.panelRouteWord ?? "panel";
+  const hashWord = hash.replace(/^#\//, "").split("/")[0] ?? "";
+  const knownHash =
+    hash === "" ||
+    hash === "#/" ||
+    hash.startsWith("#/app") ||
+    hash === "#/terms" ||
+    hash === "#/privacy";
+  if (!knownHash && routeWords.isPending) {
+    return <div className="min-h-screen bg-white" aria-label="Loading" />;
+  }
+  if (hashWord !== "" && hashWord === adminRouteWord) {
     return <Admin />;
+  }
+  if (hashWord !== "" && hashWord === panelRouteWord) {
+    return <PromoterPanel />;
   }
 
   if (hash.startsWith("#/app")) {
