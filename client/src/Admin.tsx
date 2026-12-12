@@ -30,13 +30,13 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "stats" | "watch-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
+type AdminTab = "overview" | "users" | "stats" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "users", label: "Users" },
   { id: "stats", label: "Challenge Stats" },
-  { id: "watch-ads", label: "Watch Ads" },
+  { id: "click-ads", label: "Click Ads" },
   { id: "withdrawals", label: "Withdrawals" },
   { id: "methods", label: "Withdraw Methods" },
   { id: "content", label: "Offerwalls / Surveys / Games" },
@@ -112,7 +112,7 @@ function toCents(dollars: string): number | null {
   return Math.round(n * 100);
 }
 
-// Watch Ads gross (owner order 2026-12-10): dollars → millicents
+// Click Ads gross (owner order 2026-12-12): dollars → millicents
 // (thousandths of a cent). $0.002 = 200 millicents.
 function toMillicents(dollars: string): number | null {
   const n = Number.parseFloat(dollars);
@@ -392,7 +392,7 @@ export function Admin() {
         {tab === "overview" && <Overview token={token} onAuthFail={signOut} />}
         {tab === "users" && <UsersTab token={token} />}
         {tab === "stats" && <StatsTab token={token} />}
-        {tab === "watch-ads" && <WatchAdsAdminTab token={token} />}
+        {tab === "click-ads" && <ClickAdsAdminTab token={token} />}
         {tab === "withdrawals" && <WithdrawalsTab token={token} />}
         {tab === "methods" && <WithdrawMethodsTab token={token} />}
         {tab === "content" && <ContentTab token={token} />}
@@ -3990,33 +3990,36 @@ function StatsTab({ token }: { token: string }) {
   );
 }
 
-// Watch Ads (owner order 2026-12-10): per user, how many video ads
-// they completed and what they earned. "Earned" is the true total in
-// millicents (3 decimals — the per-view user share is sub-cent);
-// "Paid to balance" is the whole cents already moved into the
-// user's balance. Users with no completed ad do not appear.
-function WatchAdsAdminTab({ token }: { token: string }) {
+// Click Ads (owner order 2026-12-12): per user, how many ad
+// clicks they completed and what they earned. "Earned" is the true
+// total in millicents (3 decimals — the per-click user share is
+// sub-cent); "Paid to balance" is the whole cents already moved
+// into the user's balance. Users with no completed click do not
+// appear.
+function ClickAdsAdminTab({ token }: { token: string }) {
   const q = useQuery({
-    queryKey: ["admin-watch-ads", token],
-    queryFn: () => api.adminListWatchAds({ adminToken: token }),
+    queryKey: ["admin-click-ads", token],
+    queryFn: () => api.adminListClickAds({ adminToken: token }),
   });
   const totals = q.data?.totals;
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Watch Ads</h1>
+      <h1 className="font-display text-2xl font-bold">Click Ads</h1>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-        Per user: how many video ads each person completed and what they
-        earned from Watch Ads. The per-view user share is 50% of the
-        gross value set in Settings → Money (default $0.002 gross,
-        $0.001 to the user) — sub-cent, so earnings add up in
-        thousandths of a cent and whole cents reach the balance once
-        they total $0.01.
+        Per user: how many ad clicks each person completed and what
+        they earned from Click Ads. Each completed click pays the
+        user 50% of the gross value set in Settings → Money
+        (default $0.002 gross, $0.001 to the user), the user must
+        stay on the ad for 10 seconds, and at most 20 completed
+        clicks per IP per hour count. Earnings add up in
+        thousandths of a cent and whole cents reach the balance
+        once they total $0.01.
       </p>
       {totals && (
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
-            ["Users watching ads", String(totals.users)],
-            ["Ads watched", String(totals.adsWatched)],
+            ["Users clicking ads", String(totals.users)],
+            ["Clicks completed", String(totals.clicksCompleted)],
             ["Total earned by users", fmtMillicents(totals.earnedMillicents)],
             ["Paid to balances", fmt(totals.paidCents)],
           ].map(([label, value]) => (
@@ -4047,8 +4050,8 @@ function WatchAdsAdminTab({ token }: { token: string }) {
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
                 <div>
-                  <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">Ads watched</dt>
-                  <dd className="mt-0.5 font-display text-base font-extrabold">{u.adsWatched}</dd>
+                  <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">Clicks completed</dt>
+                  <dd className="mt-0.5 font-display text-base font-extrabold">{u.clicksCompleted}</dd>
                 </div>
               </dl>
             </li>
@@ -4056,8 +4059,8 @@ function WatchAdsAdminTab({ token }: { token: string }) {
         </ul>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No completed ads yet — users appear here once they watch a
-          full video ad in Watch Ads.
+          No completed clicks yet — users appear here once they
+          complete a click in Click Ads.
         </p>
       )}
     </div>
@@ -6270,10 +6273,11 @@ function SettingsTab({ token }: { token: string }) {
   // replaced with the rewards above when the message is sent.
   const [proofNotificationMessage, setProofNotificationMessage] = useState("");
   const [userSharePct, setUserSharePct] = useState("");
-  // Watch Ads (owner order 2026-12-10): gross value of ONE completed
-  // video view, in dollars (4 decimals in the field, stored as
-  // millicents). Default $0.002 gross; the user keeps 50% ($0.001).
-  const [watchAdsGross, setWatchAdsGross] = useState("");
+  // Click Ads (owner order 2026-12-12): gross value of ONE
+  // completed click, in dollars (4 decimals in the field, stored
+  // as millicents). Default $0.002 gross; the user keeps 50%
+  // ($0.001).
+  const [clickAdsGross, setClickAdsGross] = useState("");
   // Affiliate commission rates (owner order 2026-11-28): the first
   // rate is the inviter's % of an invitee's FIRST approved
   // withdrawal; the second is the inviter's % of every later approved
@@ -6324,7 +6328,7 @@ function SettingsTab({ token }: { token: string }) {
       setManyWaysPicks(s.manyWaysGames ?? []);
       setProofNotificationMessage(s.proofNotificationMessage);
       setUserSharePct(String(s.userSharePct));
-      setWatchAdsGross((s.watchAdsGrossMillicents / 100000).toFixed(4));
+      setClickAdsGross((s.clickAdsGrossMillicents / 100000).toFixed(4));
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
       setAffiliateLifetimePct(String(s.affiliateSpendingPct));
       setAdminUsername(s.adminUsername);
@@ -6388,11 +6392,11 @@ function SettingsTab({ token }: { token: string }) {
           throw new Error(`${label} must be between 0 and 100.`);
         return n;
       };
-      // Watch Ads: gross value of one completed video view. 0 =
-      // Watch Ads pays nothing.
-      const watchAdsGrossMillicents = toMillicents(watchAdsGross);
-      if (watchAdsGrossMillicents === null)
-        throw new Error("Watch Ads gross per view must be a valid dollar amount (0 = Watch Ads pays nothing).");
+      // Click Ads: gross value of one completed click. 0 =
+      // Click Ads pays nothing.
+      const clickAdsGrossMillicents = toMillicents(clickAdsGross);
+      if (clickAdsGrossMillicents === null)
+        throw new Error("Click Ads gross per click must be a valid dollar amount (0 = Click Ads pays nothing).");
       // Weekly check-in: daily goal + the 7 day amounts (Mon..Sun).
       const checkinGoalCents = toCents(checkinGoal);
       if (checkinGoalCents === null || checkinGoalCents < 1)
@@ -6468,7 +6472,7 @@ function SettingsTab({ token }: { token: string }) {
         manyWaysGames: manyWaysPicks,
         proofNotificationMessage: proofNotificationMessage.trim(),
         userSharePct: pct(userSharePct, "User share"),
-        watchAdsGrossMillicents,
+        clickAdsGrossMillicents,
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
         affiliateSpendingPct: pct(affiliateLifetimePct, "Lifetime withdrawal commission"),
         postbackSecret: postbackSecret.trim() === "" ? undefined : postbackSecret.trim(),
@@ -6782,12 +6786,13 @@ function SettingsTab({ token }: { token: string }) {
               <input id="set-share" {...FIELDS.adminUpdateSettings.userSharePct} value={userSharePct} onChange={(e) => setUserSharePct(e.target.value)} inputMode="numeric" className={fieldCls} />
             </div>
             <div>
-              <label htmlFor="set-watch-ads" className="text-sm font-normal">Watch Ads gross per view ($)</label>
-              <input id="set-watch-ads" value={watchAdsGross} onChange={(e) => setWatchAdsGross(e.target.value)} inputMode="decimal" className={fieldCls} />
+              <label htmlFor="set-click-ads" className="text-sm font-normal">Click Ads gross per click ($)</label>
+              <input id="set-click-ads" value={clickAdsGross} onChange={(e) => setClickAdsGross(e.target.value)} inputMode="decimal" className={fieldCls} />
               <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                What ONE completed video view is worth in total. The user keeps 50% ($0.001 at the $0.002
-                default). Views add up in thousandths of a cent; whole cents reach the balance once they
-                total $0.01. 0 = Watch Ads pays nothing.
+                What ONE completed click is worth in total. The user keeps 50% ($0.001 at the $0.002
+                default), must stay on the ad for 10 seconds, and at most 20 completed clicks per IP per
+                hour count. Clicks add up in thousandths of a cent; whole cents reach the balance once
+                they total $0.01. 0 = Click Ads pays nothing.
               </p>
             </div>
             <div>

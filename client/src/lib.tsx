@@ -86,8 +86,8 @@ export function fmt(cents: number): string {
   return fmtIn(cents, displayCurrency, displayRate);
 }
 
-// Watch Ads amounts (owner order 2026-12-10): the per-view user
-// share is SUB-CENT, so Watch Ads money is stored in MILLICENTS
+// Click Ads amounts (owner order 2026-12-12): the per-click user
+// share is SUB-CENT, so Click Ads money is stored in MILLICENTS
 // (thousandths of a cent) and shown in USD with 3 decimals —
 // "$0.003", "$0.022". Always USD (no display-currency conversion):
 // at these sizes a conversion would only add noise, and the balance
@@ -1028,9 +1028,9 @@ export const Icons = {
       <path d="M12 2v20M17 6.5C16.2 5.4 14.3 4.8 12 4.8c-2.8 0-5 1.5-5 3.7 0 5 10 2.6 10 7.3 0 2.2-2.2 3.7-5 3.7-2.3 0-4.2-.7-5-1.8" />
     </Icon>
   ),
-  // Watch Ads (owner order 2026-12-10): play button in a rounded
-  // rectangle, same feather outline style as the other icons — the
-  // More-sheet tile and the Watch Ads section use it.
+  // Click Ads More-sheet tile (owner order 2026-12-12): the same
+  // play button in a rounded rectangle the old section had, same
+  // feather outline style as the other icons.
   play: (c?: string) => (
     <Icon className={c}>
       <rect x="3" y="5" width="18" height="14" rx="3" />
