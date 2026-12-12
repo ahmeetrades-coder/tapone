@@ -975,3 +975,44 @@ export const adminAdjustments = sqliteTable("admin_adjustments", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+// promoterPanels — owner-created statistics panels for users who bring
+// many invites (owner order 2026-12-12). The owner picks any existing
+// user (old or new) in Admin → Promoter Panels and sets the panel
+// login ID + password himself; the promoter opens the one shared
+// panel link (/#/panel by default — the word is owner-changeable in
+// Admin → Settings), enters that ID + password, and sees ONLY his own
+// invite tree: direct invites with the valid / not-valid scene (valid
+// = first approved withdrawal, same as Invite Friends), their total
+// earning and withdrawals, plus each direct invitee's own invitees
+// shown for information but NEVER counted (no commission, not in any
+// total). One panel per user (user_id UNIQUE), one unique login ID
+// across panels (login_id UNIQUE + a lower(login_id) unique index in
+// migration 0050, so "Ali" and "ali" cannot both exist). The password
+// is stored ONLY as a scrypt hash (same scheme as user passwords) and
+// is never returned to any client.
+export const promoterPanels = sqliteTable("promoter_panels", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().unique(),
+  loginId: text("login_id").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// promoterPanelSessions — sign-in sessions for promoter panels, kept
+// in their OWN table on purpose: a panel token must never work as a
+// TapOne user session (requireUser reads `sessions` only). Changing a
+// panel's password or deleting the panel deletes its sessions, so an
+// old sign-in can never outlive the owner's change.
+export const promoterPanelSessions = sqliteTable("promoter_panel_sessions", {
+  token: text("token").primaryKey(),
+  panelId: integer("panel_id").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});

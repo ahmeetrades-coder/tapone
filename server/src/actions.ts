@@ -78,6 +78,8 @@ const DEFAULT_SETTINGS: Record<string, string> = {
     "34580127521-1jbjmo47er7e64jd42s4b13m2kkje2r1.apps.googleusercontent.com",
   admin_username: "admin",
   admin_password: "tapone-admin-2026",
+  admin_route_word: "ahmee",
+  panel_route_word: "panel",
   min_withdraw_cents: "500",
   user_share_pct: "70",
   // Click Ads (owner order 2026-12-12, Adsterra pop-under): the
@@ -6903,6 +6905,320 @@ async function getClickAdsHourlyUsage(
       ? rows[0].creditedAt.getTime() + 3_600_000
       : null;
   return { remaining, resetAtMs };
+}
+
+// ------------------------------------------------------- route words
+//
+// Owner-changeable route words (owner order 2026-12-12): the Admin
+// panel opens at /#/<admin word> (default "ahmee" — anyone can guess
+// "admin", so the old guessable admin route no longer opens anything) and
+// the promoter panel at /#/<panel word> (default "panel"). The owner
+// can change both words himself in Admin → Settings → Route words;
+// the old word stops working the moment the new one is saved. The
+// words live in settings; getRouteWords exposes ONLY the two current
+// words (the client needs them at load to match the hash route) and
+// only an authenticated admin can change them.
+const ROUTE_WORD_RE = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
+// Hash routes the site already owns — a route word may never take one
+// of these, or it would shadow a real page.
+const RESERVED_ROUTE_WORDS = new Set(["app", "terms", "privacy"]);
+
+function validRouteWord(raw: string): string | null {
+  const word = raw.trim().toLowerCase();
+  if (!ROUTE_WORD_RE.test(word)) return null;
+  if (RESERVED_ROUTE_WORDS.has(word)) return null;
+  return word;
+}
+
+function routeWordsFrom(settings: Record<string, string>): {
+  adminRouteWord: string;
+  panelRouteWord: string;
+} {
+  const adminRouteWord =
+    validRouteWord(settings["admin_route_word"] ?? "") ?? "ahmee";
+  let panelRouteWord =
+    validRouteWord(settings["panel_route_word"] ?? "") ?? "panel";
+  // The two words must never collide; if a hand-edited setting made
+  // them equal, the panel falls back to its default word.
+  if (panelRouteWord === adminRouteWord)
+    panelRouteWord = adminRouteWord === "panel" ? "promoter" : "panel";
+  return { adminRouteWord, panelRouteWord };
+}
+
+// ---------------------------------------------------- promoter panels
+//
+// Promoter Panels (owner order 2026-12-12): statistics panels the
+// owner creates in Admin for users who bring many invites. See
+// schema.ts (promoterPanels). Commission rules are UNCHANGED — this
+// feature only READS the existing affiliate_earning records (8% of
+// an invitee's first approved withdrawal, 5% of every later one).
+// Day/month buckets are UTC, same as the contests.
+const PROMOTER_PANEL_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+// Verified against when the panel ID does not exist, so a wrong ID
+// takes the same time as a wrong password (no ID guessing by timing).
+const PROMOTER_DUMMY_HASH = `scrypt$v1$${"00".repeat(16)}$${"00".repeat(64)}`;
+
+type PromoterPanelRow = typeof schema.promoterPanels.$inferSelect;
+
+const promoterInviteeBaseShape = z.object({
+  name: z.string(),
+  countryName: z.string().nullable(),
+  flagEmoji: z.string().nullable(),
+  joinedAt: z.string(),
+  totalEarnedCents: z.number(),
+  withdrawalCount: z.number(),
+  withdrawalCents: z.number(),
+  valid: z.boolean(),
+});
+
+const promoterLevel2Shape = promoterInviteeBaseShape.extend({
+  // Owner clarification 2026-12-12: each level-2 row explicitly
+  // names WHO invited them (the direct invitee), not only implied
+  // by grouping. Name only — never email or Offer Token.
+  invitedByName: z.string(),
+});
+
+const promoterDashboardShape = z.object({
+  promoterName: z.string(),
+  loginId: z.string(),
+  stats: z.object({
+    totalCommissionCents: z.number(),
+    monthCommissionCents: z.number(),
+    todayCommissionCents: z.number(),
+    totalInvites: z.number(),
+    validInvites: z.number(),
+    joinedToday: z.number(),
+    joinedThisMonth: z.number(),
+    inviteesTotalEarnedCents: z.number(),
+    inviteesWithdrawalCount: z.number(),
+    inviteesWithdrawalCents: z.number(),
+  }),
+  invitees: z.array(
+    promoterInviteeBaseShape.extend({
+      commissionCents: z.number(),
+      // How many people THIS invitee invited (owner clarification
+      // 2026-12-12) — shown on the row itself, before expanding.
+      invitesCount: z.number(),
+      // The direct invitee's OWN invitees: shown for information
+      // only — never counted in stats, never any commission.
+      invites: z.array(promoterLevel2Shape),
+    }),
+  ),
+});
+
+type PromoterDashboard = z.infer<typeof promoterDashboardShape>;
+
+/** Approved-withdrawal totals per user: count, amount, valid flag. */
+async function approvedWithdrawalTotals(
+  db: DB,
+  userIds: number[],
+): Promise<Map<number, { count: number; cents: number }>> {
+  const out = new Map<number, { count: number; cents: number }>();
+  if (userIds.length === 0) return out;
+  const rows = await db
+    .select({
+      userId: schema.withdrawals.userId,
+      count: sql<number>`count(*)`,
+      cents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
+    })
+    .from(schema.withdrawals)
+    .where(
+      and(
+        eq(schema.withdrawals.status, "approved"),
+        inArray(schema.withdrawals.userId, userIds),
+      ),
+    )
+    .groupBy(schema.withdrawals.userId);
+  for (const r of rows)
+    out.set(r.userId, { count: Number(r.count), cents: Number(r.cents) });
+  return out;
+}
+
+function promoterInviteeView(
+  u: UserRow,
+  withdrawals: Map<number, { count: number; cents: number }>,
+) {
+  const w = withdrawals.get(u.id) ?? { count: 0, cents: 0 };
+  return {
+    name: u.name,
+    countryName: u.countryName ?? null,
+    flagEmoji: u.flagEmoji ?? null,
+    joinedAt: u.createdAt.toISOString(),
+    totalEarnedCents: u.totalEarnedCents,
+    withdrawalCount: w.count,
+    withdrawalCents: w.cents,
+    // Valid = first approved withdrawal taken (same scene as
+    // Invite Friends / Affiliate Contest).
+    valid: w.count > 0,
+  };
+}
+
+/**
+ * One promoter's full panel data. Reads ONLY that promoter's invite
+ * tree: names, countries, earnings, withdrawals — never emails,
+ * never Offer Tokens, never balances. Level-2 invitees (the direct
+ * invitees' own invitees) are included for display but excluded
+ * from every statistic.
+ */
+async function promoterPanelDashboard(
+  db: DB,
+  panel: PromoterPanelRow,
+  owner: UserRow,
+): Promise<PromoterDashboard> {
+  const direct = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.referredById, owner.id))
+    .orderBy(desc(schema.users.id));
+  const directIds = direct.map((u) => u.id);
+  const level2 =
+    directIds.length > 0
+      ? await db
+          .select()
+          .from(schema.users)
+          .where(inArray(schema.users.referredById, directIds))
+          .orderBy(desc(schema.users.id))
+      : [];
+  const withdrawals = await approvedWithdrawalTotals(db, [
+    ...directIds,
+    ...level2.map((u) => u.id),
+  ]);
+
+  // Commission: real affiliate_earning transactions + manual
+  // "affiliate_cents" adjustments (the same total Invite Friends
+  // shows). Today/month are UTC buckets.
+  const now = new Date();
+  const todayStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+  const monthStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+  );
+  const commissionSince = async (since: Date): Promise<number> => {
+    const tx = await db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+      })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, owner.id),
+          eq(schema.transactions.kind, "affiliate_earning"),
+          gte(schema.transactions.createdAt, since),
+        ),
+      );
+    const adj = await db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.adminAdjustments.deltaCents}), 0)`,
+      })
+      .from(schema.adminAdjustments)
+      .where(
+        and(
+          eq(schema.adminAdjustments.userId, owner.id),
+          eq(schema.adminAdjustments.kind, "affiliate_cents"),
+          gte(schema.adminAdjustments.createdAt, since),
+        ),
+      );
+    return Number(tx[0]?.total ?? 0) + Number(adj[0]?.total ?? 0);
+  };
+  const perInvitee = new Map<number, number>();
+  const commissionRows = await db
+    .select({
+      refId: schema.transactions.refId,
+      total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.userId, owner.id),
+        eq(schema.transactions.kind, "affiliate_earning"),
+      ),
+    )
+    .groupBy(schema.transactions.refId);
+  for (const r of commissionRows)
+    if (r.refId != null) perInvitee.set(r.refId, Number(r.total));
+
+  const level2ByParent = new Map<number, UserRow[]>();
+  for (const u of level2) {
+    if (u.referredById == null) continue;
+    const list = level2ByParent.get(u.referredById) ?? [];
+    list.push(u);
+    level2ByParent.set(u.referredById, list);
+  }
+
+  const invitees = direct.map((u) => {
+    const theirInvites = level2ByParent.get(u.id) ?? [];
+    return {
+      ...promoterInviteeView(u, withdrawals),
+      commissionCents: perInvitee.get(u.id) ?? 0,
+      invitesCount: theirInvites.length,
+      invites: theirInvites.map((v) => ({
+        ...promoterInviteeView(v, withdrawals),
+        invitedByName: u.name,
+      })),
+    };
+  });
+
+  return {
+    promoterName: owner.name,
+    loginId: panel.loginId,
+    stats: {
+      totalCommissionCents: await affiliateEarnedTotalCents(db, owner.id),
+      monthCommissionCents: await commissionSince(monthStart),
+      todayCommissionCents: await commissionSince(todayStart),
+      totalInvites: direct.length,
+      validInvites: invitees.filter((i) => i.valid).length,
+      joinedToday: direct.filter((u) => u.createdAt >= todayStart).length,
+      joinedThisMonth: direct.filter((u) => u.createdAt >= monthStart)
+        .length,
+      inviteesTotalEarnedCents: direct.reduce(
+        (sum, u) => sum + u.totalEarnedCents,
+        0,
+      ),
+      inviteesWithdrawalCount: invitees.reduce(
+        (sum, i) => sum + i.withdrawalCount,
+        0,
+      ),
+      inviteesWithdrawalCents: invitees.reduce(
+        (sum, i) => sum + i.withdrawalCents,
+        0,
+      ),
+    },
+    invitees,
+  };
+}
+
+/** Resolves a panel session token to its panel + owner user. */
+async function requirePromoterPanel(
+  db: DB,
+  panelToken: string,
+): Promise<{ panel: PromoterPanelRow; owner: UserRow }> {
+  const sessions = await db
+    .select()
+    .from(schema.promoterPanelSessions)
+    .where(eq(schema.promoterPanelSessions.token, panelToken))
+    .limit(1);
+  const session = sessions[0];
+  if (
+    !session ||
+    Date.now() - session.createdAt.getTime() > PROMOTER_PANEL_SESSION_MS
+  )
+    throw new Error("Please sign in to your panel again.");
+  const panels = await db
+    .select()
+    .from(schema.promoterPanels)
+    .where(eq(schema.promoterPanels.id, session.panelId))
+    .limit(1);
+  const panel = panels[0];
+  if (!panel) throw new Error("Please sign in to your panel again.");
+  const owners = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, panel.userId))
+    .limit(1);
+  const owner = owners[0];
+  if (!owner) throw new Error("Please sign in to your panel again.");
+  return { panel, owner };
 }
 
 export const Actions = {
@@ -16252,6 +16568,376 @@ export const Actions = {
       await sendFaceVerificationEmail(target, args.decision);
       ctx.invalidateQueries();
       return { ok: true as const };
+    },
+  }),
+
+  // ----------------------------------------------------- route words
+  getRouteWords: defineAction({
+    description:
+      "Public routing config: the current Admin route word and promoter panel route word (owner-changeable in Admin → Settings → Route words; defaults ahmee / panel). Exposes ONLY these two words — the client needs them at load to match the hash route.",
+    request: z.object({}),
+    response: z.object({
+      adminRouteWord: z.string(),
+      panelRouteWord: z.string(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      return routeWordsFrom(await getSettings(db));
+    },
+  }),
+
+  adminUpdateRouteWords: defineAction({
+    description:
+      "Admin-only: changes the Admin route word and/or the promoter panel route word. Words must be 3-30 characters of lowercase letters, numbers and hyphens (not starting/ending with a hyphen), must not collide with existing site routes (app, terms, privacy) or with each other. The old word stops working as soon as the new one is saved.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      adminRouteWord: z.string().trim().min(1).max(60),
+      panelRouteWord: z.string().trim().min(1).max(60),
+    }),
+    response: z.object({
+      adminRouteWord: z.string(),
+      panelRouteWord: z.string(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const adminRouteWord = validRouteWord(args.adminRouteWord);
+      if (!adminRouteWord)
+        throw new Error(
+          "Admin route word must be 3-30 characters: lowercase letters, numbers and hyphens only, not starting or ending with a hyphen, and not app, terms or privacy.",
+        );
+      const panelRouteWord = validRouteWord(args.panelRouteWord);
+      if (!panelRouteWord)
+        throw new Error(
+          "Panel route word must be 3-30 characters: lowercase letters, numbers and hyphens only, not starting or ending with a hyphen, and not app, terms or privacy.",
+        );
+      if (adminRouteWord === panelRouteWord)
+        throw new Error(
+          "The Admin word and the panel word cannot be the same. Choose two different words.",
+        );
+      const db = ctx.db<typeof schema>();
+      await saveSetting(db, "admin_route_word", adminRouteWord);
+      await saveSetting(db, "panel_route_word", panelRouteWord);
+      ctx.invalidateQueries();
+      return { adminRouteWord, panelRouteWord };
+    },
+  }),
+
+  // ------------------------------------------------- promoter panels
+  adminSearchPromoterUsers: defineAction({
+    description:
+      "Admin-only user search for creating a promoter panel: matches email, username or user code (contains, case-insensitive), verified accounts only, newest first, max 20. Each result says whether that user already has a panel.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      query: z.string().trim().min(1).max(120),
+    }),
+    response: z.object({
+      users: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          email: z.string(),
+          userCode: z.string(),
+          countryName: z.string().nullable(),
+          flagEmoji: z.string().nullable(),
+          hasPanel: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const pattern =
+        "%" +
+        args.query.toLowerCase().replace(/[\\%_]/g, (c) => "\\" + c) +
+        "%";
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(
+          and(
+            eq(schema.users.emailVerified, 1),
+            or(
+              sql`lower(${schema.users.email}) like ${pattern} escape '\\'`,
+              sql`lower(${schema.users.name}) like ${pattern} escape '\\'`,
+              sql`lower(${schema.users.userCode}) like ${pattern} escape '\\'`,
+            ),
+          ),
+        )
+        .orderBy(desc(schema.users.id))
+        .limit(20);
+      const panels = await db
+        .select({ userId: schema.promoterPanels.userId })
+        .from(schema.promoterPanels);
+      const withPanel = new Set(panels.map((p) => p.userId));
+      return {
+        users: rows.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          userCode: u.userCode,
+          countryName: u.countryName ?? null,
+          flagEmoji: u.flagEmoji ?? null,
+          hasPanel: withPanel.has(u.id),
+        })),
+      };
+    },
+  }),
+
+  adminListPromoterPanels: defineAction({
+    description:
+      "Admin-only list of every promoter panel: panel ID, owner user (name + email), created date, and an invite summary (total invites, valid invites, total commission). Passwords are never returned.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      panels: z.array(
+        z.object({
+          id: z.number(),
+          loginId: z.string(),
+          userId: z.number(),
+          userName: z.string(),
+          userEmail: z.string(),
+          createdAt: z.string(),
+          totalInvites: z.number(),
+          validInvites: z.number(),
+          totalCommissionCents: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const panels = await db
+        .select()
+        .from(schema.promoterPanels)
+        .orderBy(desc(schema.promoterPanels.id));
+      const out = [];
+      for (const panel of panels) {
+        const owners = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, panel.userId))
+          .limit(1);
+        const owner = owners[0];
+        const direct = await db
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.referredById, panel.userId));
+        const withdrawals = await approvedWithdrawalTotals(
+          db,
+          direct.map((u) => u.id),
+        );
+        out.push({
+          id: panel.id,
+          loginId: panel.loginId,
+          userId: panel.userId,
+          userName: owner?.name ?? "(deleted user)",
+          userEmail: owner?.email ?? "",
+          createdAt: panel.createdAt.toISOString(),
+          totalInvites: direct.length,
+          validInvites: direct.filter(
+            (u) => (withdrawals.get(u.id)?.count ?? 0) > 0,
+          ).length,
+          totalCommissionCents: await affiliateEarnedTotalCents(
+            db,
+            panel.userId,
+          ),
+        });
+      }
+      return { panels: out };
+    },
+  }),
+
+  adminCreatePromoterPanel: defineAction({
+    description:
+      "Admin-only: creates a promoter panel for an existing verified user with the owner-chosen panel login ID and password (stored only as a scrypt hash). One panel per user; panel IDs are unique case-insensitively.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      loginId: z
+        .string()
+        .trim()
+        .regex(
+          /^[A-Za-z0-9][A-Za-z0-9._-]{2,39}$/,
+          "Panel ID must be 3-40 characters: letters, numbers, dot, underscore or hyphen.",
+        ),
+      password: z.string().min(6).max(200),
+    }),
+    response: z.object({ id: z.number(), loginId: z.string() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const users = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = users[0];
+      if (!user || user.emailVerified !== 1)
+        throw new Error("User not found. Search again and pick the user.");
+      const existing = await db
+        .select()
+        .from(schema.promoterPanels)
+        .where(eq(schema.promoterPanels.userId, args.userId))
+        .limit(1);
+      if (existing[0])
+        throw new Error(
+          `This user already has a promoter panel (ID: ${existing[0].loginId}). Delete that panel first if you want to make a new one.`,
+        );
+      const clash = await db
+        .select()
+        .from(schema.promoterPanels)
+        .where(
+          sql`lower(${schema.promoterPanels.loginId}) = ${args.loginId.toLowerCase()}`,
+        )
+        .limit(1);
+      if (clash[0])
+        throw new Error("That panel ID is already taken. Choose another ID.");
+      try {
+        const inserted = await db
+          .insert(schema.promoterPanels)
+          .values({
+            userId: args.userId,
+            loginId: args.loginId,
+            passwordHash: await hashPassword(args.password),
+          })
+          .returning({ id: schema.promoterPanels.id });
+        ctx.invalidateQueries();
+        return { id: inserted[0]?.id ?? 0, loginId: args.loginId };
+      } catch {
+        throw new Error(
+          "That panel ID is already taken, or this user already has a panel. Refresh and check the list.",
+        );
+      }
+    },
+  }),
+
+  adminChangePromoterPanelPassword: defineAction({
+    description:
+      "Admin-only: sets a new password for a promoter panel (stored only as a scrypt hash) and signs out every existing panel session, so the old password and old sign-ins stop working at once.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      panelId: z.number().int().positive(),
+      password: z.string().min(6).max(200),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const panels = await db
+        .select()
+        .from(schema.promoterPanels)
+        .where(eq(schema.promoterPanels.id, args.panelId))
+        .limit(1);
+      if (!panels[0]) throw new Error("Panel not found. Refresh the list.");
+      await db
+        .update(schema.promoterPanels)
+        .set({
+          passwordHash: await hashPassword(args.password),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.promoterPanels.id, args.panelId));
+      await db
+        .delete(schema.promoterPanelSessions)
+        .where(eq(schema.promoterPanelSessions.panelId, args.panelId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminDeletePromoterPanel: defineAction({
+    description:
+      "Admin-only: deletes a promoter panel and all its sign-in sessions. The promoter's TapOne account, invites and commission are untouched — only the panel login goes away.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      panelId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.promoterPanelSessions)
+        .where(eq(schema.promoterPanelSessions.panelId, args.panelId));
+      await db
+        .delete(schema.promoterPanels)
+        .where(eq(schema.promoterPanels.id, args.panelId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  promoterPanelLogin: defineAction({
+    description:
+      "Promoter panel sign-in with the owner-set panel ID + password. Wrong ID and wrong password give the same generic error; 5 wrong attempts lock that panel ID for 15 minutes (same lockout as user/admin logins). Returns a panel session token (separate from user sessions) plus the full panel dashboard.",
+    request: z.object({
+      loginId: z.string().trim().min(1).max(60),
+      password: z.string().min(1).max(200),
+    }),
+    response: z.object({
+      panelToken: z.string(),
+      dashboard: promoterDashboardShape,
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const lockKey = `panel:${args.loginId.toLowerCase()}`;
+      checkLoginLockout(lockKey);
+      const panels = await db
+        .select()
+        .from(schema.promoterPanels)
+        .where(
+          sql`lower(${schema.promoterPanels.loginId}) = ${args.loginId.toLowerCase()}`,
+        )
+        .limit(1);
+      const panel = panels[0];
+      const ok = await verifyPassword(
+        args.password,
+        panel?.passwordHash ?? PROMOTER_DUMMY_HASH,
+      );
+      if (!panel || !ok) {
+        recordLoginFailure(lockKey);
+        throw new Error("Wrong panel ID or password.");
+      }
+      clearLoginFailures(lockKey);
+      const owners = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, panel.userId))
+        .limit(1);
+      const owner = owners[0];
+      if (!owner) throw new Error("Wrong panel ID or password.");
+      const panelToken = randomBytes(32).toString("hex");
+      await db.insert(schema.promoterPanelSessions).values({
+        token: panelToken,
+        panelId: panel.id,
+      });
+      return {
+        panelToken,
+        dashboard: await promoterPanelDashboard(db, panel, owner),
+      };
+    },
+  }),
+
+  promoterPanelDashboard: defineAction({
+    description:
+      "The signed-in promoter's panel data (statistics + direct invitees with valid scene + their invitees shown but never counted). Names, countries, earnings and withdrawals only — no emails, no Offer Tokens.",
+    request: z.object({ panelToken: z.string().min(1).max(200) }),
+    response: z.object({ dashboard: promoterDashboardShape }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { panel, owner } = await requirePromoterPanel(db, args.panelToken);
+      return { dashboard: await promoterPanelDashboard(db, panel, owner) };
+    },
+  }),
+
+  promoterPanelLogout: defineAction({
+    description: "Signs out of a promoter panel (deletes the panel session).",
+    request: z.object({ panelToken: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.promoterPanelSessions)
+        .where(eq(schema.promoterPanelSessions.token, args.panelToken));
+      return { ok: true };
     },
   }),
 
