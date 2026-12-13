@@ -31,6 +31,7 @@ import {
 } from "./currencies";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { checkProxycheck, isVpnOrg } from "./vpnDetect";
 
 const scryptAsync = promisify(scrypt);
 
@@ -1575,27 +1576,6 @@ async function maybeSendProofInviteNotification(
 
 // ------------------------------------------------------- network detection
 
-const VPN_KEYWORDS = [
-  "vpn",
-  "proxy",
-  "nordvpn",
-  "expressvpn",
-  "surfshark",
-  "mullvad",
-  "proton",
-  "cyberghost",
-  "private internet",
-  "hidemyass",
-  "tunnelbear",
-  "windscribe",
-  "m247",
-  "datacamp",
-  "choopa",
-  "hosting",
-  "data center",
-  "datacenter",
-];
-
 interface GeoResult {
   ip: string | null;
   countryCode: string | null;
@@ -1614,7 +1594,10 @@ interface GeoResult {
 const geoCache = new Map<string, { at: number; result: GeoResult }>();
 const GEO_CACHE_TTL_MS = 5 * 60 * 1000;
 
-async function lookupGeo(ip: string | null): Promise<GeoResult> {
+async function lookupGeo(
+  ip: string | null,
+  opts?: { vpnCheck?: boolean },
+): Promise<GeoResult> {
   const fallback: GeoResult = {
     ip,
     countryCode: null,
@@ -1623,7 +1606,11 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
     isp: null,
     vpnSuspected: false,
   };
-  const cacheKey = ip ?? "self";
+  const vpnCheck = opts?.vpnCheck !== false;
+  // Cache key separates country-only lookups (games carousel) from
+  // full VPN-checked ones, so a country-only result can never be
+  // reused as a "No VPN" answer at sign-up.
+  const cacheKey = `${ip ?? "self"}:${vpnCheck ? "vpn" : "geo"}`;
   const cached = geoCache.get(cacheKey);
   if (cached && Date.now() - cached.at < GEO_CACHE_TTL_MS) return cached.result;
   const done = (result: GeoResult): GeoResult => {
@@ -1643,18 +1630,25 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
       country_code?: string;
       country?: string;
       flag?: { emoji?: string };
-      connection?: { org?: string; isp?: string };
+      connection?: { asn?: number; org?: string; isp?: string };
     };
     if (data.success === false) return done(fallback);
     const org = `${data.connection?.org ?? ""} ${data.connection?.isp ?? ""}`;
-    const lower = org.toLowerCase();
+    const resolvedIp = data.ip ?? ip;
+    let vpnSuspected = isVpnOrg(org, data.connection?.asn ?? null);
+    // Premium VPNs exit through hosting orgs with no VPN word in
+    // the name, so when keywords/ASN say clean, ask proxycheck.io
+    // (free, no key needed) before answering "No VPN". Skipped
+    // for country-only lookups to save the free daily quota.
+    if (!vpnSuspected && vpnCheck && resolvedIp)
+      vpnSuspected = await checkProxycheck(resolvedIp);
     return done({
-      ip: data.ip ?? ip,
+      ip: resolvedIp,
       countryCode: data.country_code ?? null,
       countryName: data.country ?? null,
       flagEmoji: data.flag?.emoji ?? null,
       isp: org.trim() || null,
-      vpnSuspected: VPN_KEYWORDS.some((k) => lower.includes(k)),
+      vpnSuspected,
     });
   } catch {
     return done(fallback);
@@ -7382,8 +7376,8 @@ export const Actions = {
       if (picks.length > 0) return { games: picks.slice(0, 7) };
       let cc = args.countryCode?.trim().toUpperCase() || null;
       if (!cc && args.ip?.trim())
-        cc = (await lookupGeo(args.ip.trim())).countryCode;
-      if (!cc) cc = (await lookupGeo(null)).countryCode;
+        cc = (await lookupGeo(args.ip.trim(), { vpnCheck: false })).countryCode;
+      if (!cc) cc = (await lookupGeo(null, { vpnCheck: false })).countryCode;
       const feed = await manyWaysFeedForVisitor(db, settings, cc);
       return { games: feed.slice(0, 7) };
     },
