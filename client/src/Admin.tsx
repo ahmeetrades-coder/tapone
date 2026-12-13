@@ -1277,10 +1277,10 @@ function UsersTab({ token }: { token: string }) {
     onError: (e) => setRowError(e.message),
   });
 
-  // "Backfill VPN flags" (owner order 2026-12-11): one-time check for
-  // users whose sign-up connection was never checked (rows created
-  // before the VPN flag existed). Small batch per click; run it again
-  // until nothing is left to check.
+  // "Recheck VPN flags" (owner orders 2026-12-11 + 2026-12-13):
+  // rechecks old users with the new VPN detection so a premium VPN
+  // the old check missed now shows in Admin. Small batch per click;
+  // press it again until nothing is left to check.
   const backfillVpn = useMutation({
     mutationFn: async () =>
       api.adminBackfillVpnFlags({ adminToken: token, limit: 25 }),
@@ -1318,7 +1318,7 @@ function UsersTab({ token }: { token: string }) {
             disabled={backfillVpn.isPending}
             className="rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
           >
-            {backfillVpn.isPending ? "Checking…" : "Backfill VPN flags"}
+            {backfillVpn.isPending ? "Checking…" : "Recheck VPN flags"}
           </button>
           <input
             aria-label="Search users"

@@ -31,6 +31,7 @@ import {
 } from "./currencies";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { checkProxycheck, isVpnOrg } from "./vpnDetect";
 
 const scryptAsync = promisify(scrypt);
 
@@ -1575,27 +1576,6 @@ async function maybeSendProofInviteNotification(
 
 // ------------------------------------------------------- network detection
 
-const VPN_KEYWORDS = [
-  "vpn",
-  "proxy",
-  "nordvpn",
-  "expressvpn",
-  "surfshark",
-  "mullvad",
-  "proton",
-  "cyberghost",
-  "private internet",
-  "hidemyass",
-  "tunnelbear",
-  "windscribe",
-  "m247",
-  "datacamp",
-  "choopa",
-  "hosting",
-  "data center",
-  "datacenter",
-];
-
 interface GeoResult {
   ip: string | null;
   countryCode: string | null;
@@ -1614,7 +1594,10 @@ interface GeoResult {
 const geoCache = new Map<string, { at: number; result: GeoResult }>();
 const GEO_CACHE_TTL_MS = 5 * 60 * 1000;
 
-async function lookupGeo(ip: string | null): Promise<GeoResult> {
+async function lookupGeo(
+  ip: string | null,
+  opts?: { vpnCheck?: boolean },
+): Promise<GeoResult> {
   const fallback: GeoResult = {
     ip,
     countryCode: null,
@@ -1623,7 +1606,11 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
     isp: null,
     vpnSuspected: false,
   };
-  const cacheKey = ip ?? "self";
+  const vpnCheck = opts?.vpnCheck !== false;
+  // Cache key separates country-only lookups (games carousel) from
+  // full VPN-checked ones, so a country-only result can never be
+  // reused as a "No VPN" answer at sign-up.
+  const cacheKey = `${ip ?? "self"}:${vpnCheck ? "vpn" : "geo"}`;
   const cached = geoCache.get(cacheKey);
   if (cached && Date.now() - cached.at < GEO_CACHE_TTL_MS) return cached.result;
   const done = (result: GeoResult): GeoResult => {
@@ -1643,18 +1630,25 @@ async function lookupGeo(ip: string | null): Promise<GeoResult> {
       country_code?: string;
       country?: string;
       flag?: { emoji?: string };
-      connection?: { org?: string; isp?: string };
+      connection?: { asn?: number; org?: string; isp?: string };
     };
     if (data.success === false) return done(fallback);
     const org = `${data.connection?.org ?? ""} ${data.connection?.isp ?? ""}`;
-    const lower = org.toLowerCase();
+    const resolvedIp = data.ip ?? ip;
+    let vpnSuspected = isVpnOrg(org, data.connection?.asn ?? null);
+    // Premium VPNs exit through hosting orgs with no VPN word in
+    // the name, so when keywords/ASN say clean, ask proxycheck.io
+    // (free, no key needed) before answering "No VPN". Skipped
+    // for country-only lookups to save the free daily quota.
+    if (!vpnSuspected && vpnCheck && resolvedIp)
+      vpnSuspected = await checkProxycheck(resolvedIp);
     return done({
-      ip: data.ip ?? ip,
+      ip: resolvedIp,
       countryCode: data.country_code ?? null,
       countryName: data.country ?? null,
       flagEmoji: data.flag?.emoji ?? null,
       isp: org.trim() || null,
-      vpnSuspected: VPN_KEYWORDS.some((k) => lower.includes(k)),
+      vpnSuspected,
     });
   } catch {
     return done(fallback);
@@ -7382,8 +7376,8 @@ export const Actions = {
       if (picks.length > 0) return { games: picks.slice(0, 7) };
       let cc = args.countryCode?.trim().toUpperCase() || null;
       if (!cc && args.ip?.trim())
-        cc = (await lookupGeo(args.ip.trim())).countryCode;
-      if (!cc) cc = (await lookupGeo(null)).countryCode;
+        cc = (await lookupGeo(args.ip.trim(), { vpnCheck: false })).countryCode;
+      if (!cc) cc = (await lookupGeo(null, { vpnCheck: false })).countryCode;
       const feed = await manyWaysFeedForVisitor(db, settings, cc);
       return { games: feed.slice(0, 7) };
     },
@@ -7537,8 +7531,10 @@ export const Actions = {
             // VPN flag (owner order 2026-12-11): 1 when the sign-up
             // connection looks like a VPN. Display-only in Admin →
             // Users; the account is created normally either way.
+            // vpnChecked=2: checked with the new detection
+            // (2026-12-13), so the recheck button skips this user.
             vpnSuspected: geo.vpnSuspected ? 1 : 0,
-            vpnChecked: 1,
+            vpnChecked: 2,
             referralCode: randomCode(8),
             offerToken: await uniqueOfferToken(db),
             referredById,
@@ -7766,8 +7762,9 @@ export const Actions = {
           // VPN flag (owner order 2026-12-11): 1 when the sign-up
           // connection looks like a VPN. Display-only in Admin →
           // Users; the account is created normally either way.
+          // vpnChecked=2: new detection (2026-12-13).
           vpnSuspected: geo.vpnSuspected ? 1 : 0,
-          vpnChecked: 1,
+          vpnChecked: 2,
           referralCode: randomCode(8),
           offerToken: await uniqueOfferToken(db),
           referredById,
@@ -7829,7 +7826,7 @@ export const Actions = {
             // VPN flag (owner order 2026-12-11): refreshed from the
             // activation connection, same check as at sign-up.
             vpnSuspected: geo.vpnSuspected ? 1 : 0,
-            vpnChecked: 1,
+            vpnChecked: 2,
           })
           .where(eq(schema.users.id, user.id));
         await db.insert(schema.adminNotifications).values({
@@ -12127,17 +12124,18 @@ export const Actions = {
     },
   }),
 
-  // VPN FLAG BACKFILL (owner order 2026-12-11): one-time check for
-  // users whose sign-up connection was never checked (rows created
-  // before the vpn_suspected column existed). Re-runs the same
-  // keyword check on each stored sign-up IP and stores the result.
-  // Small batch per call so one click never stalls on slow ipwho.is
-  // lookups (5s timeout each, 5 at a time; the 5-minute geo cache is
-  // reused). Idempotent: skips users already checked (vpnChecked)
-  // and users with no stored IP. Run it again until `remaining` is 0.
+  // VPN FLAG RECHECK (owner orders 2026-12-11 + 2026-12-13):
+  // vpnChecked=2 means checked with the NEW detection. Old users
+  // (0 = never checked, 1 = checked with the old keyword-only
+  // detection) are rechecked once on their stored sign-up IP, so a
+  // premium VPN the old check missed now flags in Admin. Small
+  // batch per call so one click never stalls on slow lookups
+  // (5 at a time; the 5-minute geo cache is reused). Idempotent:
+  // skips users already at 2 and users with no stored IP. Run it
+  // again until `remaining` is 0.
   adminBackfillVpnFlags: defineAction({
     description:
-      "Admin-only backfill for the VPN flag: checks the stored sign-up IP of users who were never checked and stores whether it looks like a VPN. Small batch per call; idempotent.",
+      "Admin-only VPN recheck: rechecks the stored sign-up IP of every user not yet checked with the new VPN detection (vpnChecked < 2) and stores whether it looks like a VPN. Small batch per call; idempotent.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(25),
@@ -12151,7 +12149,7 @@ export const Actions = {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const pending = and(
-        eq(schema.users.vpnChecked, 0),
+        lt(schema.users.vpnChecked, 2),
         isNotNull(schema.users.ip),
       );
       const rows = await db
@@ -12171,7 +12169,7 @@ export const Actions = {
             .update(schema.users)
             .set({
               vpnSuspected: geo.vpnSuspected ? 1 : 0,
-              vpnChecked: 1,
+              vpnChecked: 2,
             })
             .where(eq(schema.users.id, id));
           if (geo.vpnSuspected) flagged += 1;
