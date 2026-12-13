@@ -193,6 +193,13 @@
       "when": 1797016864311,
       "tag": "0050_promoter_panels",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797020464311,
+      "tag": "0051_public_support",
+      "breakpoints": true
     }
   ]
 }
