@@ -10,7 +10,6 @@ clearReferralCode,
 applyThemeMode,
 consumeGoogleRedirectResult,
 detectNetworkClient,
-getSiteOrigin,
 getThemeMode,
 isAuthError,
 FlagBadge,
@@ -264,11 +263,13 @@ export function SignInCard({
   const [formError, setFormError] = useState<string | null>(null);
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const gisRef = useRef<HTMLDivElement>(null);
-  // The Google button's load state is always visible: "loading" shows a
-  // note, "failed" shows the setup help panel — never a silent empty box.
+  // The Google button loads silently with auto-retries (slow networks
+  // must never see a setup/dev error box). Until Google's own button
+  // renders, a clean "Continue with Google" placeholder sits in its
+  // place; if every retry fails, tapping it retries again. Email
+  // sign-in above always remains available either way.
   const [gisState, setGisState] = useState<"loading" | "ready" | "failed">("loading");
   const [gisAttempt, setGisAttempt] = useState(0);
-  const [siteOrigin] = useState(() => getSiteOrigin());
 
   useEffect(() => {
     let alive = true;
@@ -528,9 +529,7 @@ export function SignInCard({
     } else if (result.error) {
       setGisState("failed");
       setFormError(
-        result.error === "state_mismatch"
-          ? "Google sign-in could not be verified. Please try again."
-          : `Google refused the sign-in (${result.error}). This test version's address must be approved in Google Cloud Console first — the steps are shown below.`,
+        "Google sign-in could not be completed. Please try again, or continue with email above.",
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -544,44 +543,42 @@ export function SignInCard({
     // the Google button).
     if (!googleClientId || showEmail) return;
     let cancelled = false;
-    let timer: number | undefined;
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => window.setTimeout(resolve, ms));
     setGisState("loading");
-    void loadGoogleIdentity(gisAttempt > 0).then((ok) => {
-      if (cancelled) return;
-      if (!ok || !gisRef.current) {
-        setGisState("failed");
-        return;
-      }
-      const rendered = renderGoogleButton(gisRef.current, googleClientId, (idToken) =>
-        signIn.mutate({ idToken }),
-      );
-      if (!rendered) {
-        setGisState("failed");
-        return;
-      }
-      // Google inserts the button iframe asynchronously; if this address
-      // is not an authorized origin it inserts nothing at all. Poll
-      // briefly, then declare failure so the help panel appears instead
-      // of an empty box.
-      let checks = 0;
-      timer = window.setInterval(() => {
-        if (cancelled) {
-          window.clearInterval(timer);
-          return;
+    void (async () => {
+      // Silent auto-retries: on a slow connection Google's script can
+      // take well over a few seconds, and one failed load must never
+      // surface an error box to the user. Three attempts, each with a
+      // generous window for Google to insert its button iframe.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (cancelled) return;
+        const ok = await loadGoogleIdentity(attempt > 0 || gisAttempt > 0);
+        if (cancelled) return;
+        if (
+          ok &&
+          gisRef.current &&
+          renderGoogleButton(gisRef.current, googleClientId, (idToken) =>
+            signIn.mutate({ idToken }),
+          )
+        ) {
+          // Google inserts the button iframe asynchronously; poll for
+          // it before deciding this attempt failed.
+          for (let check = 0; check < 24; check += 1) {
+            if (cancelled) return;
+            if (gisRef.current && gisRef.current.childElementCount > 0) {
+              setGisState("ready");
+              return;
+            }
+            await sleep(250);
+          }
         }
-        checks += 1;
-        if (gisRef.current && gisRef.current.childElementCount > 0) {
-          window.clearInterval(timer);
-          setGisState("ready");
-        } else if (checks >= 10) {
-          window.clearInterval(timer);
-          setGisState("failed");
-        }
-      }, 300);
-    });
+        if (attempt < 2) await sleep(800 * (attempt + 1));
+      }
+      if (!cancelled) setGisState("failed");
+    })();
     return () => {
       cancelled = true;
-      if (timer !== undefined) window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleClientId, gisAttempt, showEmail]);
@@ -676,7 +673,24 @@ export function SignInCard({
             <span className="text-sm text-[var(--dim)]">or</span>
             <span className="h-px flex-1 bg-[var(--border)]" />
           </div>
-          <div className="mt-4 flex min-h-[44px] justify-center" ref={gisRef} aria-label="Continue with Google" />
+          <div className="relative mt-4 flex min-h-[44px] justify-center">
+            <div ref={gisRef} aria-label="Continue with Google" />
+            {googleClientId && gisState !== "ready" && (
+              <button
+                type="button"
+                aria-busy={gisState === "loading"}
+                onClick={() => {
+                  if (gisState !== "failed") return;
+                  setFormError(null);
+                  setGisAttempt((a) => a + 1);
+                }}
+                className="absolute inset-x-0 top-0 mx-auto flex h-[44px] w-full max-w-[400px] items-center justify-center gap-3 rounded border border-[#dadce0] bg-white px-4 text-[15px] font-medium text-[#3c4043]"
+              >
+                <GoogleMark />
+                Continue with Google
+              </button>
+            )}
+          </div>
           {formError && (
             <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {formError}
@@ -902,46 +916,6 @@ export function SignInCard({
           Google sign-in is being set up — please check back shortly.
         </p>
       )}
-      {!showEmail && googleClientId && gisState === "loading" && (
-        <p className="mt-2 text-center text-sm text-[var(--dim)]" role="status">
-          Loading the Google button…
-        </p>
-      )}
-      {!showEmail && googleClientId && gisState === "failed" && (
-        <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left dark:border-amber-900 dark:bg-amber-950/40">
-          <p className="font-display text-sm font-semibold text-amber-800 dark:text-amber-200">
-            The Google button didn't load on this test version
-          </p>
-          <p className="mt-1 text-sm leading-relaxed text-amber-800/90 dark:text-amber-100/90">
-            Google only shows its sign-in button on web addresses approved in
-            Google Cloud Console. Right now only https://tapone.store is
-            approved — this test version runs on the address below, so Google
-            refuses its button until the address is added:
-          </p>
-          {siteOrigin && (
-            <p className="mt-2 select-all break-all rounded-lg bg-white/70 px-3 py-2 font-mono text-xs text-amber-900 dark:bg-black/30 dark:text-amber-100">
-              {siteOrigin}
-            </p>
-          )}
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-amber-800/90 dark:text-amber-100/90">
-            <li>Open Google Cloud Console → APIs &amp; Services → Credentials.</li>
-            <li>Open the TapOne OAuth client → “Authorized JavaScript origins” → Add URI → paste the address above → Save.</li>
-            <li>Come back here and tap “Try again”.</li>
-          </ol>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setGisAttempt((a) => a + 1);
-              }}
-              className="rounded-full bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
-            >
-              Try again
-            </button>
-          </div>
-        </div>
-      )}
       {!showEmail && signupCount24h != null && (
         <p className="mt-4 text-center text-sm text-[var(--dim)]">
           {signupCount24h} sign ups in the last 24 hours
@@ -954,11 +928,11 @@ export function SignInCard({
 
 export function GoogleMark() {
   return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
-      <path fill="#fff" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.2c1.9-1.8 3-4.4 3-7.5z" opacity=".95" />
-      <path fill="#fff" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.2H3.1v2.6A10 10 0 0 0 12 22z" opacity=".8" />
-      <path fill="#fff" d="M6.4 13.9a6 6 0 0 1 0-3.8V7.5H3.1a10 10 0 0 0 0 9l3.3-2.6z" opacity=".65" />
-      <path fill="#fff" d="M12 5.9c1.5 0 2.8.5 3.8 1.5L18.6 4A10 10 0 0 0 3.1 7.5l3.3 2.6C7.2 7.7 9.4 5.9 12 5.9z" opacity=".5" />
+    <svg viewBox="0 0 48 48" className="h-5 w-5 shrink-0" aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.8l-6.5 5C9.5 39.6 16 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z" />
     </svg>
   );
 }

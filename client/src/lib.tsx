@@ -621,15 +621,41 @@ export function loadGoogleIdentity(forceRetry = false): Promise<boolean> {
     gisPromise = null;
   }
   gisPromise = new Promise<boolean>((resolve) => {
-    const script = document.createElement("script");
+    // Adopt the preload tag from index.html when it is already on its
+    // way, instead of fetching the same script a second time.
+    let existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]',
+    );
+    if (existing?.dataset.failed) {
+      // The preload already failed before we got here; a dead tag
+      // never fires load/error again, so start fresh immediately.
+      existing.remove();
+      existing = null;
+    }
+    const script = existing ?? document.createElement("script");
     gisScriptEl = script;
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve(Boolean(window.google?.accounts?.id));
-    script.onerror = () => resolve(false);
-    document.head.appendChild(script);
-    window.setTimeout(() => resolve(Boolean(window.google?.accounts?.id)), 6000);
+    if (!existing) {
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+    }
+    // Slow connections (3G in many countries) can take well over a
+    // few seconds for Google's script; give it a generous window
+    // before calling the load failed. The caller auto-retries, and a
+    // script that lands after the timeout is picked up on retry.
+    const timer = window.setTimeout(
+      () => resolve(Boolean(window.google?.accounts?.id)),
+      12000,
+    );
+    script.onload = () => {
+      window.clearTimeout(timer);
+      resolve(Boolean(window.google?.accounts?.id));
+    };
+    script.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    if (!existing) document.head.appendChild(script);
   });
   return gisPromise;
 }
@@ -736,6 +762,7 @@ export function renderGoogleButton(
 ): boolean {
   const idApi = window.google?.accounts?.id;
   if (!idApi) return false;
+  try {
   idApi.initialize({
     client_id: clientId,
     callback: (response) => {
@@ -755,6 +782,9 @@ export function renderGoogleButton(
     width: Math.min(400, Math.max(200, el.clientWidth || 320)),
   });
   return true;
+  } catch {
+    return false;
+  }
 }
 
 // ------------------------------------------------------------------ icons
