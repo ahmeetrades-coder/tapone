@@ -651,8 +651,16 @@ async function isUsernameTaken(
 // email-prefix default at email sign-up and the Google account name
 // at Google sign-up — so a sign-up is never blocked by a collision
 // and never creates a duplicate.
+// Usernames are ALWAYS lowercase (owner order 2026-12-13): every
+// signup path (email, Google), username change and existing account
+// (migration 0052) stores small letters only, so every screen shows
+// the username small, like every big platform.
+export function normalizeUsername(name: string): string {
+  return name.trim().toLowerCase();
+}
+
 async function uniqueUsername(db: DB, base: string): Promise<string> {
-  const clean = base.trim() || "TapOne User";
+  const clean = normalizeUsername(base) || "tapone user";
   if (!(await isUsernameTaken(db, clean))) return clean;
   const stem = clean.length > 38 ? clean.slice(0, 38) : clean;
   for (let n = 2; n < 1000; n++) {
@@ -5949,7 +5957,7 @@ const manyWaysCatalogGameShape = manyWaysGameShape.extend({
 });
 type ManyWaysCatalogGame = z.infer<typeof manyWaysCatalogGameShape>;
 
-function parseManyWaysGames(raw: string | undefined): ManyWaysGame[] {
+function parseManyWaysGames(raw: string | undefined, max = 7): ManyWaysGame[] {
   if (!raw) return [];
   try {
     const value: unknown = JSON.parse(raw);
@@ -5959,7 +5967,7 @@ function parseManyWaysGames(raw: string | undefined): ManyWaysGame[] {
       .filter((r) => r.success)
       .map((r) => (r as { data: ManyWaysGame }).data)
       .filter((g) => g.title.trim() !== "" && g.payoutCents > 0)
-      .slice(0, 7);
+      .slice(0, max);
   } catch {
     return [];
   }
@@ -5982,6 +5990,16 @@ function parseManyWaysCatalog(raw: string | undefined): ManyWaysCatalogGame[] {
 
 function manyWaysGamesFrom(settings: Record<string, string>): ManyWaysGame[] {
   return parseManyWaysGames(settings["many_ways_games_json"]);
+}
+
+// Top sign-in games (owner order 2026-12-13): the 3 big games at the
+// top of the sign-in page are chosen SEPARATELY in Admin from the 7
+// carousel games — his own marzi, not forced to be the first 3 of
+// the carousel. 1st pick = centre card. Stored in its own setting;
+// when none are picked yet, the top falls back to the first 3
+// carousel games so nothing breaks.
+function topSignInGamesFrom(settings: Record<string, string>): ManyWaysGame[] {
+  return parseManyWaysGames(settings["top_signin_games_json"], 3);
 }
 
 function manyWaysCatalogFrom(settings: Record<string, string>): ManyWaysCatalogGame[] {
@@ -7406,18 +7424,32 @@ export const Actions = {
       countryCode: z.string().trim().max(2).optional(),
       ip: z.string().trim().max(64).optional(),
     }),
-    response: z.object({ games: z.array(manyWaysGameShape) }),
+    response: z.object({
+      games: z.array(manyWaysGameShape),
+      topGames: z.array(manyWaysGameShape),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       const picks = manyWaysGamesFrom(settings);
-      if (picks.length > 0) return { games: picks.slice(0, 7) };
+      const topPicks = topSignInGamesFrom(settings);
+      if (picks.length > 0) {
+        const games = picks.slice(0, 7);
+        return {
+          games,
+          topGames: topPicks.length > 0 ? topPicks : games.slice(0, 3),
+        };
+      }
       let cc = args.countryCode?.trim().toUpperCase() || null;
       if (!cc && args.ip?.trim())
         cc = (await lookupGeo(args.ip.trim(), { vpnCheck: false })).countryCode;
       if (!cc) cc = (await lookupGeo(null, { vpnCheck: false })).countryCode;
       const feed = await manyWaysFeedForVisitor(db, settings, cc);
-      return { games: feed.slice(0, 7) };
+      const games = feed.slice(0, 7);
+      return {
+        games,
+        topGames: topPicks.length > 0 ? topPicks : games.slice(0, 3),
+      };
     },
   }),
 
@@ -7491,7 +7523,7 @@ export const Actions = {
         pictureUrl = info.picture ?? pictureUrl;
       }
       if (!email) throw new Error("Google sign-in could not be verified. Try again.");
-      if (!name) name = email.split("@")[0] ?? "TapOne User";
+      if (!name) name = email.split("@")[0] ?? "tapone user";
       // Usernames are unique (owner order 2026-11-27): if the Google
       // account name is already taken, a number is appended (2, 3, …)
       // until it is free — a Google sign-up is never blocked by a
@@ -7735,7 +7767,7 @@ export const Actions = {
         if (user.loginMethod === "email" && user.emailVerified === 0) {
           // Still unverified: a fresh code, and the password they just
           // typed becomes the account password.
-          const typedName = args.name?.trim();
+          const typedName = args.name ? normalizeUsername(args.name) : undefined;
           // Usernames are unique (owner order 2026-11-27): a typed
           // username that belongs to someone else is refused before
           // anything is updated and before any code is sent.
@@ -7751,7 +7783,7 @@ export const Actions = {
             .update(schema.users)
             .set({
               passwordHash: await hashPassword(args.password),
-              name: typedName || user.name,
+              name: typedName || normalizeUsername(user.name),
             })
             .where(eq(schema.users.id, user.id));
           const issued = await issueEmailCode(db, email, "signup");
@@ -7772,7 +7804,7 @@ export const Actions = {
       // and before any code is sent. The username is required (see the
       // check at the top of this handler) — the old email-prefix
       // default is no longer used for an empty username.
-      const typedUsername = args.name?.trim() ?? "";
+      const typedUsername = normalizeUsername(args.name ?? "");
       if (await isUsernameTaken(db, typedUsername))
         throw new Error(
           "This username is already taken — please choose another.",
@@ -10402,10 +10434,11 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
+      const newName = normalizeUsername(args.name);
       // Re-saving the current username is not a change — never counted,
       // and allowed even when the limit is used up.
-      if (args.name === user.name) {
-        return { name: user.name, nameChangesLeft: nameChangesLeft(user) };
+      if (newName === normalizeUsername(user.name)) {
+        return { name: newName, nameChangesLeft: nameChangesLeft(user) };
       }
       if (user.nameChanges >= MAX_NAME_CHANGES)
         throw new Error(
@@ -10414,18 +10447,18 @@ export const Actions = {
       // Usernames are unique (owner order 2026-11-27): a taken
       // username is refused here, before any change is saved and
       // before one of the 3 lifetime changes is consumed.
-      if (await isUsernameTaken(db, args.name, user.id))
+      if (await isUsernameTaken(db, newName, user.id))
         throw new Error(
           "This username is already taken — please choose another.",
         );
       const used = user.nameChanges + 1;
       await db
         .update(schema.users)
-        .set({ name: args.name, nameChanges: used })
+        .set({ name: newName, nameChanges: used })
         .where(eq(schema.users.id, user.id));
       ctx.invalidateQueries();
       return {
-        name: args.name,
+        name: newName,
         nameChangesLeft: Math.max(0, MAX_NAME_CHANGES - used),
       };
     },
@@ -11546,6 +11579,9 @@ export const Actions = {
         // Sign-in page games carousel (owner order 2026-12-02): the
         // owner's 7 picked games, as snapshots.
         manyWaysGames: z.array(manyWaysGameShape),
+        // Top sign-in games (owner order 2026-12-13): the owner's
+        // separate 3 picks for the top of the sign-in page.
+        topSignInGames: z.array(manyWaysGameShape),
         // The English invite message for the one-time proof rewards
         // (Admin → Settings → Money): sent once per user in their
         // notification bell. {facebook_amount} / {trustpilot_amount}
@@ -11704,6 +11740,7 @@ export const Actions = {
           welcomeBonusEnabled: welcomeBonusEnabledFrom(settings),
           showSignupCount24h: showSignupCount24hFrom(settings),
           manyWaysGames: manyWaysGamesFrom(settings),
+          topSignInGames: topSignInGamesFrom(settings),
           proofNotificationMessage: effectiveProofInviteMessage(settings),
           checkinGoalCents: checkinGoalFrom(settings),
           checkinRewardsCents: checkinRewardsFrom(settings),
@@ -11815,6 +11852,7 @@ export const Actions = {
     response: z.object({
       games: z.array(manyWaysCatalogGameShape),
       picks: z.array(manyWaysGameShape),
+      topPicks: z.array(manyWaysGameShape),
       countriesSwept: z.number(),
       countriesTotal: z.number(),
       catalogAt: z.string().nullable(),
@@ -11835,6 +11873,7 @@ export const Actions = {
       return {
         games: catalog,
         picks: manyWaysGamesFrom(settings),
+        topPicks: topSignInGamesFrom(settings),
         countriesSwept: seen.size,
         countriesTotal: Object.keys(COUNTRY_MAIN_CURRENCY).length,
         catalogAt: settings["many_ways_catalog_at"] ?? null,
@@ -15407,6 +15446,9 @@ export const Actions = {
       // from the feed at pick time — never typed by hand). Max 7;
       // the Admin picker enforces it too.
       manyWaysGames: z.array(manyWaysGameShape).max(7).optional(),
+      // Top sign-in games (owner order 2026-12-13): separate 3 picks
+      // for the top of the sign-in page, 1st pick in the centre.
+      topSignInGames: z.array(manyWaysGameShape).max(3).optional(),
       // The English invite message for the one-time proof rewards
       // (sent once per user in their notification bell). Use
       // {facebook_amount} and {trustpilot_amount} in the text — they
@@ -15524,6 +15566,8 @@ export const Actions = {
         updates.push(["show_signup_count_24h", args.showSignupCount24h ? "1" : "0"]);
       if (args.manyWaysGames !== undefined)
         updates.push(["many_ways_games_json", JSON.stringify(args.manyWaysGames)]);
+      if (args.topSignInGames !== undefined)
+        updates.push(["top_signin_games_json", JSON.stringify(args.topSignInGames)]);
       if (args.userSharePct !== undefined)
         updates.push(["user_share_pct", String(args.userSharePct)]);
       if (args.clickAdsGrossMillicents !== undefined)

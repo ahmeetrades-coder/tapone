@@ -81,96 +81,77 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // a cancelled touch now resumes in 500ms too. Laptop was fine because
 // it has no touch, so nothing paused it.
 function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
+  // Smooth endless auto-scroll (owner order 2026-12-13): on laptop
+  // all 7 cards fit in one row, so the old step carousel never moved
+  // and looked static. Now the row glides continuously on every
+  // screen — the list is duplicated once and the scroll wraps
+  // seamlessly at the halfway point. Hover or touch pauses it;
+  // lifting the finger / moving the mouse away resumes. Card size
+  // unchanged; tapping a card still goes to sign-up.
   const trackRef = useRef<HTMLDivElement>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pausedRef = useRef(false);
   const resumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const indexRef = useRef(0);
-  const stopAuto = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (resumeRef.current) {
-      clearTimeout(resumeRef.current);
-      resumeRef.current = null;
-    }
-  }, []);
-  const stepOnce = useCallback(() => {
-    const track = trackRef.current;
-    if (!track || document.hidden) return;
-    if (track.scrollWidth <= track.clientWidth + 4) return;
-    const first = track.firstElementChild as HTMLElement | null;
-    const step = (first?.offsetWidth ?? 120) + 12;
-    const maxScroll = track.scrollWidth - track.clientWidth;
-    const maxIndex = Math.max(0, Math.ceil(maxScroll / step));
-    indexRef.current = indexRef.current >= maxIndex ? 0 : indexRef.current + 1;
-    // Last step must land exactly at the end (maxScroll): index*step
-    // overshoots the track and snap drags it back to the 5th card, so
-    // games 6 and 7 never come forward on mobile. Snap stays off
-    // while auto-play scrolls and comes back when the user touches.
-    const target =
-      indexRef.current === 0 ? 0 : Math.min(indexRef.current * step, maxScroll);
-    track.style.scrollSnapType = "none";
-    track.scrollTo({ left: target, behavior: "smooth" });
-  }, [games.length]);
-  const startAuto = useCallback(() => {
-    stopAuto();
-    // First step after 1s so the carousel starts moving at once, then
-    // one card every 1.5s.
-    resumeRef.current = setTimeout(() => {
-      stepOnce();
-      timerRef.current = setInterval(stepOnce, 1500);
-    }, 1000);
-  }, [stopAuto, stepOnce]);
+
   useEffect(() => {
-    if (games.length === 0) return;
-    indexRef.current = 0;
-    startAuto();
-    return stopAuto;
-  }, [games.length, startAuto, stopAuto]);
-  const pauseForUser = useCallback(() => {
-    stopAuto();
-    // Finger swipes need snap again — auto-play switches it off.
-    if (trackRef.current) trackRef.current.style.scrollSnapType = "";
-    resumeRef.current = setTimeout(startAuto, 6000);
-  }, [startAuto, stopAuto]);
-  // The user lifted their finger / released the mouse after swiping:
-  // remember where they stopped, then restart the auto-advance at once
-  // (500ms only, so the swipe's momentum settles first) so it keeps
-  // moving on its own instead of staying still.
-  const resumeSoon = useCallback(() => {
     const track = trackRef.current;
-    if (track) {
-      const first = track.firstElementChild as HTMLElement | null;
-      const step = (first?.offsetWidth ?? 120) + 12;
-      indexRef.current = Math.round(track.scrollLeft / step);
-    }
+    if (!track || games.length === 0) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(now - last, 64);
+      last = now;
+      if (!pausedRef.current && !document.hidden) {
+        const half = track.scrollWidth / 2;
+        if (half > track.clientWidth) {
+          track.scrollLeft += dt * 0.045; // ~45px per second, gentle glide
+          if (track.scrollLeft >= half) track.scrollLeft -= half;
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [games.length]);
+
+  const pause = useCallback(() => {
+    pausedRef.current = true;
     if (resumeRef.current) clearTimeout(resumeRef.current);
-    resumeRef.current = setTimeout(startAuto, 500);
-  }, [startAuto]);
+  }, []);
+  const resumeSoon = useCallback(() => {
+    if (resumeRef.current) clearTimeout(resumeRef.current);
+    resumeRef.current = setTimeout(() => {
+      pausedRef.current = false;
+    }, 1200);
+  }, []);
   const goSignup = useCallback(() => {
     document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
   }, []);
   // NO heading on this section (owner correction 2026-12-02): the
   // carousel shows with no title text at all above it.
+  const doubled = [...games, ...games];
   return (
     <div>
       <div
         ref={trackRef}
-        onPointerDown={pauseForUser}
-        onTouchStart={pauseForUser}
+        onMouseEnter={pause}
+        onMouseLeave={resumeSoon}
+        onPointerDown={pause}
+        onTouchStart={pause}
         onPointerUp={resumeSoon}
         onTouchEnd={resumeSoon}
         onPointerCancel={resumeSoon}
         onTouchCancel={resumeSoon}
-        className="mt-4 flex snap-x snap-proximity gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)]"
       >
-        {games.map((g) => (
+        {doubled.map((g, i) => (
           <button
-            key={g.key}
+            key={`${g.key}-${i}`}
             type="button"
+            aria-hidden={i >= games.length || undefined}
+            tabIndex={i >= games.length ? -1 : undefined}
             onClick={goSignup}
-            className="w-[120px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
+            className="w-[120px] shrink-0 rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
           >
             {g.imageUrl ? (
               <img
@@ -197,9 +178,10 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
 
 // Sign-in hero 3-games showcase (owner order 2026-12-13): replaces
 // the hero "Start earning now" button + "Min. withdrawal" pill. The
-// games are the first 3 Admin "Sign-in page games" picks (the
-// server falls back to live Playtime games for the visitor's
-// country when fewer are picked). The first chosen game sits in
+// games are the Admin "Top sign-in games (3)" picks, chosen
+// separately from the 7 carousel games (owner order 2026-12-13;
+// the server falls back to the first 3 carousel games when no top
+// picks are set). The first chosen game sits in
 // the centre, bigger and
 // raised; the 2nd and 3rd picks flank it with a gap between the
 // cards (owner chose this first version 2026-12-13). Tapping a card scrolls
@@ -740,7 +722,7 @@ export function SignInCard({
             {emailMode === "signup" && (
               <div>
                 <label htmlFor="email-username" className="text-sm font-normal">Username</label>
-                <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value)} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+                <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
@@ -1840,8 +1822,8 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               "Start earning now" button + "Min. withdrawal" pill
               stood here — replaced by the first 3 Admin-chosen
               sign-in games, centre card bigger. */}
-          {manyWays.data && manyWays.data.games.length > 0 && (
-            <HeroGamesShowcase games={manyWays.data.games.slice(0, 3)} />
+          {manyWays.data && manyWays.data.topGames.length > 0 && (
+            <HeroGamesShowcase games={manyWays.data.topGames} />
           )}
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
