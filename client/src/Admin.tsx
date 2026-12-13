@@ -6494,7 +6494,7 @@ function SettingsTab({ token }: { token: string }) {
   // flips the toggle here.
   const [welcomeBonusAmount, setWelcomeBonusAmount] = useState("");
   const [welcomeBonusEnabled, setWelcomeBonusEnabled] = useState(true);
-  // "Sign ups in the past 24 hours" line on the sign-in card (owner
+  // "Sign ups in the last 24 hours" line on the sign-in card (owner
   // order 2026-12-02): OFF by default — the line shows to nobody
   // until the owner turns it ON here.
   const [showSignupCount24h, setShowSignupCount24h] = useState(false);
@@ -7135,16 +7135,16 @@ function SettingsTab({ token }: { token: string }) {
           </div>
         </section>
 
-        {/* "Sign ups in the past 24 hours" line on the sign-in card
+        {/* "Sign ups in the last 24 hours" line on the sign-in card
             (owner order 2026-12-02): the card shows the REAL number
             of verified signups in the last 24 hours, below the
-            buttons — "{N} sign ups in the past 24 hours". The count
+            buttons — "{N} sign ups in the last 24 hours". The count
             is exact, recomputed on every page load; an email signup
             that never entered its code is NOT a user and never counts.
             OFF (default) means the line shows nowhere at all. Saves
             with the rest of Settings below. */}
-        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign ups in the past 24 hours">
-          <h2 className="font-display text-lg font-semibold">Sign ups in the past 24 hours</h2>
+        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign ups in the last 24 hours">
+          <h2 className="font-display text-lg font-semibold">Sign ups in the last 24 hours</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Shows the real number of verified signups in the last 24 hours on the sign-in card, below the buttons.
             The count is exact — never rounded up, never with a "+" — and it is recomputed from the database on every

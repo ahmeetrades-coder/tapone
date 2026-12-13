@@ -254,7 +254,7 @@ export function SignInCard({
   googleClientId: string;
   onSignedIn: (token: string) => void;
   compact?: boolean; onOpenLegal?: (page: "terms" | "privacy") => void;
-  // "Sign ups in the past 24 hours" (owner order 2026-12-02): the
+  // "Sign ups in the last 24 hours" (owner order 2026-12-02): the
   // REAL count of verified signups in the last 24 hours, from
   // getPublicHome — null when the Admin toggle is OFF, so the line
   // shows nowhere at all. Exact number, never "+" and never rounded.
@@ -944,7 +944,7 @@ export function SignInCard({
       )}
       {!showEmail && signupCount24h != null && (
         <p className="mt-4 text-center text-sm text-[var(--dim)]">
-          {signupCount24h} sign ups in the past 24 hours
+          {signupCount24h} sign ups in the last 24 hours
         </p>
       )}
       {!showEmail && <div aria-hidden="true" className="h-4" />}

@@ -90,7 +90,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Google sign-in client ID", keywords: "settings google sign-in client id oauth", tab: "settings", anchor: "set-gcid" },
   { label: "Welcome bonus amount ($)", keywords: "settings welcome bonus new user popup amount", tab: "settings", anchor: "set-welcome-bonus" },
   { label: "Welcome bonus on/off", keywords: "settings welcome bonus toggle on off popup", tab: "settings", anchor: "set-welcome-bonus-enabled" },
-  { label: "Sign ups in the past 24 hours", keywords: "settings signup count 24 hours signups line", tab: "settings", anchor: "set-signup-count-24h" },
+  { label: "Sign ups in the last 24 hours", keywords: "settings signup count 24 hours signups line", tab: "settings", anchor: "set-signup-count-24h" },
   { label: "Sign-in page games", keywords: "settings sign-in page games carousel picker", tab: "settings", anchor: "set-many-ways" },
   { label: "Earnings per level ($)", keywords: "settings levels earnings per level", tab: "settings", anchor: "set-per-level" },
   { label: "Levels & Title Rewards", keywords: "settings levels titles rewards", tab: "settings", anchor: "set-levels" },
