@@ -2040,7 +2040,7 @@ function ContentSection({
 // ------------------------------------------------------------- Click Ads
 //
 // Click Ads (owner order 2026-12-12, replaces the old video-ad
-// section): the user taps "Click Ad", an Adsterra pop-under opens
+// section): the user taps "Click Ad", a Monetag Onclick pop-under opens
 // the advertiser in a new tab, and the user must stay away for
 // 10 seconds. Returning after 10+ seconds credits $0.001 and shows
 // "You won $0.001"; returning sooner credits nothing and shows
@@ -2059,7 +2059,7 @@ function ContentSection({
 // server session mint runs in PARALLEL with the tap, never awaited
 // before firing, and the visible 10-second countdown starts at the
 // tap moment. Scoping (emergency fix 2026-12-12, owner live test:
-// the ad opened on ANY tap anywhere): the REAL Adsterra script
+// the ad opened on ANY tap anywhere): the REAL Monetag script (verified 2026-12-13: capture-phase window handlers — mousedown on desktop, click+mouseup on Android, click on iOS incl. CriOS — and NO overlay layer; the pop is via a transient iframe to the redirect host below)
 // defeats a bubble-phase guard two ways, both verified against
 // the real script bytes — (1) it registers CAPTURE-phase
 // touchstart/mousedown listeners on document (bubble
@@ -2086,8 +2086,9 @@ function ContentSection({
 // decision is null and every script handler is a no-op, on the
 // sign-in page, the dashboard, and every other section. Honest
 // limits: the script must have finished loading before the tap to
-// fire instantly, its own frequency cap (4 pop-unders per user
-// per 2 hours, cookie-gated) can still refuse a button tap, and
+// fire instantly, its own frequency cap (Monetag session key, ~30 minutes
+// observed 2026-12-13 at default zone settings) can still refuse
+// a repeat button tap — owner sets frequency in Monetag panel, and
 // the 10 seconds measure time away from this tab (the browser
 // cannot see inside the advertiser's tab) — the owner's live test
 // after redeploy is the final proof the pop-under opens and
@@ -2109,8 +2110,8 @@ function ContentSection({
 // clicks) has accumulated. No History rows (sub-cent rows would
 // confuse users into thinking each click pays $0.01).
 
-const CLICK_ADS_POPUNDER_SRC =
-  "https://accountut.com/1/d1c792e5e1d6cc240c098ef52d19a0d2";
+const CLICK_ADS_POPUNDER_SRC = "https://al5sm.com/tag.min.js";
+const CLICK_ADS_ZONE = "12486464";
 const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
 const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
 const CLICK_ADS_OVERLAY_ATTR = "data-tapone-click-ads-overlay";
@@ -2154,13 +2155,11 @@ const CLICK_ADS_GATED_EVENTS = new Set<string>([
 // advertiser-link host observed in its overlay layer.
 const CLICK_ADS_SCRIPT_HOSTS = [
   new URL(CLICK_ADS_POPUNDER_SRC).hostname,
-  "ardance.org",
+  "255md.com",
 ];
 // Placement key from the script URL path; the overlay link's href
 // carries it, which identifies the layer even if hosts rotate.
-const CLICK_ADS_PLACEMENT_KEY =
-  new URL(CLICK_ADS_POPUNDER_SRC).pathname.split("/").filter(Boolean).pop() ??
-  "";
+const CLICK_ADS_PLACEMENT_KEY: string = CLICK_ADS_ZONE;
 
 function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
@@ -2209,6 +2208,13 @@ let clickAdsGateInstalled = false;
 // ad opened for THAT click; finishClick refuses credit without
 // it and shows the redo state instead.
 let clickAdsPopSignalAtMs = 0;
+// Monetag (verified 2026-12-13) pops via a transient about:blank
+// iframe it injects and removes, not window.open or a page anchor,
+// and on Android it registers BOTH click and mouseup handlers —
+// one tap could pop twice. So: one gated delivery per tap sequence
+// across event types, and an iframe injected right after an
+// allowed delivery is the pop-opened signal.
+let clickAdsLastDeliveredAtMs = 0;
 function noteClickAdsPopSignal() {
   clickAdsPopSignalAtMs = Date.now();
 }
@@ -2497,6 +2503,8 @@ function installClickAdsGate() {
               break;
             }
           }
+          if (Date.now() - clickAdsLastDeliveredAtMs < 1500) return;
+          clickAdsLastDeliveredAtMs = Date.now();
           if (delivered) delivered.add(event.type);
           else clickAdsDeliveredEvents.set(event, new Set([event.type]));
           if (typeof original === "function")
@@ -2571,6 +2579,12 @@ function installClickAdsGate() {
   new MutationObserver((mutations) => {
     for (const mutation of mutations)
       mutation.addedNodes.forEach((node) => {
+        if (
+          node instanceof HTMLIFrameElement &&
+          clickAdsAllowHandler &&
+          Date.now() - clickAdsLastDeliveredAtMs < 3000
+        )
+          noteClickAdsPopSignal();
         if (!isClickAdsOverlay(node)) return;
         if (CLICK_ADS_NEEDS_OVERLAY)
           adoptClickAdsOverlay(node as HTMLElement);
@@ -2591,6 +2605,7 @@ function injectClickAdsScript() {
   const script = document.createElement("script");
   script.id = CLICK_ADS_SCRIPT_ID;
   script.dataset.cfasync = "false";
+  script.dataset.zone = CLICK_ADS_ZONE;
   script.src = CLICK_ADS_POPUNDER_SRC;
   script.async = true;
   script.onload = () => {
@@ -3149,8 +3164,8 @@ function ClickAdsSection({ token }: { token: string }) {
           <p className="font-display text-sm font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
         </div>
       </div>
-      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        {t("Earn")} {fmtMillicents(perClickMillicents)} {t("per click")}
+      <p className="mt-1 text-[15px] font-semibold leading-relaxed text-[var(--text)]">
+        {t("Stay on the ad for 10 seconds")}
       </p>
       {/* Hourly IP cap: clicks left this hour, or the countdown
           until the next 20 when the hour is used up. Ticks every
@@ -3172,16 +3187,16 @@ function ClickAdsSection({ token }: { token: string }) {
       <div className="flex flex-1 items-center justify-center py-6">
         <div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
           <span className="text-[48px] leading-none" aria-hidden="true">{phase === "won" ? "🎬" : "🍿"}</span>
-          <p className="mt-3 font-display text-[28px] font-bold leading-tight text-[var(--brand)]">
+          <p className={`mt-3 font-display font-bold leading-tight text-[var(--brand)] ${phase === "entry" || phase === "early" ? "text-[23px]" : "text-[28px]"}`}>
             {phase === "won"
               ? `${t("You won")} ${fmtMillicents(lastEarnedMillicents)}`
               : phase === "early"
-                ? t("You came back from the ad, click again")
+                ? t("You came back too early. Click again and stay 10 seconds.")
                 : phase === "empty"
                   ? t("No ads right now")
                   : phase === "waiting"
                     ? `${t("Wait")} ${waitSecondsLeft}s`
-                    : `${t("Click an ad to earn")} ${fmtMillicents(perClickMillicents)}`}
+                    : t("Click the ad and stay there for 10 seconds")}
           </p>
         </div>
       </div>
@@ -3199,15 +3214,15 @@ function ClickAdsSection({ token }: { token: string }) {
         onClick={startClick}
         disabled={clicksLeftThisHour === 0}
         aria-disabled={phase === "waiting"}
-        className={`mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[26px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40${phase === "waiting" ? " cursor-not-allowed opacity-40" : ""}`}
+        className={`mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[23px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40${phase === "waiting" ? " cursor-not-allowed opacity-40" : ""}`}
       >
         {phase === "won"
-          ? t("Click next ad")
+          ? t("Click next ad · wait 10s")
           : phase === "empty"
             ? t("Try again")
             : phase === "waiting"
               ? `${t("Wait")} ${waitSecondsLeft}s`
-              : t("Click Ad")}
+              : t("Click Ad · wait 10s")}
       </button>
     </div>
   );

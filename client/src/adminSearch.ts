@@ -29,7 +29,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
   { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password", tab: "promoter-panels" },
   { label: "Challenge Stats", keywords: "challenge leaderboard standings stats", tab: "stats" },
-  { label: "Click Ads", keywords: "click ads popunder adsterra per user clicks earnings", tab: "click-ads" },
+  { label: "Click Ads", keywords: "click ads popunder monetag per user clicks earnings", tab: "click-ads" },
   { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
   { label: "Withdraw Methods", keywords: "withdraw payment easypaisa jazzcash paypal binance methods logo", tab: "methods" },
   { label: "Offerwalls / Surveys / Games", keywords: "offerwall survey game partner add wall feed content", tab: "content" },
@@ -82,7 +82,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Proof invite message", keywords: "settings money proof invite notification message", tab: "settings", anchor: "set-proof-msg" },
   { label: "Check-in daily goal ($)", keywords: "settings money checkin daily goal earnings", tab: "settings", anchor: "set-checkin-goal" },
   { label: "User share (%)", keywords: "settings money user share percent revenue split", tab: "settings", anchor: "set-share" },
-  { label: "Click Ads gross per click ($)", keywords: "settings money click ads gross per click popunder adsterra", tab: "settings", anchor: "set-click-ads" },
+  { label: "Click Ads gross per click ($)", keywords: "settings money click ads gross per click popunder monetag", tab: "settings", anchor: "set-click-ads" },
   { label: "First withdrawal commission (%)", keywords: "settings money affiliate first withdrawal commission percent inviter", tab: "settings", anchor: "set-aep" },
   { label: "Lifetime withdrawal commission (%)", keywords: "settings money affiliate lifetime repeat withdrawal commission percent", tab: "settings", anchor: "set-asp" },
 
