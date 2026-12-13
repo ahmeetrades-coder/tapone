@@ -21,6 +21,12 @@
     <link rel="apple-touch-icon" href="./favicon.png" />
     <meta property="og:image" content="https://www.tapone.store/favicon.png" />
     <title>TapOne - Tap One Earn Money by Surveys, Offers & Games | tapone.store</title>
+    <!-- Google sign-in script preloads from the very start (owner order
+         2026-12-13: button must feel instant, no waiting), in parallel
+         with the app bundle, so it is ready when the sign-in card
+         renders. loadGoogleIdentity in lib.tsx adopts this tag. -->
+    <link rel="preconnect" href="https://accounts.google.com" crossorigin />
+    <script src="https://accounts.google.com/gsi/client" async defer onerror="this.dataset.failed='1'"></script>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
