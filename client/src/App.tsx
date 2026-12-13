@@ -4,6 +4,7 @@ import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 import {
 Icons,
+COUNTRIES,
 captureReferralCode,
 clearReferralCode,
 applyThemeMode,
@@ -180,12 +181,78 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   );
 }
 
+// Sign-in hero 3-games showcase (owner order 2026-12-13): replaces
+// the hero "Start earning now" button + "Min. withdrawal" pill. The
+// games are the first 3 Admin "Sign-in page games" picks (the
+// server falls back to live Playtime games for the visitor's
+// country when fewer are picked). The first chosen game sits in
+// the centre, bigger and
+// raised; the 2nd and 3rd picks flank it with a gap between the
+// cards (owner chose this first version 2026-12-13). Tapping a card scrolls
+// to the sign-up card — earning needs an account. No ratings, no
+// user counts, prices are the games' real feed prices.
+function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
+  const top = games.slice(0, 3);
+  if (top.length === 0) return null;
+  const ordered: ManyWaysGame[] =
+    top.length === 3
+      ? [top[1], top[0], top[2]].filter((g): g is ManyWaysGame => g != null)
+      : top;
+  const goSignup = () => {
+    document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
+  };
+  return (
+    <div className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4">
+      {ordered.map((g, i) => {
+        const centre = ordered.length === 3 && i === 1;
+        return (
+          <button
+            key={g.key}
+            type="button"
+            onClick={goSignup}
+            className={`min-w-0 rounded-3xl bg-[var(--surface)] p-2 pb-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:p-2.5 sm:pb-4 ${
+              centre
+                ? "flex-[1.2] shadow-[0_14px_34px_rgba(232,93,4,0.22)]"
+                : "flex-1 shadow-md"
+            }`}
+          >
+            {g.imageUrl ? (
+              <img
+                src={g.imageUrl}
+                alt={g.title}
+                loading="lazy"
+                className="aspect-square w-full rounded-2xl object-cover"
+              />
+            ) : (
+              <div className="aspect-square w-full rounded-2xl bg-[var(--surface-2)]" />
+            )}
+            <p
+              className={`mt-2 truncate font-normal leading-snug text-[var(--text)] ${
+                centre ? "text-[15px] sm:text-base" : "text-sm sm:text-[15px]"
+              }`}
+            >
+              {g.title}
+            </p>
+            <p
+              className={`mt-0.5 font-display font-bold text-[var(--brand)] ${
+                centre ? "text-xl sm:text-2xl" : "text-lg sm:text-xl"
+              }`}
+            >
+              {fmtGamePrice(g.payoutCents)}
+            </p>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------- sign-in card
 
 export function SignInCard({
   googleClientId,
   onSignedIn,
-  compact, onOpenLegal,
+  compact,
   signupCount24h,
 }: {
   googleClientId: string;
@@ -199,7 +266,7 @@ export function SignInCard({
 }) {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [blockedMsg, setBlockedMsg] = useState<string | null>(null); const [consented, setConsented] = useState(false); const [consentError, setConsentError] = useState<string | null>(null); const consentedRef = useRef(false);
+  const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const gisRef = useRef<HTMLDivElement>(null);
   // The Google button's load state is always visible: "loading" shows a
   // note, "failed" shows the setup help panel — never a silent empty box.
@@ -242,15 +309,17 @@ export function SignInCard({
 
   // ------------------------------------------------ email + password
   //
-  // Email sign-up / login (owner order 2026-11-27) sits next to the
-  // Google button. Sign-up sends a 6-digit code to the address; the
-  // account activates only after the code is typed in. The Terms /
-  // Privacy tick gates email sign-in exactly like Google.
+  // Email sign-up / login (owner order 2026-11-27; card redesign
+  // 2026-12-13): the first card is an email field + "Start earning
+  // now" + Google. The email is checked first — existing account
+  // goes to log-in, new email goes to sign-up. Sign-up sends a
+  // 6-digit code; the account activates only after the code is
+  // typed in. No Terms/Privacy tick (owner order 2026-12-13; the
+  // footer links remain).
   const [emailView, setEmailView] = useState<"main" | "code" | "forgot">("main");
-  // The email screen is a SECOND step (owner order 2026-11-27): the
-  // main card shows only the Google button + a "Continue with email"
-  // button; tapping it opens this email screen, where the Sign up /
-  // Login choice lives. Google stays untouched on the main card.
+  // The email form is a SECOND step: the main card takes the email
+  // address, checks it, then opens this screen in log-in or sign-up
+  // mode with the email prefilled. Google stays on the main card.
   const [showEmail, setShowEmail] = useState(false);
   const [codePurpose, setCodePurpose] = useState<"signup" | "reset">("signup");
   const [emailMode, setEmailMode] = useState<"login" | "signup">("login");
@@ -263,12 +332,6 @@ export function SignInCard({
   const [newPass, setNewPass] = useState("");
   const [emailInfo, setEmailInfo] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
-
-  const needConsent = () => {
-    if (consentedRef.current) return true;
-    setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before signing in.");
-    return false;
-  };
 
   const signedInFromEmail = (result: { status: string; token: string | null }) => {
     if (result.status === "ok" && result.token) {
@@ -325,6 +388,37 @@ export function SignInCard({
     onSuccess: (result) => signedInFromEmail(result),
     onError: (error) => setEmailError(error.message),
   });
+
+  const checkEmail = useMutation({
+    mutationFn: async () => api.checkEmailAccount({ email: emailAddr.trim() }),
+    onSuccess: (result) => {
+      if (result.exists && result.loginMethod === "google") {
+        setEmailError(
+          "This email uses Google sign-in — use the Google button below.",
+        );
+        return;
+      }
+      // Existing verified email account -> log in. No account (or an
+      // unverified one, where signing up again sends a fresh code)
+      // -> sign up.
+      setEmailMode(result.exists && result.emailVerified ? "login" : "signup");
+      setEmailPass("");
+      setEmailView("main");
+      setShowEmail(true);
+    },
+    onError: (error) => setEmailError(error.message),
+  });
+
+  const submitEntryEmail = () => {
+    setEmailError(null);
+    setEmailInfo(null);
+    setFormError(null);
+    if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
+      setEmailError("Enter a valid email address.");
+      return;
+    }
+    checkEmail.mutate();
+  };
 
   const verifyCode = useMutation({
     mutationFn: async () =>
@@ -388,13 +482,6 @@ export function SignInCard({
   const submitEmailMain = () => {
     setEmailError(null);
     setEmailInfo(null);
-    // Same gate as the "Continue with email" button (audit fix
-    // 2026-12-07, U1): if the tick was unchecked after the email
-    // screen opened, say so instead of silently doing nothing.
-    if (!needConsent()) {
-      setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
-      return;
-    }
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
       setEmailError("Enter a valid email address.");
       return;
@@ -432,12 +519,6 @@ export function SignInCard({
       }
       resetPass.mutate();
     } else {
-      // Same gate (audit fix 2026-12-07, U1): say so instead of
-      // silently doing nothing when the tick is missing.
-      if (!needConsent()) {
-        setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
-        return;
-      }
       verifyCode.mutate();
     }
   };
@@ -476,7 +557,7 @@ export function SignInCard({
         return;
       }
       const rendered = renderGoogleButton(gisRef.current, googleClientId, (idToken) =>
-        !consentedRef.current ? setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before signing in with Google.") : signIn.mutate({ idToken }),
+        signIn.mutate({ idToken }),
       );
       if (!rendered) {
         setGisState("failed");
@@ -559,53 +640,53 @@ export function SignInCard({
 
   return (
     <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_30px_60px_rgba(51,51,51,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
-      {!compact && (
-        <>
-          <p className="text-center font-display text-[28px] font-bold leading-tight text-[var(--text)]">
-            Start earning now
-          </p>
-          <p className="mt-2 text-center text-sm text-[var(--dim)] sm:text-base">
-            {showEmail
-              ? "Sign up or log in with your email and a password. Email sign-up needs a 6-digit code we send you."
-              : "Sign up or log in with Google, or with your email and a password. Email sign-up needs a 6-digit code we send you."}
-          </p>
-        </>
-      )}
-      <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-left text-sm leading-relaxed text-[var(--text)]"><input type="checkbox" checked={consented} onChange={(e) => { setConsented(e.target.checked); consentedRef.current = e.target.checked; if (e.target.checked) setConsentError(null); }} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" /><span>I agree to the{" "}<button type="button" onClick={() => onOpenLegal?.("terms")} className="font-normal text-[#f77419] underline">Terms of Service</button>{" "}and{" "}<button type="button" onClick={() => onOpenLegal?.("privacy")} className="font-normal text-[#f77419] underline">Privacy Policy</button>.</span></label>{consentError && (<p role="alert" className="mt-2 text-center text-sm font-medium text-red-600 dark:text-red-400">{consentError}</p>)}{!showEmail && (<div className="relative mt-4"><div className="flex min-h-[44px] justify-center" ref={gisRef} aria-label="Continue with Google" />{!consented && (<button type="button" aria-label="Tick the box above to continue with Google" title="Tick the box above to agree to the Terms of Service and Privacy Policy" onClick={() => setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before signing in with Google.")} className="absolute inset-0 cursor-not-allowed rounded-xl bg-[var(--surface)]/60" />)}</div>)}
-      {!showEmail && formError && (
-        <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
-          {formError}
-        </p>
-      )}
-      {!showEmail && (
-        <div className="mt-4 flex items-center gap-3" aria-hidden="true">
-          <span className="h-px flex-1 bg-[var(--border)]" />
-          <span className="text-sm text-[var(--dim)]">or</span>
-          <span className="h-px flex-1 bg-[var(--border)]" />
-        </div>
-      )}
+      {/* Card redesign (owner order 2026-12-13): title only, no line
+          under it, no agree tick, no explanatory small text. First
+          step is the email field; the check routes to log-in or
+          sign-up. Space is left below Google for future buttons. */}
+      <p className="text-center font-display text-[28px] font-bold leading-tight text-[var(--text)]">
+        Start earning now
+      </p>
       {!showEmail ? (
-        <button
-          type="button"
-          onClick={() => {
-            // The Terms / Privacy tick gates the email screen exactly
-            // like Google sign-in (owner order 2026-11-27): without
-            // the tick, the email screen does not open at all — and
-            // the tap now says so instead of silently doing nothing
-            // (audit fix 2026-12-07, U1).
-            if (!needConsent()) {
-              setConsentError("Please tick the box above to agree to the Terms of Service and Privacy Policy before continuing.");
-              return;
-            }
-            setEmailError(null);
-            setEmailInfo(null);
-            setEmailView("main");
-            setShowEmail(true);
-          }}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
-        >
-          {Icons.mail("h-5 w-5")} Continue with email
-        </button>
+        <div className="mt-5">
+          <label htmlFor="entry-email" className="sr-only">Email address</label>
+          <input
+            id="entry-email"
+            type="email"
+            value={emailAddr}
+            onChange={(e) => setEmailAddr(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitEntryEmail();
+            }}
+            placeholder="Email address"
+            autoComplete="email"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--brand)]"
+          />
+          {emailError && (
+            <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+              {emailError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={submitEntryEmail}
+            disabled={checkEmail.isPending}
+            className="mt-3 w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+          >
+            {checkEmail.isPending ? "Please wait…" : "Start earning now"}
+          </button>
+          <div className="mt-4 flex items-center gap-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-[var(--border)]" />
+            <span className="text-sm text-[var(--dim)]">or</span>
+            <span className="h-px flex-1 bg-[var(--border)]" />
+          </div>
+          <div className="mt-4 flex min-h-[44px] justify-center" ref={gisRef} aria-label="Continue with Google" />
+          {formError && (
+            <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+              {formError}
+            </p>
+          )}
+        </div>
       ) : (
         <div className="mt-4">
           <button
@@ -621,7 +702,11 @@ export function SignInCard({
             ← Back
           </button>
           <p className="mt-2 font-display text-base font-semibold text-[var(--text)]">
-            Continue with email
+            {emailView === "forgot"
+              ? "Forgot password"
+              : emailMode === "login"
+                ? "Log in"
+                : "Sign up"}
           </p>
         </div>
       )}
@@ -637,25 +722,7 @@ export function SignInCard({
       )}
       {showEmail && emailView === "main" && (
         <div className="mt-4">
-          <div className="grid grid-cols-2 gap-2 rounded-full bg-[var(--surface-2)] p-1" role="tablist" aria-label="Email log in or sign up">
-            {(["login", "signup"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="tab"
-                aria-selected={emailMode === m}
-                onClick={() => {
-                  setEmailMode(m);
-                  setEmailError(null);
-                  setEmailInfo(null);
-                }}
-                className={`rounded-full px-3 py-2 text-sm font-semibold ${emailMode === m ? "bg-[var(--brand)] text-white" : "text-[var(--dim)]"}`}
-              >
-                {m === "login" ? "Log in" : "Sign up"}
-              </button>
-            ))}
-          </div>
-          <div className="mt-3 space-y-3">
+          <div className="space-y-3">
             {emailMode === "signup" && (
               <div>
                 <label htmlFor="email-username" className="text-sm font-normal">Username</label>
@@ -884,11 +951,7 @@ export function SignInCard({
           {signupCount24h} sign ups in the past 24 hours
         </p>
       )}
-      <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
-        {showEmail
-          ? "You can sign in with your email and password. New email accounts are verified with a code sent to your email."
-          : "You can sign in with Google or with email + password. New email accounts are verified with a code sent to your email. VPN connections are not allowed."}
-      </p>
+      {!showEmail && <div aria-hidden="true" className="h-4" />}
     </div>
   );
 }
@@ -1255,6 +1318,132 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
 
 // ------------------------------------------------------------------- app
 
+// Public Support form (owner order 2026-12-13): footer Support opens
+// this for EVERYONE — no sign-up/log-in, no Offer Token, no live
+// chat, no image. Fields only: country, email, message. It lands in
+// Admin → Inbox (Public Support) and is emailed to info@tapone.store.
+function SupportForm({ token, onBack }: { token: string | null; onBack: () => void }) {
+  const [countryCode, setCountryCode] = useState("");
+  const [countryOpen, setCountryOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const send = useMutation({
+    mutationFn: async () => {
+      const country = COUNTRIES.find((c) => c.code === countryCode);
+      return api.sendSupportMessage({
+        ...(token ? { token } : {}),
+        countryCode,
+        countryName: country?.name ?? countryCode,
+        email: email.trim(),
+        body: body.trim(),
+      });
+    },
+    onSuccess: () => setSent(true),
+    onError: (e) => setError(e.message),
+  });
+
+  const inputCls =
+    "mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-base outline-none focus:border-[var(--brand)]";
+
+  return (
+    <section className="mx-auto w-full max-w-md py-10" aria-label="Support">
+      <button type="button" onClick={onBack} className="mb-5 text-sm font-semibold text-[var(--dim)]">
+        ← Back
+      </button>
+      <div className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)] sm:p-8">
+        <h1 className="text-center font-display text-3xl font-extrabold">Support</h1>
+        <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
+          Send us a message — no account needed. We reply to your email.
+        </p>
+        {sent ? (
+          <p className="mt-6 rounded-2xl bg-[var(--surface-2)] px-4 py-5 text-center text-sm font-medium" role="status">
+            Message sent. Thank you — we will reply to your email.
+          </p>
+        ) : (
+          <form
+            className="mt-6 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError(null);
+              if (!countryCode) { setError("Please choose your country."); return; }
+              if (!email.trim()) { setError("Enter your email address."); return; }
+              if (!body.trim()) { setError("Write your message first."); return; }
+              send.mutate();
+            }}
+          >
+            <div className="relative">
+              <span className="text-sm font-semibold">Country</span>
+              <button
+                type="button"
+                id="support-country"
+                aria-haspopup="listbox"
+                aria-expanded={countryOpen}
+                onClick={() => setCountryOpen((o) => !o)}
+                className={`${inputCls} flex items-center gap-2.5 text-left`}
+              >
+                {countryCode ? (
+                  <>
+                    <img
+                      src={`https://flagcdn.com/w40/${countryCode.toLowerCase()}.png`}
+                      alt=""
+                      className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{COUNTRIES.find((c) => c.code === countryCode)?.name}</span>
+                  </>
+                ) : (
+                  <span className="flex-1 text-[var(--dim)]">Choose your country</span>
+                )}
+                <span aria-hidden="true" className="text-[var(--dim)]">▾</span>
+              </button>
+              {countryOpen && (
+                <ul className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg" role="listbox" aria-label="Countries">
+                  {COUNTRIES.map((c) => (
+                    <li key={c.code}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={countryCode === c.code}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-base hover:bg-[var(--surface-2)]"
+                        onClick={() => {
+                          setCountryCode(c.code);
+                          setCountryOpen(false);
+                        }}
+                      >
+                        <img
+                          src={`https://flagcdn.com/w40/${c.code.toLowerCase()}.png`}
+                          alt=""
+                          loading="lazy"
+                          className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
+                        />
+                        <span className="min-w-0 truncate">{c.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <label htmlFor="support-email" className="text-sm font-semibold">Your email</label>
+              <input id="support-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} placeholder="Email address" className={inputCls} />
+            </div>
+            <div>
+              <label htmlFor="support-message" className="text-sm font-semibold">Message</label>
+              <textarea id="support-message" value={body} onChange={(e) => setBody(e.target.value)} maxLength={2000} rows={5} placeholder="Write your message…" className={inputCls} />
+            </div>
+            {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
+            <button type="submit" disabled={send.isPending} className="w-full rounded-full bg-[var(--brand)] py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
+              {send.isPending ? "Sending…" : "Send message"}
+            </button>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const [token, setToken] = useState<string | null>(() => getSessionToken());
@@ -1267,6 +1456,7 @@ export function App() {
     () => getSessionToken() === null,
   );
   const [staticPage, setStaticPage] = useState<StaticPage | null>(null);
+  const [supportOpen, setSupportOpen] = useState(false);
   const tokenRef = useRef(token);
   tokenRef.current = token;
 
@@ -1526,7 +1716,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
   const goApp = (tab?: DashboardTab) => {
     if (tab) {
       // One-time deep-link intent for the Dashboard's first mount
-      // (homepage footer: Support / Affiliate / Live Cashout). It
+      // (homepage footer: Support). It
       // lives only in this page session — a refresh wipes it, so a
       // refresh always lands on the Dashboard (owner order
       // 2026-12-08). The Dashboard consumes and clears it on mount.
@@ -1590,17 +1780,13 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             Earn more with high-paying games, apps, and surveys — built for
             real users
           </p>
-          <a
-            href="#signup"
-            className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-          >
-            Start earning now
-          </a>
-          <div className="mt-6 flex flex-wrap justify-center gap-2 text-[13px] font-normal">
-            <span className="rounded-full bg-[var(--pill)] px-3 py-1.5 text-[var(--text)] ring-1 ring-[var(--border)]">
-              💵 Min. withdrawal {home.data ? fmt(home.data.minWithdrawCents) : "…"}
-            </span>
-          </div>
+          {/* 3-games showcase (owner order 2026-12-13): the hero
+              "Start earning now" button + "Min. withdrawal" pill
+              stood here — replaced by the first 3 Admin-chosen
+              sign-in games, centre card bigger. */}
+          {manyWays.data && manyWays.data.games.length > 0 && (
+            <HeroGamesShowcase games={manyWays.data.games.slice(0, 3)} />
+          )}
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24">
           <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
@@ -1628,7 +1814,9 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
       </section>
 
       <main className="mx-auto w-full max-w-6xl px-3 sm:px-4">
-        {shownStaticPage ? (
+        {supportOpen ? (
+          <SupportForm token={token} onBack={() => setSupportOpen(false)} />
+        ) : shownStaticPage ? (
           <section className="py-10">
             <button
               type="button"
@@ -1761,10 +1949,13 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         )}
       </main>
 
-      {/* footer — dark #3E342D, 4-column layout */}
+      {/* footer — dark #3E342D. Mobile (owner order 2026-12-13):
+          compact TWO columns — About left, Info right — instead of
+          one long column filling the whole page. Laptop: brand,
+          About, Info columns. */}
       <footer className="bg-[var(--ink-soft)] text-white">
-        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
-          <div>
+        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-5 px-4 py-6 sm:gap-8 sm:py-10 lg:grid-cols-[1.3fr_1fr_1fr]">
+          <div className="col-span-2 lg:col-span-1">
             <Wordmark light />
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-white/65">
               Play games, complete offers and surveys, and withdraw real
@@ -1774,33 +1965,26 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           </div>
           <nav aria-label="About">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">About</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("faq"); window.scrollTo(0, 0); }}>FAQ</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { openLegal("privacy"); window.scrollTo(0, 0); }}>Privacy Policy</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("cookies"); window.scrollTo(0, 0); }}>Cookie Policy</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { openLegal("terms"); window.scrollTo(0, 0); }}>Terms of Service</button></li>
-            </ul>
-          </nav>
-          <nav aria-label="Services">
-            <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Services</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => { if (memberChrome) { goApp("help"); } else { setStaticPage("faq"); } window.scrollTo(0, 0); }}>Support</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { goApp("invite"); window.scrollTo(0, 0); }}>Affiliate</button></li>
+            <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("faq"); window.scrollTo(0, 0); }}>FAQ</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { openLegal("privacy"); window.scrollTo(0, 0); }}>Privacy Policy</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("cookies"); window.scrollTo(0, 0); }}>Cookie Policy</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { openLegal("terms"); window.scrollTo(0, 0); }}>Terms of Service</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Info</p>
-            <ul className="mt-3 space-y-2.5 text-sm font-normal text-white/85">
-              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("forum"); window.scrollTo(0, 0); }}>Forum</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("testimonials"); window.scrollTo(0, 0); }}>Testimonials</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { goApp("cashout"); window.scrollTo(0, 0); }}>Live Cashout</button></li>
-              <li><button type="button" className="hover:text-white" onClick={() => { setStaticPage("careers"); window.scrollTo(0, 0); }}>Careers</button></li>
+            <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("forum"); window.scrollTo(0, 0); }}>Forum</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("testimonials"); window.scrollTo(0, 0); }}>Testimonials</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage(null); setSupportOpen(true); window.scrollTo(0, 0); }}>Support</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("careers"); window.scrollTo(0, 0); }}>Careers</button></li>
             </ul>
           </nav>
         </div>
         {/* Follow Us row — always rendered (like the TapOne blog),
             with or without social links set. */}
-        <div className="border-t border-white/10 px-4 py-5">
+        <div className="border-t border-white/10 px-4 py-3.5 sm:py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2" aria-label="Follow us">
             <span className="font-display text-sm font-semibold text-white">Follow us</span>
             {(home.data?.socialLinks ?? []).map((s) => (
@@ -1809,7 +1993,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
+                className="inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
               </a>
@@ -1820,7 +2004,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
             <FooterThemePill token={token} />
             <p className="text-xs text-white/45">
-              © 2026 TapOne. All rights reserved. · Launched 19 November 2026 · All amounts in USD.
+              © 2026 TapOne. All rights reserved. · Launched 19 November 2026.
             </p>
           </div>
         </div>
