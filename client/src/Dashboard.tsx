@@ -5638,7 +5638,7 @@ function ProfileTab({
   const [nameError, setNameError] = useState<string | null>(null);
   const saveName = useMutation({
     mutationFn: async () => {
-      const name = nameDraft.trim();
+      const name = nameDraft.trim().toLowerCase();
       if (!name) throw new Error("Type a username.");
       return api.updateDisplayName({ token, name });
     },
@@ -5815,7 +5815,7 @@ function ProfileTab({
                 id="profile-display-name"
                 {...FIELDS.updateDisplayName.name}
                 value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
+                onChange={(e) => setNameDraft(e.target.value.toLowerCase())}
                 autoComplete="off"
                 className="w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#f77419]"
                 placeholder={t("Your username")}

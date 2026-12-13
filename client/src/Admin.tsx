@@ -6316,6 +6316,154 @@ function RedeemCodesTab({ token }: { token: string }) {
 
 type ManyWaysGame = ApiResponse<typeof api, "adminListManyWaysGames">["picks"][number];
 
+type ManyWaysCatalog = ApiResponse<typeof api, "adminListManyWaysGames">;
+
+// One Admin game-picker section (owner order 2026-12-13): used twice —
+// "Top sign-in games (3)" for the 3 big games at the top of the
+// sign-in page (1st pick = centre card) and "Sign-in page games" for
+// the 7 carousel games below. The two lists are separate; changing
+// one never changes the other. Both pick from the same catalogue.
+function GamePickerSection({
+  id,
+  title,
+  description,
+  max,
+  picks,
+  setPicks,
+  catalog,
+  onLoadCatalog,
+  positionLabels,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  max: number;
+  picks: ManyWaysGame[];
+  setPicks: React.Dispatch<React.SetStateAction<ManyWaysGame[]>>;
+  catalog: ManyWaysCatalog | undefined;
+  onLoadCatalog: () => void;
+  positionLabels?: string[];
+}) {
+  const [search, setSearch] = useState("");
+  const fieldCls =
+    "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
+  return (
+    <section id={id} className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={title}>
+      <h2 className="font-display text-lg font-semibold">{title}</h2>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{description}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <span className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-semibold ring-1 ring-[var(--border)]">
+          Picked {picks.length} / {max}
+        </span>
+        <button
+          type="button"
+          onClick={onLoadCatalog}
+          className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+        >
+          {catalog ? "Refresh game list" : "Load game picker"}
+        </button>
+        {catalog && (
+          <span className="text-xs text-[var(--dim)]">
+            {catalog.games.length} games · {catalog.countriesSwept} of {catalog.countriesTotal}{" "}
+            countries swept — the list keeps growing in the background.
+          </span>
+        )}
+      </div>
+      {picks.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {picks.map((g, i) => {
+            const inCatalog = catalog ? catalog.games.some((c) => c.key === g.key) : true;
+            return (
+              <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                {g.imageUrl ? (
+                  <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                ) : (
+                  <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">
+                    {positionLabels?.[i] ? `${positionLabels[i]} · ` : ""}{g.title}
+                  </span>
+                  <span className="block text-xs text-[var(--dim)]">
+                    {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""}
+                    {!inCatalog ? " · no longer in the live catalogue — still shows until you swap it" : ""}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPicks((prev) => prev.filter((x) => x.key !== g.key))}
+                  className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border)]"
+                >
+                  Remove
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {catalog && (
+        <>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search games…"
+            className={`${fieldCls} mt-4`}
+          />
+          <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+            {catalog.games
+              .filter((g) => {
+                const q = search.trim().toLowerCase();
+                return q === "" || g.title.toLowerCase().includes(q) || g.provider.toLowerCase().includes(q);
+              })
+              .slice(0, 200)
+              .map((g) => {
+                const picked = picks.some((x) => x.key === g.key);
+                const full = !picked && picks.length >= max;
+                return (
+                  <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+                    <input
+                      type="checkbox"
+                      checked={picked}
+                      disabled={full}
+                      onChange={() => {
+                        setPicks((prev) =>
+                          picked
+                            ? prev.filter((x) => x.key !== g.key)
+                            : prev.length >= max
+                              ? prev
+                              : [...prev, {
+                                  key: g.key, offerId: g.offerId, provider: g.provider,
+                                  title: g.title, imageUrl: g.imageUrl,
+                                  payoutCents: g.payoutCents, priceCountry: g.priceCountry,
+                                }],
+                        );
+                      }}
+                      className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                      aria-label={`Feature ${g.title}`}
+                    />
+                    {g.imageUrl ? (
+                      <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{g.title}</span>
+                      <span className="block text-xs text-[var(--dim)]">
+                        {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""} · {g.provider} · in{" "}
+                        {g.countries.length} {g.countries.length === 1 ? "country" : "countries"}
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+
 function SettingsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const overview = useQuery({
@@ -6356,7 +6504,9 @@ function SettingsTab({ token }: { token: string }) {
   // each row is the game's own feed price — never typed here. The list
   // loads on demand so opening Settings never waits on the feeds.
   const [manyWaysPicks, setManyWaysPicks] = useState<ManyWaysGame[]>([]);
-  const [manyWaysSearch, setManyWaysSearch] = useState("");
+  // Top sign-in games (owner order 2026-12-13): separate 3 picks for
+  // the top of the sign-in page, 1st pick in the centre.
+  const [topSignInPicks, setTopSignInPicks] = useState<ManyWaysGame[]>([]);
   const manyWaysCatalog = useQuery({
     queryKey: ["admin-many-ways", token],
     queryFn: () => api.adminListManyWaysGames({ adminToken: token }),
@@ -6422,6 +6572,7 @@ function SettingsTab({ token }: { token: string }) {
       setWelcomeBonusEnabled(s.welcomeBonusEnabled !== false);
       setShowSignupCount24h(s.showSignupCount24h === true);
       setManyWaysPicks(s.manyWaysGames ?? []);
+      setTopSignInPicks(s.topSignInGames ?? []);
       setProofNotificationMessage(s.proofNotificationMessage);
       setUserSharePct(String(s.userSharePct));
       setClickAdsGross((s.clickAdsGrossMillicents / 100000).toFixed(4));
@@ -6566,6 +6717,7 @@ function SettingsTab({ token }: { token: string }) {
         welcomeBonusEnabled,
         showSignupCount24h,
         manyWaysGames: manyWaysPicks,
+        topSignInGames: topSignInPicks,
         proofNotificationMessage: proofNotificationMessage.trim(),
         userSharePct: pct(userSharePct, "User share"),
         clickAdsGrossMillicents,
@@ -7017,144 +7169,35 @@ function SettingsTab({ token }: { token: string }) {
           </div>
         </section>
 
-        {/* Sign-in page games carousel picks (owner order 2026-12-02,
-            clarified the same day): the owner picks any 7 Playtime
-            games from EVERY country (Android + iOS) — the picker lists
-            them all, and the 7 show to everyone on the sign-in page.
-            Each game's price comes from its own feed data — the owner
-            never types prices. New Playtime games appear in the list
-            automatically. Picks save with the rest of Settings below,
-            no deploy, no code change. */}
-        <section id="set-many-ways" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
-          <h2 className="font-display text-lg font-semibold">Sign-in page games</h2>
-          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Pick any 7 Playtime games for the carousel on the sign-in page. The first 3 you pick
-            also show at the top of the sign-in page, with the 1st pick in the centre. The list covers
-            every country (Android + iOS) — the price on each row is that game&apos;s own Playtime
-            price, and the country next to it is where that price comes from. The 7 you pick show to
-            everyone.
-            New Playtime games appear here automatically. Saves with the rest of Settings below.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-[var(--surface-2)] px-3 py-1.5 text-sm font-semibold ring-1 ring-[var(--border)]">
-              Picked {manyWaysPicks.length} / 7
-            </span>
-            <button
-              type="button"
-              onClick={() => void manyWaysCatalog.refetch()}
-              disabled={manyWaysCatalog.isFetching}
-              className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
-            >
-              {manyWaysCatalog.data ? "Refresh game list" : "Load game picker"}
-            </button>
-            {manyWaysCatalog.data && (
-              <span className="text-xs text-[var(--dim)]">
-                {manyWaysCatalog.data.games.length} games · {manyWaysCatalog.data.countriesSwept} of{" "}
-                {manyWaysCatalog.data.countriesTotal} countries swept — the list keeps growing in the background.
-              </span>
-            )}
-          </div>
-          {manyWaysPicks.length > 0 && (
-            <ul className="mt-3 space-y-2">
-              {manyWaysPicks.map((g) => {
-                const inCatalog = manyWaysCatalog.data
-                  ? manyWaysCatalog.data.games.some((c) => c.key === g.key)
-                  : true;
-                return (
-                  <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
-                    {g.imageUrl ? (
-                      <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
-                    ) : (
-                      <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">{g.title}</span>
-                      <span className="block text-xs text-[var(--dim)]">
-                        {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""}
-                        {!inCatalog ? " · no longer in the live catalogue — still shows until you swap it" : ""}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setManyWaysPicks((prev) => prev.filter((p) => p.key !== g.key))}
-                      className="shrink-0 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border)]"
-                    >
-                      Remove
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {manyWaysCatalog.isFetching && (
-            <p className="mt-4 text-sm text-[var(--dim)]">Loading games…</p>
-          )}
-          {manyWaysCatalog.data && (
-            <>
-              <input
-                value={manyWaysSearch}
-                onChange={(e) => setManyWaysSearch(e.target.value)}
-                placeholder="Search games…"
-                className={`${fieldCls} mt-4`}
-              />
-              <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
-                {manyWaysCatalog.data.games
-                  .filter((g) => {
-                    const q = manyWaysSearch.trim().toLowerCase();
-                    return q === "" || g.title.toLowerCase().includes(q) || g.provider.toLowerCase().includes(q);
-                  })
-                  .slice(0, 200)
-                  .map((g) => {
-                    const picked = manyWaysPicks.some((p) => p.key === g.key);
-                    const full = !picked && manyWaysPicks.length >= 7;
-                    return (
-                      <li key={g.key} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
-                        <input
-                          type="checkbox"
-                          checked={picked}
-                          disabled={full}
-                          onChange={() => {
-                            setManyWaysPicks((prev) =>
-                              picked
-                                ? prev.filter((p) => p.key !== g.key)
-                                : prev.length >= 7
-                                  ? prev
-                                  : [
-                                      ...prev,
-                                      {
-                                        key: g.key,
-                                        offerId: g.offerId,
-                                        provider: g.provider,
-                                        title: g.title,
-                                        imageUrl: g.imageUrl,
-                                        payoutCents: g.payoutCents,
-                                        priceCountry: g.priceCountry,
-                                      },
-                                    ],
-                            );
-                          }}
-                          className="h-5 w-5 shrink-0 accent-[var(--brand)]"
-                          aria-label={`Feature ${g.title}`}
-                        />
-                        {g.imageUrl ? (
-                          <img src={g.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
-                        ) : (
-                          <span className="h-10 w-10 shrink-0 rounded-lg bg-[var(--surface)]" />
-                        )}
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold">{g.title}</span>
-                          <span className="block text-xs text-[var(--dim)]">
-                            {fmt(g.payoutCents)}{g.priceCountry ? ` · ${g.priceCountry}` : ""} · {g.provider} · in{" "}
-                            {g.countries.length} {g.countries.length === 1 ? "country" : "countries"}
-                          </span>
-                        </span>
-                      </li>
-                    );
-                  })}
-              </ul>
-            </>
-          )}
-        </section>
+        {/* Top sign-in games + carousel games (owner order
+            2026-12-13): two SEPARATE Admin pickers. The top 3 big
+            games are chosen on their own (1st pick = centre card);
+            the 7 carousel games below are unchanged. Changing one
+            list never changes the other. Prices come from each
+            game's own feed data — never typed. Saves with the rest
+            of Settings below. */}
+        <GamePickerSection
+          id="set-top-games"
+          title="Top sign-in games (3)"
+          description="Pick any 3 games for the top of the sign-in page, in your own choice — separate from the 7 carousel games below. The 1st game you pick shows in the centre (bigger), the 2nd on the left and the 3rd on the right. If you pick none here, the first 3 carousel games show at the top. Saves with the rest of Settings below."
+          max={3}
+          picks={topSignInPicks}
+          setPicks={setTopSignInPicks}
+          catalog={manyWaysCatalog.data}
+          onLoadCatalog={() => void manyWaysCatalog.refetch()}
+          positionLabels={["Centre", "Left", "Right"]}
+        />
+
+        <GamePickerSection
+          id="set-many-ways"
+          title="Sign-in page games"
+          description="Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country (Android + iOS) — the price on each row is that game's own Playtime price, and the country next to it is where that price comes from. The 7 you pick show to everyone. New Playtime games appear here automatically. Saves with the rest of Settings below."
+          max={7}
+          picks={manyWaysPicks}
+          setPicks={setManyWaysPicks}
+          catalog={manyWaysCatalog.data}
+          onLoadCatalog={() => void manyWaysCatalog.refetch()}
+        />
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 id="set-levels" className="font-display text-lg font-semibold">Levels &amp; Title Rewards</h2>
