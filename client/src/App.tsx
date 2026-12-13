@@ -142,7 +142,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
         onTouchEnd={resumeSoon}
         onPointerCancel={resumeSoon}
         onTouchCancel={resumeSoon}
-        className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)]"
+        className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {doubled.map((g, i) => (
           <button
