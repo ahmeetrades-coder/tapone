@@ -1488,7 +1488,7 @@ function DashboardHistorySection({
     {
       key: "welcome",
       title: t("Welcome bonus"),
-      subtitle: t("Account banane par mila"),
+      subtitle: t("For creating your account"),
       emoji: "🎉",
       box: "bg-[#fff3e5] text-[#f77419]",
       right: (
