@@ -142,7 +142,7 @@ export function moneyFitClass(text: string, size: MoneySize): string {
       // text-2xl, "$1,234.56" (9) keeps text-xl, 12-char USD keeps
       // text-lg — USD unchanged for realistic amounts.
       if (n <= 8) return "text-2xl";
-      if (n <= 11) return "text-xl";
+      if (n <= 9) return "text-xl";
       if (n <= 12) return "text-lg";
       if (n <= 13) return "text-base";
       if (n <= 16) return "text-sm";
