@@ -7531,8 +7531,10 @@ export const Actions = {
             // VPN flag (owner order 2026-12-11): 1 when the sign-up
             // connection looks like a VPN. Display-only in Admin →
             // Users; the account is created normally either way.
+            // vpnChecked=2: checked with the new detection
+            // (2026-12-13), so the recheck button skips this user.
             vpnSuspected: geo.vpnSuspected ? 1 : 0,
-            vpnChecked: 1,
+            vpnChecked: 2,
             referralCode: randomCode(8),
             offerToken: await uniqueOfferToken(db),
             referredById,
@@ -7760,8 +7762,9 @@ export const Actions = {
           // VPN flag (owner order 2026-12-11): 1 when the sign-up
           // connection looks like a VPN. Display-only in Admin →
           // Users; the account is created normally either way.
+          // vpnChecked=2: new detection (2026-12-13).
           vpnSuspected: geo.vpnSuspected ? 1 : 0,
-          vpnChecked: 1,
+          vpnChecked: 2,
           referralCode: randomCode(8),
           offerToken: await uniqueOfferToken(db),
           referredById,
@@ -7823,7 +7826,7 @@ export const Actions = {
             // VPN flag (owner order 2026-12-11): refreshed from the
             // activation connection, same check as at sign-up.
             vpnSuspected: geo.vpnSuspected ? 1 : 0,
-            vpnChecked: 1,
+            vpnChecked: 2,
           })
           .where(eq(schema.users.id, user.id));
         await db.insert(schema.adminNotifications).values({
@@ -12121,17 +12124,18 @@ export const Actions = {
     },
   }),
 
-  // VPN FLAG BACKFILL (owner order 2026-12-11): one-time check for
-  // users whose sign-up connection was never checked (rows created
-  // before the vpn_suspected column existed). Re-runs the same
-  // keyword check on each stored sign-up IP and stores the result.
-  // Small batch per call so one click never stalls on slow ipwho.is
-  // lookups (5s timeout each, 5 at a time; the 5-minute geo cache is
-  // reused). Idempotent: skips users already checked (vpnChecked)
-  // and users with no stored IP. Run it again until `remaining` is 0.
+  // VPN FLAG RECHECK (owner orders 2026-12-11 + 2026-12-13):
+  // vpnChecked=2 means checked with the NEW detection. Old users
+  // (0 = never checked, 1 = checked with the old keyword-only
+  // detection) are rechecked once on their stored sign-up IP, so a
+  // premium VPN the old check missed now flags in Admin. Small
+  // batch per call so one click never stalls on slow lookups
+  // (5 at a time; the 5-minute geo cache is reused). Idempotent:
+  // skips users already at 2 and users with no stored IP. Run it
+  // again until `remaining` is 0.
   adminBackfillVpnFlags: defineAction({
     description:
-      "Admin-only backfill for the VPN flag: checks the stored sign-up IP of users who were never checked and stores whether it looks like a VPN. Small batch per call; idempotent.",
+      "Admin-only VPN recheck: rechecks the stored sign-up IP of every user not yet checked with the new VPN detection (vpnChecked < 2) and stores whether it looks like a VPN. Small batch per call; idempotent.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(25),
@@ -12145,7 +12149,7 @@ export const Actions = {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const pending = and(
-        eq(schema.users.vpnChecked, 0),
+        lt(schema.users.vpnChecked, 2),
         isNotNull(schema.users.ip),
       );
       const rows = await db
@@ -12165,7 +12169,7 @@ export const Actions = {
             .update(schema.users)
             .set({
               vpnSuspected: geo.vpnSuspected ? 1 : 0,
-              vpnChecked: 1,
+              vpnChecked: 2,
             })
             .where(eq(schema.users.id, id));
           if (geo.vpnSuspected) flagged += 1;
