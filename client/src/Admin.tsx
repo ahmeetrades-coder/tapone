@@ -3389,6 +3389,15 @@ function InboxTab({ token }: { token: string }) {
     queryKey: ["admin-threads", token],
     queryFn: () => api.adminListThreads({ adminToken: token }),
   });
+  const support = useQuery({
+    queryKey: ["admin-support", token],
+    queryFn: () => api.adminListSupportMessages({ adminToken: token }),
+  });
+  const [openSupportId, setOpenSupportId] = useState<number | null>(null);
+  const markSupportRead = useMutation({
+    mutationFn: async (id: number) => api.adminMarkSupportRead({ adminToken: token, id }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["admin-support", token] }),
+  });
   const thread = useQuery({
     queryKey: ["admin-thread", token, openUserId],
     queryFn: () => api.adminGetThread({ adminToken: token, userId: openUserId ?? 0 }),
@@ -3529,6 +3538,70 @@ function InboxTab({ token }: { token: string }) {
     <div>
       <h1 className="font-display text-2xl font-bold">Inbox</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">Help messages from users. Open one to reply — replies are emailed to the user from info@tapone.store.</p>
+      {/* Public Support (owner order 2026-12-13): footer form messages
+          from anyone, no account needed. */}
+      <h2 className="mt-6 font-display text-lg font-bold">
+        Public Support
+        {(support.data?.unread ?? 0) > 0 && (
+          <span className="ml-2 rounded-full bg-[var(--gold)] px-2 py-0.5 align-middle text-xs font-semibold text-[var(--ink)]">
+            {support.data?.unread} new
+          </span>
+        )}
+      </h2>
+      {support.isPending ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+      ) : support.data && support.data.messages.length > 0 ? (
+        <ul className="mt-3 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
+          {support.data.messages.map((m) => (
+            <li key={m.id} className="py-4">
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 text-left"
+                onClick={() => {
+                  setOpenSupportId(openSupportId === m.id ? null : m.id);
+                  if (!m.readByAdmin) markSupportRead.mutate(m.id);
+                }}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter font-bold text-white">
+                  {m.email.charAt(0).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold">
+                    {m.countryName || m.countryCode} · {m.email}
+                    <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--dim)]">
+                      {m.userId != null ? "Signed-in user" : "Guest"}
+                    </span>
+                    {!m.readByAdmin && (
+                      <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">new</span>
+                    )}
+                  </span>
+                  <span className="block truncate text-sm text-[var(--dim)]">{m.body}</span>
+                </span>
+                <span className="shrink-0 text-xs text-[var(--dim)]">{fmtDateTime(m.createdAt)}</span>
+              </button>
+              {openSupportId === m.id && (
+                <div className="mt-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+                  <p className="text-sm text-[var(--dim)]">
+                    Country: {m.countryName} ({m.countryCode}) · Email: {m.email}
+                  </p>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{m.body}</p>
+                  <a
+                    href={`mailto:${m.email}?subject=${encodeURIComponent("Re: your message to TapOne Support")}`}
+                    className="mt-3 inline-flex rounded-full bg-[var(--brand)] px-5 py-2 font-display text-sm font-semibold text-white"
+                  >
+                    Reply by email
+                  </a>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-center text-sm text-[var(--dim)]">
+          No public support messages yet.
+        </p>
+      )}
+      <h2 className="mt-8 font-display text-lg font-bold">User Help</h2>
       {threads.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : threads.data && threads.data.threads.length > 0 ? (
@@ -6955,9 +7028,11 @@ function SettingsTab({ token }: { token: string }) {
         <section id="set-many-ways" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign-in page games">
           <h2 className="font-display text-lg font-semibold">Sign-in page games</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country
-            (Android + iOS) — the price on each row is that game&apos;s own Playtime price, and the
-            country next to it is where that price comes from. The 7 you pick show to everyone.
+            Pick any 7 Playtime games for the carousel on the sign-in page. The first 3 you pick
+            also show at the top of the sign-in page, with the 1st pick in the centre. The list covers
+            every country (Android + iOS) — the price on each row is that game&apos;s own Playtime
+            price, and the country next to it is where that price comes from. The 7 you pick show to
+            everyone.
             New Playtime games appear here automatically. Saves with the rest of Settings below.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2">

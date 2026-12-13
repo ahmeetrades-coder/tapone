@@ -743,12 +743,16 @@ export function renderGoogleButton(
     },
   });
   el.innerHTML = "";
+  // White button, "Continue with Google" (owner order 2026-12-13:
+  // account may already exist or not),
+  // as wide as its container allows (GIS accepts 200-400px).
   idApi.renderButton(el, {
-    theme: "filled_blue",
+    theme: "outline",
     size: "large",
     text: "continue_with",
-    shape: "pill",
-    width: 280,
+    shape: "rectangular",
+    logo_alignment: "left",
+    width: Math.min(400, Math.max(200, el.clientWidth || 320)),
   });
   return true;
 }

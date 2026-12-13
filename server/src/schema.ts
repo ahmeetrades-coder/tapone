@@ -394,6 +394,25 @@ export const messages = sqliteTable("messages", {
     .$defaultFn(() => new Date()),
 });
 
+// support_messages — PUBLIC Support form (owner order 2026-12-13):
+// anyone can send from the footer Support link, no sign-up/log-in,
+// no Offer Token, no live chat — just email + message + optional
+// image. Shown in Admin → Inbox under "Public Support" and emailed
+// to info@tapone.store. user_id is set only when a signed-in user
+// sends it (for the owner's reference); null for guests.
+export const supportMessages = sqliteTable("support_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id"),
+  countryCode: text("country_code").notNull().default(""),
+  countryName: text("country_name").notNull().default(""),
+  email: text("email").notNull(),
+  body: text("body").notNull(),
+  readByAdmin: integer("read_by_admin").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // chat_messages — the public Live Chat inside Help: one shared room for
 // all signed-in users. role is "user", "manager" (a user the owner made
 // a chat manager) or "owner" (the owner replying from the Admin panel,

@@ -72,6 +72,39 @@ function clearLoginFailures(key: string): void {
   loginFailures.delete(key);
 }
 
+// Email-account check (sign-in card first step, owner order
+// 2026-12-13): the card asks whether an email already has an account
+// so it can route to log-in vs sign-up. That necessarily reveals
+// existence (sign-up already did: email_in_use), so it is rate
+// limited per connection: 30 checks per rolling hour, in-memory like
+// the login lockout above.
+const EMAIL_CHECK_MAX_PER_HOUR = 30;
+// Public Support form (owner order 2026-12-13): anyone can send, so
+// cap submissions per connection + sender email: 10 per rolling hour.
+const SUPPORT_MAX_PER_HOUR = 10;
+const supportSends = new Map<string, number[]>();
+function checkSupportRate(key: string): void {
+  const now = Date.now();
+  const recent = (supportSends.get(key) ?? []).filter(
+    (t) => now - t < 60 * 60 * 1000,
+  );
+  if (recent.length >= SUPPORT_MAX_PER_HOUR)
+    throw new Error("Too many messages — please try again later.");
+  recent.push(now);
+  supportSends.set(key, recent);
+}
+const emailChecks = new Map<string, number[]>();
+function checkEmailCheckRate(key: string): void {
+  const now = Date.now();
+  const recent = (emailChecks.get(key) ?? []).filter(
+    (t) => now - t < 60 * 60 * 1000,
+  );
+  if (recent.length >= EMAIL_CHECK_MAX_PER_HOUR)
+    throw new Error("Too many attempts — please try again later.");
+  recent.push(now);
+  emailChecks.set(key, recent);
+}
+
 // ---------------------------------------------------------------- settings
 
 const DEFAULT_SETTINGS: Record<string, string> = {
@@ -871,6 +904,9 @@ async function notifyHelpByEmail(args: {
   body: string;
   imageUrl: string | null;
   messageId: number;
+  // "Help appeal" (signed-in Help) or "Support message" (public
+  // footer Support form, owner order 2026-12-13).
+  label?: string;
 }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
@@ -889,13 +925,14 @@ async function notifyHelpByEmail(args: {
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  const kind = args.label ?? "Help appeal";
   const subjectLine =
-    "New Help appeal" +
+    "New " + kind +
     (args.subject ? ": " + args.subject : "") +
     " — " +
     args.userName;
   const text =
-    "A user sent a new Help appeal on TapOne.\n\n" +
+    "A user sent a new " + kind + " on TapOne.\n\n" +
     "User: " +
     args.userName +
     " <" +
@@ -920,10 +957,11 @@ async function notifyHelpByEmail(args: {
       body: JSON.stringify({
         from: "TapOne <info@tapone.store>",
         to: [HELP_EMAIL_TO],
+        reply_to: args.userEmail,
         subject: subjectLine,
         text,
         html:
-          "<p>A user sent a new Help appeal on TapOne.</p>" +
+          "<p>A user sent a new " + kind + " on TapOne.</p>" +
           "<p><strong>User:</strong> " +
           esc(args.userName) +
           " &lt;" +
@@ -7612,6 +7650,42 @@ export const Actions = {
     },
   }),
 
+  checkEmailAccount: defineAction({
+    description:
+      "First step of the sign-in card (owner order 2026-12-13): given an email address, says whether an account already exists for it and how it signs in, so the card can route to the log-in form (existing email account), the sign-up form (no account, or an email account that was never verified — signing up again sends a fresh code), or point at the Google button (Google account). Reveals existence only, never name or any other account data; rate limited per connection.",
+    request: z.object({ email: z.string().trim().min(3).max(254) }),
+    response: z.object({
+      exists: z.boolean(),
+      loginMethod: z.enum(["email", "google"]).nullable(),
+      emailVerified: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const email = normalizeEmail(args.email);
+      if (!email) throw new Error("Enter a valid email address.");
+      const ip = (ctx as { clientIp?: unknown }).clientIp;
+      checkEmailCheckRate(
+        typeof ip === "string" && ip ? `ip:${ip}` : `email:${email}`,
+      );
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({
+          loginMethod: schema.users.loginMethod,
+          emailVerified: schema.users.emailVerified,
+        })
+        .from(schema.users)
+        .where(eq(schema.users.email, email))
+        .limit(1);
+      const user = rows[0];
+      if (!user)
+        return { exists: false, loginMethod: null, emailVerified: false };
+      return {
+        exists: true,
+        loginMethod: user.loginMethod === "google" ? ("google" as const) : ("email" as const),
+        emailVerified: user.emailVerified === 1,
+      };
+    },
+  }),
+
   signUpWithEmail: defineAction({
     description:
       "Starts an email + password sign-up: creates the account UNVERIFIED and emails a 6-digit code to that address. The account activates only when verifyEmailCode succeeds — no session is issued here, and the admin registration alert is sent at activation, not at this step. One account per email (owner order 2026-11-27): an address that already has an activated account — email or Google — returns email_in_use and creates nothing. A username is REQUIRED (owner order 2026-11-27): an empty username is refused with an error and creates nothing, and the old email-prefix default is no longer used. Usernames are unique, case-insensitively (owner order 2026-11-27): a typed username that is already taken is refused with an error and creates nothing. Signing up again with an unverified address just sends a fresh code (and updates the password). VPN connections are allowed (owner order 2026-11-27).",
@@ -9315,6 +9389,64 @@ export const Actions = {
         body: args.body,
         imageUrl,
         messageId: inserted[0]?.id ?? 0,
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  sendSupportMessage: defineAction({
+    description:
+      "Public Support form (owner order 2026-12-13): ANYONE can send from the footer Support link — no sign-up/log-in, no Offer Token, no live chat, no image. Fields only: country (any country, sender chooses their own), email (so the owner can reply back) and message text. Saved to Admin → Inbox (Public Support) and emailed to info@tapone.store with country + email + message. A signed-in sender's token is optional and only links the message to their account for reference. Rate limited per connection.",
+    request: z.object({
+      token: z.string().min(1).max(200).optional(),
+      countryCode: z.string().trim().length(2),
+      countryName: z.string().trim().min(1).max(80),
+      email: z.string().trim().min(3).max(254),
+      body: z.string().trim().min(1).max(2000),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const email = normalizeEmail(args.email);
+      if (!email) throw new Error("Enter a valid email address.");
+      const countryCode = args.countryCode.trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(countryCode))
+        throw new Error("Please choose your country.");
+      const ip = (ctx as { clientIp?: unknown }).clientIp;
+      checkSupportRate(
+        typeof ip === "string" && ip ? `ip:${ip}` : `email:${email}`,
+      );
+      const db = ctx.db<typeof schema>();
+      let userId: number | null = null;
+      if (args.token) {
+        try {
+          const user = await requireUser(ctx, args.token);
+          userId = user.id;
+        } catch {
+          userId = null;
+        }
+      }
+      const inserted = await db
+        .insert(schema.supportMessages)
+        .values({
+          userId,
+          countryCode,
+          countryName: args.countryName.trim(),
+          email,
+          body: args.body,
+          readByAdmin: 0,
+        })
+        .returning({ id: schema.supportMessages.id });
+      await notifyHelpByEmail({
+        userName: args.countryName.trim(),
+        userEmail: email,
+        subject: "Public Support — " + args.countryName.trim(),
+        body:
+          "Country: " + args.countryName.trim() + " (" + countryCode + ")\n" +
+          "Email: " + email + "\n\n" + args.body,
+        imageUrl: null,
+        messageId: inserted[0]?.id ?? 0,
+        label: "Support message",
       });
       ctx.invalidateQueries();
       return { ok: true };
@@ -13832,6 +13964,68 @@ export const Actions = {
       await db
         .delete(schema.contentItems)
         .where(eq(schema.contentItems.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminListSupportMessages: defineAction({
+    description:
+      "Admin Inbox → Public Support: every message from the public footer Support form (guests and signed-in senders), newest first, with sender country, email and unread flag.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      messages: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number().nullable(),
+          countryCode: z.string(),
+          countryName: z.string(),
+          email: z.string(),
+          body: z.string(),
+          readByAdmin: z.boolean(),
+          createdAt: z.string(),
+        }),
+      ),
+      unread: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.supportMessages)
+        .orderBy(desc(schema.supportMessages.id))
+        .limit(300);
+      return {
+        messages: rows.map((m) => ({
+          id: m.id,
+          userId: m.userId ?? null,
+          countryCode: m.countryCode,
+          countryName: m.countryName,
+          email: m.email,
+          body: m.body,
+          readByAdmin: m.readByAdmin === 1,
+          createdAt: m.createdAt.toISOString(),
+        })),
+        unread: rows.filter((m) => m.readByAdmin === 0).length,
+      };
+    },
+  }),
+
+  adminMarkSupportRead: defineAction({
+    description: "Marks one Public Support message as read in Admin → Inbox.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      id: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.supportMessages)
+        .set({ readByAdmin: 1 })
+        .where(eq(schema.supportMessages.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
     },
