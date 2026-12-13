@@ -173,7 +173,7 @@ function StatCard({
       <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[var(--brand)] sm:h-10 sm:w-10 sm:rounded-2xl">
         {icon}
       </span>
-      <p className="mt-1.5 font-display text-xl font-bold leading-tight text-[var(--brand)] sm:mt-3 sm:text-2xl">
+      <p className="mt-1.5 break-words font-display text-xl font-bold leading-tight text-[var(--brand)] sm:mt-3 sm:text-2xl">
         {value}
       </p>
       <p className="mt-0.5 text-[11px] font-normal leading-tight text-[var(--dim)] sm:text-xs">
@@ -373,10 +373,10 @@ function PanelDashboard({
           </p>
         ) : d && s ? (
           <>
-            <h1 className="font-display text-xl font-bold leading-tight sm:text-3xl">
+            <h1 className="break-words font-display text-xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-3xl">
               {d.promoterName}&rsquo;s Promoter Panel
             </h1>
-            <p className="mt-0.5 text-xs text-[var(--dim)] sm:mt-1 sm:text-sm">
+            <p className="mt-0.5 break-all text-xs text-[var(--dim)] sm:mt-1 sm:text-sm">
               Panel ID: <span className="font-semibold text-[var(--text)]">{d.loginId}</span>
             </p>
 

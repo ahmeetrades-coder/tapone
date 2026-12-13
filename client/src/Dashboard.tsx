@@ -892,8 +892,8 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">{user.name}</span>
-              <span className="block truncate text-xs text-[var(--dim)]">{user.email}</span>
+              <span className={`block truncate whitespace-nowrap font-semibold ${sidebarNameCls(user.name)}`}>{user.name}</span>
+              <span className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
             </span>
           </div>
         )}
@@ -978,8 +978,8 @@ export function Dashboard({
                       className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <span className="block truncate text-sm font-semibold">{user.name}</span>
-                        <span className="block truncate text-xs text-[var(--dim)]">{user.email}</span>
+                        <span className={`block truncate whitespace-nowrap font-semibold ${menuNameCls(user.name)}`}>{user.name}</span>
+                        <span className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
                       </span>
                       <button
                         type="button"
@@ -1345,7 +1345,7 @@ function DashboardHome({
           stretch spreads the five blocks below, never these two). */}
       <div>
         <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
-        <h1 className="mt-0.5 font-display text-2xl font-bold sm:text-3xl">
+        <h1 className={`mt-0.5 truncate whitespace-nowrap font-display font-bold ${dashGreetingCls(tf("Hi, {0}", user.name.split(" ")[0] ?? ""))}`}>
           {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
         </h1>
       </div>
@@ -5032,7 +5032,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       aria-label="Your level and progress"
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="font-display text-base font-semibold text-[var(--text)]">
+        <span className="min-w-0 truncate font-display text-base font-semibold text-[var(--text)]">
           {/* Demo 7 approved picture: solid gold star, sampled #f0b22e —
               the ⭐ emoji renders a different gold on each phone, so the
               star is drawn inline to match the demo on every device. */}
@@ -5042,7 +5042,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           Lv.{d?.level ?? "–"}
           {d?.title && <span className="ml-2 text-base font-semibold text-[var(--text)]">{d.title}</span>}
         </span>
-        <span className="text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
+        <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
       </span>
       {/* Demo 7 approved picture: pale peach track #f8e8d9 with a
           yellow→orange gradient fill, sampled #fcb91e → #f97516. */}
@@ -5443,8 +5443,8 @@ function AffiliateTab({ token }: { token: string }) {
           </button>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
-          <span className="text-sm text-[var(--dim)]">{t("Your code:")}</span>
-          <span className="font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+          <span className="shrink-0 text-sm text-[var(--dim)]">{t("Your code:")}</span>
+          <span className="min-w-0 truncate font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
         </div>
       </section>
 
@@ -5520,6 +5520,86 @@ function AffiliateTab({ token }: { token: string }) {
 }
 
 // -------------------------------------------------------------- profile tab
+
+// Owner order 2026-12-13: email stays on ONE line however long it
+// is — never wraps below. Longer emails shrink their font to fit;
+// only extreme lengths that cannot fit even shrunk ellipsis-truncate
+// on the same single line.
+function emailFitCls(email: string, narrow = false): string {
+  const n = email.length;
+  // The email under the Profile greeting sits beside the avatar, so
+  // it has less room than the Email row and shrinks a step earlier.
+  if (narrow) {
+    if (n <= 24) return "text-[13.5px]";
+    if (n <= 28) return "text-[11.5px] min-[420px]:text-[12.5px] sm:text-[13.5px]";
+    if (n <= 32) return "text-[10.5px] min-[420px]:text-[11.5px] sm:text-[13.5px]";
+    if (n <= 36) return "text-[9.5px] min-[420px]:text-[10.5px] sm:text-[12.5px]";
+    if (n <= 44) return "text-[7.5px] min-[420px]:text-[9.5px] min-[768px]:text-[11px]";
+    if (n <= 52) return "text-[6.5px] min-[420px]:text-[8px] min-[768px]:text-[10px]";
+    return "text-[6px] min-[420px]:text-[7.5px]";
+  }
+  if (n <= 24) return "text-[13.5px]";
+  // Normal-length emails (owner's is 28 chars) stay at/near the
+  // original 13.5px — shrinking them looked too small (2026-12-13).
+  if (n <= 28) return "text-[12.5px] min-[390px]:text-[13px] min-[420px]:text-[13.5px]";
+  if (n <= 32) return "text-[11.5px] min-[420px]:text-[12.5px] min-[768px]:text-[13.5px]";
+  if (n <= 36) return "text-[10.5px] min-[420px]:text-[11.5px] min-[768px]:text-[13.5px]";
+  if (n <= 44) return "text-[7.5px] min-[420px]:text-[9.5px] min-[768px]:text-[11px]";
+  if (n <= 52) return "text-[6.5px] min-[420px]:text-[8px] min-[768px]:text-[10px]";
+  return "text-[6px] min-[420px]:text-[7.5px]";
+}
+
+// Owner order 2026-12-13: a name must never hide behind "..." —
+// greetings and the Username value stay on ONE straight line and
+// the font shrinks by length so the full name is visible, same
+// rule as email. Normal names keep the original size.
+function dashGreetingCls(text: string): string {
+  const n = text.length;
+  if (n <= 16) return "text-2xl sm:text-3xl";
+  // "!" so the short-height compact h1 size in theme.css cannot
+  // override the shrink and hide the name behind "..." again.
+  if (n <= 20) return "text-[22px]! sm:text-3xl!";
+  if (n <= 24) return "text-[19px]! min-[420px]:text-[21px]! sm:text-[26px]! lg:text-3xl!";
+  if (n <= 28) return "text-[17px]! min-[420px]:text-[19px]! sm:text-[24px]! lg:text-3xl!";
+  if (n <= 34) return "text-[15px]! min-[420px]:text-[17px]! sm:text-[22px]! lg:text-3xl!";
+  if (n <= 40) return "text-[13px]! min-[420px]:text-[15px]! sm:text-[20px]! lg:text-[26px]!";
+  if (n <= 48) return "text-[11px]! min-[420px]:text-[13px]! sm:text-[17px]! lg:text-[22px]!";
+  return "text-[9.5px]! min-[420px]:text-[11px]! sm:text-[15px]! lg:text-[19px]!";
+}
+function profileGreetingCls(text: string): string {
+  const n = text.length;
+  if (n <= 20) return "text-xl";
+  if (n <= 24) return "text-[15px] min-[390px]:text-[18px] min-[420px]:text-xl";
+  if (n <= 28) return "text-[15px] min-[420px]:text-[17px] sm:text-xl";
+  if (n <= 36) return "text-[13px] min-[420px]:text-[15px] sm:text-[18px] lg:text-xl";
+  if (n <= 44) return "text-[10.5px] min-[420px]:text-[12px] sm:text-[16px] lg:text-xl";
+  if (n <= 52) return "text-[9px] min-[420px]:text-[10.5px] sm:text-[14px] lg:text-[18px]";
+  return "text-[8px] min-[420px]:text-[9.5px] sm:text-[12.5px] lg:text-[16px]";
+}
+function usernameCls(name: string): string {
+  const n = name.length;
+  if (n <= 20) return "text-base";
+  if (n <= 26) return "text-[14px] min-[420px]:text-base";
+  if (n <= 30) return "text-[13px] min-[390px]:text-[14px] min-[420px]:text-base";
+  if (n <= 36) return "text-[12px] min-[420px]:text-[13.5px] sm:text-base";
+  if (n <= 44) return "text-[10px] min-[420px]:text-[11.5px] sm:text-[14px]";
+  return "text-[8.5px] min-[420px]:text-[10px] sm:text-[12.5px]";
+}
+function sidebarNameCls(name: string): string {
+  const n = name.length;
+  if (n <= 15) return "text-sm";
+  if (n <= 20) return "text-[11px]";
+  if (n <= 26) return "text-[8.5px]";
+  if (n <= 30) return "text-[7.5px]";
+  return "text-[6.5px]";
+}
+function menuNameCls(name: string): string {
+  const n = name.length;
+  if (n <= 22) return "text-sm";
+  if (n <= 28) return "text-[11px]";
+  if (n <= 34) return "text-[9px]";
+  return "text-[8px]";
+}
 
 function ProfileTab({
   token,
@@ -5667,11 +5747,11 @@ function ProfileTab({
               {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
             </span>
           )}
-          <div className="min-w-0">
-            <p className="font-display text-xl font-semibold text-[#1a1a1a]">
+          <div className={`min-w-0 flex-1 ${`${t(greeting)}, ${firstName}`.length > 24 ? "basis-full" : ""}`}>
+            <p className={`truncate whitespace-nowrap font-display font-semibold text-[#1a1a1a] ${profileGreetingCls(`${t(greeting)}, ${firstName}`)}`}>
               {t(greeting)}, {firstName}
             </p>
-            <p className="text-[13.5px] text-[#666]">{user.email}</p>
+            <p className={`truncate whitespace-nowrap text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
             <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
@@ -5694,9 +5774,9 @@ function ProfileTab({
 
         <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
+            <div className={`min-w-0 flex-1 ${user.name.length > 20 ? "basis-full" : user.name.length > 12 ? "max-[419px]:basis-full" : ""}`}>
               <p className="text-xs font-normal text-[#666]">{t("Username")}</p>
-              <p className="mt-0.5 truncate font-display text-base font-semibold text-[#1a1a1a]">{user.name}</p>
+              <p className={`mt-0.5 truncate whitespace-nowrap font-display font-semibold text-[#1a1a1a] ${usernameCls(user.name)}`}>{user.name}</p>
             </div>
             {!editingName &&
               (user.nameChangesLeft > 0 ? (
@@ -5775,14 +5855,14 @@ function ProfileTab({
 
         <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-base font-semibold text-[#626262]">
+            <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
               Lv.{d?.level ?? user.level}
               {d?.title && <span className="ml-2 text-[#626262]">{d.title}</span>}
             </p>
             <button
               type="button"
               onClick={() => go("level")}
-              className="text-[13.5px] font-semibold text-[#f77419]"
+              className="shrink-0 text-[13.5px] font-semibold text-[#f77419]"
             >
               {t("Privilege →")}
             </button>
@@ -5859,12 +5939,14 @@ function ProfileTab({
         <dl className="mt-6 divide-y divide-[rgba(255,255,255,0.9)]">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-center justify-between gap-4 py-3">
-              <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
                 <span className="shrink-0 text-base leading-none" aria-hidden="true">{rowIcons[label]}</span>
                 {t(label)}
               </dt>
-              <dd className="text-right font-display text-[13.5px] font-semibold text-[#1a1a1a]">
-                {label === "Offer Token" ? (
+              <dd className="min-w-0 break-words text-right font-display text-[13.5px] font-semibold text-[#1a1a1a]">
+                {label === "Email" ? (
+                  <span className={`block truncate whitespace-nowrap no-underline ${emailFitCls(user.email)}`}>{value}</span>
+                ) : label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
                     <span className="break-all">{value}</span>
                     <button
@@ -5901,8 +5983,8 @@ function ProfileTab({
               language is English there is only the English
               option. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
-              <span className="text-base leading-none" aria-hidden="true">🌐</span>
+            <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <span className="shrink-0 text-base leading-none" aria-hidden="true">🌐</span>
               {t("Language")}
             </dt>
             <dd className="relative">
@@ -5969,8 +6051,8 @@ function ProfileTab({
               changes how amounts are DISPLAYED — balances, earnings
               and withdrawals stay stored in USD cents. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
-              <span className="text-base leading-none" aria-hidden="true">💲</span>
+            <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <span className="shrink-0 text-base leading-none" aria-hidden="true">💲</span>
               {t("Currency")}
             </dt>
             <dd className="relative">

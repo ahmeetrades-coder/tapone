@@ -196,14 +196,14 @@ export function TopEarnersList() {
                 {u.rank}
               </span>
               <Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} letterAvatar={u.letterAvatar} />
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+              <span className="min-w-[56px] flex-1 truncate text-sm font-semibold">
                 {u.name}
               </span>
-              <span className="shrink-0 text-right">
+              <span className="min-w-0 max-w-[58%] shrink text-right">
                 <span className="block break-words font-display text-sm font-bold text-[var(--brand)]">
                   {fmt(u.totalEarnedCents)}
                 </span>
-                <span className="block text-xs text-[var(--dim)]">
+                <span className="block break-words text-xs text-[var(--dim)]">
                   {tf("{0} earned · {1} cashed out", fmt(u.totalEarnedCents), fmt(u.totalCashoutCents))}
                 </span>
               </span>

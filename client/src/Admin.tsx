@@ -40,22 +40,22 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "stats", label: "Challenge Stats" },
   { id: "click-ads", label: "Click Ads" },
   { id: "withdrawals", label: "Withdrawals" },
-  { id: "methods", label: "Withdraw Methods" },
-  { id: "content", label: "Offerwalls / Surveys / Games" },
-  { id: "inventory-surveys", label: "Surveys Inventory" },
-  { id: "inventory-games", label: "Games Inventory" },
   { id: "inbox", label: "Inbox" },
   { id: "livechat", label: "Live Chat" },
   { id: "notifications", label: "Notifications" },
+  { id: "face", label: "Face verification" },
+  { id: "proof", label: "Proof Rewards" },
   { id: "announcements", label: "Announcements" },
-  { id: "countries", label: "Countries" },
+  { id: "redeem", label: "Redeem Codes" },
   { id: "postbacks", label: "Postbacks" },
   { id: "callbacks", label: "Partner Callbacks" },
   { id: "settings", label: "Settings" },
   { id: "sitecontrols", label: "Site Controls" },
-  { id: "redeem", label: "Redeem Codes" },
-  { id: "proof", label: "Proof Rewards" },
-  { id: "face", label: "Face verification" },
+  { id: "countries", label: "Countries" },
+  { id: "methods", label: "Withdraw Methods" },
+  { id: "content", label: "Offerwalls / Surveys / Games" },
+  { id: "inventory-surveys", label: "Surveys Inventory" },
+  { id: "inventory-games", label: "Games Inventory" },
   { id: "deploy", label: "GitHub & Deploy" },
 ];
 
@@ -1346,16 +1346,16 @@ function UsersTab({ token }: { token: string }) {
           {filtered.map((u) => (
             <li key={u.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   {u.pictureUrl ? (
-                    <img src={u.pictureUrl} alt="" className="h-11 w-11 rounded-full object-cover" />
+                    <img src={u.pictureUrl} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
                   ) : (
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-bold text-white">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--avatar)] avatar-letter text-lg font-bold text-white">
                       {u.name.charAt(0).toUpperCase()}
                     </span>
                   )}
-                  <div>
-                    <p className="font-display font-semibold">
+                  <div className="min-w-0">
+                    <p className="break-words font-display font-semibold [overflow-wrap:anywhere]">
                       {u.name}{" "}
                       {u.blocked && (
                         <span className="ml-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600 dark:text-red-400">
@@ -1372,10 +1372,10 @@ function UsersTab({ token }: { token: string }) {
                         </span>
                       )}
                     </p>
-                    <p className="text-sm text-[var(--dim)]">{u.email}</p>
+                    <p className="break-all text-sm text-[var(--dim)]">{u.email}</p>
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="shrink-0 text-right">
                   <p className="font-display text-lg font-extrabold">{fmt(u.balanceCents)}</p>
                   <p className="text-xs text-[var(--dim)]">earned {fmt(u.totalEarnedCents)}</p>
                 </div>
@@ -1396,7 +1396,7 @@ function UsersTab({ token }: { token: string }) {
                 ].map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
-                    <dd className="mt-0.5 break-all font-normal">{v}</dd>
+                    <dd className="mt-0.5 break-words font-normal">{v}</dd>
                   </div>
                 ))}
               </dl>
@@ -3975,11 +3975,11 @@ function StatsTab({ token }: { token: string }) {
             <li key={u.userId} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="font-display font-semibold">
+                  <p className="break-words font-display font-semibold [overflow-wrap:anywhere]">
                     <span className="text-[var(--dim)]">#{i + 1}</span> {u.flagEmoji ?? "🌍"} {u.name}{" "}
                     <span className="font-normal text-[var(--dim)]">({u.userCode})</span>
                   </p>
-                  <p className="break-all text-sm text-[var(--dim)]">{u.email} · {u.countryName ?? "—"}</p>
+                  <p className="break-words text-sm text-[var(--dim)] [overflow-wrap:anywhere]">{u.email} · {u.countryName ?? "—"}</p>
                 </div>
                 <div className="text-right">
                   <p className="font-display text-lg font-extrabold text-[var(--brand)]">{fmt(u.totalEarnedCents)}</p>
@@ -4391,7 +4391,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
                 ].map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
-                    <dd className="mt-0.5 break-all font-normal">{v}</dd>
+                    <dd className="mt-0.5 break-words font-normal">{v}</dd>
                   </div>
                 ))}
               </dl>
