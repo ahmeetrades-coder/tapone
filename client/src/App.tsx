@@ -33,6 +33,20 @@ type ContentItem = HomeData["featuredGames"][number];
 
 export type StaticPage = "about" | "privacy" | "terms" | "contact" | "faq" | "cookies" | "forum" | "testimonials" | "careers";
 
+// Footer pages (owner order 2026-12-13): every About/Info footer link
+// opens as its OWN page at its own hash (#/faq, #/privacy, …) — the
+// sign-in hero is replaced, not left above the content — and Back
+// (button or browser) returns to the sign-in page where the user was.
+const STATIC_HASH_PAGES: Record<string, StaticPage> = {
+  "#/faq": "faq",
+  "#/privacy": "privacy",
+  "#/cookies": "cookies",
+  "#/terms": "terms",
+  "#/forum": "forum",
+  "#/testimonials": "testimonials",
+  "#/careers": "careers",
+};
+
 // Pre-login amounts are always USD (owner order 2026-12-02) — the
 // carousel shows dollars, with trailing zeros
 // trimmed the way Playtime card prices are shown ($10, $2.45).
@@ -156,7 +170,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
             key={g.key}
             type="button"
             onClick={goSignup}
-            className="w-[120px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)]"
+            className="w-[120px] shrink-0 snap-start rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
           >
             {g.imageUrl ? (
               <img
@@ -202,7 +216,7 @@ function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
     document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
   };
   return (
-    <div className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4">
+    <div className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4 lg:mx-0 lg:mt-10 lg:max-w-none lg:gap-5">
       {ordered.map((g, i) => {
         const centre = ordered.length === 3 && i === 1;
         return (
@@ -228,14 +242,14 @@ function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
             )}
             <p
               className={`mt-2 truncate font-normal leading-snug text-[var(--text)] ${
-                centre ? "text-[15px] sm:text-base" : "text-sm sm:text-[15px]"
+                centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"
               }`}
             >
               {g.title}
             </p>
             <p
               className={`mt-0.5 font-display font-bold text-[var(--brand)] ${
-                centre ? "text-xl sm:text-2xl" : "text-lg sm:text-xl"
+                centre ? "text-xl sm:text-2xl lg:text-3xl" : "text-lg sm:text-xl lg:text-2xl"
               }`}
             >
               {fmtGamePrice(g.payoutCents)}
@@ -1455,8 +1469,6 @@ export function App() {
   const [sessionChecked, setSessionChecked] = useState(
     () => getSessionToken() === null,
   );
-  const [staticPage, setStaticPage] = useState<StaticPage | null>(null);
-  const [supportOpen, setSupportOpen] = useState(false);
   const tokenRef = useRef(token);
   tokenRef.current = token;
 
@@ -1474,7 +1486,49 @@ export function App() {
     setHash(next);
   };
 
-const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" : hash === "#/privacy" ? "privacy" : null; const shownStaticPage: StaticPage | null = hashLegalPage ?? staticPage; const openLegal = (page: "terms" | "privacy") => { setStaticPage(null); navigate(`#/${page}`); }; useEffect(() => {
+const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
+  const supportOpen = hash === "#/support";
+  const footerPageOpen = shownStaticPage !== null || supportOpen;
+  // Scroll position of the sign-in page when a footer page was opened,
+  // restored on Back so the user lands exactly where he was.
+  const savedHomeScroll = useRef<{ win: number; scroller: number } | null>(null);
+  const openedFooterPageInSession = useRef(false);
+  const openFooterPage = (nextHash: string) => {
+    if (!footerPageOpen) {
+      const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
+      savedHomeScroll.current = { win: window.scrollY, scroller: scroller?.scrollTop ?? 0 };
+    }
+    openedFooterPageInSession.current = true;
+    navigate(nextHash);
+  };
+  const openLegal = (page: "terms" | "privacy") => openFooterPage(`#/${page}`);
+  const goBackFromFooterPage = () => {
+    if (openedFooterPageInSession.current) {
+      window.history.back();
+    } else {
+      navigate("");
+    }
+  };
+  // Footer page open → start at its top. Closed again (Back button or
+  // browser back) → restore the sign-in page scroll position.
+  const wasFooterPageOpen = useRef(footerPageOpen);
+  useEffect(() => {
+    const was = wasFooterPageOpen.current;
+    wasFooterPageOpen.current = footerPageOpen;
+    if (footerPageOpen) {
+      window.scrollTo(0, 0);
+      const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
+      if (scroller) scroller.scrollTop = 0;
+    } else if (was && savedHomeScroll.current) {
+      const saved = savedHomeScroll.current;
+      savedHomeScroll.current = null;
+      requestAnimationFrame(() => {
+        window.scrollTo(0, saved.win);
+        const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
+        if (scroller) scroller.scrollTop = saved.scroller;
+      });
+    }
+  }, [footerPageOpen]); useEffect(() => {
     // Click Ads reliability (2026-12-12): preload/arm the pop-under
     // script at app mount — even on the sign-in page — so it has
     // the whole login + navigation time to load before the first
@@ -1643,8 +1697,8 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
     hash === "" ||
     hash === "#/" ||
     hash.startsWith("#/app") ||
-    hash === "#/terms" ||
-    hash === "#/privacy";
+    hash in STATIC_HASH_PAGES ||
+    hash === "#/support";
   if (!knownHash && routeWords.isPending) {
     return <div className="min-h-screen bg-white" aria-label="Loading" />;
   }
@@ -1769,14 +1823,16 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
         </div>
       </header>
 
-      {/* hero — centred Earn Smarter, mascot, sign-up / login right here */}
-      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12" aria-label="Earn Smarter">
-        <div className="text-center">
+      {/* hero — centred Earn Smarter, mascot, sign-up / login right here.
+          Hidden while a footer page is open: that page stands alone. */}
+      {!footerPageOpen && (
+      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-x-14 lg:gap-y-12 lg:pb-16 lg:pt-14" aria-label="Earn Smarter">
+        <div className="text-center lg:text-left">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
-          <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl">
+          <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl lg:text-7xl">
             Earn Smarter
           </h1>
-          <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)]">
+          <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)] lg:mx-0 lg:max-w-lg lg:text-lg">
             Earn more with high-paying games, apps, and surveys — built for
             real users
           </p>
@@ -1788,7 +1844,7 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             <HeroGamesShowcase games={manyWays.data.games.slice(0, 3)} />
           )}
         </div>
-        <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24">
+        <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
           <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
             Sign up / Log in
           </p>
@@ -1806,21 +1862,22 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
             carousel. The header squirrel logo and the favicon are NOT
             touched. When the feed has no games yet, this cell stays
             empty rather than showing a broken section. */}
-        <div className="mx-auto w-full max-w-sm">
+        <div className="mx-auto w-full max-w-sm lg:col-span-2 lg:max-w-none">
           {manyWays.data && manyWays.data.games.length > 0 && (
             <ManyWaysToEarn games={manyWays.data.games} />
           )}
         </div>
       </section>
+      )}
 
-      <main className="mx-auto w-full max-w-6xl px-3 sm:px-4">
+      <main className={`mx-auto w-full max-w-6xl px-3 sm:px-4 ${footerPageOpen ? "min-h-[60vh]" : ""}`}>
         {supportOpen ? (
-          <SupportForm token={token} onBack={() => setSupportOpen(false)} />
+          <SupportForm token={token} onBack={goBackFromFooterPage} />
         ) : shownStaticPage ? (
           <section className="py-10">
             <button
               type="button"
-              onClick={() => { setStaticPage(null); if (hashLegalPage) navigate(""); }}
+              onClick={goBackFromFooterPage}
               className="mb-5 text-sm font-semibold text-[var(--dim)]"
             >
               ← Back
@@ -1966,19 +2023,19 @@ const hashLegalPage: "terms" | "privacy" | null = hash === "#/terms" ? "terms" :
           <nav aria-label="About">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">About</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("faq"); window.scrollTo(0, 0); }}>FAQ</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { openLegal("privacy"); window.scrollTo(0, 0); }}>Privacy Policy</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("cookies"); window.scrollTo(0, 0); }}>Cookie Policy</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { openLegal("terms"); window.scrollTo(0, 0); }}>Terms of Service</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>FAQ</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>Cookie Policy</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Info</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("forum"); window.scrollTo(0, 0); }}>Forum</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("testimonials"); window.scrollTo(0, 0); }}>Testimonials</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage(null); setSupportOpen(true); window.scrollTo(0, 0); }}>Support</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => { setStaticPage("careers"); window.scrollTo(0, 0); }}>Careers</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>Forum</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>Testimonials</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>Support</button></li>
+              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>Careers</button></li>
             </ul>
           </nav>
         </div>
