@@ -2059,7 +2059,7 @@ function ContentSection({
 // server session mint runs in PARALLEL with the tap, never awaited
 // before firing, and the visible 10-second countdown starts at the
 // tap moment. Scoping (emergency fix 2026-12-12, owner live test:
-// the ad opened on ANY tap anywhere): the REAL Monetag script (verified 2026-12-13: capture-phase window handlers — mousedown on desktop, click+mouseup on Android, click on iOS incl. CriOS — and NO overlay layer; the pop is via a transient iframe to the redirect host below)
+// the ad opened on ANY tap anywhere): the REAL Monetag script (verified 2026-12-13: capture-phase window handlers — mousedown on desktop, click+mouseup on Android, click on iOS incl. CriOS; the pop is via a transient iframe to the redirect host below, and after its live config response it ALSO adds a full-screen invisible DIV under <html> that blocks click/scroll until removed — owner live bug 2026-12-13)
 // defeats a bubble-phase guard two ways, both verified against
 // the real script bytes — (1) it registers CAPTURE-phase
 // touchstart/mousedown listeners on document (bubble
@@ -2246,18 +2246,40 @@ function clickAdsCaptureOf(
 }
 
 // The script's full-screen transparent overlay layer: a fixed
-// element at the maximum z-index, or a body-level element whose
-// direct child link (or the element itself) points at the
-// advertiser with this placement's key/hosts. The app root is
-// never a match.
+// element at the maximum z-index, any top-level (direct child of
+// <html> or <body>) fixed layer covering the viewport and taking
+// pointer events, or a body-level element whose direct child
+// link (or the element itself) points at the advertiser with
+// this placement's key/hosts. Monetag adds exactly such a DIV
+// under <html> after its live config response (owner live bug
+// 2026-12-13: click and scroll blocked everywhere) — it may be
+// inserted unstyled and styled a moment later, so detection uses
+// computed style + geometry, not inline style alone, and the
+// observer below watches attribute changes too. The app root is
+// never a match, and nothing inside it is top-level.
 function isClickAdsOverlay(node: Node): boolean {
   if (!(node instanceof HTMLElement)) return false;
   if (node.hasAttribute("data-generated-space-root")) return false;
-  const zIndex = Number.parseInt(node.style.zIndex || "0", 10);
-  if (node.style.position === "fixed" && zIndex >= 2147483640) return true;
+  if (node === document.body || node === document.head) return false;
   const parent = node.parentElement;
   if (parent !== document.body && parent !== document.documentElement)
     return false;
+  const zIndex = Number.parseInt(node.style.zIndex || "0", 10);
+  if (node.style.position === "fixed" && zIndex >= 2147483640) return true;
+  const computed = window.getComputedStyle(node);
+  if (
+    computed.position === "fixed" &&
+    computed.display !== "none" &&
+    computed.visibility !== "hidden" &&
+    computed.pointerEvents !== "none"
+  ) {
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.width >= window.innerWidth * 0.9 &&
+      rect.height >= window.innerHeight * 0.9
+    )
+      return true;
+  }
   const anchors: HTMLAnchorElement[] =
     node instanceof HTMLAnchorElement
       ? [node]
@@ -2432,9 +2454,20 @@ function adoptClickAdsOverlay(node: HTMLElement) {
 }
 
 function sweepClickAdsOverlay(adoptExisting = false) {
-  for (const child of Array.from(document.body?.children ?? [])) {
+  // Monetag's layer sits directly under <html>, the old script's
+  // under <body> — sweep both, or the <html> layer survives.
+  const topLevel = [
+    ...Array.from(document.documentElement?.children ?? []),
+    ...Array.from(document.body?.children ?? []),
+  ];
+  for (const child of topLevel) {
     if (!isClickAdsOverlay(child) || child === clickAdsOverlayEl) continue;
-    if (adoptExisting && CLICK_ADS_NEEDS_OVERLAY && !clickAdsOverlayEl)
+    if (
+      adoptExisting &&
+      CLICK_ADS_NEEDS_OVERLAY &&
+      !clickAdsOverlayEl &&
+      (child instanceof HTMLAnchorElement || child.querySelector("a"))
+    )
       adoptClickAdsOverlay(child as HTMLElement);
     else child.remove();
   }
@@ -2577,7 +2610,7 @@ function installClickAdsGate() {
   // is adopted hidden and later clipped over the button — there
   // the anchor is the only ad opener.
   new MutationObserver((mutations) => {
-    for (const mutation of mutations)
+    for (const mutation of mutations) {
       mutation.addedNodes.forEach((node) => {
         if (
           node instanceof HTMLIFrameElement &&
@@ -2585,12 +2618,28 @@ function installClickAdsGate() {
           Date.now() - clickAdsLastDeliveredAtMs < 3000
         )
           noteClickAdsPopSignal();
-        if (!isClickAdsOverlay(node)) return;
-        if (CLICK_ADS_NEEDS_OVERLAY)
-          adoptClickAdsOverlay(node as HTMLElement);
-        else (node as HTMLElement).remove();
       });
-  }).observe(document.documentElement, { childList: true, subtree: true });
+      // The layer can be inserted unstyled and only become a
+      // full-screen fixed DIV when the script styles it a moment
+      // later (style/class attribute change, no new node) — a
+      // childList-only observer misses that and the layer stays
+      // blocking click/scroll. Sweep the top level on every
+      // mutation batch instead; it is a handful of elements.
+      const topLevelTarget =
+        mutation.target === document.documentElement ||
+        mutation.target === document.body ||
+        (mutation.target instanceof HTMLElement &&
+          (mutation.target.parentElement === document.body ||
+            mutation.target.parentElement === document.documentElement));
+      if (!topLevelTarget) continue;
+      sweepClickAdsOverlay(true);
+    }
+  }).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["style", "class"],
+  });
   sweepClickAdsOverlay(true);
 }
 
