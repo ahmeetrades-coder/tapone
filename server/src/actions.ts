@@ -130,10 +130,10 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Click Ads ad-network codes (owner order 2026-12-14): editable
   // in Admin -> Click Ads so a network change needs no GitHub.
   // verify = website-verify meta/link HTML served in <head>;
-  // ad = pop-under script tag (default: current Monetag zone).
+  // ad = Smartlink URL or pop-under script tag (default: owner Adsterra Smartlink).
   click_ads_verify_code: "",
   click_ads_ad_code:
-    '<script src="https://al5sm.com/tag.min.js" data-zone="12486464" data-cfasync="false" async></script>',
+    "https://asiafilm.org/4/34578d425acf1f3da171957bc53362a7",
   // Affiliate commissions (owner order 2026-11-28 — withdrawal-based,
   // REPLACES the old 8%-of-earnings model): affiliate_earning_pct is
   // the inviter's % of an invitee's FIRST approved withdrawal
@@ -281,7 +281,31 @@ async function getSettings(db: DB): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.settings);
   const out: Record<string, string> = { ...DEFAULT_SETTINGS };
   for (const row of rows) out[row.key] = row.value;
+  // Owner switch 2026-12-14: Monetag removed for the Adsterra
+  // Smartlink. A previously saved copy of the old Monetag default
+  // tag reads as the new default, so the switch applies even if
+  // that exact tag was saved in Admin before.
+  if (
+    (out["click_ads_ad_code"] ?? "").trim() ===
+    '<script src="https://al5sm.com/tag.min.js" data-zone="12486464" data-cfasync="false" async></script>'
+  )
+    out["click_ads_ad_code"] = DEFAULT_SETTINGS["click_ads_ad_code"] ?? "";
   return out;
+}
+
+// Click Ads ad value is usable as a plain Smartlink URL or as a
+// pop-under script tag with a src (Admin box accepts both).
+function clickAdsCodeUsable(code: string): boolean {
+  const trimmed = code.trim();
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      return url.protocol === "http:" || url.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  return /<script[^>]+src\s*=\s*["'][^"']+["']/i.test(trimmed);
 }
 
 // ------------------------------------------------------- exchange rates
@@ -8283,7 +8307,7 @@ export const Actions = {
 
   startClickAd: defineAction({
     description:
-      "Click Ads: mints a pending click session for the signed-in user when they tap Click Ad (the client fires the preloaded Adsterra pop-under directly from the tap and runs this mint in parallel, never awaiting it before the ad opens). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the daily limit state when this user has already completed 10 clicks in 24 hours — no session is minted then, so no 11th click can start.",
+      "Click Ads: mints a pending click session for the signed-in user when they tap Click Ad (the client opens the Smartlink (or fires the preloaded pop-under script) directly from the tap and runs this mint in parallel, never awaiting it before the ad opens). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the daily limit state when this user has already completed 10 clicks in 24 hours — no session is minted then, so no 11th click can start.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       available: z.boolean(),
@@ -8316,7 +8340,7 @@ export const Actions = {
       // session is minted, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
       // No ad code in Admin = no ads: never mint/credit.
-      if (!/<script[^>]+src\s*=\s*["'][^"']+["']/i.test(settings["click_ads_ad_code"] ?? ""))
+      if (!clickAdsCodeUsable(settings["click_ads_ad_code"] ?? ""))
         return unavailable;
       // Daily user cap reached: no session is minted, so the 11th
       // click cannot start at all.
@@ -11890,7 +11914,7 @@ export const Actions = {
   }),
 
   adminUpdateClickAdsCodes: defineAction({
-    description: "Admin Click Ads codes: website-verify HTML and pop-under ad script tag, editable without GitHub (owner order 2026-12-14). Empty ad code = no ads.",
+    description: "Admin Click Ads codes: website-verify HTML and Smartlink URL or pop-under ad script tag, editable without GitHub (owner order 2026-12-14). Empty ad code = no ads.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       verifyCode: z.string().max(10000),
