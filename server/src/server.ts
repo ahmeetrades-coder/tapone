@@ -614,14 +614,86 @@ async function handleRequest(
         return errorResponse(err);
       }
     }
+    if (url.pathname === "/admin-backup") {
+      // Admin DB backup (owner order 2026-12-14): one click in Admin
+      // Overview downloads the whole SQLite database. Admin session
+      // only (user_id -1, same 24h window as private blobs); the
+      // token rides in ?t= because a download link cannot send a
+      // header. VACUUM INTO writes a consistent copy even in WAL.
+      const auth = req.headers.get("authorization") ?? "";
+      const token =
+        url.searchParams.get("t") ??
+        (auth.startsWith("Bearer ") ? auth.slice(7) : "");
+      const row = token
+        ? (sqlite
+            .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
+            .get(token) as { user_id: number; created_at: number } | null)
+        : null;
+      if (
+        !row ||
+        row.user_id !== -1 ||
+        Date.now() - row.created_at > 24 * 60 * 60 * 1000
+      ) {
+        return new Response("Not found", { status: 404 });
+      }
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      const tmp = join(dirname(DB_PATH), `.tapone-backup-${Date.now()}.db`);
+      try {
+        sqlite.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+        const bytes = await readFile(tmp);
+        return new Response(bytes, {
+          headers: {
+            "content-type": "application/vnd.sqlite3",
+            "content-disposition": `attachment; filename="tapone-backup-${stamp}.db"`,
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      } finally {
+        await unlink(tmp).catch(() => {});
+      }
+    }
     if (url.pathname.startsWith("/blobs/")) {
       const key = decodeURIComponent(url.pathname.slice("/blobs/".length));
       const file = Bun.file(blobFile(key));
       if (await file.exists()) {
         const meta = await blobs.head(key);
+        // Private uploads (security fix 2026-12-14): face-verification
+        // photos, Help screenshots and proof screenshots need a valid
+        // session — the Admin session, or the owning user's session.
+        // The token rides in ?t= (an <img> cannot send a header) or
+        // an Authorization: Bearer header. Public blobs (profile
+        // pictures) stay open.
+        const isPrivate =
+          key.startsWith("face-verification/") ||
+          key.startsWith("help/") ||
+          key.startsWith("proof/");
+        if (isPrivate && !meta?.public) {
+          const auth = req.headers.get("authorization") ?? "";
+          const token =
+            url.searchParams.get("t") ??
+            (auth.startsWith("Bearer ") ? auth.slice(7) : "");
+          let allowed = false;
+          if (token) {
+            const row = sqlite
+              .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
+              .get(token) as { user_id: number; created_at: number } | null;
+            if (row) {
+              if (row.user_id === -1)
+                allowed = Date.now() - row.created_at <= 24 * 60 * 60 * 1000;
+              else {
+                const owner = key.match(/user-(\d+)-/);
+                allowed = owner !== null && Number(owner[1]) === row.user_id;
+              }
+            }
+          }
+          if (!allowed) return new Response("Not found", { status: 404 });
+        }
         return new Response(file, {
           headers: {
             "content-type": meta?.contentType ?? "application/octet-stream",
+            "x-content-type-options": "nosniff",
+            ...(isPrivate ? { "cache-control": "private, no-store" } : {}),
           },
         });
       }
