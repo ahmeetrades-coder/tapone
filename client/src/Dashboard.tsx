@@ -2040,8 +2040,8 @@ function ContentSection({
 // ------------------------------------------------------------- Click Ads
 //
 // Click Ads (owner order 2026-12-12, replaces the old video-ad
-// section): the user taps "Click Ad", a Monetag Onclick pop-under opens
-// the advertiser in a new tab, and the user must stay away for
+// section): the user taps "Click Ad", the Adsterra Smartlink (or a
+// pop-under script set in Admin) opens the advertiser in a new tab, and the user must stay away for
 // 10 seconds. Returning after 10+ seconds credits $0.001 and shows
 // "You won $0.001"; returning sooner credits nothing and shows
 // "You came back from the ad, click again". The ad NEVER opens on
@@ -2110,21 +2110,35 @@ function ContentSection({
 // clicks) has accumulated. No History rows (sub-cent rows would
 // confuse users into thinking each click pays $0.01).
 
-// Ad code from Admin -> Click Ads (owner 2026-12-14); default is
-// the current Monetag tag so ads keep working before any edit.
+// Ad code from Admin -> Click Ads (owner 2026-12-14): either a
+// plain Smartlink URL (button opens it in a new tab) or a
+// pop-under script tag (guarded/overlay-swept as before).
+// Default is the owner's Adsterra Smartlink.
 const CLICK_ADS_DEFAULT_CODE =
-  '<script src="https://al5sm.com/tag.min.js" data-zone="12486464" data-cfasync="false" async></script>';
+  "https://asiafilm.org/4/34578d425acf1f3da171957bc53362a7";
 let clickAdsCode = CLICK_ADS_DEFAULT_CODE;
-type ClickAdsConfig = { src: string; attrs: Record<string, string> } | null;
+type ClickAdsConfig =
+  | { kind: "link"; url: string }
+  | { kind: "script"; src: string; attrs: Record<string, string> }
+  | null;
 function parseClickAdsCode(code: string): ClickAdsConfig {
-  const m = code.match(/<script\b([^>]*)>/i);
+  const trimmed = code.trim();
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol === "http:" || url.protocol === "https:")
+        return { kind: "link", url: url.href };
+    } catch { return null; }
+    return null;
+  }
+  const m = trimmed.match(/<script\b([^>]*)>/i);
   if (!m) return null;
   const attrs: Record<string, string> = {};
   for (const a of (m[1] ?? "").matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g))
     if (a[1] && a[2] !== undefined) attrs[a[1].toLowerCase()] = a[2];
   if (!attrs.src) return null;
   try { new URL(attrs.src, location.href); } catch { return null; }
-  return { src: attrs.src, attrs };
+  return { kind: "script", src: attrs.src, attrs };
 }
 let clickAdsConfig: ClickAdsConfig = parseClickAdsCode(clickAdsCode);
 const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
@@ -2168,12 +2182,14 @@ const CLICK_ADS_GATED_EVENTS = new Set<string>([
 // dedicated domain (derived from the script URL, so a domain
 // rotation that updates the URL updates this too) and the
 // advertiser-link host observed in its overlay layer.
-let CLICK_ADS_SCRIPT_HOSTS: string[] = clickAdsConfig
-  ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
-  : [];
+let CLICK_ADS_SCRIPT_HOSTS: string[] =
+  clickAdsConfig?.kind === "script"
+    ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
+    : [];
 // Placement key from the script URL path; the overlay link's href
 // carries it, which identifies the layer even if hosts rotate.
-let CLICK_ADS_PLACEMENT_KEY: string = clickAdsConfig?.attrs["data-zone"] ?? "";
+let CLICK_ADS_PLACEMENT_KEY: string =
+  clickAdsConfig?.kind === "script" ? (clickAdsConfig.attrs["data-zone"] ?? "") : "";
 
 function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
@@ -2667,7 +2683,7 @@ function injectClickAdsScript() {
   clickAdsGateWindowUntilMs = Date.now() + 30000;
   const script = document.createElement("script");
   script.id = CLICK_ADS_SCRIPT_ID;
-  if (!clickAdsConfig) { clickAdsScriptStatus = "idle"; return; }
+  if (clickAdsConfig?.kind !== "script") { clickAdsScriptStatus = "idle"; return; }
   for (const [k, v] of Object.entries(clickAdsConfig.attrs))
     if (k !== "src" && k !== "async") script.setAttribute(k, v);
   if (!script.dataset.cfasync) script.dataset.cfasync = "false";
@@ -2698,28 +2714,50 @@ function injectClickAdsScript() {
 // it, so normal site interaction is untouched). Only events the
 // section's allow handler approves reach the script; with no
 // section open, everything is blocked.
+function installClickAdsBubbleGuard() {
+  if (clickAdsGuardInstalled) return;
+  clickAdsGuardInstalled = true;
+  for (const type of CLICK_ADS_GUARDED_EVENTS)
+    document.documentElement.addEventListener(type, clickAdsGuard);
+}
+function removeClickAdsBubbleGuard() {
+  if (!clickAdsGuardInstalled) return;
+  clickAdsGuardInstalled = false;
+  for (const type of CLICK_ADS_GUARDED_EVENTS)
+    document.documentElement.removeEventListener(type, clickAdsGuard);
+}
+
 export function ensureClickAdsArmed(code?: string) {
   installClickAdsGate();
   if (code !== undefined && code !== clickAdsCode) {
     clickAdsCode = code;
     clickAdsConfig = parseClickAdsCode(code);
-    CLICK_ADS_SCRIPT_HOSTS = clickAdsConfig
-      ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
-      : [];
-    CLICK_ADS_PLACEMENT_KEY = clickAdsConfig?.attrs["data-zone"] ?? "";
+    CLICK_ADS_SCRIPT_HOSTS =
+      clickAdsConfig?.kind === "script"
+        ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
+        : [];
+    CLICK_ADS_PLACEMENT_KEY =
+      clickAdsConfig?.kind === "script"
+        ? (clickAdsConfig.attrs["data-zone"] ?? "")
+        : "";
     removeClickAdsScript();
     sweepClickAdsOverlay();
     clickAdsScriptStatus = "idle";
-    if (!clickAdsConfig) return; // empty code = no ads, clean
+    if (clickAdsConfig?.kind !== "script") {
+      // Smartlink / empty code: no script, no overlay, no guard
+      // in the way of ordinary click/scroll anywhere.
+      removeClickAdsBubbleGuard();
+      return;
+    }
+    installClickAdsBubbleGuard();
     injectClickAdsScript();
     return;
   }
-  if (!clickAdsConfig) return;
-  if (!clickAdsGuardInstalled) {
-    clickAdsGuardInstalled = true;
-    for (const type of CLICK_ADS_GUARDED_EVENTS)
-      document.documentElement.addEventListener(type, clickAdsGuard);
+  if (clickAdsConfig?.kind !== "script") {
+    removeClickAdsBubbleGuard();
+    return;
   }
+  installClickAdsBubbleGuard();
   if (
     clickAdsScriptStatus === "idle" ||
     clickAdsScriptStatus === "failed" ||
@@ -2731,7 +2769,8 @@ export function ensureClickAdsArmed(code?: string) {
 // Fresh script for the next tap, injected right after a click
 // finishes so it has the whole idle time to load.
 function rearmClickAdsScript() {
-  if (clickAdsGuardInstalled) injectClickAdsScript();
+  if (clickAdsGuardInstalled && clickAdsConfig?.kind === "script")
+    injectClickAdsScript();
 }
 
 function disarmClickAds() {
@@ -2748,11 +2787,7 @@ function disarmClickAds() {
     window.clearTimeout(clickAdsRetryTimer);
     clickAdsRetryTimer = null;
   }
-  if (clickAdsGuardInstalled) {
-    clickAdsGuardInstalled = false;
-    for (const type of CLICK_ADS_GUARDED_EVENTS)
-      document.documentElement.removeEventListener(type, clickAdsGuard);
-  }
+  removeClickAdsBubbleGuard();
   removeClickAdsScript();
   sweepClickAdsOverlay();
   clickAdsScriptStatus = "idle";
@@ -2850,7 +2885,7 @@ function ClickAdsSection({ token }: { token: string }) {
   clicksLeftRef.current = clicksLeftToday;
   const phaseRef = useRef<ClickAdsPhase>("entry");
   phaseRef.current = phase;
-  const startClickRef = useRef<() => boolean>(() => false);
+  const startClickRef = useRef<(eventType?: string) => boolean>(() => false);
   const rewardsKnownOffRef = useRef(false);
   rewardsKnownOffRef.current = stats.data !== undefined && perClickMillicents <= 0;
 
@@ -2948,7 +2983,7 @@ function ClickAdsSection({ token }: { token: string }) {
     // scroll/resize/layout shifts can never leave it covering
     // anything but the button, and hide it in every non-clickable
     // state (counting past the tap hold, limit, rewards off).
-    clickAdsOverlayTapHandler = () => startClickRef.current();
+    clickAdsOverlayTapHandler = () => startClickRef.current("click");
     let raf = 0;
     const syncLoop = () => {
       const p = phaseRef.current;
@@ -3137,7 +3172,7 @@ function ClickAdsSection({ token }: { token: string }) {
   // keyboard fallback and dedupes on the active record. Returns
   // whether a click actually started (the adopted-overlay click
   // gate depends on it to decide if the anchor may open).
-  const startClick = (): boolean => {
+  const startClick = (eventType = "click"): boolean => {
     // Self-heal a wedged click record (hung request, missed
     // return): a stale active record must never eat later taps.
     const stale = activeClickRef.current;
@@ -3168,7 +3203,21 @@ function ClickAdsSection({ token }: { token: string }) {
       refresh();
       return false;
     }
+    // Smartlink mode opens on the click itself (not pointerdown,
+    // which some mobile browsers do not treat as a pop-up
+    // gesture); the countdown below starts in the same handler,
+    // so seconds run alongside the ad with no delay. Script mode
+    // keeps starting on pointerdown so its tap sequence is ready.
+    if (clickAdsConfig?.kind === "link" && eventType === "pointerdown")
+      return false;
     const startedAtMs = Date.now();
+    if (clickAdsConfig?.kind === "link") {
+      const opened = window.open(clickAdsConfig.url, "_blank");
+      if (opened) {
+        try { opened.opener = null; } catch { /* cross-origin */ }
+        noteClickAdsPopSignal();
+      }
+    }
     const active: ActiveClick = {
       id: ++clickSeqRef.current,
       startedAtMs,
@@ -3290,8 +3339,8 @@ function ClickAdsSection({ token }: { token: string }) {
       <button
         type="button"
         data-tapone-click-ads-button=""
-        onPointerDown={startClick}
-        onClick={startClick}
+        onPointerDown={() => startClick("pointerdown")}
+        onClick={() => startClick("click")}
         disabled={clicksLeftToday === 0}
         aria-disabled={phase === "waiting"}
         className={`mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[23px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40${phase === "waiting" ? " cursor-not-allowed opacity-40" : ""}`}
