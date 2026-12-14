@@ -199,8 +199,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "Affiliate muqabla inaam",
     Withdrawal: "Withdrawal",
     // ---- contests ----
-    "This is your unique ID — offers and surveys use it to credit earnings to your account.":
-      "Ye aap ki apni pehchan hai — offers aur surveys isi se kamai aap ke account mein dalte hain.",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
       "Aaj ki kamai ke hisaab se top 30 — offers, surveys aur games se. Inaam winners ke balance mein poora mil jayega jab din raat 12 baje UTC par khatam hoga — phir naya muqabla shuru hoga.",
     "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
@@ -647,8 +645,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता इनाम",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "This is your unique ID — offers and surveys use it to credit earnings to your account.":
-      "यह आपकी अपनी पहचान है — ऑफर और सर्वे इसी से कमाई आपके खाते में डालते हैं।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
       "आज की कमाई के हिसाब से शीर्ष 30 — ऑफर, सर्वे और गेम्स से। दिन आधी रात UTC पर समाप्त होने पर विजेताओं को पूरा इनाम उनके बैलेंस में मिल जाएगा — फिर नई प्रतियोगिता शुरू होगी।",
     "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
@@ -1095,8 +1091,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता पुरस्कार",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "This is your unique ID — offers and surveys use it to credit earnings to your account.":
-      "यो तपाईंको आफ्नै पहिचान हो — अफर र सर्वेले यसैबाट कमाइ तपाईंको खातामा हाल्छन्।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
       "आजको कमाइअनुसार शीर्ष ३० — अफर, सर्वे र खेलहरूबाट। दिन मध्यरात UTC मा सकिएपछि विजेताहरूलाई पूरा पुरस्कार उनीहरूको ब्यालेन्समा दिइनेछ — त्यसपछि नयाँ प्रतियोगिता सुरु हुनेछ।",
     "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
@@ -1543,8 +1537,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "অ্যাফিলিয়েট প্রতিযোগিতা পুরস্কার",
     Withdrawal: "উত্তোলন",
     // ---- contests ----
-    "This is your unique ID — offers and surveys use it to credit earnings to your account.":
-      "এটি আপনার নিজের পরিচয় — অফার ও সার্ভে এটি দিয়েই আয় আপনার অ্যাকাউন্টে জমা করে।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
       "আজকের আয়ের ভিত্তিতে শীর্ষ ৩০ — অফার, সার্ভে ও গেমস থেকে। দিন মধ্যরাত UTC-তে শেষ হলে বিজয়ীদের পুরো পুরস্কার তাদের ব্যালেন্সে দেওয়া হবে — তারপর নতুন প্রতিযোগিতা শুরু হবে।",
     "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
