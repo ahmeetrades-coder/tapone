@@ -4130,11 +4130,11 @@ function ClickAdsAdminTab({ token }: { token: string }) {
       </p>
       <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
         <h2 className="font-display text-lg font-bold">Ad network codes</h2>
-        <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Empty ad code = no ads.</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Paste a Smartlink URL or a script code. Empty = no ads.</p>
         <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-verify-code">Website verify code (HTML)</label>
         <textarea id="click-ads-verify-code" rows={3} className={codeFieldCls} value={verifyCode ?? q.data?.verifyCode ?? ""} onChange={(e) => setVerifyCode(e.target.value)} placeholder='<meta name="..." content="...">' />
-        <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-ad-code">Click Ads ad code (script)</label>
-        <textarea id="click-ads-ad-code" rows={3} className={codeFieldCls} value={adCode ?? q.data?.adCode ?? ""} onChange={(e) => setAdCode(e.target.value)} placeholder='<script src="https://..."></script>' />
+        <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-ad-code">Click Ads Smartlink URL or ad code (script)</label>
+        <textarea id="click-ads-ad-code" rows={3} className={codeFieldCls} value={adCode ?? q.data?.adCode ?? ""} onChange={(e) => setAdCode(e.target.value)} placeholder='https://... or <script src="https://..."></script>' />
         <button type="button" disabled={saveCodes.isPending} onClick={() => saveCodes.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save codes</button>
         {codeMsg && <p className="mt-2 text-sm text-[var(--dim)]">{codeMsg}</p>}
       </div>
