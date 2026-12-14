@@ -7531,10 +7531,30 @@ export const Actions = {
       const picks = manyWaysGamesFrom(settings);
       const topPicks = topSignInGamesFrom(settings);
       if (picks.length > 0) {
-        const games = picks.slice(0, 7);
+        const chosen = picks.slice(0, 7);
+        // Owner 2026-12-15: on a wide laptop ~9 cards are visible at
+        // once, so a 7-game loop showed the same game twice on one
+        // screen. The carousel set is therefore lengthened with the
+        // other permanent catalogue games (real pictures/prices, the
+        // owner's own saved games) after his 7 picks — his picks
+        // still come first, card size and glide are unchanged, and
+        // no game repeats within one screen up to ~2100px wide.
+        // Deduped by title/image so e.g. the two Monopoly entries
+        // never show side by side.
+        const seen = new Set<string>();
+        const games: ManyWaysGame[] = [];
+        for (const g of [...chosen, ...PERMANENT_GAMES]) {
+          const titleKey = g.title.trim().toLowerCase();
+          if (seen.has(titleKey) || (g.imageUrl && seen.has(g.imageUrl)))
+            continue;
+          seen.add(titleKey);
+          if (g.imageUrl) seen.add(g.imageUrl);
+          games.push(g);
+          if (games.length >= 14) break;
+        }
         return {
           games,
-          topGames: topPicks.length > 0 ? topPicks : games.slice(0, 3),
+          topGames: topPicks.length > 0 ? topPicks : chosen.slice(0, 3),
         };
       }
       let cc = args.countryCode?.trim().toUpperCase() || null;
@@ -7542,7 +7562,8 @@ export const Actions = {
         cc = (await lookupGeo(args.ip.trim(), { vpnCheck: false })).countryCode;
       if (!cc) cc = (await lookupGeo(null, { vpnCheck: false })).countryCode;
       const feed = await manyWaysFeedForVisitor(db, settings, cc);
-      const games = feed.slice(0, 7);
+      // 14, not 7: same no-repeat-on-one-screen reason as above.
+      const games = feed.slice(0, 14);
       return {
         games,
         topGames: topPicks.length > 0 ? topPicks : games.slice(0, 3),

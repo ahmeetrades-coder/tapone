@@ -94,6 +94,10 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
   const resumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Glide position kept as a float here: some mobile browsers round
+  // scrollLeft to whole pixels, so adding <1px per frame directly to
+  // scrollLeft never accumulated and the row stood still.
+  const posRef = useRef(0);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -105,12 +109,20 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       const dt = Math.min(now - last, 64);
       last = now;
       if (!pausedRef.current && !document.hidden) {
-        // +12 = the gap-3 between the two copies, so the wrap lands
-        // exactly on the duplicate's first card (no small jump).
-        const half = (track.scrollWidth + 12) / 2;
-        if (half > track.clientWidth) {
-          track.scrollLeft += dt * 0.045; // ~45px per second, gentle glide
-          if (track.scrollLeft >= half) track.scrollLeft -= half;
+        // One set's width = where the second copy's first card sits.
+        // The list is tripled, so there is always a full set ahead
+        // even on wide laptop screens (with only two copies the set
+        // was narrower than the full-width row and the glide stopped).
+        const setWidth =
+          (track.children[games.length] as HTMLElement | undefined)
+            ?.offsetLeft ?? 0;
+        if (setWidth > 0) {
+          // If the user swiped, continue from where they stopped.
+          if (Math.abs(track.scrollLeft - posRef.current) > 2)
+            posRef.current = track.scrollLeft;
+          posRef.current += dt * 0.045; // ~45px per second, gentle glide
+          if (posRef.current >= setWidth) posRef.current -= setWidth;
+          track.scrollLeft = posRef.current;
         }
       }
       raf = requestAnimationFrame(tick);
@@ -134,7 +146,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   }, []);
   // NO heading on this section (owner correction 2026-12-02): the
   // carousel shows with no title text at all above it.
-  const doubled = [...games, ...games];
+  const tripled = [...games, ...games, ...games];
   return (
     // Option A full-bleed (owner 2026-12-15): the row breaks out of
     // the page padding and runs edge to edge on mobile and laptop,
@@ -153,7 +165,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
         onTouchCancel={resumeSoon}
         className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {doubled.map((g, i) => (
+        {tripled.map((g, i) => (
           <button
             key={`${g.key}-${i}`}
             type="button"
