@@ -127,6 +127,13 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // Click Ads rewards (the section still opens, but no click earns
   // anything).
   click_ads_gross_millicents: "200",
+  // Click Ads ad-network codes (owner order 2026-12-14): editable
+  // in Admin -> Click Ads so a network change needs no GitHub.
+  // verify = website-verify meta/link HTML served in <head>;
+  // ad = pop-under script tag (default: current Monetag zone).
+  click_ads_verify_code: "",
+  click_ads_ad_code:
+    '<script src="https://al5sm.com/tag.min.js" data-zone="12486464" data-cfasync="false" async></script>',
   // Affiliate commissions (owner order 2026-11-28 — withdrawal-based,
   // REPLACES the old 8%-of-earnings model): affiliate_earning_pct is
   // the inviter's % of an invitee's FIRST approved withdrawal
@@ -8221,11 +8228,14 @@ export const Actions = {
     response: z.object({
       remaining: z.number(),
       resetAtMs: z.number().nullable(),
+      adCode: z.string(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      return getClickAdsDailyUsage(db, user.id);
+      const settings = await getSettings(db);
+      const usage = await getClickAdsDailyUsage(db, user.id);
+      return { ...usage, adCode: settings["click_ads_ad_code"] ?? "" };
     },
   }),
 
@@ -8263,6 +8273,9 @@ export const Actions = {
       // Rewards off in Admin (gross 0) or a zero user share: no
       // session is minted, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
+      // No ad code in Admin = no ads: never mint/credit.
+      if (!/<script[^>]+src\s*=\s*["'][^"']+["']/i.test(settings["click_ads_ad_code"] ?? ""))
+        return unavailable;
       // Daily user cap reached: no session is minted, so the 11th
       // click cannot start at all.
       if (usage.remaining <= 0) return unavailable;
@@ -11783,6 +11796,8 @@ export const Actions = {
           paidCents: z.number(),
         }),
       ),
+      verifyCode: z.string(),
+      adCode: z.string(),
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
@@ -11826,7 +11841,26 @@ export const Actions = {
           paidCents: rows.reduce((s, r) => s + r.paidCents, 0),
         },
         rows,
+        verifyCode: (await getSettings(db))["click_ads_verify_code"] ?? "",
+        adCode: (await getSettings(db))["click_ads_ad_code"] ?? "",
       };
+    },
+  }),
+
+  adminUpdateClickAdsCodes: defineAction({
+    description: "Admin Click Ads codes: website-verify HTML and pop-under ad script tag, editable without GitHub (owner order 2026-12-14). Empty ad code = no ads.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      verifyCode: z.string().max(10000),
+      adCode: z.string().max(10000),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await saveSetting(db, "click_ads_verify_code", args.verifyCode.trim());
+      await saveSetting(db, "click_ads_ad_code", args.adCode.trim());
+      return { ok: true };
     },
   }),
 

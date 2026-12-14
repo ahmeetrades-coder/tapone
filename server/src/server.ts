@@ -328,6 +328,22 @@ const MIME: Record<string, string> = {
   ".xml": "application/xml; charset=utf-8",
 };
 
+// Website-verify code from Admin -> Click Ads (owner 2026-12-14):
+// only <meta>/<link> tags are served, injected into <head> so a
+// network can verify the site without a code change/redeploy.
+function verifyHeadTags(): string {
+  try {
+    const row = sqlite.query("SELECT value FROM settings WHERE key = 'click_ads_verify_code'").get() as { value: string } | null;
+    const code = row?.value ?? "";
+    return (code.match(/<(meta|link)\b[^>]*>/gi) ?? []).join("\n");
+  } catch { return ""; }
+}
+async function serveIndexHtml(indexPath: string): Promise<Response> {
+  let html = await readFile(indexPath, "utf8");
+  const tags = verifyHeadTags();
+  if (tags) html = html.replace(/<\/head>/i, `${tags}\n</head>`);
+  return new Response(html, { headers: { "content-type": MIME[".html"] ?? "text/html; charset=utf-8", "cache-control": "no-cache" } });
+}
 async function serveStatic(pathname: string): Promise<Response> {
   const rel = pathname.replace(/^\/+/, "");
   const filePath = resolve(CLIENT_DIR, rel === "" ? "index.html" : rel);
@@ -344,6 +360,7 @@ async function serveStatic(pathname: string): Promise<Response> {
         rel.startsWith("assets/")
           ? "public, max-age=31536000, immutable"
           : "no-cache";
+      if (rel === "" || rel === "index.html") return serveIndexHtml(filePath);
       return new Response(Bun.file(filePath), {
         headers: {
           "content-type": MIME[ext] ?? "application/octet-stream",
@@ -354,14 +371,7 @@ async function serveStatic(pathname: string): Promise<Response> {
   }
   /* SEO files: serve the real sitemap.xml / robots.txt / favicon.png / favicon.ico, never the SPA fallback. */ if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon.ico") { const sourcePath = join(process.cwd(), "client", rel); if (existsSync(sourcePath)) { const ext = sourcePath.slice(sourcePath.lastIndexOf(".")); return new Response(Bun.file(sourcePath), { headers: { "content-type": MIME[ext] ?? "application/octet-stream" } }); } return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }); } // SPA fallback: every unknown path returns the app shell (hash routing).
   const indexPath = join(CLIENT_DIR, "index.html");
-  if (existsSync(indexPath)) {
-    return new Response(Bun.file(indexPath), {
-      headers: {
-        "content-type": MIME[".html"] ?? "text/html; charset=utf-8",
-        "cache-control": "no-cache",
-      },
-    });
-  }
+  if (existsSync(indexPath)) return serveIndexHtml(indexPath);
   return new Response(
     "TapOne client is not built yet. Run `bun run build` first.",
     { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
