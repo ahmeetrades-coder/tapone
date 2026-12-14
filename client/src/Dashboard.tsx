@@ -56,7 +56,7 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "dashboard", label: "Dashboard", icon: Icons.home },
   { id: "offers", label: "Offers", icon: Icons.grid },
   { id: "surveys", label: "Surveys", icon: Icons.survey },
-  { id: "playtime", label: "Playtime", icon: Icons.game },
+  { id: "playtime", label: "Games", icon: Icons.game },
   { id: "partners", label: "Surveys partners", icon: (c?: string) => <img src={surveysPartnersIcon} alt="" className={`${c ?? ""} object-contain`} /> },
   { id: "click-ads", label: "Click Ads", icon: Icons.play },
   { id: "level", label: "Level & Privileges", icon: Icons.chart },
@@ -1332,7 +1332,7 @@ function DashboardHome({
   const earnShortcuts = [
     { tab: "offers" as DashboardTab, icon: Icons.grid("h-6 w-6"), label: "Offers" },
     { tab: "surveys" as DashboardTab, icon: Icons.survey("h-6 w-6"), label: "Surveys" },
-    { tab: "playtime" as DashboardTab, icon: Icons.game("h-6 w-6"), label: "Playtime" },
+    { tab: "playtime" as DashboardTab, icon: Icons.game("h-6 w-6"), label: "Games" },
   ]
     .filter((s) => tabVisible(controls, s.tab))
     .map((s) => {
@@ -1699,11 +1699,11 @@ function CheckinBonus({ token }: { token: string }) {
             </p>
             {d.waitingForNext && nextStartsAt !== null ? (
               <span className="text-xs font-semibold text-[#f97516]">
-                ⏳ {formatCountdown(remainingMs)}
+                ⏳ {tf("Next day in {0}", formatCountdown(remainingMs))}
               </span>
             ) : deadlineEndsAt !== null ? (
               <span className="text-xs font-semibold text-[#f97516]">
-                ⏳ {formatCountdown(deadlineRemainingMs)}
+                ⏳ {tf("Finish today in {0}", formatCountdown(deadlineRemainingMs))}
               </span>
             ) : null}
           </div>
