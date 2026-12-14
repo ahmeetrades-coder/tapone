@@ -105,7 +105,9 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       const dt = Math.min(now - last, 64);
       last = now;
       if (!pausedRef.current && !document.hidden) {
-        const half = track.scrollWidth / 2;
+        // +12 = the gap-3 between the two copies, so the wrap lands
+        // exactly on the duplicate's first card (no small jump).
+        const half = (track.scrollWidth + 12) / 2;
         if (half > track.clientWidth) {
           track.scrollLeft += dt * 0.045; // ~45px per second, gentle glide
           if (track.scrollLeft >= half) track.scrollLeft -= half;
@@ -134,7 +136,11 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   // carousel shows with no title text at all above it.
   const doubled = [...games, ...games];
   return (
-    <div>
+    // Option A full-bleed (owner 2026-12-15): the row breaks out of
+    // the page padding and runs edge to edge on mobile and laptop,
+    // so no white space shows at the left/right. Card size and the
+    // glide loop are unchanged; nothing else on the page moves.
+    <div className="ml-[calc(50%-50vw)] w-screen overflow-hidden">
       <div
         ref={trackRef}
         onMouseEnter={pause}
