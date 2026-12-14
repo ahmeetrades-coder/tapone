@@ -111,7 +111,10 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   google_client_id:
     "34580127521-1jbjmo47er7e64jd42s4b13m2kkje2r1.apps.googleusercontent.com",
   admin_username: "admin",
-  admin_password: "tapone-admin-2026",
+  // No default admin_password (security fix 2026-12-14): the old
+  // hardcoded default was public in the repo. Admin login works
+  // only with a password the owner saved in Admin (stored hashed)
+  // or, before one is saved, the ADMIN_PASSWORD environment value.
   admin_route_word: "ahmee",
   panel_route_word: "panel",
   min_withdraw_cents: "500",
@@ -143,7 +146,6 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // meaning changed, and the Admin labels say the new meaning.
   affiliate_earning_pct: "8",
   affiliate_spending_pct: "5",
-  postback_secret: "",
   // TheoremReach app Secret Key (publisher dashboard → app details).
   // Used ONLY to verify the HMAC-SHA1 signature on TheoremReach reward
   // callbacks; empty = callbacks are refused (never credited unverified).
@@ -164,8 +166,6 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // secretKey) signature on GemiAd reward + reversal callbacks;
   // empty = GemiAd callbacks are refused (never credited unverified).
   gemiad_secret_key: "",
-  checkin_bonus_cents: "5",
-  level_reward_cents: "50",
   // Weekly check-in (owner-editable in Admin → Settings → Money): the
   // daily earnings goal and the 7 calendar-day rewards Mon..Sun, in
   // cents. Defaults are the owner's decided ladder ($3.00/week total).
@@ -1165,6 +1165,33 @@ async function verifyPassword(
   } catch {
     return false;
   }
+}
+
+// ------------------------------------------------------- admin password
+//
+// Security fix 2026-12-14: the admin password used to have a
+// hardcoded plaintext default in this public repo. Now there is no
+// default: a password saved by the owner in Admin is stored only as
+// a scrypt hash, and before one is saved the ADMIN_PASSWORD
+// environment value is the only way in (it is hashed into settings
+// on first successful login). A previously saved plaintext password
+// still works once and is migrated to a hash on that login — except
+// the old public default itself, which is refused forever (only its
+// SHA-256 digest is kept here, to recognise and reject it).
+const OLD_PUBLIC_ADMIN_PASSWORD_SHA256 =
+  "7bb5c55b35f076b1aa6dd87c37e7a1024090ce76590bb79feac44ab44aa0314c";
+
+function isOldPublicAdminPassword(candidate: string): boolean {
+  return (
+    createHash("sha256").update(candidate).digest("hex") ===
+    OLD_PUBLIC_ADMIN_PASSWORD_SHA256
+  );
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
 /** Plain Resend send, shared by the code mails below. Best effort:
@@ -9190,11 +9217,26 @@ export const Actions = {
       const faceOn = faceVerificationEnabledFrom(settings);
       const needsFaceVerification = faceOn && user.faceVerified !== 1;
       const withdrawalStatus = needsFaceVerification ? "awaiting_verification" : "pending";
+      // Atomic balance guard (security fix 2026-12-14): deduct in
+      // ONE statement that only succeeds while the balance still
+      // covers the amount, so two simultaneous requests can never
+      // both spend the same money. If the inserts below fail, the
+      // deduction is refunded.
+      const deducted = await db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} - ${args.amountCents}`,
+        })
+        .where(
+          and(
+            eq(schema.users.id, user.id),
+            gte(schema.users.balanceCents, args.amountCents),
+          ),
+        )
+        .returning({ id: schema.users.id });
+      if (deducted.length === 0)
+        throw new Error("Amount is more than your available balance.");
       const statements: BatchItem<"sqlite">[] = [
-        db
-          .update(schema.users)
-          .set({ balanceCents: user.balanceCents - args.amountCents })
-          .where(eq(schema.users.id, user.id)),
         db.insert(schema.withdrawals).values({
           userId: user.id,
           amountCents: args.amountCents,
@@ -9210,7 +9252,17 @@ export const Actions = {
         }),
       ];
       const [first, ...rest] = statements;
-      if (first) await db.batch([first, ...rest]);
+      try {
+        if (first) await db.batch([first, ...rest]);
+      } catch (err) {
+        await db
+          .update(schema.users)
+          .set({
+            balanceCents: sql`${schema.users.balanceCents} + ${args.amountCents}`,
+          })
+          .where(eq(schema.users.id, user.id));
+        throw err;
+      }
       const rows = await db
         .select()
         .from(schema.withdrawals)
@@ -9461,7 +9513,7 @@ export const Actions = {
       const bytes = Buffer.from(args.imageDataBase64, "base64");
       if (bytes.length === 0 || bytes.length > 2_200_000)
         throw new Error("That image is too large — please pick one under 2 MB.");
-      const key = `help/user-${user.id}-${Date.now()}`;
+      const key = `help/user-${user.id}-${randomBytes(16).toString("hex")}`;
       await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
       imageUrl = await ctx.blobs.getUrl(key);
       const inserted = await db
@@ -10479,8 +10531,8 @@ export const Actions = {
       const bytes = Buffer.from(args.dataBase64, "base64");
       if (bytes.length === 0 || bytes.length > 2_200_000)
         throw new Error("That image is too large — please pick one under 2 MB.");
-      const key = `avatars/user-${user.id}-${Date.now()}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.mimeType });
+      const key = `avatars/user-${user.id}-${randomBytes(16).toString("hex")}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.mimeType, public: true });
       const url = await ctx.blobs.getUrl(key);
       await db
         .update(schema.users)
@@ -11575,13 +11627,39 @@ export const Actions = {
       // attempts lock the admin login for 15 minutes.
       const lockKey = `admin:${args.username}`;
       checkLoginLockout(lockKey);
-      if (
-        args.username !== (settings["admin_username"] ?? "") ||
-        args.password !== (settings["admin_password"] ?? "")
-      ) {
+      const storedAdminPassword = settings["admin_password"] ?? "";
+      let passwordOk = false;
+      let migrateToHash = false;
+      if (args.username === (settings["admin_username"] ?? "")) {
+        if (storedAdminPassword.startsWith("scrypt$v1$")) {
+          passwordOk = await verifyPassword(
+            args.password,
+            storedAdminPassword,
+          );
+        } else if (storedAdminPassword !== "") {
+          passwordOk =
+            !isOldPublicAdminPassword(args.password) &&
+            timingSafeStringEqual(args.password, storedAdminPassword);
+          migrateToHash = passwordOk;
+        } else {
+          const envPassword = process.env.ADMIN_PASSWORD ?? "";
+          passwordOk =
+            envPassword !== "" &&
+            !isOldPublicAdminPassword(args.password) &&
+            timingSafeStringEqual(args.password, envPassword);
+          migrateToHash = passwordOk;
+        }
+      }
+      if (!passwordOk) {
         recordLoginFailure(lockKey);
         throw new Error("Wrong username or password.");
       }
+      if (migrateToHash)
+        await saveSetting(
+          db,
+          "admin_password",
+          await hashPassword(args.password),
+        );
       clearLoginFailures(lockKey);
       const token = newToken("adm");
       await db.insert(schema.sessions).values({ token, userId: -1 });
@@ -11626,13 +11704,10 @@ export const Actions = {
         clickAdsGrossMillicents: z.number(),
         affiliateEarningPct: z.number(),
         affiliateSpendingPct: z.number(),
-        postbackSecretSet: z.boolean(),
         theoremReachSecretSet: z.boolean(),
         pubscaleSecretSet: z.boolean(),
         pubscalePubKeySet: z.boolean(),
         gemiadSecretSet: z.boolean(),
-        checkinBonusCents: z.number(),
-        levelRewardCents: z.number(),
         dailyContestTotalCents: z.number(),
         affiliateContestTotalCents: z.number(),
         // Contest unlock gate (owner order 2026-12-04): the lifetime
@@ -11796,13 +11871,10 @@ export const Actions = {
           clickAdsGrossMillicents: clickAdsGrossMillicentsFrom(settings),
           affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),
           affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
-          postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
           theoremReachSecretSet: (settings["theoremreach_secret"] ?? "") !== "",
           pubscaleSecretSet: (settings["pubscale_secret_key"] ?? "") !== "",
           pubscalePubKeySet: (settings["pubscale_pub_key"] ?? "") !== "",
           gemiadSecretSet: (settings["gemiad_secret_key"] ?? "") !== "",
-          checkinBonusCents: settingInt(settings, "checkin_bonus_cents"),
-          levelRewardCents: settingInt(settings, "level_reward_cents"),
           dailyContestTotalCents: dailyContestTotalFrom(settings),
           affiliateContestTotalCents: affiliateContestTotalFrom(settings),
           contestUnlockCents: contestUnlockAmountFrom(settings),
@@ -15561,13 +15633,10 @@ export const Actions = {
       clickAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
-      postbackSecret: z.string().max(200).optional(),
       theoremReachSecret: z.string().max(200).optional(),
       pubscaleSecretKey: z.string().max(200).optional(),
       pubscalePubKey: z.string().max(200).optional(),
       gemiadSecretKey: z.string().max(200).optional(),
-      checkinBonusCents: z.number().int().min(0).max(100000).optional(),
-      levelRewardCents: z.number().int().min(0).max(100000).optional(),
       checkinGoalCents: z.number().int().min(1).max(1_000_000).optional(),
       checkinRewardsCents: z
         .array(z.number().int().min(0).max(100_000))
@@ -15669,8 +15738,6 @@ export const Actions = {
         updates.push(["affiliate_earning_pct", String(args.affiliateEarningPct)]);
       if (args.affiliateSpendingPct !== undefined)
         updates.push(["affiliate_spending_pct", String(args.affiliateSpendingPct)]);
-      if (args.postbackSecret !== undefined)
-        updates.push(["postback_secret", args.postbackSecret]);
       if (args.theoremReachSecret !== undefined)
         updates.push(["theoremreach_secret", args.theoremReachSecret]);
       if (args.pubscaleSecretKey !== undefined)
@@ -15679,10 +15746,6 @@ export const Actions = {
         updates.push(["pubscale_pub_key", args.pubscalePubKey]);
       if (args.gemiadSecretKey !== undefined)
         updates.push(["gemiad_secret_key", args.gemiadSecretKey]);
-      if (args.checkinBonusCents !== undefined)
-        updates.push(["checkin_bonus_cents", String(args.checkinBonusCents)]);
-      if (args.levelRewardCents !== undefined)
-        updates.push(["level_reward_cents", String(args.levelRewardCents)]);
       if (args.checkinGoalCents !== undefined)
         updates.push(["checkin_goal_cents", String(args.checkinGoalCents)]);
       if (args.checkinRewardsCents !== undefined)
@@ -15774,7 +15837,7 @@ export const Actions = {
       if (args.adminUsername !== undefined)
         updates.push(["admin_username", args.adminUsername]);
       if (args.adminPassword !== undefined)
-        updates.push(["admin_password", args.adminPassword]);
+        updates.push(["admin_password", await hashPassword(args.adminPassword)]);
       if (args.faceVerificationEnabled !== undefined)
         updates.push(["face_verification_enabled", args.faceVerificationEnabled ? "1" : "0"]);
       for (const [key, value] of updates) {
@@ -16274,7 +16337,7 @@ export const Actions = {
       if (existing.some((r) => r.status === "pending")) {
         throw new Error("Your proof is already waiting for review.");
       }
-      const key = `proof/user-${user.id}-${args.kind}-${Date.now()}`;
+      const key = `proof/user-${user.id}-${args.kind}-${randomBytes(16).toString("hex")}`;
       await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
       const imageUrl = await ctx.blobs.getUrl(key);
       await db.insert(schema.proofSubmissions).values({
@@ -16588,7 +16651,7 @@ export const Actions = {
       const stored: FacePhotoEntry[] = [];
       for (const photo of decoded) {
         const dup = findDuplicate(photo.imageHash);
-        const key = `face-verification/user-${user.id}-${Date.now()}-${photo.direction}`;
+        const key = `face-verification/user-${user.id}-${randomBytes(16).toString("hex")}-${photo.direction}`;
         await ctx.blobs.put(key, photo.bytes, { contentType: photo.mimeType });
         const imageUrl = await ctx.blobs.getUrl(key);
         stored.push({
@@ -17278,7 +17341,6 @@ export const Actions = {
       repoUrl: z.string(),
       googleClientId: z.string(),
       adminUsername: z.string(),
-      postbackSecretSet: z.boolean(),
       minWithdrawCents: z.number(),
       userSharePct: z.number(),
       affiliateEarningPct: z.number(),
@@ -17295,7 +17357,6 @@ export const Actions = {
         repoUrl: "https://github.com/ahmeetrades-coder/tapone",
         googleClientId: settings["google_client_id"] ?? "",
         adminUsername: settings["admin_username"] ?? "",
-        postbackSecretSet: (settings["postback_secret"] ?? "") !== "",
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
         userSharePct: settingInt(settings, "user_share_pct"),
         affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),

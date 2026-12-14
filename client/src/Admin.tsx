@@ -31,13 +31,12 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "promoter-panels" | "stats" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "deploy";
+type AdminTab = "overview" | "users" | "promoter-panels" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "users", label: "Users" },
   { id: "promoter-panels", label: "Promoter Panels" },
-  { id: "stats", label: "Challenge Stats" },
   { id: "click-ads", label: "Click Ads" },
   { id: "withdrawals", label: "Withdrawals" },
   { id: "inbox", label: "Inbox" },
@@ -56,7 +55,6 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "content", label: "Offerwalls / Surveys / Games" },
   { id: "inventory-surveys", label: "Surveys Inventory" },
   { id: "inventory-games", label: "Games Inventory" },
-  { id: "deploy", label: "GitHub & Deploy" },
 ];
 
 function NotifBadge({ token }: { token: string }) {
@@ -80,6 +78,21 @@ function NotifBadge({ token }: { token: string }) {
 // (same queryKey as the Overview tab, so nav + Overview share one
 // cached fetch; it also refreshes every 30s while the panel is open
 // and whenever an admin action invalidates queries). 0 = no pill.
+// Private uploads (face photos, Help/proof screenshots) need the
+// Admin session token on the image URL — an <img> cannot send a
+// header, so it rides in ?t= (security fix 2026-12-14).
+function adminBlobUrl(url: string, token: string): string {
+  if (!url.startsWith("/blobs/")) return url;
+  const key = decodeURIComponent(url.slice("/blobs/".length));
+  if (
+    !key.startsWith("face-verification/") &&
+    !key.startsWith("help/") &&
+    !key.startsWith("proof/")
+  )
+    return url;
+  return `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(token)}`;
+}
+
 function AdminSectionBadge({ token, tab }: { token: string; tab: AdminTab }) {
   const q = useQuery({
     queryKey: ["admin-overview", token],
@@ -414,7 +427,6 @@ export function Admin() {
         {tab === "overview" && <Overview token={token} onAuthFail={signOut} />}
         {tab === "users" && <UsersTab token={token} />}
         {tab === "promoter-panels" && <PromoterPanelsTab token={token} />}
-        {tab === "stats" && <StatsTab token={token} />}
         {tab === "click-ads" && <ClickAdsAdminTab token={token} />}
         {tab === "withdrawals" && <WithdrawalsTab token={token} />}
         {tab === "methods" && <WithdrawMethodsTab token={token} />}
@@ -433,7 +445,6 @@ export function Admin() {
         {tab === "redeem" && <RedeemCodesTab token={token} />}
         {tab === "proof" && <ProofRewardsTab token={token} />}
         {tab === "face" && <FaceVerificationTab token={token} />}
-        {tab === "deploy" && <DeployTab token={token} />}
 
         <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
           <button
@@ -568,6 +579,22 @@ function Overview({
             ))}
           </div>
 
+          <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Database backup">
+            <h2 className="font-display text-lg font-semibold">Database backup</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+              Download a copy of the whole TapOne database — every user,
+              balance and withdrawal — in one file. Keep it somewhere safe;
+              if the site ever breaks, this file brings the data back.
+            </p>
+            <a
+              href={`/admin-backup?t=${encodeURIComponent(token)}`}
+              download
+              className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+            >
+              Download backup
+            </a>
+          </section>
+
           <DailyContestOverview token={token} />
 
           <AffiliateContestOverview token={token} />
@@ -577,7 +604,7 @@ function Overview({
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               When a user completes an offer, the partner calls the postback and TapOne
               credits the user in
-              dollars (plus 8% earning commission to their referrer). Each transaction ID
+              dollars. Each transaction ID
               credits only once. In this workspace the postback is the{" "}
               <code className="font-normal text-[var(--text)]">postback</code> action with
               these parameters — the same parameters plug into the public site's postback
@@ -589,7 +616,6 @@ function Overview({
                 ["user_code", "The user's TapOne ID (shown on their Profile), e.g. TO-AB12CD"],
                 ["payout", "Gross payout in dollars, e.g. 1.50"],
                 ["txn_id", "Partner's unique transaction ID (prevents double credit)"],
-                ["secret", "Only if a postback secret is set in Settings"],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
                   <dt className="font-display font-semibold">{k}</dt>
@@ -813,296 +839,6 @@ function AffiliateContestOverview({ token }: { token: string }) {
 
 // ------------------------------------------------------------------ deploy
 
-function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="mt-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-normal">{label}</p>
-        <button
-          type="button"
-          aria-label={`Copy ${label}`}
-          onClick={() => {
-            void navigator.clipboard?.writeText(text).then(() => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 2000);
-            });
-          }}
-          className="rounded-full bg-[var(--surface-2)] px-3.5 py-1.5 text-xs font-semibold text-[var(--dim)] transition hover:text-[var(--text)]"
-        >
-          {copied ? "Copied ✓" : "Copy"}
-        </button>
-      </div>
-      <pre className="mt-1.5 overflow-x-auto rounded-xl bg-[#2b211a] px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#ffd9ae]">
-        {text}
-      </pre>
-    </div>
-  );
-}
-
-function DeployTab({ token }: { token: string }) {
-  const info = useQuery({
-    queryKey: ["admin-deploy-info", token],
-    queryFn: () => api.adminGetDeployInfo({ adminToken: token }),
-  });
-  const d = info.data;
-  const origin = getSiteOrigin();
-  const redirectUri = getGoogleRedirectUri();
-
-  const pushFiles: [string, string][] = [
-    ["client/", "React app — src (App, Dashboard, Admin), index.html, build.mjs, tsconfig.json"],
-    ["server/", "Bun server — src/actions.ts (all actions + postback), src/server.ts (standalone entry point: PORT + DATABASE_PATH + /actions + static client), src/schema.ts, tsconfig.json"],
-    ["drizzle/", "SQLite migrations 0001–0013, applied in order on a fresh database"],
-    ["package.json + bun.lock", "Dependencies and the install / build / start scripts"],
-    ["bunfig.toml + tsconfig.base.json", "Bun and shared TypeScript config"],
-    ["space.json", "App metadata"],
-    ["CNAME", "Custom domain declaration — the file's single line is tapone.store, so the published site opens on the owner's own domain"],
-    ["README.md + DEPLOY.md", "Full source guide and step-by-step deploy instructions (in the repo root)"],
-    [".env.example", "Every configuration value a host needs, with names"],
-    [".gitignore", "Keeps the live database and build output OUT of the repo"],
-  ];
-  const neverPush: [string, string][] = [
-    ["app.db (+ app.db-wal / app.db-shm)", "LIVE database — real user accounts, balances and the admin password. The repo is public. Excluded by .gitignore."],
-    ["node_modules/ + .bun-cache/", "Dependencies — rebuilt by bun install on the host"],
-    ["client/dist/ + server/dist/ + .space-build*/", "Build output — rebuilt by bun run build"],
-    [".harness/ + audits/", "Authoring-workspace internals, not app code"],
-  ];
-  const pushCommands = [
-    "git clone https://github.com/ahmeetrades-coder/tapone.git",
-    "# copy the files listed in Step 1 into the clone — NOT app.db",
-    "cd tapone",
-    "git add .",
-    "git status   # check: app.db must NOT appear",
-    'git commit -m "TapOne full source"',
-    "git push origin main",
-  ].join("\n");
-  const hostCommands = [
-    "bun install",
-    "bun run build:client             # client -> client/dist/",
-    "DATABASE_PATH=/data/app.db bun run start   # standalone server (PORT comes from the host)",
-    "# The server applies drizzle/ migrations itself on first run and",
-    "# Copy the existing app.db to /data/app.db first to keep all users,",
-    "# balances and settings (never through git — the repo is public).",
-  ].join("\n");
-
-  return (
-    <div>
-      <h1 className="font-display text-2xl font-bold">GitHub &amp; Deploy</h1>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-        The full TapOne source (client + Bun server + SQLite migrations + settings reference) is
-        prepared to push to your GitHub repo. The push itself happens from a computer with git and
-        your GitHub sign-in — it cannot run from inside this panel — so this tab lists exactly what
-        is needed: the files, the commands, and the live configuration values. The same guide ships
-        in the repo as <strong className="text-[var(--text)]">README.md</strong> and{" "}
-        <strong className="text-[var(--text)]">DEPLOY.md</strong>.
-      </p>
-
-      <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="GitHub repository">
-        <h2 className="font-display text-lg font-semibold">Your repository</h2>
-        {info.isPending ? (
-          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
-        ) : d ? (
-          <>
-            <p className="mt-3">
-              <a
-                href={d.repoUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono text-sm font-semibold break-all text-[#f77419] underline"
-              >
-                {d.repoUrl}
-              </a>
-            </p>
-            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-              The repo exists and is public, currently empty. Nothing has been pushed yet — follow
-              the steps below. Because the repo is public, the live database file must never be
-              uploaded (Step 1 lists what stays out, and the included{" "}
-              <code className="font-normal text-[var(--text)]">.gitignore</code> blocks it
-              automatically).
-            </p>
-          </>
-        ) : (
-          <p className="mt-3 text-sm text-[var(--dim)]">Could not load the deploy info — reload the panel and try again.</p>
-        )}
-      </section>
-
-      <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Files to push">
-        <h2 id="deploy-files" className="font-display text-lg font-semibold">Step 1 — Files to push</h2>
-        <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
-          {pushFiles.map(([k, v]) => (
-            <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-mono font-semibold">{k}</dt>
-              <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
-            </div>
-          ))}
-        </dl>
-        <h3 className="mt-5 font-display text-base font-semibold text-red-600">Never push these</h3>
-        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-          {neverPush.map(([k, v]) => (
-            <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-red-400">
-              <dt className="font-mono font-semibold">{k}</dt>
-              <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Commands">
-        <h2 id="deploy-commands" className="font-display text-lg font-semibold">Step 2 — Commands</h2>
-        <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          Push from a computer signed in to GitHub as the repo owner:
-        </p>
-        <CopyBlock label="Push commands" text={pushCommands} />
-        <p className="mt-5 text-sm leading-relaxed text-[var(--dim)]">
-          On the host, the app builds and runs with Bun (the host must run Bun + SQLite —{" "}
-          <strong className="text-[var(--text)]">GitHub Pages cannot run this app</strong>, it only
-          serves static files; deploy from the repo to a Bun host such as DOM Cloud or a VPS):
-        </p>
-        <CopyBlock label="Install · build · start" text={hostCommands} />
-        <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Serve <code className="font-normal text-[var(--text)]">client/dist/</code> on the same
-          origin as the server. On a fresh disk, create{" "}
-          <code className="font-normal text-[var(--text)]">app.db</code> by applying the{" "}
-          <code className="font-normal text-[var(--text)]">drizzle/</code> migrations in order —
-          or copy the existing <code className="font-normal text-[var(--text)]">app.db</code>{" "}
-          file directly (never through git) to carry over users, balances and settings.
-        </p>
-      </section>
-
-      {d && (
-        <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Configuration values">
-          <h2 className="font-display text-lg font-semibold">Step 3 — Configuration the host needs</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-            TapOne keeps its configuration in the database settings (edited in the Settings tab) —
-            there are no secret files to upload.{" "}
-            <code className="font-normal text-[var(--text)]">.env.example</code> in the repo lists
-            the same values with environment-variable names. These are the live values right now:
-          </p>
-          <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
-            <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3 sm:col-span-2">
-              <dt className="font-display font-semibold">GOOGLE_CLIENT_ID</dt>
-              <dd className="mt-0.5 font-mono text-xs break-all">{d.googleClientId || "— not set —"}</dd>
-              <dd className="mt-1 text-[var(--dim)]">
-                In Google Cloud Console add the site's address under Authorized JavaScript
-                origins and Authorized redirect URIs, and publish the OAuth app (Testing mode
-                allows test users only). For the live domain these are origin{" "}
-                <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>{" "}
-                and redirect URI{" "}
-                <span className="font-mono font-normal text-[var(--text)]">https://tapone.store/</span>{" "}
-                — without them, sign-in fails on tapone.store. This test version's own address:{" "}
-                <span className="font-mono font-normal text-[var(--text)]">{origin}</span> ·
-                redirect URI:{" "}
-                <span className="font-mono font-normal text-[var(--text)]">{redirectUri}</span>
-              </dd>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-display font-semibold">ADMIN_USERNAME</dt>
-              <dd className="mt-0.5 font-mono">{d.adminUsername}</dd>
-              <dd className="mt-1 text-[var(--dim)]">
-                Admin password is set in the Settings tab and is never shown here — change it
-                before the site goes public.
-              </dd>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-              <dt className="font-display font-semibold">POSTBACK_SECRET</dt>
-              <dd className="mt-0.5">
-                {d.postbackSecretSet ? (
-                  <span className="font-semibold text-[#f77419]">Set ✓</span>
-                ) : (
-                  <span className="font-semibold text-red-600">NOT SET — set one in Settings before connecting a live offerwall; without it, postbacks are accepted with no secret.</span>
-                )}
-              </dd>
-            </div>
-            {(
-              [
-                ["MIN_WITHDRAW_CENTS", `${fmt(d.minWithdrawCents)} minimum withdrawal`],
-                ["USER_SHARE_PCT", `User share setting value: ${d.userSharePct}`],
-                ["AFFILIATE_EARNING_PCT", `${d.affiliateEarningPct}% first-withdrawal commission — inviter's share of an invitee's first approved withdrawal`],
-                ["AFFILIATE_SPENDING_PCT", `${d.affiliateSpendingPct}% lifetime withdrawal commission — inviter's share of every later approved withdrawal`],
-              ] as [string, string][]
-            ).map(([k, v]) => (
-              <div key={k} className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-                <dt className="font-mono font-semibold">{k}</dt>
-                <dd className="mt-0.5 text-[var(--dim)]">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
-
-      <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Custom domain">
-        <h2 id="deploy-domain" className="font-display text-lg font-semibold">Step 4 — Custom domain: tapone.store</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-          The published site opens on your own domain <strong className="text-[var(--text)]">tapone.store</strong>{" "}
-          (registered at Hostinger), not on the host's default address. Three pieces:
-        </p>
-        <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
-          <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-semibold">CNAME file (repo root)</dt>
-            <dd className="mt-0.5 text-[var(--dim)]">
-              Already prepared — one line: <span className="font-mono font-normal text-[var(--text)]">tapone.store</span>.
-              It is GitHub's custom-domain declaration for the repo; keep it in the push (Step 1).
-            </dd>
-          </div>
-          <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-semibold">DNS records — Hostinger</dt>
-            <dd className="mt-0.5 text-[var(--dim)]">
-              hPanel → Domains → tapone.store → DNS Zone Editor: an{" "}
-              <strong className="text-[var(--text)]">A record</strong> (name{" "}
-              <span className="font-mono">@</span>) to the Bun host's IP and a{" "}
-              <strong className="text-[var(--text)]">CNAME record</strong> (name{" "}
-              <span className="font-mono">www</span>) to the host's hostname — the exact values
-              come from the host's custom-domain screen. Delete old @/www records pointing at a
-              previous host. Changes can take a few hours to spread.
-            </dd>
-          </div>
-          <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-semibold">HTTPS</dt>
-            <dd className="mt-0.5 text-[var(--dim)]">
-              Enable HTTPS on the host so the site opens as{" "}
-              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>{" "}
-              — Google sign-in only works on the exact registered HTTPS origin.
-            </dd>
-          </div>
-          <div className="rounded-xl bg-[var(--surface-2)] px-4 py-3">
-            <dt className="font-mono font-semibold">Google OAuth for the domain</dt>
-            <dd className="mt-0.5 text-[var(--dim)]">
-              Authorized JavaScript origins:{" "}
-              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store</span>;
-              Authorized redirect URIs:{" "}
-              <span className="font-mono font-normal text-[var(--text)]">https://tapone.store/</span>{" "}
-              (Step 3). Both must be present or sign-in fails on the live domain.
-            </dd>
-          </div>
-        </dl>
-        <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Note: a <code className="font-normal text-[var(--text)]">CNAME</code> file + GitHub
-          Pages alone would only serve static files — the live app still needs the Bun host from
-          Step 2, with the DNS records above pointing tapone.store at that host.
-        </p>
-      </section>
-
-      <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="After deploy">
-        <h2 id="deploy-after" className="font-display text-lg font-semibold">Step 5 — After deploy</h2>
-        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[var(--dim)]">
-          <li>Attach <strong className="text-[var(--text)]">tapone.store</strong> (Step 4) and confirm the site opens at <strong className="text-[var(--text)]">https://tapone.store</strong>.</li>
-          <li>Register <strong className="text-[var(--text)]">https://tapone.store</strong> in Google Cloud Console (origin + redirect URI) and publish the OAuth app.</li>
-          <li>Change the admin password in the Settings tab.</li>
-          <li>Set a postback secret, then give partners the postback parameters from the Overview tab.</li>
-          <li>Test: Google sign-in creates an account, a test postback credits once, a withdrawal approves from the Withdrawals tab.</li>
-        </ol>
-      </section>
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ users
-
-// Message templates for Admin → Users → Message (owner order
-// 2026-12-01). Picking one copies its text into the box — the admin
-// can edit it before sending. "Write your own" leaves the box empty.
-// Templates are fixed in code for now; making them editable from
-// Admin is a possible follow-up, not built here.
 const MESSAGE_TEMPLATES = [
   { key: "welcome", label: "Welcome", text: "🎁 Welcome to TapOne! Complete surveys, play games and earn real money. Good luck! 🍀" },
   { key: "enjoy", label: "Enjoy TapOne", text: "😊 Enjoy your time on TapOne — keep earning and have fun! 🎉" },
@@ -3463,9 +3199,9 @@ function InboxTab({ token }: { token: string }) {
                     </p>
                   )}
                   {m.imageUrl && (
-                    <a href={m.imageUrl} target="_blank" rel="noreferrer" className="mt-2 block">
+                    <a href={adminBlobUrl(m.imageUrl, token)} target="_blank" rel="noreferrer" className="mt-2 block">
                       <img
-                        src={m.imageUrl}
+                        src={adminBlobUrl(m.imageUrl, token)}
                         alt="Photo attached by the user"
                         className="max-h-48 rounded-xl object-cover ring-1 ring-white/40"
                       />
@@ -4009,89 +3745,6 @@ function LiveChatTab({ token }: { token: string }) {
 
 // --------------------------------------------------------- challenge stats
 
-function StatsTab({ token }: { token: string }) {
-  const stats = useQuery({
-    queryKey: ["admin-user-stats", token],
-    queryFn: () => api.adminGetUserStats({ adminToken: token, limit: 200 }),
-  });
-  const totals = stats.data?.totals;
-  return (
-    <div>
-      <h1 className="font-display text-2xl font-bold">Challenge stats</h1>
-      <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-        Per user: how many challenges and surveys each person has completed
-        (counted from credited partner postbacks — survey networks count as
-        surveys, everything else as challenges), their check-ins and how much
-        they have earned in total.
-      </p>
-      {totals && (
-        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {[
-            ["Users", String(totals.users)],
-            ["Challenges done", String(totals.challenges)],
-            ["Surveys done", String(totals.surveys)],
-            ["Check-ins", String(totals.checkins)],
-            ["Total earned by users", fmt(totals.earnedCents)],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-              <p className="font-display text-xl font-extrabold">{value}</p>
-              <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{label}</p>
-            </div>
-          ))}
-        </div>
-      )}
-      {stats.isPending ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
-      ) : stats.data && stats.data.users.length > 0 ? (
-        <ul className="mt-5 space-y-3">
-          {stats.data.users.map((u, i) => (
-            <li key={u.userId} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="break-words font-display font-semibold [overflow-wrap:anywhere]">
-                    <span className="text-[var(--dim)]">#{i + 1}</span> {u.flagEmoji ?? "🌍"} {u.name}{" "}
-                    <span className="font-normal text-[var(--dim)]">({u.userCode})</span>
-                  </p>
-                  <p className="break-words text-sm text-[var(--dim)] [overflow-wrap:anywhere]">{u.email} · {u.countryName ?? "—"}</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-display text-lg font-extrabold text-[var(--brand)]">{fmt(u.totalEarnedCents)}</p>
-                  <p className="text-xs text-[var(--dim)]">total earned · balance {fmt(u.balanceCents)}</p>
-                </div>
-              </div>
-              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
-                {[
-                  ["Challenges completed", String(u.challengesCompleted)],
-                  ["Surveys completed", String(u.surveysCompleted)],
-                  ["All offers completed", String(u.offersCompleted)],
-                  ["Check-ins", `${u.checkins} (${fmt(u.checkinCents)})`],
-                  ["Referrals", String(u.referrals)],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
-                    <dd className="mt-0.5 font-display text-base font-extrabold">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No users yet — stats appear here as people join and complete
-          challenges and surveys.
-        </p>
-      )}
-    </div>
-  );
-}
-
-// Click Ads (owner order 2026-12-12): per user, how many ad
-// clicks they completed and what they earned. "Earned" is the true
-// total in millicents (3 decimals — the per-click user share is
-// sub-cent); "Paid to balance" is the whole cents already moved
-// into the user's balance. Users with no completed click do not
-// appear.
 function ClickAdsAdminTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const q = useQuery({
@@ -5808,9 +5461,9 @@ function ProofRewardsTab({ token }: { token: string }) {
                   <span className="text-[var(--dim)]"> · Paid {fmt(s.amountCents)}</span>
                 )}
               </p>
-              <a href={s.imageUrl} target="_blank" rel="noreferrer" aria-label="Open proof screenshot full-size">
+              <a href={adminBlobUrl(s.imageUrl, token)} target="_blank" rel="noreferrer" aria-label="Open proof screenshot full-size">
                 <img
-                  src={s.imageUrl}
+                  src={adminBlobUrl(s.imageUrl, token)}
                   alt="Proof screenshot"
                   className="mt-2 max-h-56 rounded-xl object-contain ring-1 ring-[var(--border)]"
                 />
@@ -6027,12 +5680,12 @@ function FaceVerificationTab({ token }: { token: string }) {
                         {dupPhotos.map((p) => (
                           <div key={p.direction} className="mt-3 grid grid-cols-2 gap-3">
                             <figure>
-                              <img src={p.imageUrl} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                              <img src={adminBlobUrl(p.imageUrl, token)} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
                               <figcaption className="mt-1 text-xs font-normal">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
                             </figure>
                             {p.duplicateOfImageUrl && (
                               <figure>
-                                <img src={p.duplicateOfImageUrl} alt="Earlier submission" className="w-full rounded-xl object-cover" />
+                                <img src={adminBlobUrl(p.duplicateOfImageUrl, token)} alt="Earlier submission" className="w-full rounded-xl object-cover" />
                                 <figcaption className="mt-1 text-xs font-normal">Earlier — {p.duplicateOfUsername}</figcaption>
                               </figure>
                             )}
@@ -6044,7 +5697,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                     <div className="mt-4 grid grid-cols-2 gap-3">
                       {photos.map((p) => (
                         <figure key={p.direction}>
-                          <img src={p.imageUrl} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                          <img src={adminBlobUrl(p.imageUrl, token)} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
                           <figcaption className="mt-1 text-xs font-normal">
                             {dirLabel(p.direction)}
                             {p.duplicateOfUserId != null ? " — same picture as another account" : ""}
@@ -6559,7 +6212,6 @@ function SettingsTab({ token }: { token: string }) {
   // values keep working — only their meaning changed.
   const [affiliateFirstWithdrawalPct, setAffiliateFirstWithdrawalPct] = useState("");
   const [affiliateLifetimePct, setAffiliateLifetimePct] = useState("");
-  const [postbackSecret, setPostbackSecret] = useState("");
   const [theoremReachSecret, setTheoremReachSecret] = useState("");
   const [pubscaleSecretKey, setPubscaleSecretKey] = useState("");
   const [pubscalePubKey, setPubscalePubKey] = useState("");
@@ -6750,7 +6402,6 @@ function SettingsTab({ token }: { token: string }) {
         clickAdsGrossMillicents,
         affiliateEarningPct: pct(affiliateFirstWithdrawalPct, "First withdrawal commission"),
         affiliateSpendingPct: pct(affiliateLifetimePct, "Lifetime withdrawal commission"),
-        postbackSecret: postbackSecret.trim() === "" ? undefined : postbackSecret.trim(),
         theoremReachSecret: theoremReachSecret.trim() === "" ? undefined : theoremReachSecret.trim(),
         pubscaleSecretKey: pubscaleSecretKey.trim() === "" ? undefined : pubscaleSecretKey.trim(),
         pubscalePubKey: pubscalePubKey.trim() === "" ? undefined : pubscalePubKey.trim(),
@@ -6766,7 +6417,6 @@ function SettingsTab({ token }: { token: string }) {
     },
     onSuccess: () => {
       setOkMsg("Settings saved — they apply across the whole site right away.");
-      setPostbackSecret("");
       setTheoremReachSecret("");
       setAdminPassword("");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
@@ -7345,14 +6995,8 @@ function SettingsTab({ token }: { token: string }) {
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-semibold">Postback security</h2>
           <div className="mt-3">
-            <label htmlFor="set-secret" className="text-sm font-normal">
-              Postback secret {s?.postbackSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set)</span> : <span className="text-[var(--dim)]">(not set — postbacks are open)</span>}
-            </label>
-            <input id="set-secret" {...FIELDS.adminUpdateSettings.postbackSecret} value={postbackSecret} onChange={(e) => setPostbackSecret(e.target.value)} placeholder="Type a new secret to change it" className={fieldCls} />
-          </div>
-          <div className="mt-5">
             <label htmlFor="set-tr-secret" className="text-sm font-normal">
-              TheoremReach secret key {s?.theoremReachSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — TheoremReach callbacks are NOT verified)</span>}
+              TheoremReach secret key {s?.theoremReachSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — TheoremReach callbacks are refused, not credited)</span>}
             </label>
             <input id="set-tr-secret" {...FIELDS.adminUpdateSettings.theoremReachSecret} value={theoremReachSecret} onChange={(e) => setTheoremReachSecret(e.target.value)} placeholder="Paste the Secret Key from your TheoremReach app" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">

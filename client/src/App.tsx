@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
@@ -22,8 +22,12 @@ setSessionToken,
 type NetworkInfo,
 } from "./lib";
 import { Dashboard, ensureClickAdsArmed, type DashboardTab } from "./Dashboard";
-import { Admin } from "./Admin";
-import { PromoterPanel } from "./PromoterPanel";
+// Admin and Promoter Panel load only when their route opens, so the
+// sign-in page and dashboard bundle stay light (speed, no look change).
+const Admin = lazy(() => import("./Admin").then((m) => ({ default: m.Admin })));
+const PromoterPanel = lazy(() =>
+  import("./PromoterPanel").then((m) => ({ default: m.PromoterPanel })),
+);
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
 
 
@@ -1152,7 +1156,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
       {
         heading: "4. Lawful basis for processing (GDPR)",
         body: [
-          "Consent: when you tick the box on the registration page agreeing to this Privacy Policy and our Terms of Service, you consent to us processing your data as described here. You can withdraw your consent at any time (see section 11).",
+          "Consent: when you create your account you agree to this Privacy Policy and our Terms of Service, and you consent to us processing your data as described here. You can withdraw your consent at any time (see section 11).",
           "Contract: we process your account, earnings and withdrawal data because it is needed to provide the TapOne service you signed up for.",
           "Legitimate interests: we process IP address, country and completion records to prevent fraud, to pay the right person, and to keep TapOne secure.",
           "Legal obligation: we keep withdrawal and payment records for as long as needed for accounting and payment review.",
@@ -1237,7 +1241,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   terms: {
     title: "Terms of Service",
     body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of what they earn.", ], },
+      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of their first withdrawal, then 5% of every later withdrawal for life.", ], },
       { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Airtm, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
       { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
        
@@ -1262,19 +1266,54 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   forum: {
     title: "Forum",
     body: [
-      "Our community forum is not open yet. Until it launches, the fastest way to reach the TapOne team is the Help option inside your account — sign in, open Help, and send your message. To chat with other members, open Live Chat at the top of Help.",
+      "TapOne members help each other every day — which surveys credit fast, which games are worth your time, and how withdrawals work in your country. This page explains where that conversation happens and how to join it.",
+    ],
+    sections: [
+      { heading: "Live Chat — talk with members", body: [
+        "Sign in, open Help, and tap Live Chat at the top. It is a shared room where members ask questions, share tips and celebrate withdrawals together. Be kind, keep it clean, and never share your password, payment details or Offer Token with anyone in chat — the TapOne team will never ask for them there.",
+      ] },
+      { heading: "Help — talk with the TapOne team", body: [
+        "For anything about your own account — a missing credit, a withdrawal question, a blocked offer — use Help inside your account. Send your message with a screenshot and your Offer Token (it is in your Profile), and the team replies to your email.",
+        "No account yet? Use the Support link in the footer of this page — anyone can write to us there, no sign-in needed.",
+      ] },
+      { heading: "Community rules", body: [
+        "One person, one account. No spam, no referral links in chat, no fake screenshots, and no asking other members for money. Members who break these rules can be removed from chat or blocked, so the room stays useful for everyone.",
+      ] },
     ],
   },
   testimonials: {
     title: "Testimonials",
     body: [
-      "Member stories will appear here as TapOne members share them. TapOne launched on 19 November 2026, so this page is just getting started.",
+      "We do not publish made-up reviews. TapOne launched on 19 November 2026, and real member stories will appear here only when members share them with us and agree to be named. Until then, this page explains how proof works on TapOne — and how you can share yours.",
+    ],
+    sections: [
+      { heading: "Proof Rewards — get rewarded for real proof", body: [
+        "Inside your account, the Redeem Code section has Proof Rewards: follow TapOne on Facebook, or leave an honest review of TapOne on Trustpilot, then send a screenshot as proof. The team checks every screenshot by hand, and approved proof is rewarded straight into your balance.",
+        "Only honest reviews count. Write what your real experience was — good or bad. Fake, copied or paid-for praise is rejected, because trust is worth more than a star rating.",
+      ] },
+      { heading: "How to share your story", body: [
+        "Received your first withdrawal? Send us a message through Help inside your account with a screenshot of the payment and one or two lines about your experience. If we publish it here, we will use only your username and country — never your email or payment details — and only with your permission.",
+      ] },
+      { heading: "Check us yourself", body: [
+        "You do not have to take our word for anything: the Live Cashout section shows recent real withdrawals, the minimum withdrawal is $5, and every earning lands in your balance where you can see it in History before you ever cash out.",
+      ] },
     ],
   },
   careers: {
     title: "Careers",
     body: [
-      "There are no open roles at TapOne right now. When a position opens it will be posted on this page.",
+      "TapOne is a small, founder-run team, and there are no open jobs right now. This page is honest about that — and about the kind of people we will look for when roles open.",
+    ],
+    sections: [
+      { heading: "No open roles today", body: [
+        "We are not hiring at the moment, and we never charge anyone a fee to apply for a job. If someone offers you a TapOne job for money, it is not us — report it through Support.",
+      ] },
+      { heading: "Roles we expect to open first", body: [
+        "As TapOne grows, the first roles will be a logo and brand designer, a video editor for short social videos, and support help for member messages. Good work, honesty with members, and fast replies matter more to us than a long CV.",
+      ] },
+      { heading: "Introduce yourself anyway", body: [
+        "If you design logos or edit videos and want to be considered when a role opens, write to info@tapone.store with two or three samples of your real work. We read every message, and we will reply when there is a real opening that fits.",
+      ] },
     ],
   },
   contact: {
@@ -1659,10 +1698,18 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     return <div className="min-h-screen bg-white" aria-label="Loading" />;
   }
   if (hashWord !== "" && hashWord === adminRouteWord) {
-    return <Admin />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
+        <Admin />
+      </Suspense>
+    );
   }
   if (hashWord !== "" && hashWord === panelRouteWord) {
-    return <PromoterPanel />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
+        <PromoterPanel />
+      </Suspense>
+    );
   }
 
   if (hash.startsWith("#/app")) {

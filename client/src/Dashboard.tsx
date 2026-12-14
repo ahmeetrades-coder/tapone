@@ -1947,6 +1947,26 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
   );
 }
 
+// Error retry (owner order 2026-12-14): when loading fails (slow
+// net, server hiccup) the section must say so and offer a Try again
+// button — never look empty as if there is no data.
+function ErrorRetry({ message, onRetry, fetching }: { message: string; onRetry: () => void; fetching?: boolean }) {
+  const t = useT();
+  return (
+    <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+      <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(message)}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={fetching}
+        className="mt-4 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+      >
+        {fetching ? t("Trying again…") : t("Try again")}
+      </button>
+    </div>
+  );
+}
+
 function ContentSection({
   token,
   section,
@@ -2021,6 +2041,8 @@ function ContentSection({
       </div>
       {loading ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+      ) : query.isError ? (
+        <ErrorRetry message="This could not be loaded just now." onRetry={() => void query.refetch()} fetching={query.isFetching} />
       ) : allItems.length > 0 ? (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
           {allItems.map((item) => (
@@ -4272,6 +4294,8 @@ function GamesSection({ token }: { token: string }) {
 
       {query.isPending || feedQuery.isPending ? (
         <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading games…")}</p>
+      ) : (query.isError || feedQuery.isError) && entries.length === 0 ? (
+        <ErrorRetry message="Games could not be loaded just now." onRetry={() => { void query.refetch(); void feedQuery.refetch(); }} fetching={query.isFetching || feedQuery.isFetching} />
       ) : entries.length === 0 ? (
         <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{Icons.game("h-10 w-10")}</span>
@@ -4727,6 +4751,8 @@ function HistoryTab({ token }: { token: string }) {
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
+      ) : history.isError && entries.length === 0 ? (
+        <ErrorRetry message="History could not be loaded just now." onRetry={() => void history.refetch()} fetching={history.isFetching} />
       ) : entries.length > 0 ? (
         <div className="mt-5 space-y-5">
           {groups.map((g) => (
@@ -4962,6 +4988,16 @@ function ContestBoardRow({
   );
 }
 
+function ContestRules({ text }: { text: string }) {
+  const t = useT();
+  return (
+    <section className="mb-4 rounded-2xl bg-[var(--surface)] px-4 py-3 shadow-md ring-1 ring-[var(--border)]" aria-label={t("How it works")}>
+      <h2 className="font-display text-sm font-extrabold text-[var(--brand)]">{t("How it works")}</h2>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{t(text)}</p>
+    </section>
+  );
+}
+
 function DailyContestTab({ token, user }: { token: string; user: User }) {
   const t = useT();
   const tf = useTf();
@@ -4993,6 +5029,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Daily Contest" />
       ) : (
         <>
+          <ContestRules text="Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC." />
           <ContestBanner totalCents={d.totalCents} period="DAILY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
@@ -5094,6 +5131,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Affiliate Contest" />
       ) : (
         <>
+          <ContestRules text="Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC." />
           <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
@@ -5618,6 +5656,8 @@ function AffiliateTab({ token }: { token: string }) {
         </p>
         {aff.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        ) : aff.isError ? (
+          <ErrorRetry message="Your referrals could not be loaded just now." onRetry={() => void aff.refetch()} fetching={aff.isFetching} />
         ) : aff.data && aff.data.referrals.length > 0 ? (
           <>
             <ul className="mt-3 space-y-3">
@@ -6082,7 +6122,8 @@ function ProfileTab({
 
         <dl className="mt-6 divide-y divide-[rgba(255,255,255,0.9)]">
           {rows.map(([label, value]) => (
-            <div key={label} className="flex items-center justify-between gap-4 py-3">
+            <div key={label}>
+            <div className="flex items-center justify-between gap-4 py-3">
               <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
                 <span className="shrink-0 text-base leading-none" aria-hidden="true">{rowIcons[label]}</span>
                 {t(label)}
@@ -6111,6 +6152,12 @@ function ProfileTab({
                   value
                 )}
               </dd>
+            </div>
+            {label === "Offer Token" && (
+              <p className="pb-3 text-xs leading-relaxed text-[var(--dim)]">
+                {t("This is your unique ID — offers and surveys use it to credit earnings to your account.")}
+              </p>
+            )}
             </div>
           ))}
           {/* Language (owner order 2026-11-30): the dropdown

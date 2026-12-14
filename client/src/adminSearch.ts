@@ -28,7 +28,6 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Overview", keywords: "home dashboard totals stats users earnings", tab: "overview" },
   { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
   { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password", tab: "promoter-panels" },
-  { label: "Challenge Stats", keywords: "challenge leaderboard standings stats", tab: "stats" },
   { label: "Click Ads", keywords: "click ads popunder smartlink adsterra per user clicks earnings", tab: "click-ads" },
   { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
   { label: "Withdraw Methods", keywords: "withdraw payment easypaisa jazzcash paypal binance methods logo", tab: "methods" },
@@ -47,7 +46,6 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Redeem Codes", keywords: "redeem code coupon social links facebook trustpilot proof", tab: "redeem" },
   { label: "Proof Rewards", keywords: "proof rewards facebook follow trustpilot review approve", tab: "proof" },
   { label: "Face verification", keywords: "face verification scan withdraw approve photos", tab: "face" },
-  { label: "GitHub & Deploy", keywords: "github deploy push files commands host fadehost", tab: "deploy" },
 
   // ---- Overview ----
   { label: "Daily Contest", keywords: "overview daily contest standings pool", tab: "overview", anchor: "ov-daily-contest" },
@@ -94,7 +92,6 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Sign-in page games", keywords: "settings sign-in page games carousel picker", tab: "settings", anchor: "set-many-ways" },
   { label: "Earnings per level ($)", keywords: "settings levels earnings per level", tab: "settings", anchor: "set-per-level" },
   { label: "Levels & Title Rewards", keywords: "settings levels titles rewards", tab: "settings", anchor: "set-levels" },
-  { label: "Postback secret", keywords: "settings postback secret security", tab: "settings", anchor: "set-secret" },
   { label: "TheoremReach secret", keywords: "settings theoremreach secret api key", tab: "settings", anchor: "set-tr-secret" },
   { label: "PubScale secret", keywords: "settings pubscale secret key s2s", tab: "settings", anchor: "set-ps-secret" },
   { label: "GemiAd secret key", keywords: "settings gemiad secret key games api", tab: "settings", anchor: "set-gm-secret" },
