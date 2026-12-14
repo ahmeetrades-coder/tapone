@@ -6846,14 +6846,10 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 // on the button tap (the client injects the pop-under script
 // only on that tap and removes it when the click finishes).
 //
-// LIMIT: at most 20 COMPLETED clicks per IP per rolling 1-hour
-// window — counted by IP, not account, so the same WiFi/IP shares
-// the same 20 even across accounts (deliberate, owner-confirmed).
-// Only credited clicks count. The IP comes from the standalone
-// server's request (forwarded headers / socket address, threaded
-// through ctx.clientIp in server.ts); when no IP is available the
-// bucket falls back to the account, so the cap still applies
-// per user instead of locking everyone into one shared bucket.
+// LIMIT (owner order 2026-12-14): at most 10 COMPLETED clicks
+// per user per rolling 24-hour window — counted by account, so
+// each user gets their own 10 ads a day. Only credited clicks
+// count. The IP is still recorded on each click for audit.
 //
 // Money is SUB-CENT: at the default $0.002 gross the user share
 // is $0.001 per click, which cannot live in integer balance
@@ -6874,9 +6870,10 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 // click, and the user clicks again for a fresh one.
 const CLICK_ADS_USER_SHARE_PCT = 50;
 const CLICK_ADS_MIN_SECONDS = 10;
-// Hourly cap (owner order 2026-12-12): at most this many
-// completed Click Ads clicks per IP per rolling 1-hour window.
-const CLICK_ADS_PER_IP_PER_HOUR = 20;
+// Daily cap (owner order 2026-12-14): at most this many
+// completed Click Ads clicks per user per rolling 24 hours.
+const CLICK_ADS_PER_USER_PER_DAY = 10;
+const CLICK_ADS_WINDOW_MS = 24 * 3_600_000;
 
 function clickAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   const n = settingInt(settings, "click_ads_gross_millicents");
@@ -6890,7 +6887,7 @@ function clickAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   return Number.isFinite(n) && n >= 0 ? n : 200;
 }
 
-// The connection IP for the hourly cap, threaded through ctx by
+// The connection IP recorded on each click, threaded through ctx by
 // the standalone server (server.ts reads the forwarded headers /
 // socket address). Falls back to a per-account bucket when the
 // runtime provides no IP, so the cap degrades to per-user rather
@@ -6925,34 +6922,34 @@ async function clickAdsTotals(
   };
 }
 
-// Hourly IP cap (owner order 2026-12-12): at most
-// CLICK_ADS_PER_IP_PER_HOUR completed clicks per IP per rolling
-// 1-hour window. Only CREDITED clicks count — a pending or
-// rejected session does not use a slot. Returns how many the IP
-// still has this hour and, when none are left, the moment the
-// next slot frees up (oldest credited click in the window + 1
-// hour).
-async function getClickAdsHourlyUsage(
+// Daily user cap (owner order 2026-12-14): at most
+// CLICK_ADS_PER_USER_PER_DAY completed clicks per user per
+// rolling 24-hour window. Only CREDITED clicks count — a
+// pending or rejected session does not use a slot. Returns how
+// many the user still has today and, when none are left, the
+// moment the next slot frees up (oldest credited click in the
+// window + 24 hours).
+async function getClickAdsDailyUsage(
   db: DB,
-  ip: string,
+  userId: number,
 ): Promise<{ remaining: number; resetAtMs: number | null }> {
-  const windowStart = new Date(Date.now() - 3_600_000);
+  const windowStart = new Date(Date.now() - CLICK_ADS_WINDOW_MS);
   const rows = await db
     .select({ creditedAt: schema.clickAdClicks.creditedAt })
     .from(schema.clickAdClicks)
     .where(
       and(
-        eq(schema.clickAdClicks.ip, ip),
+        eq(schema.clickAdClicks.userId, userId),
         eq(schema.clickAdClicks.status, "credited"),
         gte(schema.clickAdClicks.creditedAt, windowStart),
       ),
     )
     .orderBy(asc(schema.clickAdClicks.creditedAt));
   const count = rows.length;
-  const remaining = Math.max(0, CLICK_ADS_PER_IP_PER_HOUR - count);
+  const remaining = Math.max(0, CLICK_ADS_PER_USER_PER_DAY - count);
   const resetAtMs =
     remaining === 0 && rows[0]?.creditedAt
-      ? rows[0].creditedAt.getTime() + 3_600_000
+      ? rows[0].creditedAt.getTime() + CLICK_ADS_WINDOW_MS
       : null;
   return { remaining, resetAtMs };
 }
@@ -8219,7 +8216,7 @@ export const Actions = {
 
   getClickAdsStatus: defineAction({
     description:
-      "Click Ads hourly IP limit (owner order 2026-12-12): how many completed clicks this connection's IP still has this hour and when the next one frees up. No session is minted — the client calls this when the section opens, after each completion, and when the timer expires.",
+      "Click Ads daily user limit (owner order 2026-12-14): how many completed clicks this user still has in the rolling 24 hours and when the next one frees up. No session is minted — the client calls this when the section opens, after each completion, and when the timer expires.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       remaining: z.number(),
@@ -8228,13 +8225,13 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      return getClickAdsHourlyUsage(db, clickAdsIpFromCtx(ctx, user.id));
+      return getClickAdsDailyUsage(db, user.id);
     },
   }),
 
   startClickAd: defineAction({
     description:
-      "Click Ads: mints a pending click session for the signed-in user when they tap Click Ad (the client fires the preloaded Adsterra pop-under directly from the tap and runs this mint in parallel, never awaiting it before the ad opens). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the hourly limit state when this IP has already completed 20 clicks this hour — no session is minted then, so no 21st click can start.",
+      "Click Ads: mints a pending click session for the signed-in user when they tap Click Ad (the client fires the preloaded Adsterra pop-under directly from the tap and runs this mint in parallel, never awaiting it before the ad opens). Returns available:false when rewards are off in Admin — the client shows 'No ads right now' instead of an error. Also returns available:false with the daily limit state when this user has already completed 10 clicks in 24 hours — no session is minted then, so no 11th click can start.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       available: z.boolean(),
@@ -8253,7 +8250,7 @@ export const Actions = {
       const userMillicents = Math.floor((gross * CLICK_ADS_USER_SHARE_PCT) / 100);
       const totals = await clickAdsTotals(db, user.id);
       const ip = clickAdsIpFromCtx(ctx, user.id);
-      const usage = await getClickAdsHourlyUsage(db, ip);
+      const usage = await getClickAdsDailyUsage(db, user.id);
       const unavailable = {
         available: false as const,
         sessionId: "",
@@ -8266,7 +8263,7 @@ export const Actions = {
       // Rewards off in Admin (gross 0) or a zero user share: no
       // session is minted, so nothing can be earned by mistake.
       if (gross <= 0 || userMillicents <= 0) return unavailable;
-      // Hourly IP cap reached: no session is minted, so the 21st
+      // Daily user cap reached: no session is minted, so the 11th
       // click cannot start at all.
       if (usage.remaining <= 0) return unavailable;
       const sessionId = `ca_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
@@ -8303,8 +8300,8 @@ export const Actions = {
       // True when the user came back before 10 seconds — the
       // click is rejected, nothing was credited.
       tooEarly: z.boolean(),
-      // True when the completion was refused by the hourly IP cap
-      // (20 completed clicks from this IP this hour) — nothing
+      // True when the completion was refused by the daily user
+      // cap (10 completed clicks in 24 hours) — nothing
       // was credited. The client shows the limit/timer state.
       limitReached: z.boolean(),
       creditedCents: z.number(),
@@ -8324,10 +8321,7 @@ export const Actions = {
         creditedCents: number;
       }) => {
         const t = await clickAdsTotals(db, user.id);
-        const usage = await getClickAdsHourlyUsage(
-          db,
-          clickAdsIpFromCtx(ctx, user.id),
-        );
+        const usage = await getClickAdsDailyUsage(db, user.id);
         return {
           ...flags,
           clicksCompleted: t.clicksCompleted,
@@ -8382,12 +8376,11 @@ export const Actions = {
           creditedCents: 0,
         });
       }
-      // Hourly IP cap, re-checked before crediting (defense in
+      // Daily user cap, re-checked before crediting (defense in
       // depth): pending sessions do not reduce `remaining`, so
-      // several sessions minted while 1 slot was left (e.g. two
-      // accounts on one WiFi) could otherwise all complete. The
-      // cap is counted on the IP the click STARTED from.
-      const usage = await getClickAdsHourlyUsage(db, session.ip);
+      // several sessions minted while 1 slot was left could
+      // otherwise all complete.
+      const usage = await getClickAdsDailyUsage(db, user.id);
       if (usage.remaining <= 0) {
         await db
           .update(schema.clickAdClicks)

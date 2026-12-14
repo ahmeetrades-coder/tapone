@@ -235,8 +235,8 @@ function makeCtx(clientIp: string | null = null): Ctx {
   };
   return {
     slug: "tapone-3",
-    // Click Ads hourly cap is counted by IP (owner order
-    // 2026-12-12): the request IP rides on ctx for the actions.
+    // Click Ads records the request IP on each click (audit):
+    // it rides on ctx for the actions.
     clientIp,
     invocationId: globalThis.crypto.randomUUID(),
     spaceDir: process.cwd(),
@@ -424,9 +424,8 @@ async function handleRequest(
         );
       }
       try {
-        // Click Ads counts its hourly cap by IP: forwarded
-        // headers first (the host proxy sets them), then the
-        // socket address.
+        // Request IP for Click Ads audit: forwarded headers
+        // first (the host proxy sets them), then socket address.
         const forwardedFor = req.headers
           .get("x-forwarded-for")
           ?.split(",")[0]
