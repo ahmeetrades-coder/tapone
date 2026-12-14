@@ -6013,6 +6013,47 @@ function manyWaysCatalogFrom(settings: Record<string, string>): ManyWaysCatalogG
   return parseManyWaysCatalog(settings["many_ways_catalog_json"]);
 }
 
+// Permanent saved games (owner order 2026-12-14): these stay in BOTH
+// Admin pickers forever, even if their offerwall is removed. Removing
+// a game from Top-3/Top-7 picks never deletes it here. Prices are the
+// exact amounts on the owner's PubScale wall / current live picks.
+const PERMANENT_GAMES: ManyWaysCatalogGame[] = [
+  ["Free My Cat",3660,"https://play-lh.googleusercontent.com/bZiroAvqInw8o73II9vEIjNsbbaACaDp0Q9f0Tl54ejkxExT0yqdcZhjkyTeqW4FJlDyc485ZiczQxk2Urh1Gw=w512-h512"],
+  ["Clumsy Arrow",1970,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ff/72/22/ff72221b-ddb6-2ce8-c47e-4f31f358970c/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["Match Duel: Fruit",7640,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/5c/9f/b4/5c9fb4cf-1695-4cac-c47a-d265bcb82797/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg"],
+  ["Grab A Toy",17400,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/44/8b/c0/448bc008-1e98-3928-07e9-3db35bf81870/AppIcon-0-0-1x_U007emarketing-0-7-0-85-220.png/512x512bb.jpg"],
+  ["Monopoly Go!",15000,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/68/49/c4/6849c467-92ce-7ef6-1adf-69bf7498c8e9/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["Tiktok install",200,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/7e/8b/cb/7e8bcba5-8ac4-49f1-9935-652ef16899e1/TikTok_AppIcon26-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg"],
+  ["Warpath: Ace",8500,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/0b/6d/01/0b6d019e-66d4-8c1e-924a-bb2ce397a586/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg"],
+  ["Cat Smash: Home Wreaker",3420,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/5c/df/e6/5cdfe62f-404d-40a7-b9f5-b30fa4552165/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["Boom Forts",8017,"https://play-lh.googleusercontent.com/7Aa2DO1CHxFzAQ0ZU3-NQXyPAK_hTRl3Uei2SEjJkzWsrxsz_b1LfKsOH3rntUS3Yi3H9YfRape5BQ3IRMCwpw=w512-h512"],
+  ["Hole Pool: All People",1012,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/c8/4d/eb/c84deb11-7d32-ea61-e0d5-b477d47c8fe1/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["Rise of Kingdoms",29419,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/d6/d6/00/d6d600a7-86a5-65bb-7816-a83af02b324a/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["MONOPOLY GO!",11902,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/68/49/c4/6849c467-92ce-7ef6-1adf-69bf7498c8e9/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["BEAST GO",12228,"https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/a0/d0/e1/a0d0e1e9-0bcc-e1ef-762a-b9c8a8d1f680/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg"],
+  ["Egg Defense",3764,"https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/51/e6/80/51e680e8-f4c2-a9bd-3f3e-3e6a8ea812ed/AppIcon-1x_U007emarketing-0-8-0-85-220-0.png/512x512bb.jpg"],
+].map(([title,payoutCents,imageUrl])=>({key:`permanent:${title}`,offerId:null,provider:"PubScale",title:title as string,imageUrl:imageUrl as string,payoutCents:payoutCents as number,priceCountry:null,countries:[],prices:{}}));
+
+// Merge permanent games + the owner's current picks (exact snapshots)
+// into the persisted catalogue. Idempotent; never touches picks, so
+// the sign-in page is unchanged until the owner chooses differently.
+async function ensurePermanentGames(db: DB): Promise<ManyWaysCatalogGame[]> {
+  const settings = await getSettings(db);
+  const catalog = manyWaysCatalogFrom(settings);
+  const byKey = new Map(catalog.map(g=>[g.key,g]));
+  let changed=false;
+  for (const g of PERMANENT_GAMES) if(!byKey.has(g.key)){byKey.set(g.key,g);changed=true;}
+  const savedKeys=new Set<string>(JSON.parse(settings["saved_game_keys_json"]??"[]"));
+  for (const pick of [...manyWaysGamesFrom(settings),...topSignInGamesFrom(settings)]){
+    if(!savedKeys.has(pick.key)){savedKeys.add(pick.key);changed=true;}
+    if(!byKey.has(pick.key)){byKey.set(pick.key,{...pick,countries:[],prices:{}});changed=true;}
+  }
+  if(changed) await saveSetting(db,"saved_game_keys_json",JSON.stringify([...savedKeys]));
+  const merged=[...PERMANENT_GAMES.map(g=>byKey.get(g.key)!),...[...byKey.values()].filter(g=>!g.key.startsWith("permanent:"))];
+  if(changed) await saveSetting(db,"many_ways_catalog_json",JSON.stringify(merged));
+  return merged;
+}
+
 function manyWaysCatalogCursorFrom(settings: Record<string, string>): number {
   const n = Number.parseInt(settings["many_ways_catalog_cursor"] ?? "", 10);
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -6332,7 +6373,8 @@ async function manyWaysPruneCatalog(
   );
   const settings = await getSettings(db);
   const catalog = parseManyWaysCatalog(settings[catalogKey]);
-  const kept = catalog.filter((g) => liveProviders.has(g.provider));
+  const savedKeys = new Set<string>(JSON.parse(settings["saved_game_keys_json"] ?? "[]"));
+  const kept = catalog.filter((g) => g.key.startsWith("permanent:") || savedKeys.has(g.key) || liveProviders.has(g.provider));
   if (kept.length !== catalog.length)
     await saveSetting(db, catalogKey, JSON.stringify(kept));
 }
@@ -11888,7 +11930,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireAdmin(ctx, args.adminToken);
       const settings = await getSettings(db);
-      let catalog = manyWaysCatalogFrom(settings);
+      let catalog = await ensurePermanentGames(db);
       if (catalog.length === 0) {
         catalog = await manyWaysSeedCatalog(db, settings);
       } else {
@@ -11981,7 +12023,7 @@ export const Actions = {
       void manyWaysRefreshTheoremReachInventory(db);
       manyWaysStartSweepTimer(db);
       const fresh = await getSettings(db);
-      const gameCatalog = manyWaysCatalogFrom(fresh);
+      const gameCatalog = manyWaysCatalogFrom(fresh).filter((g) => !g.key.startsWith("permanent:"));
       const surveyCatalog = parseManyWaysCatalog(fresh["surveys_catalog_json"]);
       // TheoremReach per-country aggregates (one row per country —
       // counts + user-share totals only, never individual surveys).
