@@ -199,11 +199,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "Affiliate muqabla inaam",
     Withdrawal: "Withdrawal",
     // ---- contests ----
-    "How it works": "Ye kaise kaam karta hai",
-    "Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC.":
-      "Aaj sab se zyada kamayein aur jeetein. Top 30 kamane walon ko inaam bantta hai. Saari kamai gini jati hai — offers, surveys, games, invites aur bonuses. Din raat 12 baje UTC par khatam hote hi inaam winners ke balance mein khud aa jata hai.",
-    "Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC.":
-      "Doston ko bulayein aur jeetein. Is hafte valid invites ke hisaab se top 30 ko inaam bantta hai. Invite sirf tab gina jayega jab aap ke dost ki pehli withdrawal approve ho jaye — sirf signup ginna nahi. Hafta Peer 00:00 UTC par khatam hote hi inaam winners ke balance mein khud aa jata hai.",
     "This is your unique ID — offers and surveys use it to credit earnings to your account.":
       "Ye aap ki apni pehchan hai — offers aur surveys isi se kamai aap ke account mein dalte hain.",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
@@ -652,11 +647,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता इनाम",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "How it works": "यह कैसे काम करता है",
-    "Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC.":
-      "आज सबसे ज़्यादा कमाएँ और जीतें। शीर्ष 30 कमाने वालों में इनाम बँटता है। सारी कमाई गिनी जाती है — ऑफर, सर्वे, गेम्स, इन्वाइट और बोनस। दिन आधी रात UTC पर समाप्त होते ही इनाम विजेताओं के बैलेंस में अपने आप आ जाता है।",
-    "Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC.":
-      "दोस्तों को बुलाएँ और जीतें। इस सप्ताह मान्य इन्वाइट के हिसाब से शीर्ष 30 में इनाम बँटता है। इन्वाइट तभी गिना जाएगा जब आपके दोस्त की पहली निकासी स्वीकृत हो जाए — सिर्फ़ साइनअप गिनती नहीं। सप्ताह सोमवार 00:00 UTC पर समाप्त होते ही इनाम विजेताओं के बैलेंस में अपने आप आ जाता है।",
     "This is your unique ID — offers and surveys use it to credit earnings to your account.":
       "यह आपकी अपनी पहचान है — ऑफर और सर्वे इसी से कमाई आपके खाते में डालते हैं।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
@@ -1105,11 +1095,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता पुरस्कार",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "How it works": "यो कसरी काम गर्छ",
-    "Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC.":
-      "आज सबैभन्दा बढी कमाउनुहोस् र जित्नुहोस्। शीर्ष ३० कमाउनेहरूमा पुरस्कार बाँडिन्छ। सबै कमाइ गनिन्छ — अफर, सर्वे, खेल, निम्तो र बोनस। दिन मध्यरात UTC मा सकिनेबित्तिकै पुरस्कार विजेताहरूको ब्यालेन्समा आफैं आउँछ।",
-    "Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC.":
-      "साथीहरूलाई बोलाउनुहोस् र जित्नुहोस्। यस हप्ता मान्य निम्तोअनुसार शीर्ष ३० मा पुरस्कार बाँडिन्छ। निम्तो तब मात्र गनिन्छ जब तपाईंको साथीको पहिलो निकासी स्वीकृत हुन्छ — साइनअप मात्र गनिँदैन। हप्ता सोमबार ००:०० UTC मा सकिनेबित्तिकै पुरस्कार विजेताहरूको ब्यालेन्समा आफैं आउँछ।",
     "This is your unique ID — offers and surveys use it to credit earnings to your account.":
       "यो तपाईंको आफ्नै पहिचान हो — अफर र सर्वेले यसैबाट कमाइ तपाईंको खातामा हाल्छन्।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
@@ -1558,11 +1543,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "অ্যাফিলিয়েট প্রতিযোগিতা পুরস্কার",
     Withdrawal: "উত্তোলন",
     // ---- contests ----
-    "How it works": "এটি কীভাবে কাজ করে",
-    "Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC.":
-      "আজ সবচেয়ে বেশি আয় করুন আর জিতুন। শীর্ষ ৩০ আয়কারীর মধ্যে পুরস্কার ভাগ হয়। সব আয় গণনা করা হয় — অফার, সার্ভে, গেমস, আমন্ত্রণ ও বোনাস। দিন মধ্যরাত UTC-তে শেষ হলেই পুরস্কার বিজয়ীদের ব্যালেন্সে নিজে নিজে চলে আসে।",
-    "Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC.":
-      "বন্ধুদের আমন্ত্রণ জানান আর জিতুন। এই সপ্তাহে বৈধ আমন্ত্রণের ভিত্তিতে শীর্ষ ৩০-এর মধ্যে পুরস্কার ভাগ হয়। আমন্ত্রণ তখনই গণনা করা হবে যখন আপনার বন্ধুর প্রথম উত্তোলন অনুমোদিত হবে — শুধু সাইনআপ গণনা হবে না। সপ্তাহ সোমবার ০০:০০ UTC-তে শেষ হলেই পুরস্কার বিজয়ীদের ব্যালেন্সে নিজে নিজে চলে আসে।",
     "This is your unique ID — offers and surveys use it to credit earnings to your account.":
       "এটি আপনার নিজের পরিচয় — অফার ও সার্ভে এটি দিয়েই আয় আপনার অ্যাকাউন্টে জমা করে।",
     "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":

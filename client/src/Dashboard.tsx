@@ -4988,16 +4988,6 @@ function ContestBoardRow({
   );
 }
 
-function ContestRules({ text }: { text: string }) {
-  const t = useT();
-  return (
-    <section className="mb-4 rounded-2xl bg-[var(--surface)] px-4 py-3 shadow-md ring-1 ring-[var(--border)]" aria-label={t("How it works")}>
-      <h2 className="font-display text-sm font-extrabold text-[var(--brand)]">{t("How it works")}</h2>
-      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{t(text)}</p>
-    </section>
-  );
-}
-
 function DailyContestTab({ token, user }: { token: string; user: User }) {
   const t = useT();
   const tf = useTf();
@@ -5029,7 +5019,6 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Daily Contest" />
       ) : (
         <>
-          <ContestRules text="Earn the most today to win. The top 30 earners share the prize pool. All earnings count — offers, surveys, games, invites and bonuses. Prizes are paid automatically to the winners' balances when the day ends at midnight UTC." />
           <ContestBanner totalCents={d.totalCents} period="DAILY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
@@ -5131,7 +5120,6 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Affiliate Contest" />
       ) : (
         <>
-          <ContestRules text="Invite friends to win. The top 30 by valid invites this week share the prize pool. An invite counts only when your friend's first withdrawal is approved — signups alone do not count. Prizes are paid automatically to the winners' balances when the week ends on Monday 00:00 UTC." />
           <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
