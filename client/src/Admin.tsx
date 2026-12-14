@@ -4106,8 +4106,8 @@ function ClickAdsAdminTab({ token }: { token: string }) {
         they earned from Click Ads. Each completed click pays the
         user 50% of the gross value set in Settings → Money
         (default $0.002 gross, $0.001 to the user), the user must
-        stay on the ad for 10 seconds, and at most 20 completed
-        clicks per IP per hour count. Earnings add up in
+        stay on the ad for 10 seconds, and at most 10 completed
+        clicks per user per 24 hours count. Earnings add up in
         thousandths of a cent and whole cents reach the balance
         once they total $0.01.
       </p>
