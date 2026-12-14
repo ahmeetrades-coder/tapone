@@ -4093,11 +4093,28 @@ function StatsTab({ token }: { token: string }) {
 // into the user's balance. Users with no completed click do not
 // appear.
 function ClickAdsAdminTab({ token }: { token: string }) {
+  const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ["admin-click-ads", token],
     queryFn: () => api.adminListClickAds({ adminToken: token }),
   });
   const totals = q.data?.totals;
+  const [verifyCode, setVerifyCode] = useState<string | null>(null);
+  const [adCode, setAdCode] = useState<string | null>(null);
+  const [codeMsg, setCodeMsg] = useState<string | null>(null);
+  const saveCodes = useMutation({
+    mutationFn: () => api.adminUpdateClickAdsCodes({
+      adminToken: token,
+      verifyCode: verifyCode ?? q.data?.verifyCode ?? "",
+      adCode: adCode ?? q.data?.adCode ?? "",
+    }),
+    onSuccess: () => {
+      setCodeMsg("Saved. New code is live now — no redeploy needed.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-click-ads", token] });
+    },
+    onError: (e) => setCodeMsg(e.message),
+  });
+  const codeFieldCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-xs outline-none focus:border-[var(--brand)]";
   return (
     <div>
       <h1 className="font-display text-2xl font-bold">Click Ads</h1>
@@ -4111,6 +4128,16 @@ function ClickAdsAdminTab({ token }: { token: string }) {
         thousandths of a cent and whole cents reach the balance
         once they total $0.01.
       </p>
+      <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+        <h2 className="font-display text-lg font-bold">Ad network codes</h2>
+        <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Empty ad code = no ads.</p>
+        <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-verify-code">Website verify code (HTML)</label>
+        <textarea id="click-ads-verify-code" rows={3} className={codeFieldCls} value={verifyCode ?? q.data?.verifyCode ?? ""} onChange={(e) => setVerifyCode(e.target.value)} placeholder='<meta name="..." content="...">' />
+        <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-ad-code">Click Ads ad code (script)</label>
+        <textarea id="click-ads-ad-code" rows={3} className={codeFieldCls} value={adCode ?? q.data?.adCode ?? ""} onChange={(e) => setAdCode(e.target.value)} placeholder='<script src="https://..."></script>' />
+        <button type="button" disabled={saveCodes.isPending} onClick={() => saveCodes.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save codes</button>
+        {codeMsg && <p className="mt-2 text-sm text-[var(--dim)]">{codeMsg}</p>}
+      </div>
       {totals && (
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[

@@ -2110,8 +2110,23 @@ function ContentSection({
 // clicks) has accumulated. No History rows (sub-cent rows would
 // confuse users into thinking each click pays $0.01).
 
-const CLICK_ADS_POPUNDER_SRC = "https://al5sm.com/tag.min.js";
-const CLICK_ADS_ZONE = "12486464";
+// Ad code from Admin -> Click Ads (owner 2026-12-14); default is
+// the current Monetag tag so ads keep working before any edit.
+const CLICK_ADS_DEFAULT_CODE =
+  '<script src="https://al5sm.com/tag.min.js" data-zone="12486464" data-cfasync="false" async></script>';
+let clickAdsCode = CLICK_ADS_DEFAULT_CODE;
+type ClickAdsConfig = { src: string; attrs: Record<string, string> } | null;
+function parseClickAdsCode(code: string): ClickAdsConfig {
+  const m = code.match(/<script\b([^>]*)>/i);
+  if (!m) return null;
+  const attrs: Record<string, string> = {};
+  for (const a of (m[1] ?? "").matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g))
+    if (a[1] && a[2] !== undefined) attrs[a[1].toLowerCase()] = a[2];
+  if (!attrs.src) return null;
+  try { new URL(attrs.src, location.href); } catch { return null; }
+  return { src: attrs.src, attrs };
+}
+let clickAdsConfig: ClickAdsConfig = parseClickAdsCode(clickAdsCode);
 const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
 const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
 const CLICK_ADS_OVERLAY_ATTR = "data-tapone-click-ads-overlay";
@@ -2153,13 +2168,12 @@ const CLICK_ADS_GATED_EVENTS = new Set<string>([
 // dedicated domain (derived from the script URL, so a domain
 // rotation that updates the URL updates this too) and the
 // advertiser-link host observed in its overlay layer.
-const CLICK_ADS_SCRIPT_HOSTS = [
-  new URL(CLICK_ADS_POPUNDER_SRC).hostname,
-  "255md.com",
-];
+let CLICK_ADS_SCRIPT_HOSTS: string[] = clickAdsConfig
+  ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
+  : [];
 // Placement key from the script URL path; the overlay link's href
 // carries it, which identifies the layer even if hosts rotate.
-const CLICK_ADS_PLACEMENT_KEY: string = CLICK_ADS_ZONE;
+let CLICK_ADS_PLACEMENT_KEY: string = clickAdsConfig?.attrs["data-zone"] ?? "";
 
 function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
@@ -2653,9 +2667,11 @@ function injectClickAdsScript() {
   clickAdsGateWindowUntilMs = Date.now() + 30000;
   const script = document.createElement("script");
   script.id = CLICK_ADS_SCRIPT_ID;
-  script.dataset.cfasync = "false";
-  script.dataset.zone = CLICK_ADS_ZONE;
-  script.src = CLICK_ADS_POPUNDER_SRC;
+  if (!clickAdsConfig) { clickAdsScriptStatus = "idle"; return; }
+  for (const [k, v] of Object.entries(clickAdsConfig.attrs))
+    if (k !== "src" && k !== "async") script.setAttribute(k, v);
+  if (!script.dataset.cfasync) script.dataset.cfasync = "false";
+  script.src = clickAdsConfig.src;
   script.async = true;
   script.onload = () => {
     clickAdsScriptStatus = "ready";
@@ -2682,8 +2698,23 @@ function injectClickAdsScript() {
 // it, so normal site interaction is untouched). Only events the
 // section's allow handler approves reach the script; with no
 // section open, everything is blocked.
-export function ensureClickAdsArmed() {
+export function ensureClickAdsArmed(code?: string) {
   installClickAdsGate();
+  if (code !== undefined && code !== clickAdsCode) {
+    clickAdsCode = code;
+    clickAdsConfig = parseClickAdsCode(code);
+    CLICK_ADS_SCRIPT_HOSTS = clickAdsConfig
+      ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
+      : [];
+    CLICK_ADS_PLACEMENT_KEY = clickAdsConfig?.attrs["data-zone"] ?? "";
+    removeClickAdsScript();
+    sweepClickAdsOverlay();
+    clickAdsScriptStatus = "idle";
+    if (!clickAdsConfig) return; // empty code = no ads, clean
+    injectClickAdsScript();
+    return;
+  }
+  if (!clickAdsConfig) return;
   if (!clickAdsGuardInstalled) {
     clickAdsGuardInstalled = true;
     for (const type of CLICK_ADS_GUARDED_EVENTS)
@@ -2902,7 +2933,7 @@ function ClickAdsSection({ token }: { token: string }) {
   // caught in stress testing 2026-12-12): inject a fresh one on
   // every section open so the next tap always has a live script.
   useEffect(() => {
-    ensureClickAdsArmed();
+    if (status.data) ensureClickAdsArmed(status.data.adCode);
     // Re-arm only a READY script a tap already spent. A ready
     // unspent preload is used as-is (reloading it could delay
     // readiness on a slow connection), and a still-loading one
@@ -2935,7 +2966,7 @@ function ClickAdsSection({ token }: { token: string }) {
       clickAdsOverlayTapHandler = null;
       hideClickAdsOverlay();
     };
-  }, []);
+  }, [status.data?.adCode]);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["click-ads-stats", token] });
