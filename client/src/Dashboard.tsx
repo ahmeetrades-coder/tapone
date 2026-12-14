@@ -6141,11 +6141,6 @@ function ProfileTab({
                 )}
               </dd>
             </div>
-            {label === "Offer Token" && (
-              <p className="pb-3 text-xs leading-relaxed text-[var(--dim)]">
-                {t("This is your unique ID — offers and surveys use it to credit earnings to your account.")}
-              </p>
-            )}
             </div>
           ))}
           {/* Language (owner order 2026-11-30): the dropdown
