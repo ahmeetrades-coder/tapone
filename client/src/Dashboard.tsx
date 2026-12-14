@@ -2737,17 +2737,17 @@ function ClickAdsSection({ token }: { token: string }) {
     queryKey: ["click-ads-stats", token],
     queryFn: () => api.getClickAdsStats({ token }),
   });
-  // Hourly IP cap: how many completed clicks this IP still has
-  // this hour and when the next slot frees up. A separate
+  // Daily user cap: how many completed clicks this user still
+  // has today (rolling 24 hours) and when the next slot frees. A separate
   // lightweight call — startClickAd mints a pending session row,
   // so it must NOT be called just to read the count.
   const status = useQuery({
     queryKey: ["click-ads-status", token],
     queryFn: () => api.getClickAdsStatus({ token }),
   });
-  const clicksLeftThisHour = status.data?.remaining;
+  const clicksLeftToday = status.data?.remaining;
   const resetAtMs = status.data?.resetAtMs ?? null;
-  // Live 1-second tick for the hourly-limit countdown. Only runs
+  // Live 1-second tick for the daily-limit countdown. Only runs
   // while a reset is pending.
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -2756,8 +2756,8 @@ function ClickAdsSection({ token }: { token: string }) {
     return () => clearInterval(id);
   }, [resetAtMs]);
   const limitMsLeft = resetAtMs === null ? 0 : Math.max(0, resetAtMs - nowMs);
-  // When the countdown hits zero the hour has refreshed: refetch
-  // the status once (count back to 20).
+  // When the countdown hits zero a slot has refreshed: refetch
+  // the status once.
   const refetchedForRef = useRef<number | null>(null);
   useEffect(() => {
     if (
@@ -2816,7 +2816,7 @@ function ClickAdsSection({ token }: { token: string }) {
   // before they can re-fire the pop-under.
   const passedButtonEventsRef = useRef<Set<string>>(new Set());
   const clicksLeftRef = useRef<number | undefined>(undefined);
-  clicksLeftRef.current = clicksLeftThisHour;
+  clicksLeftRef.current = clicksLeftToday;
   const phaseRef = useRef<ClickAdsPhase>("entry");
   phaseRef.current = phase;
   const startClickRef = useRef<() => boolean>(() => false);
@@ -2825,7 +2825,7 @@ function ClickAdsSection({ token }: { token: string }) {
 
   // Guard decision for the armed pop-under script: only the Click
   // Ad button's own events may reach it, only in an allowed state
-  // (not while counting past the tap sequence, not at the hourly
+  // (not while counting past the tap sequence, not at the daily
   // limit, not when rewards are known off in Admin). The decision
   // is cached per event object: both the registration gate and
   // the bubble guard ask about the same event (in either order —
@@ -2946,7 +2946,7 @@ function ClickAdsSection({ token }: { token: string }) {
   // first (it may still be in flight if the user returned fast),
   // then the server decides — credited (10+ seconds away),
   // tooEarly (back sooner, no credit), or limitReached (the IP's
-  // 20 for this hour are used up). A refused/failed mint credits
+  // 10 for today are used up). A refused/failed mint credits
   // nothing and lands on the limit/empty/error state.
   const finishClick = async () => {
     const active = activeClickRef.current;
@@ -3127,7 +3127,7 @@ function ClickAdsSection({ token }: { token: string }) {
     }
     if (activeClickRef.current || (phase === "waiting" && !healedStale))
       return false;
-    if (clicksLeftThisHour === 0) return false;
+    if (clicksLeftToday === 0) return false;
     setError(null);
     if (stats.data !== undefined && perClickMillicents <= 0) {
       // Rewards off in Admin: no pop-under (guard blocks it too),
@@ -3216,16 +3216,16 @@ function ClickAdsSection({ token }: { token: string }) {
       <p className="mt-1 text-[15px] font-semibold leading-relaxed text-[var(--text)]">
         {t("Stay on the ad for 10 seconds")}
       </p>
-      {/* Hourly IP cap: clicks left this hour, or the countdown
-          until the next 20 when the hour is used up. Ticks every
+      {/* Daily user cap: clicks left today, or the countdown
+          until refresh when the 10 are used up. Ticks every
           second while the timer runs. */}
-      {clicksLeftThisHour !== undefined && (
+      {clicksLeftToday !== undefined && (
         <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
-          {clicksLeftThisHour > 0
-            ? tf("{0} clicks left this hour", clicksLeftThisHour)
+          {clicksLeftToday > 0
+            ? tf("{0} clicks left today", clicksLeftToday)
             : resetAtMs !== null
               ? `⏳ ${t("Come back in")} ${formatCountdown(limitMsLeft)}`
-              : t("No clicks left this hour")}
+              : t("No clicks left today")}
         </p>
       )}
 
@@ -3261,7 +3261,7 @@ function ClickAdsSection({ token }: { token: string }) {
         data-tapone-click-ads-button=""
         onPointerDown={startClick}
         onClick={startClick}
-        disabled={clicksLeftThisHour === 0}
+        disabled={clicksLeftToday === 0}
         aria-disabled={phase === "waiting"}
         className={`mx-auto h-16 w-full max-w-[325px] rounded-full bg-[var(--brand)] font-display text-[23px] font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-40${phase === "waiting" ? " cursor-not-allowed opacity-40" : ""}`}
       >
