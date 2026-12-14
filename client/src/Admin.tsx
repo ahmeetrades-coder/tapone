@@ -6868,7 +6868,7 @@ function SettingsTab({ token }: { token: string }) {
         <GamePickerSection
           id="set-many-ways"
           title="Sign-in page games"
-          description="Pick any 7 Playtime games for the carousel on the sign-in page. The list covers every country (Android + iOS) — the price on each row is that game's own Playtime price, and the country next to it is where that price comes from. The 7 you pick show to everyone. New Playtime games appear here automatically. Saves with the rest of Settings below."
+          description="Pick any 7 games for the carousel on the sign-in page. The list covers every country (Android + iOS) — the price on each row is that game's own price, and the country next to it is where that price comes from. The 7 you pick show to everyone. New games appear here automatically. Saves with the rest of Settings below."
           max={7}
           picks={manyWaysPicks}
           setPicks={setManyWaysPicks}
@@ -7024,7 +7024,7 @@ function SettingsTab({ token }: { token: string }) {
           </div>
           <div className="mt-5">
             <label htmlFor="set-ps-pubkey" className="text-sm font-normal">
-              PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale games list in Playtime)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Playtime)</span>}
+              PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale games list in Games)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Games)</span>}
             </label>
             <input id="set-ps-pubkey" value={pubscalePubKey} onChange={(e) => setPubscalePubKey(e.target.value)} placeholder="Paste the Pub-Key from your PubScale dashboard (generated 7 Dec 2026)" className={fieldCls} />
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
@@ -7032,7 +7032,7 @@ function SettingsTab({ token }: { token: string }) {
               the Offers API, and it is never shown to users. This is a
               DIFFERENT key from the S2S secret key above: the Pub-Key
               fetches the games list, the S2S secret verifies reward
-              callbacks. Without it, Playtime shows no PubScale games.
+              callbacks. Without it, Games shows no PubScale games.
             </p>
           </div>
           <div className="mt-5">

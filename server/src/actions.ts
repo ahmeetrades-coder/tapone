@@ -503,7 +503,7 @@ const SITE_CONTROL_TABS: { id: string; label: string; canHide: boolean }[] = [
   { id: "dashboard", label: "Dashboard", canHide: false },
   { id: "offers", label: "Offers", canHide: true },
   { id: "surveys", label: "Surveys", canHide: true },
-  { id: "playtime", label: "Playtime", canHide: true },
+  { id: "playtime", label: "Games", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
   { id: "click-ads", label: "Click Ads", canHide: true },
   { id: "level", label: "Level & Privileges", canHide: true },
@@ -5966,8 +5966,8 @@ function maskPayoutName(name: string): string {
 // ------------------------------------------------------------------ Sign-in page games carousel (owner order 2026-12-02)
 //
 // The landing page's big squirrel picture is replaced by a carousel of
-// exactly 7 real Playtime games. The owner picks the 7 in Admin from a
-// picker that lists Playtime games from EVERY country (Android + iOS),
+// exactly 7 real games. The owner picks the 7 in Admin from a
+// picker that lists Games from EVERY country (Android + iOS),
 // not just his own country — and those 7 show to EVERY visitor on the
 // sign-in page, whatever country they are in.
 //
@@ -6226,7 +6226,7 @@ async function manyWaysFeedForCountry(
 }
 
 // The visitor's own-country feed, both devices merged — the DEFAULT
-// carousel before the owner picks 7 (any 7 Playtime games).
+// carousel before the owner picks 7 (any 7 games).
 async function manyWaysFeedForVisitor(
   db: DB,
   settings: Record<string, string>,
@@ -7508,15 +7508,15 @@ export const Actions = {
   }),
 
   // Sign-in page games carousel (owner order
-  // 2026-12-02): exactly 7 real Playtime games. When the owner has
+  // 2026-12-02): exactly 7 real games. When the owner has
   // picked 7 in Admin, those snapshots show to EVERY visitor,
-  // whatever country they are in. Before he picks, any 7 Playtime
+  // whatever country they are in. Before he picks, any 7 games
   // games for the visitor's own country show (same live feed as the
   // signed-in Games tab, both devices merged). Prices are the game's
   // own feed price — never typed, never invented. Amounts are USD.
   getManyWaysGames: defineAction({
     description:
-      "The 7 games for the sign-in page games carousel: the owner's Admin picks (the same 7 for every visitor) or, before he picks, any 7 live Playtime games for the visitor's country. Each carries its real picture and its real feed price in USD.",
+      "The 7 games for the sign-in page games carousel: the owner's Admin picks (the same 7 for every visitor) or, before he picks, any 7 live Games for the visitor's country. Each carries its real picture and its real feed price in USD.",
     request: z.object({
       countryCode: z.string().trim().max(2).optional(),
       ip: z.string().trim().max(64).optional(),
@@ -12003,7 +12003,7 @@ export const Actions = {
   }),
 
   // Admin picker for the sign-in page games carousel (owner order 2026-12-02,
-  // clarified the same day): lists Playtime games from EVERY country
+  // clarified the same day): lists Games from EVERY country
   // (Android + iOS), not just the admin's own country. The list is
   // the persisted multi-country catalogue (see the sweep above); a new
   // game partner row in Admin joins the sweep automatically, so its
@@ -12012,7 +12012,7 @@ export const Actions = {
   // sign-in page shows to everyone.
   adminListManyWaysGames: defineAction({
     description:
-      "Admin picker data for the sign-in page games carousel: the full multi-country Playtime games catalogue (Android + iOS, every country swept so far), the owner's current 7 picks, and how many of the 248 countries the catalogue covers yet.",
+      "Admin picker data for the sign-in page games carousel: the full multi-country Games catalogue (Android + iOS, every country swept so far), the owner's current 7 picks, and how many of the 248 countries the catalogue covers yet.",
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({
       games: z.array(manyWaysCatalogGameShape),

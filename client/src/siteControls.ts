@@ -43,7 +43,7 @@ export const SITE_CONTROL_TABS: { id: SiteControlTabId; label: string; canHide: 
   { id: "dashboard", label: "Dashboard", canHide: false },
   { id: "offers", label: "Offers", canHide: true },
   { id: "surveys", label: "Surveys", canHide: true },
-  { id: "playtime", label: "Playtime", canHide: true },
+  { id: "playtime", label: "Games", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
   { id: "click-ads", label: "Click Ads", canHide: true },
   { id: "level", label: "Level & Privileges", canHide: true },

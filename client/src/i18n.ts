@@ -53,7 +53,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Dashboard: "Dashboard",
     Offers: "Offers",
     Surveys: "Surveys",
-    Playtime: "Playtime",
     "Surveys partners": "Survey Partners",
     "Level & Privileges": "Level aur Inaamaat",
     "Live Cashout": "Live Cashout",
@@ -108,6 +107,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate earned": "Affiliate kamai",
     // ---- weekly check-in ----
     "Weekly Check-in": "Haftawar Check-in",
+    "Next day in {0}": "Agla din {0} mein milega",
+    "Finish today in {0}": "Aaj ka din {0} mein khatam hoga",
     "earn up to {0} per 7-day streak":
       "7 din ki streak par {0} tak kamayein",
     "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
@@ -506,7 +507,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Dashboard: "डैशबोर्ड",
     Offers: "ऑफर",
     Surveys: "सर्वे",
-    Playtime: "प्लेटाइम",
     "Surveys partners": "सर्वे पार्टनर",
     "Level & Privileges": "लेवल और इनाम",
     "Live Cashout": "लाइव कैशआउट",
@@ -560,6 +560,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate earned": "एफिलिएट कमाई",
     // ---- weekly check-in ----
     "Weekly Check-in": "साप्ताहिक चेक-इन",
+    "Next day in {0}": "अगला दिन {0} में मिलेगा",
+    "Finish today in {0}": "आज का दिन {0} में खत्म होगा",
     "earn up to {0} per 7-day streak":
       "7 दिन की स्ट्रीक पर {0} तक कमाएँ",
     "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
@@ -958,7 +960,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Dashboard: "ड्यासबोर्ड",
     Offers: "अफरहरू",
     Surveys: "सर्वेहरू",
-    Playtime: "प्लेटाइम",
     "Surveys partners": "सर्वे पार्टनरहरू",
     "Level & Privileges": "लेभल र इनामहरू",
     "Live Cashout": "लाइभ क्यासआउट",
@@ -1012,6 +1013,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate earned": "एफिलिएट कमाइ",
     // ---- weekly check-in ----
     "Weekly Check-in": "साप्ताहिक चेक-इन",
+    "Next day in {0}": "अर्को दिन {0} मा मिल्नेछ",
+    "Finish today in {0}": "आजको दिन {0} मा सकिन्छ",
     "earn up to {0} per 7-day streak":
       "७ दिनको स्ट्रिकमा {0} सम्म कमाउनुहोस्",
     "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
@@ -1410,7 +1413,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Dashboard: "ড্যাশবোর্ড",
     Offers: "অফার",
     Surveys: "সার্ভে",
-    Playtime: "প্লেটাইম",
     "Surveys partners": "সার্ভে পার্টনার",
     "Level & Privileges": "লেভেল ও পুরস্কার",
     "Live Cashout": "লাইভ ক্যাশআউট",
@@ -1464,6 +1466,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate earned": "অ্যাফিলিয়েট আয়",
     // ---- weekly check-in ----
     "Weekly Check-in": "সাপ্তাহিক চেক-ইন",
+    "Next day in {0}": "পরের দিন {0} এ পাবেন",
+    "Finish today in {0}": "আজকের দিন {0} এ শেষ হবে",
     "earn up to {0} per 7-day streak":
       "৭ দিনের স্ট্রিকে {0} পর্যন্ত আয় করুন",
     "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
