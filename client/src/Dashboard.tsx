@@ -5900,7 +5900,7 @@ function ProfileTab({
     Email: "✉️",
     Country: "🌐",
     "Offer Token": "👤",
-    "Member since": "📅",
+    "Member since": "🗓️",
   };
   const d = lvl.data;
   return (
