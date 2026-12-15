@@ -5518,6 +5518,7 @@ function FaceVerificationTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const overview = useQuery({
     queryKey: ["admin-overview", token],
     queryFn: () => api.adminGetOverview({ adminToken: token }),
@@ -5556,6 +5557,23 @@ function FaceVerificationTab({ token }: { token: string }) {
       }),
     onSuccess: () => {
       setBusyId(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-face-verifications", token] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-notifications", token] });
+    },
+    onError: (e) => {
+      setBusyId(null);
+      setError(e.message);
+    },
+  });
+
+  const deleteVerification = useMutation({
+    mutationFn: async (id: number) =>
+      api.adminDeleteFaceVerification({ adminToken: token, id }),
+    onSuccess: () => {
+      setBusyId(null);
+      setConfirmDeleteId(null);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin-face-verifications", token] });
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
@@ -5709,23 +5727,60 @@ function FaceVerificationTab({ token }: { token: string }) {
                 );
               })()}
 
-              {item.status === "pending" && (
-                <div className="mt-4 flex gap-2">
+              <div className="mt-4 flex flex-wrap gap-2">
+                {item.status === "pending" && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
+                      onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
+                      className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
+                      onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
+                      className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60"
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
+                  onClick={() => { setError(null); setConfirmDeleteId(item.id); }}
+                  className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold text-red-600 ring-1 ring-[var(--border)] transition hover:ring-red-400 disabled:opacity-60 dark:text-red-400"
+                >
+                  Delete
+                </button>
+              </div>
+              {confirmDeleteId === item.id && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-red-500/10 p-3 ring-1 ring-red-500/40">
+                  <p className="w-full text-sm font-semibold text-red-700 dark:text-red-300">
+                    {item.status === "approved"
+                      ? "Delete this verification? Only the photos and this card will be permanently deleted. This user stays verified and will not need to verify again."
+                      : item.status === "pending"
+                        ? "Delete this verification? Only the photos and this card will be permanently deleted. This user is not verified yet and can send a new scan."
+                        : "Delete this verification? Only the photos and this card will be permanently deleted. Nothing changes for this user."}
+                  </p>
                   <button
                     type="button"
-                    disabled={busyId === item.id || decide.isPending}
-                    onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
-                    className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                    disabled={deleteVerification.isPending}
+                    onClick={() => { setBusyId(item.id); deleteVerification.mutate(item.id); }}
+                    className="rounded-full bg-red-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
                   >
-                    Approve
+                    {deleteVerification.isPending && busyId === item.id ? "Deleting…" : "Delete permanently"}
                   </button>
                   <button
                     type="button"
-                    disabled={busyId === item.id || decide.isPending}
-                    onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
-                    className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60"
+                    disabled={deleteVerification.isPending}
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60"
                   >
-                    Reject
+                    Cancel
                   </button>
                 </div>
               )}
