@@ -16984,6 +16984,153 @@ export const Actions = {
     },
   }),
 
+  adminDeleteFaceVerification: defineAction({
+    description:
+      "Admin-only: permanently deletes one face verification's photo files and its record (and any duplicate-picture pointers to those photos in other records) — nothing else. The user's verified status never changes: an approved user stays verified and never has to verify again. Deleting a pending scan leaves that unverified user able to send a new scan (a withdrawal still held for verification stays held). Nothing of it stays in the Admin face-verification list.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      id: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true), deletedPhotos: z.number() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.faceVerifications)
+        .where(eq(schema.faceVerifications.id, args.id))
+        .limit(1);
+      if (!row) throw new Error("That verification was not found.");
+      const [target] = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, row.userId))
+        .limit(1);
+
+      // This record's OWN photos only (legacy column + photos_json).
+      // duplicateOfImageUrl points at another account's photo and is
+      // never deleted here.
+      const ownUrls = [
+        ...new Set(
+          [row.imageUrl, ...parseFacePhotosJson(row.photosJson).map((p) => p.imageUrl)].filter(
+            (u) => u !== "",
+          ),
+        ),
+      ];
+      const blobKeyOf = (url: string): string | null => {
+        const at = url.indexOf("/blobs/");
+        if (at < 0) return null;
+        try {
+          const key = decodeURIComponent(url.slice(at + "/blobs/".length).split(/[?#]/)[0] ?? "");
+          return key.startsWith("face-verification/") ? key : null;
+        } catch {
+          return null;
+        }
+      };
+      const keys = [...new Set(ownUrls.map(blobKeyOf).filter((k): k is string => k !== null))];
+      // Photos first: if the record delete then fails, the admin can
+      // simply press Delete again (blob delete is idempotent) — a
+      // deleted record must never leave its photos behind.
+      for (const key of keys) await ctx.blobs.delete(key);
+
+      const others = await db
+        .select()
+        .from(schema.faceVerifications)
+        .where(ne(schema.faceVerifications.id, row.id));
+      const mine = others.filter((r) => r.userId === row.userId);
+      const remainingApproved = mine.some((r) => r.status === "approved");
+      const remainingPending = mine.some((r) => r.status === "pending");
+      const [held] = await db
+        .select()
+        .from(schema.withdrawals)
+        .where(
+          and(
+            eq(schema.withdrawals.userId, row.userId),
+            eq(schema.withdrawals.status, "awaiting_verification"),
+          ),
+        )
+        .limit(1);
+
+      const statements: BatchItem<"sqlite">[] = [
+        db.delete(schema.faceVerifications).where(eq(schema.faceVerifications.id, row.id)),
+      ];
+      // Scrub duplicate-picture pointers to the deleted photos in
+      // other records, so no Admin card links to a deleted photo.
+      const gone = new Set(ownUrls);
+      for (const other of others) {
+        const photos = parseFacePhotosJson(other.photosJson);
+        const scrubbed = photos.map((p) =>
+          p.duplicateOfImageUrl !== null && gone.has(p.duplicateOfImageUrl)
+            ? { ...p, duplicateOfUserId: null, duplicateOfUsername: null, duplicateOfEmail: null, duplicateOfImageUrl: null }
+            : p,
+        );
+        const legacyGone =
+          other.duplicateOfImageUrl !== null && gone.has(other.duplicateOfImageUrl);
+        if (legacyGone || JSON.stringify(scrubbed) !== JSON.stringify(photos)) {
+          statements.push(
+            db
+              .update(schema.faceVerifications)
+              .set({
+                ...(other.photosJson ? { photosJson: JSON.stringify(scrubbed) } : {}),
+                ...(legacyGone
+                  ? {
+                      duplicateOfUserId: null,
+                      duplicateOfUsername: null,
+                      duplicateOfEmail: null,
+                      duplicateOfImageUrl: null,
+                    }
+                  : {}),
+              })
+              .where(eq(schema.faceVerifications.id, other.id)),
+          );
+        }
+      }
+      // No record left for this user: their face-scan alerts go too,
+      // so nothing of the deleted verification shows in Admin.
+      if (mine.length === 0) {
+        statements.push(
+          db
+            .delete(schema.adminNotifications)
+            .where(
+              and(
+                eq(schema.adminNotifications.userId, row.userId),
+                eq(schema.adminNotifications.type, "face_verification"),
+              ),
+            ),
+        );
+      }
+      // Delete removes ONLY the photos and this card (owner order
+      // 2026-12-15): faceVerified is NEVER touched, so an approved
+      // user stays verified forever and is never asked to verify
+      // again. Only the scan-owed status is kept consistent so an
+      // unverified user is never stuck: another pending scan still
+      // standing stays "pending"; a verified user owes nothing
+      // ("none"); an unverified user whose withdrawal is still held
+      // owes a new scan ("required") and can send one; otherwise
+      // "none". Same for pending, approved and rejected cards.
+      if (target) {
+        statements.push(
+          db
+            .update(schema.users)
+            .set({
+              faceVerificationStatus: remainingPending
+                ? "pending"
+                : target.faceVerified === 1 || remainingApproved
+                  ? "none"
+                  : held
+                    ? "required"
+                    : "none",
+            })
+            .where(eq(schema.users.id, target.id)),
+        );
+      }
+      const [first, ...rest] = statements;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return { ok: true as const, deletedPhotos: keys.length };
+    },
+  }),
+
   // ----------------------------------------------------- route words
   getRouteWords: defineAction({
     description:
