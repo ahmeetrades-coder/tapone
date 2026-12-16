@@ -297,6 +297,12 @@ export const transactions = sqliteTable("transactions", {
       "level_reward",
       "redeem_code",
       "proof_reward",
+      // Click Ads whole-cent payout (#35): internal ledger row so
+      // the cent counts toward weekly check-in and Daily Contest.
+      // Never shown in History / dashboard recent (getHistory and
+      // getDashboard exclude this kind) — sub-cent clicks still
+      // create no row at all.
+      "click_ads",
       // Welcome bonus popup (owner order 2026-12-02): the one-time
       // new-user bonus. Deliberately NOT in CHECKIN_EARNING_KINDS or
       // DAILY_CONTEST_EARNING_KINDS — it never counts toward
@@ -486,6 +492,10 @@ export const announcements = sqliteTable("announcements", {
   // "contest" / "affiliate-contest"; help accepted → "help").
   // Broadcasts and older rows have NULL.
   target: text("target"),
+  // Optional expiry for owner broadcasts (owner order 2026-12-16):
+  // NULL = shows forever (as before); set = the announcement leaves
+  // every user's bell after this time. Per-user rows stay NULL.
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -513,7 +523,13 @@ export const postbacks = sqliteTable("postbacks", {
   payout: real("payout").notNull().default(0),
   creditedCents: integer("credited_cents").notNull().default(0),
   status: text("status", {
-    enum: ["credited", "duplicate", "unknown_user"],
+    // "reversed" (fix #44, owner order 2026-12-16): Admin manually
+    // took a credited postback's money back from Admin → Postbacks.
+    // credited_cents keeps the original amount for the record; the
+    // live feed / overview sums only count status "credited", so a
+    // reversed row drops out of both by itself. Text column, no
+    // migration needed for the new value.
+    enum: ["credited", "duplicate", "unknown_user", "reversed"],
   }).notNull(),
   rawJson: text("raw_json").notNull().default("{}"), offerTitle: text("offer_title"), offerImageUrl: text("offer_image_url"), kind: text("kind"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -680,31 +696,6 @@ export const withdrawMethods = sqliteTable("withdraw_methods", {
     .$defaultFn(() => new Date()),
 });
 
-export const contestJoins = sqliteTable("contest_joins", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id").notNull(),
-  contest: text("contest", { enum: ["daily", "affiliate"] }).notNull(),
-  // Daily contest: the day key "YYYY-MM-DD". Affiliate contest: "ALL".
-  periodKey: text("period_key").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-export const contestPayouts = sqliteTable("contest_payouts", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  contest: text("contest", { enum: ["daily", "affiliate"] })
-    .notNull()
-    .default("daily"),
-  // The day being settled, "YYYY-MM-DD". Unique per contest = settles once.
-  periodKey: text("period_key").notNull(),
-  winnerUserId: integer("winner_user_id"),
-  amountCents: integer("amount_cents").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
 export const checkins = sqliteTable("checkins", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
@@ -804,30 +795,10 @@ export const partnerCallbacks = sqliteTable("partner_callbacks", {
     .$defaultFn(() => new Date()),
 });
 
-export const contestAwards = sqliteTable("contest_awards", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  contest: text("contest", { enum: ["daily", "affiliate"] })
-    .notNull()
-    .default("daily"),
-  periodKey: text("period_key").notNull(),
-  userId: integer("user_id").notNull(),
-  rank: integer("rank").notNull(),
-  amountCents: integer("amount_cents").notNull().default(0),
-  // "pending" = winner recorded, waiting for the owner to pay it from
-  // Admin → Contest Payouts; "paid" = the owner paid it into the
-  // winner's balance. Contest prizes are NEVER paid automatically.
-  status: text("status", { enum: ["pending", "paid"] }).notNull().default("paid"),
-  releaseAt: integer("release_at", { mode: "timestamp_ms" }),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
 // dailyContestSettlements — one row per settled day of the NEW Daily
 // Contest (owner-approved 2026-11-26; NOT the old Leaderboard daily /
-// affiliate contests removed 2026-11-22 — those tables above,
-// contestJoins / contestPayouts / contestAwards, are dead leftovers
-// and this feature deliberately does not use them). day_key is the UTC
+// affiliate contests removed 2026-11-22 — their old tables are dead
+// leftovers in the database and this feature does not use them). day_key is the UTC
 // calendar day ("YYYY-MM-DD"); the UNIQUE index on it is the
 // idempotency key — a day can be settled at most once, so a redeploy
 // or a repeated settle call can never double-pay. winners_json is the
@@ -1015,6 +986,10 @@ export const promoterPanels = sqliteTable("promoter_panels", {
   userId: integer("user_id").notNull().unique(),
   loginId: text("login_id").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  // Emergency ON/OFF (owner fix #42, migration 0056): 1 = suspended
+  // by the owner — panel sign-in is refused and live panel sessions
+  // are deleted. The TapOne account/invites/commission never change.
+  suspended: integer("suspended").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -1031,6 +1006,27 @@ export const promoterPanels = sqliteTable("promoter_panels", {
 export const promoterPanelSessions = sqliteTable("promoter_panel_sessions", {
   token: text("token").primaryKey(),
   panelId: integer("panel_id").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// adminAuditLog — one row per change made from the Admin panel
+// (fix #40, owner order 2026-12-16): what changed (action +
+// plain-English summary + redacted detail JSON — secrets are
+// replaced with "[hidden]" before insert, see auditLog.ts), who
+// did it (the Admin username), from which IP, and when. Written by
+// the standalone server's /actions dispatch after every successful
+// Admin change (plus Admin login, backup download, restore
+// staging); read only in Admin → Audit Log (search + pagination).
+// Rows are never edited or deleted from the panel.
+export const adminAuditLog = sqliteTable("admin_audit_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  action: text("action").notNull(),
+  summary: text("summary").notNull().default(""),
+  detailJson: text("detail_json").notNull().default("{}"),
+  adminUsername: text("admin_username").notNull().default(""),
+  ip: text("ip"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

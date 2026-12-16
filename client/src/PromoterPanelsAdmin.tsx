@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagImg, Icons, fmt, fmtDate, getSiteOrigin } from "./lib";
+import { FlagImg, Icons, fmt, fmtDate, getSiteOrigin, useCopyFeedback } from "./lib";
 
 // Admin → Promoter Panels (owner order 2026-12-12): the owner searches
 // any existing user (old or new) by email / username / user code,
@@ -30,10 +30,12 @@ export function PromoterPanelsTab({ token }: { token: string }) {
     queryFn: () => api.adminListPromoterPanels({ adminToken: token }),
   });
   const routeWords = useQuery({
-    queryKey: ["route-words"],
-    queryFn: () => api.getRouteWords({}),
+    queryKey: ["admin-route-words", token],
+    queryFn: () => api.adminGetRouteWords({ adminToken: token }),
   });
-  const panelLink = `${getSiteOrigin()}/#/${routeWords.data?.panelRouteWord ?? "panel"}`;
+  const panelLink = routeWords.data
+    ? `${getSiteOrigin()}/#/${routeWords.data.panelRouteWord}`
+    : getSiteOrigin();
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchUser[] | null>(null);
@@ -42,7 +44,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copyState, copy } = useCopyFeedback();
 
   const invalidate = () =>
     queryClient.invalidateQueries({
@@ -106,15 +108,15 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           </code>
           <button
             type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(panelLink).then(() => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              });
-            }}
+            aria-live="polite"
+            onClick={() => copy(panelLink)}
             className="rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
           >
-            {copied ? "Copied!" : "Copy link"}
+            {copyState === "copied"
+              ? "Copied!"
+              : copyState === "failed"
+                ? "Copy failed"
+                : "Copy link"}
           </button>
         </div>
         <p className="mt-2 text-xs text-[var(--dim)]">
@@ -310,6 +312,31 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
     },
   });
 
+  // Emergency ON/OFF (owner fix #42): suspending signs the promoter
+  // out everywhere at once; turning it back ON lets them sign in
+  // again with the same panel ID + password.
+  const setSuspended = useMutation({
+    mutationFn: (next: boolean) =>
+      api.adminSetPromoterPanelSuspended({
+        adminToken: token,
+        panelId: panel.id,
+        suspended: next,
+      }),
+    onSuccess: (data) => {
+      setError(null);
+      setOkMsg(
+        data.suspended
+          ? "Panel suspended. The promoter is signed out and cannot sign in until you turn it back ON."
+          : "Panel is ON again. The promoter can sign in with the same panel ID and password.",
+      );
+      void invalidate();
+    },
+    onError: (e) => {
+      setOkMsg(null);
+      setError(e.message);
+    },
+  });
+
   const deletePanel = useMutation({
     mutationFn: () =>
       api.adminDeletePromoterPanel({ adminToken: token, panelId: panel.id }),
@@ -330,6 +357,15 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
             <span className="font-semibold text-[var(--text)]">{panel.loginId}</span>
             {" · "}Created {fmtDate(panel.createdAt)}
           </p>
+          <span
+            className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${
+              panel.suspended
+                ? "bg-red-50 text-red-700 ring-red-200"
+                : "bg-[#fff3e5] text-[#f77419] ring-[#ffd9b8]"
+            }`}
+          >
+            {panel.suspended ? "Panel OFF — suspended" : "Panel ON"}
+          </span>
         </div>
         <div className="flex gap-4 text-right">
           <div>
@@ -373,6 +409,22 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
         >
           {Icons.edit("h-4 w-4")}
           {changePassword.isPending ? "Changing…" : "Change password"}
+        </button>
+        <button
+          type="button"
+          disabled={setSuspended.isPending}
+          onClick={() => setSuspended.mutate(!panel.suspended)}
+          className={`flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold ring-1 transition disabled:opacity-60 ${
+            panel.suspended
+              ? "bg-[var(--brand)] text-white ring-[var(--brand)] hover:bg-[var(--brand-deep)]"
+              : "bg-[var(--surface)] text-red-700 ring-red-200 hover:bg-red-50"
+          }`}
+        >
+          {setSuspended.isPending
+            ? "Saving…"
+            : panel.suspended
+              ? "Turn panel ON"
+              : "Suspend panel"}
         </button>
         {confirmDelete ? (
           <span className="flex gap-2">
@@ -418,15 +470,15 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
 }
 
 // Admin → Settings → Route words (owner order 2026-12-12): the owner
-// can change the Admin link word (default "ahmee") and the promoter
-// panel link word (default "panel") himself. The old word stops
+// can change the Admin link word and the promoter panel link word
+// himself. The old word stops
 // working as soon as the new one is saved — hence the clear warning
 // to note the new word before saving.
 export function RouteWordsCard({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const routeWords = useQuery({
-    queryKey: ["route-words"],
-    queryFn: () => api.getRouteWords({}),
+    queryKey: ["admin-route-words", token],
+    queryFn: () => api.adminGetRouteWords({ adminToken: token }),
   });
   const [adminWord, setAdminWord] = useState("");
   const [panelWord, setPanelWord] = useState("");
@@ -471,7 +523,7 @@ export function RouteWordsCard({ token }: { token: string }) {
       } catch {
         /* storage unavailable */
       }
-      queryClient.setQueryData(["route-words"], data);
+      queryClient.setQueryData(["admin-route-words", token], data);
       // Stay inside Admin: the old word stopped working the moment
       // the save landed, so jump straight to the new Admin link
       // instead of dropping the owner on the homepage.
@@ -492,11 +544,11 @@ export function RouteWordsCard({ token }: { token: string }) {
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         The secret words in your links. Admin opens at{" "}
         <code className="font-semibold text-[var(--text)]">
-          {origin}/#/{routeWords.data?.adminRouteWord ?? "ahmee"}
+          {origin}/#/{routeWords.data?.adminRouteWord ?? ""}
         </code>{" "}
         and the promoter panel at{" "}
         <code className="font-semibold text-[var(--text)]">
-          {origin}/#/{routeWords.data?.panelRouteWord ?? "panel"}
+          {origin}/#/{routeWords.data?.panelRouteWord ?? ""}
         </code>
         . You can change both words here whenever you want.
       </p>
@@ -507,7 +559,7 @@ export function RouteWordsCard({ token }: { token: string }) {
             id="set-admin-route-word"
             value={adminWord}
             onChange={(e) => setAdminWord(e.target.value)}
-            placeholder="ahmee"
+            placeholder="admin link word"
             autoComplete="off"
             className={fieldCls}
           />
@@ -521,7 +573,7 @@ export function RouteWordsCard({ token }: { token: string }) {
             id="set-panel-route-word"
             value={panelWord}
             onChange={(e) => setPanelWord(e.target.value)}
-            placeholder="panel"
+            placeholder="panel link word"
             autoComplete="off"
             className={fieldCls}
           />
@@ -553,6 +605,132 @@ export function RouteWordsCard({ token }: { token: string }) {
         className="mt-4 rounded-full bg-[var(--brand)] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
       >
         {save.isPending ? "Saving…" : "Save route words"}
+      </button>
+    </section>
+  );
+}
+
+// Admin → Settings → Health link (fix #58, owner order 2026-12-16):
+// the real health page answers at /<word> (default /health) — 200
+// only when the database and website files are truly working. The
+// owner can change the end word here whenever he wants; the old
+// link stops answering the moment the new word is saved.
+export function HealthLinkCard({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const health = useQuery({
+    queryKey: ["admin-health-word", token],
+    queryFn: () => api.adminGetHealthWord({ adminToken: token }),
+  });
+  const [word, setWord] = useState("");
+  const [hydrated, setHydrated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [okMsg, setOkMsg] = useState<string | null>(null);
+  const { copyState, copy } = useCopyFeedback();
+
+  useEffect(() => {
+    if (health.data && !hydrated) {
+      setWord(health.data.healthWord);
+      setHydrated(true);
+    }
+  }, [health.data, hydrated]);
+
+  const origin = getSiteOrigin();
+  const currentLink = health.data
+    ? `${origin}/${health.data.healthWord}`
+    : `${origin}/health`;
+  const save = useMutation({
+    mutationFn: () =>
+      api.adminUpdateHealthWord({
+        adminToken: token,
+        healthWord: word.trim().toLowerCase(),
+      }),
+    onSuccess: (data) => {
+      setError(null);
+      setWord(data.healthWord);
+      setOkMsg(
+        `Saved. Your health link is now ${origin}/${data.healthWord}. The old link no longer answers.`,
+      );
+      queryClient.setQueryData(["admin-health-word", token], data);
+    },
+    onError: (e) => {
+      setOkMsg(null);
+      setError(e.message);
+    },
+  });
+
+  return (
+    <section
+      id="set-health-link"
+      className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
+    >
+      <h2 className="font-display text-lg font-semibold">Health link</h2>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+        Open this link any time to check the website is really running:{" "}
+        <code className="font-semibold text-[var(--text)]">{currentLink}</code>.
+        It says <code className="font-semibold text-[var(--text)]">"status":"ok"</code>{" "}
+        only when the database and website are working. You can change the
+        end word here whenever you want.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <a
+          href={currentLink}
+          target="_blank"
+          rel="noreferrer"
+          className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
+        >
+          Open health link
+        </a>
+        <button
+          type="button"
+          onClick={() => copy(currentLink)}
+          className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
+        >
+          {copyState === "copied"
+            ? "Copied"
+            : copyState === "failed"
+              ? "Copy failed"
+              : "Copy health link"}
+        </button>
+      </div>
+      <div className="mt-4 max-w-md">
+        <label>
+          <span className={labelCls}>Health link end word</span>
+          <input
+            id="set-health-word"
+            value={word}
+            onChange={(e) => setWord(e.target.value)}
+            placeholder="health"
+            autoComplete="off"
+            className={fieldCls}
+          />
+          <span className="mt-1 block break-all text-xs text-[var(--dim)]">
+            New health link: {origin}/{word.trim().toLowerCase() || "…"}
+          </span>
+        </label>
+      </div>
+      <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+        Warning: note the new word before saving. As soon as you save, the
+        old health link stops answering. Words must be 3-30 characters:
+        lowercase letters, numbers and hyphens only, and different from your
+        Admin and panel link words.
+      </p>
+      {error && (
+        <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-100">
+          {error}
+        </p>
+      )}
+      {okMsg && (
+        <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+          {okMsg}
+        </p>
+      )}
+      <button
+        type="button"
+        disabled={!word.trim() || save.isPending}
+        onClick={() => save.mutate()}
+        className="mt-4 rounded-full bg-[var(--brand)] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+      >
+        {save.isPending ? "Saving…" : "Save health link word"}
       </button>
     </section>
   );

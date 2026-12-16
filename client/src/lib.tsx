@@ -1,12 +1,12 @@
-import { useState, type ReactNode } from "react";
-import easypaisaLogo from "./assets/logo-easypaisa.png";
-import jazzcashLogo from "./assets/logo-jazzcash.png";
-import paypalLogo from "./assets/logo-paypal.png";
-import binanceLogo from "./assets/logo-binance.png";
-import wiseLogo from "./assets/logo-wise.png";
-import payoneerLogo from "./assets/logo-payoneer.png";
-import upiLogo from "./assets/logo-upi.jpg";
-import bankLogo from "./assets/logo-bank.png";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import easypaisaLogo from "./assets/logo-easypaisa.webp";
+import jazzcashLogo from "./assets/logo-jazzcash.webp";
+import paypalLogo from "./assets/logo-paypal.webp";
+import binanceLogo from "./assets/logo-binance.webp";
+import wiseLogo from "./assets/logo-wise.webp";
+import payoneerLogo from "./assets/logo-payoneer.webp";
+import upiLogo from "./assets/logo-upi.webp";
+import bankLogo from "./assets/logo-bank.webp";
 
 // ------------------------------------------------------------------ money
 
@@ -670,6 +670,61 @@ export function getSiteOrigin(): string {
   } catch {
     return "";
   }
+}
+
+// ------------------------------------------------------------------ copy
+//
+// Every Copy button goes through here (#25): the async Clipboard API is
+// missing or refused in some browsers (insecure context, permission,
+// unfocused document), and the old fire-and-forget call showed nothing
+// at all then — the user could not tell the copy had failed. Try the
+// Clipboard API first, fall back to the legacy selection copy, and
+// report success/failure so the button can say "Copy failed".
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Refused — fall through to the legacy path below.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.readOnly = true;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export type CopyState = "idle" | "copied" | "failed";
+
+/** Copy-button feedback: "copied" / "failed" for a moment, then idle. */
+export function useCopyFeedback(): {
+  copyState: CopyState;
+  copy: (text: string) => void;
+} {
+  const [copyState, setCopyState] = useState<CopyState>("idle");
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = useCallback((text: string) => {
+    void copyTextToClipboard(text).then((ok) => {
+      setCopyState(ok ? "copied" : "failed");
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopyState("idle"), 2500);
+    });
+  }, []);
+  return { copyState, copy };
 }
 
 /** The redirect URI the full-page Google sign-in returns to: this page's

@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, useCopyFeedback, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -791,27 +791,73 @@ export function Dashboard({
     }
   }, [savedTheme]);
 
-  // Owner order 2026-12-08: the Dashboard tab NEVER scrolls down —
-  // the page stays straight at the top. While this tab is open the
-  // app's scroll container is locked; leaving for any other tab
-  // restores normal scrolling. Nothing else changes: the dashboard
-  // content, sizes and look are exactly as they were.
+  // Owner order 2026-12-08: the Dashboard tab fits one screen and
+  // does not scroll in the normal case. Fix #18 (2026-12-16): a long
+  // language or a big balance can make the home taller than the
+  // screen — then the bottom must not be cut off behind the nav, so
+  // scrolling unlocks ONLY when the content really overflows. The
+  // measure is the home block's bottom edge against the visible area
+  // above the fixed bottom nav (the main's 96px bottom padding is
+  // clearance, not content, so scrollHeight alone would always look
+  // like overflow). Re-checked on resize and whenever the home block
+  // changes size (language switch, balance wrap, async level/history).
   //
   // NOTE: the page does NOT scroll on window/document here — the whole
   // app lives inside the SDK's fixed `[data-generated-space-root]`
-  // div (overflow-y: auto), so THAT element is the scroller. Locking
-  // body/html overflow or calling window.scrollTo would do nothing.
+  // div (overflow-y: auto), so THAT element is the scroller.
   useEffect(() => {
     if (effectiveTab !== "dashboard") return;
-    const scroller = document.querySelector<HTMLElement>(
-      "[data-generated-space-root]",
-    );
-    if (scroller) scroller.scrollTop = 0;
+    const scroller =
+      document.querySelector<HTMLElement>("[data-generated-space-root]") ??
+      (document.scrollingElement as HTMLElement | null);
+    if (!scroller) return;
+    scroller.scrollTop = 0;
     window.scrollTo(0, 0);
-    const prevOverflowY = scroller ? scroller.style.overflowY : "";
-    if (scroller) scroller.style.overflowY = "hidden";
+    const prevOverflowY = scroller.style.overflowY;
+    let raf = 0;
+    let observed: Element | null = null;
+    const apply = () => {
+      const home = scroller.querySelector(".dashboard-home");
+      if (home !== observed) {
+        if (observed) resizeObserver.unobserve(observed);
+        observed = home;
+        if (observed) resizeObserver.observe(observed);
+      }
+      if (!home) return;
+      const nav = scroller.querySelector<HTMLElement>("nav.fixed");
+      const navH =
+        nav && getComputedStyle(nav).display !== "none"
+          ? nav.getBoundingClientRect().height
+          : 0;
+      const contentBottom =
+        home.getBoundingClientRect().bottom -
+        scroller.getBoundingClientRect().top +
+        scroller.scrollTop;
+      const fits = contentBottom <= scroller.clientHeight - navH + 1;
+      scroller.style.overflowY = fits ? "hidden" : "auto";
+      if (fits) scroller.scrollTop = 0;
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(apply);
+    };
+    const resizeObserver = new ResizeObserver(schedule);
+    const mutationObserver = new MutationObserver(schedule);
+    mutationObserver.observe(scroller, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    window.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("resize", schedule);
+    schedule();
     return () => {
-      if (scroller) scroller.style.overflowY = prevOverflowY;
+      cancelAnimationFrame(raf);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("resize", schedule);
+      scroller.style.overflowY = prevOverflowY;
     };
   }, [effectiveTab]);
 
@@ -892,8 +938,8 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <span className={`block truncate whitespace-nowrap font-semibold ${sidebarNameCls(user.name)}`}>{user.name}</span>
-              <span className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
+              <span title={user.name} className={`block truncate whitespace-nowrap font-semibold ${sidebarNameCls(user.name)}`}>{user.name}</span>
+              <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
             </span>
           </div>
         )}
@@ -934,10 +980,10 @@ export function Dashboard({
           <span className="hidden font-display text-base font-semibold lg:block">
             {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
           </span>
-          <span className="flex items-center gap-2.5">
+          <span className="flex min-w-0 items-center gap-2.5">
             {user && (
               <span
-                className={`min-w-0 whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
+                className={`min-w-0 max-w-[38vw] truncate whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-none ${
                   headerBalance.length + 8 > 16 ? "text-xs" : "text-sm"
                 }`}
               >
@@ -978,8 +1024,8 @@ export function Dashboard({
                       className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <span className={`block truncate whitespace-nowrap font-semibold ${menuNameCls(user.name)}`}>{user.name}</span>
-                        <span className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
+                        <span title={user.name} className={`block truncate whitespace-nowrap font-semibold ${menuNameCls(user.name)}`}>{user.name}</span>
+                        <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
                       </span>
                       <button
                         type="button"
@@ -1340,12 +1386,12 @@ function DashboardHome({
       return { ...s, label: lbl === s.label ? t(lbl) : lbl };
     });
   return (
-    <div className="dashboard-home">
+    <div className="dashboard-home overflow-x-clip">
       {/* Welcome + name stay together as one block (the standalone
           stretch spreads the five blocks below, never these two). */}
       <div>
         <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
-        <h1 className={`mt-0.5 truncate whitespace-nowrap font-display font-bold ${dashGreetingCls(tf("Hi, {0}", user.name.split(" ")[0] ?? ""))}`}>
+        <h1 className={`mt-0.5 break-words font-display font-bold leading-snug [overflow-wrap:anywhere] ${dashGreetingCls(tf("Hi, {0}", user.name.split(" ")[0] ?? ""))}`}>
           {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
         </h1>
       </div>
@@ -1448,6 +1494,49 @@ function DashboardHome({
 // row amount with a live calculated sum.
 const TWO_TASKS_STARTER_CENTS = 20;
 
+// History loading skeleton (fix #34, 2026-12-16): while History loads,
+// reserve the EXACT space the loaded rows will take so the page does
+// not jump when they arrive. The dashboard always shows exactly 2
+// rows, so its skeleton is the same card with 2 placeholder rows of
+// the same height (icon 40px + py-2.5). The full History tab skeleton
+// mirrors one day-group card with 4 rows (icon 44px + py-3). Bars are
+// shorter than the icon, so the icon alone sets each row's height —
+// identical before and after loading.
+function HistorySkeletonRow({
+  iconClass,
+  titleWidth,
+  subWidth,
+  pill,
+  tallText,
+}: {
+  iconClass: string;
+  titleWidth: string;
+  subWidth: string;
+  pill?: boolean;
+  // Full History rows: the subtitle ("Offer earning · Dec 16, 5:39 PM")
+  // wraps to 2 lines on phones, so the loaded text block is 52px
+  // (20 + 32) and sets the row height; on wider screens it fits one
+  // line (36px) and the 44px icon sets the height instead.
+  tallText?: boolean;
+}) {
+  return (
+    <>
+      <span className={`flex shrink-0 items-center justify-center rounded-xl bg-[#fff3e5] ${iconClass}`} aria-hidden="true" />
+      <span
+        className={`min-w-0 flex-1 ${tallText ? "flex h-[52px] flex-col justify-center min-[480px]:h-9" : ""}`}
+        aria-hidden="true"
+      >
+        <span className={`block h-3.5 animate-pulse rounded bg-[var(--border)] ${titleWidth}`} />
+        <span className={`mt-1.5 block h-3 animate-pulse rounded bg-[var(--border)] ${subWidth}`} />
+      </span>
+      <span
+        className={`shrink-0 animate-pulse bg-[var(--border)] ${pill ? "h-8 w-16 rounded-full" : "h-4 w-12 rounded"}`}
+        aria-hidden="true"
+      />
+    </>
+  );
+}
+
 function DashboardHistorySection({
   token,
   user,
@@ -1502,7 +1591,24 @@ function DashboardHistorySection({
   return (
     <section className="mt-3" aria-label="History">
       {history.isPending && !history.data ? (
-        <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        // Fix #34: same card, same 2 rows, same height as loaded —
+        // the dashboard below/above does not move when rows arrive.
+        <div aria-busy="true">
+          <span className="sr-only">{t("Loading…")}</span>
+          <ul
+            aria-hidden="true"
+            className="divide-y divide-[#f6f5f3] overflow-hidden rounded-3xl bg-[var(--surface)] ring-1 ring-[var(--border)]"
+          >
+            {[
+              { title: "w-2/5", sub: "w-1/4" },
+              { title: "w-1/3", sub: "w-1/5" },
+            ].map((w, i) => (
+              <li key={i} className="flex w-full items-center gap-3 px-3.5 py-2.5">
+                <HistorySkeletonRow iconClass="h-10 w-10" titleWidth={w.title} subWidth={w.sub} />
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
         // Demo 7 approved picture: NO "History" heading — the rows sit
         // directly in one white card, separated by hairline dividers.
@@ -2076,45 +2182,21 @@ function ContentSection({
 // the IP limit; the client timers here only mirror them.
 //
 // DIRECT OPEN (owner order 2026-12-12): no loading step between
-// the tap and the ad. The pop-under script is preloaded/armed when
-// the signed-in dashboard mounts, and the tap fires it immediately — the
-// server session mint runs in PARALLEL with the tap, never awaited
-// before firing, and the visible 10-second countdown starts at the
-// tap moment. Scoping (emergency fix 2026-12-12, owner live test:
-// the ad opened on ANY tap anywhere): the REAL Monetag script (verified 2026-12-13: capture-phase window handlers — mousedown on desktop, click+mouseup on Android, click on iOS incl. CriOS; the pop is via a transient iframe to the redirect host below, and after its live config response it ALSO adds a full-screen invisible DIV under <html> that blocks click/scroll until removed — owner live bug 2026-12-13)
-// defeats a bubble-phase guard two ways, both verified against
-// the real script bytes — (1) it registers CAPTURE-phase
-// touchstart/mousedown listeners on document (bubble
-// touchstart/touchend on iPhone), so it runs before any bubble
-// guard on <html> ever sees the event, and (2) it injects a
-// full-screen transparent overlay layer (position:fixed, inset 0,
-// z-index 2147483647, opacity 0.01) containing an advertiser
-// <a target="_blank">, so every tap anywhere lands on that link.
-// A capture-phase stopPropagation guard is not an option either:
-// it would stop the event before it reaches the app's own
-// buttons. So the script is gated at registration time instead:
-// before the script is ever injected, EventTarget.addEventListener
-// is wrapped so handlers the pop-under script registers (identified
-// by its host in the registration stack) only run when the Click
-// Ads section's allow decision approves the event — the Click Ad
-// button itself, in an allowed state, one pass per event type for
-// the tap sequence so repeat taps while counting cannot re-fire
-// it — and a MutationObserver removes the overlay layer the moment
-// the script injects it (and every time it re-injects it). The
-// old bubble guard on <html> stays as defence in depth. The gate
-// and observer are installed once and kept for the page session
-// (removing the script element cannot uninstall its listeners, so
-// the gate must outlive it); with no section open the allow
-// decision is null and every script handler is a no-op, on the
-// sign-in page, the dashboard, and every other section. Honest
-// limits: the script must have finished loading before the tap to
-// fire instantly, its own frequency cap (Monetag session key, ~30 minutes
-// observed 2026-12-13 at default zone settings) can still refuse
-// a repeat button tap — owner sets frequency in Monetag panel, and
-// the 10 seconds measure time away from this tab (the browser
-// cannot see inside the advertiser's tab) — the owner's live test
-// after redeploy is the final proof the pop-under opens and
-// credits as intended.
+// the tap and the ad. The server session mint runs in PARALLEL
+// with the tap, never awaited before firing, and the visible
+// 10-second countdown starts at the tap moment. Script mode
+// isolation (fix #13, replacing the old same-page registration
+// gate + overlay sweep): the pop-under script runs only inside
+// the sandboxed /click-ads-frame (opaque origin — it cannot read
+// session/admin tokens or this DOM), sized exactly over the Click
+// Ad button while clickable, so its handlers/overlay anchor get
+// the real tap and nothing outside the button can fire it; taps
+// elsewhere never reach it. Honest limits: the script must have
+// finished loading before the tap to fire instantly, its own
+// frequency cap can still refuse a repeat button tap, and the 10
+// seconds measure time away from this tab (the browser cannot
+// see inside the advertiser's tab) — the owner's live test after
+// redeploy is the final proof the pop-under opens and credits.
 //
 // Look: the approved Demo 7 look, same-to-same — white background,
 // state box 325x190 CSS px, 36px radius, strong orange glow, 48px
@@ -2134,7 +2216,7 @@ function ContentSection({
 
 // Ad code from Admin -> Click Ads (owner 2026-12-14): either a
 // plain Smartlink URL (button opens it in a new tab) or a
-// pop-under script tag (guarded/overlay-swept as before).
+// pop-under script tag (isolated in the sandboxed frame).
 // Default is the owner's Adsterra Smartlink.
 const CLICK_ADS_DEFAULT_CODE =
   "https://asiafilm.org/4/34578d425acf1f3da171957bc53362a7";
@@ -2165,588 +2247,181 @@ function parseClickAdsCode(code: string): ClickAdsConfig {
 let clickAdsConfig: ClickAdsConfig = parseClickAdsCode(clickAdsCode);
 const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
 const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
-const CLICK_ADS_OVERLAY_ATTR = "data-tapone-click-ads-overlay";
-// iPhone third-party browsers (Chrome/Firefox/Edge/Opera on iOS):
-// verified with the REAL script 2026-12-12 — under a CriOS user
-// agent a button tap opens NO pop (the script's handler path does
-// not fire there; its overlay anchor is the only opener), while
-// iPhone Safari, Android Chrome and laptop Chrome pop from the
-// handler with the overlay removed. Owner live test matched:
-// Safari OK, laptop OK, iPhone Chrome no ad even with pop-ups
-// allowed. So on those iOS browsers only, the overlay is adopted
-// and clipped exactly over the Click Ad button (below); every
-// other browser keeps the overlay removed/hidden as before.
-const CLICK_ADS_NEEDS_OVERLAY =
-  typeof navigator !== "undefined" &&
-  /(CriOS|FxiOS|EdgiOS|OPiOS)\//.test(navigator.userAgent);
-// Event types the pop-under script can trigger from. The guard
-// intercepts all of them so no off-button interaction in the
-// section (or anywhere else while it is open) can fire the ad.
-const CLICK_ADS_GUARDED_EVENTS = [
-  "click",
-  "touchstart",
-  "touchend",
-  "mousedown",
-  "mouseup",
-  "pointerdown",
-  "pointerup",
-] as const;
-// Event types gated at registration time: the guarded set plus the
-// movement types the script's iPhone tap detection listens to
-// (touchstart/touchmove/touchend, mousemove). Verified against the
-// real script on Android, iPhone and desktop user agents.
-const CLICK_ADS_GATED_EVENTS = new Set<string>([
-  ...CLICK_ADS_GUARDED_EVENTS,
-  "touchmove",
-  "mousemove",
-]);
-// Hosts the pop-under script registers its handlers from: its own
-// dedicated domain (derived from the script URL, so a domain
-// rotation that updates the URL updates this too) and the
-// advertiser-link host observed in its overlay layer.
-let CLICK_ADS_SCRIPT_HOSTS: string[] =
-  clickAdsConfig?.kind === "script"
-    ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
-    : [];
-// Placement key from the script URL path; the overlay link's href
-// carries it, which identifies the layer even if hosts rotate.
-let CLICK_ADS_PLACEMENT_KEY: string =
-  clickAdsConfig?.kind === "script" ? (clickAdsConfig.attrs["data-zone"] ?? "") : "";
+
+// Script isolation (fix #13): the pop-under script never runs in
+// this page. It runs in a sandboxed frame (server /click-ads-frame,
+// sandbox WITHOUT allow-same-origin = opaque origin), so it cannot
+// read the user/admin tokens in localStorage or the session cookie
+// mirror, nor touch this DOM. The frame is transparent and sized
+// exactly over the Click Ad button while the section is clickable,
+// so the tap lands inside the frame and the script's own handlers /
+// overlay anchor receive the real trusted tap; the frame wrapper
+// reports tap/pop/ready back via postMessage. Smartlink mode loads
+// no frame and is unchanged.
+let clickAdsFrameEl: HTMLIFrameElement | null = null;
+let clickAdsFrameHoldUntilMs = 0;
+let clickAdsMessageInstalled = false;
 
 function removeClickAdsScript() {
   document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
+  clickAdsFrameEl = null;
+  clickAdsFrameHoldUntilMs = 0;
+}
+
+function hideClickAdsFrame() {
+  if (!clickAdsFrameEl) return;
+  const el = clickAdsFrameEl.style;
+  el.left = "0px";
+  el.top = "0px";
+  el.width = "1px";
+  el.height = "1px";
+  el.opacity = "0";
+  el.pointerEvents = "none";
 }
 
 // Module-level pop-under controller (reliability fix 2026-12-12).
 // The script is armed once when the signed-in dashboard mounts
 // (preloaded long before the user reaches Click Ads), the guard
 // stays installed for the whole signed-in session, and the Click
-// Ads section only registers/unregisters its allow decision.
+// Ads section only registers/unregisters its tap handler.
 // After every finished click the script is re-injected fresh so
 // the next tap always has a newly loaded script ready (a script
 // that spent itself on the previous pop, or failed to load, used
 // to leave later taps dead). A failed load retries on its own.
-let clickAdsGuardInstalled = false;
-let clickAdsAllowHandler: ((event: Event) => boolean) | null = null;
 let clickAdsScriptStatus: "idle" | "loading" | "ready" | "failed" = "idle";
 // True once a Click Ad tap has been let through to the current
 // script load — that load may have spent itself on the pop.
 let clickAdsScriptSpent = false;
 let clickAdsRetryTimer: number | null = null;
 
-function clickAdsGuard(event: Event) {
-  if (!clickAdsAllowHandler || !clickAdsAllowHandler(event))
-    event.stopPropagation();
-}
 
-// --- Registration-time gate + overlay removal (emergency fix) ---
-//
-// Installed once, before the script is first injected, and kept
-// for the whole page session: the script's listeners cannot be
-// uninstalled by removing its element, and it re-injects its
-// overlay layer after taps and re-arms, so the gate and the
-// observer must outlive every script load. Only handlers whose
-// registration stack names the pop-under script's hosts are
-// gated — the app's own handlers and other third parties (e.g.
-// Google sign-in) are untouched.
-let clickAdsGateInstalled = false;
-// Pop-opened signal (owner bug 2026-12-12: sometimes "Click next
-// ad" opened no ad yet the timer ran and credited anyway — the
-// re-armed script had not loaded yet, was spent, or refused).
-// Verified with the real script per user agent: handler-path
-// browsers (Safari/Android/laptop) pop via window.open returning
-// a window; iOS third-party browsers pop via the overlay anchor
-// click. Either signal, timestamped during a click, proves the
-// ad opened for THAT click; finishClick refuses credit without
-// it and shows the redo state instead.
 let clickAdsPopSignalAtMs = 0;
-// Monetag (verified 2026-12-13) pops via a transient about:blank
-// iframe it injects and removes, not window.open or a page anchor,
-// and on Android it registers BOTH click and mouseup handlers —
-// one tap could pop twice. So: one gated delivery per tap sequence
-// across event types, and an iframe injected right after an
-// allowed delivery is the pop-opened signal.
-let clickAdsLastDeliveredAtMs = 0;
+// The frame wrapper reports the pop (window.open result, overlay
+// anchor click, or Monetag's transient iframe) via postMessage.
 function noteClickAdsPopSignal() {
   clickAdsPopSignalAtMs = Date.now();
 }
-// Fallback identification for browsers whose Error stack carries
-// no URLs: while a script load is in flight (plus a short tail),
-// a capture-phase gated-type registration on document/window is
-// treated as the script's. The app itself registers no such
-// handler (its one document mousedown, in Admin, is bubble).
-let clickAdsGateWindowUntilMs = 0;
-type ClickAdsGatedEntry = {
-  target: EventTarget;
-  type: string;
-  original: EventListenerOrEventListenerObject;
-  wrapped: EventListener;
-  capture: boolean;
-};
-const clickAdsGatedEntries: ClickAdsGatedEntry[] = [];
-// One delivery per event object + type: re-injected script loads
-// stack fresh handlers next to spent ones, and the iPhone path
-// registers several handler sets — without this, one allowed tap
-// could run several pop attempts. The first gated handler to see
-// an approved event runs; the rest no-op for that event.
-const clickAdsDeliveredEvents = new WeakMap<Event, Set<string>>();
 
-function clickAdsCaptureOf(
-  options?: boolean | AddEventListenerOptions | EventListenerOptions,
-): boolean {
-  return options === true || Boolean(options && options.capture);
-}
-
-// The script's full-screen transparent overlay layer: a fixed
-// element at the maximum z-index, any top-level (direct child of
-// <html> or <body>) fixed layer covering the viewport and taking
-// pointer events, or a body-level element whose direct child
-// link (or the element itself) points at the advertiser with
-// this placement's key/hosts. Monetag adds exactly such a DIV
-// under <html> after its live config response (owner live bug
-// 2026-12-13: click and scroll blocked everywhere) — it may be
-// inserted unstyled and styled a moment later, so detection uses
-// computed style + geometry, not inline style alone, and the
-// observer below watches attribute changes too. The app root is
-// never a match, and nothing inside it is top-level.
-function isClickAdsOverlay(node: Node): boolean {
-  if (!(node instanceof HTMLElement)) return false;
-  if (node.hasAttribute("data-generated-space-root")) return false;
-  if (node === document.body || node === document.head) return false;
-  const parent = node.parentElement;
-  if (parent !== document.body && parent !== document.documentElement)
-    return false;
-  const zIndex = Number.parseInt(node.style.zIndex || "0", 10);
-  if (node.style.position === "fixed" && zIndex >= 2147483640) return true;
-  const computed = window.getComputedStyle(node);
-  if (
-    computed.position === "fixed" &&
-    computed.display !== "none" &&
-    computed.visibility !== "hidden" &&
-    computed.pointerEvents !== "none"
-  ) {
-    const rect = node.getBoundingClientRect();
-    if (
-      rect.width >= window.innerWidth * 0.9 &&
-      rect.height >= window.innerHeight * 0.9
-    )
-      return true;
-  }
-  const anchors: HTMLAnchorElement[] =
-    node instanceof HTMLAnchorElement
-      ? [node]
-      : Array.from(node.children).filter(
-          (child): child is HTMLAnchorElement =>
-            child instanceof HTMLAnchorElement,
-        );
-  return anchors.some(
-    (anchor) =>
-      (CLICK_ADS_PLACEMENT_KEY !== "" &&
-        anchor.href.includes(CLICK_ADS_PLACEMENT_KEY)) ||
-      CLICK_ADS_SCRIPT_HOSTS.some((host) => anchor.href.includes(host)),
-  );
-}
-
-// --- Overlay adoption for iOS third-party browsers ---
-// The adopted overlay is kept HIDDEN except while the Click Ads
-// section is open, the button is in a clickable state, and it is
-// positioned exactly over the button's rect (re-synced every
-// animation frame by the section, so scroll/resize/layout shifts
-// cannot leave it covering anything else). A tap on it is a tap
-// on the button: capture listeners start the same countdown/mint
-// flow, and the anchor's own default action opens the ad — the
-// only opener that works in those browsers. A click that did not
-// start a fresh click (repeat tap while counting, limit, rewards
-// off) is preventDefault-ed so it can never open a second ad.
-let clickAdsOverlayEl: HTMLElement | null = null;
+// Set by the Click Ads section while open: a tap reported by the
+// isolated frame starts the same countdown/mint flow.
 let clickAdsOverlayTapHandler: (() => boolean) | null = null;
-let clickAdsOverlayArmed = false;
-let clickAdsOverlayHoldUntilMs = 0;
-let clickAdsOverlayApplyingStyle = false;
-
-function clickAdsOverlayAnchor(): HTMLAnchorElement | null {
-  if (!clickAdsOverlayEl) return null;
-  if (clickAdsOverlayEl instanceof HTMLAnchorElement)
-    return clickAdsOverlayEl;
-  return clickAdsOverlayEl.querySelector("a");
-}
-
-function setClickAdsOverlayStyle(apply: (el: HTMLElement) => void) {
-  if (!clickAdsOverlayEl) return;
-  clickAdsOverlayApplyingStyle = true;
-  try {
-    apply(clickAdsOverlayEl);
-  } finally {
-    // MutationObserver callbacks are microtasks: clear the flag
-    // after they have run so our own writes are not "corrected".
-    queueMicrotask(() => {
-      clickAdsOverlayApplyingStyle = false;
-    });
-  }
-}
 
 function hideClickAdsOverlay() {
-  clickAdsOverlayArmed = false;
-  setClickAdsOverlayStyle((el) => {
-    el.style.display = "none";
-    el.style.pointerEvents = "none";
-  });
+  hideClickAdsFrame();
 }
 
-// Position the adopted overlay exactly over the Click Ad button,
+// Position the isolated ad frame exactly over the Click Ad button,
 // or hide it. `wantVisible` is the section's clickable-state
-// decision; a short hold after the tap keeps it in place until
-// the anchor click has fired (hiding it on pointerdown could
-// cancel that click and the ad with it).
+// decision; a short hold after the tap keeps the frame in place
+// until the full tap sequence (pointerdown -> click) has landed
+// inside it, so the script/anchor can open the ad. In every other
+// state the frame is 1x1 with pointer-events none and can neither
+// intercept taps nor fire.
 function syncClickAdsOverlay(wantVisible: boolean) {
-  if (!clickAdsOverlayEl) return;
-  if (!CLICK_ADS_NEEDS_OVERLAY) {
-    hideClickAdsOverlay();
-    return;
-  }
-  const held = Date.now() < clickAdsOverlayHoldUntilMs;
+  const frame = clickAdsFrameEl;
+  if (!frame || clickAdsConfig?.kind !== "script") return;
+  const held = Date.now() < clickAdsFrameHoldUntilMs;
   const button = document.querySelector<HTMLElement>(
     `[${CLICK_ADS_BUTTON_ATTR}]`,
   );
   if ((!wantVisible && !held) || !button) {
-    hideClickAdsOverlay();
+    hideClickAdsFrame();
     return;
   }
   const rect = button.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) {
-    hideClickAdsOverlay();
+    hideClickAdsFrame();
     return;
   }
-  setClickAdsOverlayStyle((el) => {
-    el.style.position = "fixed";
-    el.style.left = `${rect.left}px`;
-    el.style.top = `${rect.top}px`;
-    el.style.right = "auto";
-    el.style.bottom = "auto";
-    el.style.width = `${rect.width}px`;
-    el.style.height = `${rect.height}px`;
-    el.style.margin = "0";
-    el.style.padding = "0";
-    el.style.display = "block";
-    el.style.visibility = "visible";
-    el.style.opacity = "0.01";
-    el.style.overflow = "hidden";
-    el.style.borderRadius = "9999px";
-    el.style.pointerEvents = "auto";
-    el.style.cursor = "pointer";
-    el.style.background = "transparent";
-    el.style.zIndex = "2147483647";
-  });
-  const anchor = clickAdsOverlayAnchor();
-  if (anchor && anchor !== clickAdsOverlayEl) {
-    anchor.style.display = "block";
-    anchor.style.width = "100%";
-    anchor.style.height = "100%";
-    anchor.style.margin = "0";
-    anchor.style.padding = "0";
-  }
-  if (anchor) {
-    if (!anchor.target) anchor.target = "_blank";
-    anchor.tabIndex = -1;
-    anchor.setAttribute("aria-hidden", "true");
-  }
+  const el = frame.style;
+  el.position = "fixed";
+  el.left = `${rect.left}px`;
+  el.top = `${rect.top}px`;
+  el.width = `${rect.width}px`;
+  el.height = `${rect.height}px`;
+  el.margin = "0";
+  el.padding = "0";
+  el.display = "block";
+  el.visibility = "visible";
+  el.opacity = "0";
+  el.overflow = "hidden";
+  el.border = "0";
+  el.borderRadius = "9999px";
+  el.pointerEvents = "auto";
+  el.cursor = "pointer";
+  el.background = "transparent";
+  el.zIndex = "2147483647";
 }
 
-function adoptClickAdsOverlay(node: HTMLElement) {
-  if (clickAdsOverlayEl === node) return;
-  if (clickAdsOverlayEl) clickAdsOverlayEl.remove();
-  clickAdsOverlayEl = node;
-  clickAdsOverlayArmed = false;
-  node.setAttribute(CLICK_ADS_OVERLAY_ATTR, "");
-  // Hidden the moment it is adopted, before any tap can land on
-  // its original full-screen layer.
-  hideClickAdsOverlay();
-  node.addEventListener(
-    "pointerdown",
-    () => {
-      if (clickAdsOverlayTapHandler?.()) {
-        clickAdsOverlayArmed = true;
-        clickAdsOverlayHoldUntilMs = Date.now() + 1200;
-      }
-    },
-    true,
-  );
-  node.addEventListener(
-    "click",
-    (event) => {
-      if (clickAdsOverlayArmed) {
-        // The tap that started this click: let the anchor open
-        // the ad, then hide so repeat taps hit the button (whose
-        // allow decision blocks re-firing while counting).
-        clickAdsOverlayArmed = false;
-        clickAdsOverlayHoldUntilMs = Date.now() + 150;
-        return;
-      }
-      // Click without a preceding pointerdown (keyboard, mouse
-      // oddities): start the click flow now if it can start.
-      if (clickAdsOverlayTapHandler?.()) {
-        clickAdsOverlayHoldUntilMs = Date.now() + 150;
-        return;
-      }
-      // Repeat tap while counting / limit / rewards off: the
-      // anchor must never open another ad.
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    true,
-  );
-  // If the script restyles its layer back to full-screen, put it
-  // back: hidden, or clipped to the button by the section sync.
-  new MutationObserver(() => {
-    if (clickAdsOverlayApplyingStyle) return;
-    if (clickAdsOverlayEl !== node) return;
-    if (node.style.display !== "none" && !clickAdsOverlayTapHandler)
-      hideClickAdsOverlay();
-  }).observe(node, { attributes: true, attributeFilter: ["style"] });
-}
-
-function sweepClickAdsOverlay(adoptExisting = false) {
-  // Monetag's layer sits directly under <html>, the old script's
-  // under <body> — sweep both, or the <html> layer survives.
-  const topLevel = [
-    ...Array.from(document.documentElement?.children ?? []),
-    ...Array.from(document.body?.children ?? []),
-  ];
-  for (const child of topLevel) {
-    if (!isClickAdsOverlay(child) || child === clickAdsOverlayEl) continue;
-    if (
-      adoptExisting &&
-      CLICK_ADS_NEEDS_OVERLAY &&
-      !clickAdsOverlayEl &&
-      (child instanceof HTMLAnchorElement || child.querySelector("a"))
-    )
-      adoptClickAdsOverlay(child as HTMLElement);
-    else child.remove();
-  }
-  if (!adoptExisting && clickAdsOverlayEl) {
-    // Sweep means "no overlay may intercept anything now" (fresh
-    // script injection, sign-out): drop the adopted one too; the
-    // next injection's layer is adopted by the observer.
-    clickAdsOverlayEl.remove();
-    clickAdsOverlayEl = null;
-    clickAdsOverlayArmed = false;
-  }
-}
 
 function installClickAdsGate() {
-  if (clickAdsGateInstalled) return;
-  clickAdsGateInstalled = true;
-  const originalAdd = EventTarget.prototype.addEventListener;
-  const originalRemove = EventTarget.prototype.removeEventListener;
-  EventTarget.prototype.addEventListener = function (
-    this: EventTarget,
-    type: string,
-    listener: EventListenerOrEventListenerObject | null,
-    options?: boolean | AddEventListenerOptions,
-  ) {
-    if (listener && CLICK_ADS_GATED_EVENTS.has(type)) {
-      const stack = new Error().stack ?? "";
-      const fromScript = CLICK_ADS_SCRIPT_HOSTS.some((host) =>
-        stack.includes(host),
-      );
-      const fallback =
-        stack === "" &&
-        (this === document || this === window) &&
-        clickAdsCaptureOf(options) &&
-        Date.now() < clickAdsGateWindowUntilMs;
-      if (fromScript || fallback) {
-        const original = listener;
-        const entry: ClickAdsGatedEntry = {
-          target: this,
-          type,
-          original,
-          // Replaced below once `wrapped` exists.
-          wrapped: () => undefined,
-          capture: clickAdsCaptureOf(options),
-        };
-        const wrapped: EventListener = function (this: EventTarget, event) {
-          const delivered = clickAdsDeliveredEvents.get(event);
-          if (delivered?.has(event.type)) return;
-          if (!clickAdsAllowHandler || !clickAdsAllowHandler(event)) return;
-          // Only the FRESHEST script load's handler for this
-          // target/type/capture may run (owner bug 2026-12-12,
-          // intermittent no-pop on "Click next ad"): re-injected
-          // loads stack new handlers beside spent ones, and
-          // first-handler-wins delivery could hand the tap to a
-          // spent handler that no longer opens anything, starving
-          // the fresh load. Latest registration wins; older loads
-          // stay gated no-ops.
-          for (let i = clickAdsGatedEntries.length - 1; i >= 0; i--) {
-            const candidate = clickAdsGatedEntries[i];
-            if (
-              candidate &&
-              candidate.target === entry.target &&
-              candidate.type === entry.type &&
-              candidate.capture === entry.capture
-            ) {
-              if (candidate !== entry) return;
-              break;
-            }
-          }
-          if (Date.now() - clickAdsLastDeliveredAtMs < 1500) return;
-          clickAdsLastDeliveredAtMs = Date.now();
-          if (delivered) delivered.add(event.type);
-          else clickAdsDeliveredEvents.set(event, new Set([event.type]));
-          if (typeof original === "function")
-            return original.call(this, event);
-          return original.handleEvent(event);
-        };
-        entry.wrapped = wrapped;
-        clickAdsGatedEntries.push(entry);
-        return originalAdd.call(this, type, wrapped, options);
-      }
+  // The script is isolated in the sandboxed frame (fix #13), so
+  // there is no same-origin handler gating to do in this page any
+  // more. All that crosses the boundary is the frame wrapper's
+  // postMessage reports, accepted only from our own frame window.
+  if (clickAdsMessageInstalled) return;
+  clickAdsMessageInstalled = true;
+  window.addEventListener("message", (event: MessageEvent) => {
+    if (!clickAdsFrameEl || event.source !== clickAdsFrameEl.contentWindow)
+      return;
+    const data = event.data as
+      | { taponeClickAds?: unknown; eventType?: unknown }
+      | null;
+    if (!data || typeof data !== "object") return;
+    if (data.taponeClickAds === "tap") {
+      // Keep the frame over the button until the tap sequence
+      // finishes inside it, then start the same countdown/mint
+      // flow the button tap used to start.
+      clickAdsFrameHoldUntilMs = Date.now() + 1200;
+      clickAdsOverlayTapHandler?.();
+    } else if (data.taponeClickAds === "pop") {
+      noteClickAdsPopSignal();
+    } else if (data.taponeClickAds === "ready") {
+      clickAdsScriptStatus = "ready";
+    } else if (data.taponeClickAds === "failed") {
+      clickAdsScriptStatus = "failed";
+      if (clickAdsRetryTimer !== null)
+        window.clearTimeout(clickAdsRetryTimer);
+      clickAdsRetryTimer = window.setTimeout(() => {
+        clickAdsRetryTimer = null;
+        if (clickAdsFrameEl && clickAdsConfig?.kind === "script")
+          injectClickAdsScript();
+      }, 4000);
     }
-    return originalAdd.call(this, type, listener, options);
-  };
-  // The script removes its own opener handler after a pop; map
-  // that removal onto the wrapped handler it actually registered.
-  EventTarget.prototype.removeEventListener = function (
-    this: EventTarget,
-    type: string,
-    listener: EventListenerOrEventListenerObject | null,
-    options?: boolean | EventListenerOptions,
-  ) {
-    const capture = clickAdsCaptureOf(options);
-    const index = clickAdsGatedEntries.findIndex(
-      (entry) =>
-        entry.target === this &&
-        entry.type === type &&
-        entry.original === listener &&
-        entry.capture === capture,
-    );
-    if (index >= 0) {
-      const entry = clickAdsGatedEntries.splice(index, 1)[0];
-      if (entry)
-        return originalRemove.call(this, type, entry.wrapped, options);
-    }
-    return originalRemove.call(this, type, listener, options);
-  };
-  // Pop-opened signals: a window.open that actually returned a
-  // window (a blocked open returns null and is NOT an ad shown),
-  // or a click on an advertiser anchor (the overlay path). Only
-  // recorded while the Click Ads section's allow decision is
-  // registered, so other screens' opens never count.
-  const originalOpen = window.open.bind(window);
-  window.open = function (...args: Parameters<typeof window.open>) {
-    const result = originalOpen(...args);
-    if (result && clickAdsAllowHandler) noteClickAdsPopSignal();
-    return result;
-  };
-  originalAdd.call(
-    document,
-    "click",
-    (event: Event) => {
-      if (!clickAdsAllowHandler) return;
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const anchor = target.closest("a");
-      if (
-        anchor &&
-        ((CLICK_ADS_PLACEMENT_KEY !== "" &&
-          anchor.href.includes(CLICK_ADS_PLACEMENT_KEY)) ||
-          CLICK_ADS_SCRIPT_HOSTS.some((host) => anchor.href.includes(host)))
-      )
-        noteClickAdsPopSignal();
-    },
-    true,
-  );
-  // Neutralise the overlay layer the moment it is injected (the
-  // script re-injects it after taps and re-arms; every injection
-  // is handled the same way, before any tap can land on it):
-  // removed outright, except on iOS third-party browsers where it
-  // is adopted hidden and later clipped over the button — there
-  // the anchor is the only ad opener.
-  new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      mutation.addedNodes.forEach((node) => {
-        if (
-          node instanceof HTMLIFrameElement &&
-          clickAdsAllowHandler &&
-          Date.now() - clickAdsLastDeliveredAtMs < 3000
-        )
-          noteClickAdsPopSignal();
-      });
-      // The layer can be inserted unstyled and only become a
-      // full-screen fixed DIV when the script styles it a moment
-      // later (style/class attribute change, no new node) — a
-      // childList-only observer misses that and the layer stays
-      // blocking click/scroll. Sweep the top level on every
-      // mutation batch instead; it is a handful of elements.
-      const topLevelTarget =
-        mutation.target === document.documentElement ||
-        mutation.target === document.body ||
-        (mutation.target instanceof HTMLElement &&
-          (mutation.target.parentElement === document.body ||
-            mutation.target.parentElement === document.documentElement));
-      if (!topLevelTarget) continue;
-      sweepClickAdsOverlay(true);
-    }
-  }).observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["style", "class"],
   });
-  sweepClickAdsOverlay(true);
 }
 
 function injectClickAdsScript() {
   installClickAdsGate();
   removeClickAdsScript();
-  sweepClickAdsOverlay();
+  if (clickAdsConfig?.kind !== "script") {
+    clickAdsScriptStatus = "idle";
+    return;
+  }
   clickAdsScriptStatus = "loading";
   clickAdsScriptSpent = false;
-  // Cover the load + execution window for the stackless fallback.
-  clickAdsGateWindowUntilMs = Date.now() + 30000;
-  const script = document.createElement("script");
-  script.id = CLICK_ADS_SCRIPT_ID;
-  if (clickAdsConfig?.kind !== "script") { clickAdsScriptStatus = "idle"; return; }
-  for (const [k, v] of Object.entries(clickAdsConfig.attrs))
-    if (k !== "src" && k !== "async") script.setAttribute(k, v);
-  if (!script.dataset.cfasync) script.dataset.cfasync = "false";
-  script.src = clickAdsConfig.src;
-  script.async = true;
-  script.onload = () => {
-    clickAdsScriptStatus = "ready";
-    clickAdsGateWindowUntilMs = Date.now() + 5000;
-  };
-  script.onerror = () => {
-    clickAdsScriptStatus = "failed";
-    if (clickAdsRetryTimer !== null) window.clearTimeout(clickAdsRetryTimer);
-    clickAdsRetryTimer = window.setTimeout(() => {
-      clickAdsRetryTimer = null;
-      if (clickAdsGuardInstalled) injectClickAdsScript();
-    }, 4000);
-  };
-  document.body.appendChild(script);
-}
-
-// Arm the pop-under: gate + overlay observer FIRST (synchronously,
-// before the script can load, register its capture-phase document
-// listeners, or inject its overlay layer), then the bubble guard,
-// then inject the script so it is ready before the tap. The gate
-// is what scopes the script to the Click Ad button; the bubble
-// guard on <html> is defence in depth (the app's own handlers,
-// inside <body>, have already run by the time an event reaches
-// it, so normal site interaction is untouched). Only events the
-// section's allow handler approves reach the script; with no
-// section open, everything is blocked.
-function installClickAdsBubbleGuard() {
-  if (clickAdsGuardInstalled) return;
-  clickAdsGuardInstalled = true;
-  for (const type of CLICK_ADS_GUARDED_EVENTS)
-    document.documentElement.addEventListener(type, clickAdsGuard);
-}
-function removeClickAdsBubbleGuard() {
-  if (!clickAdsGuardInstalled) return;
-  clickAdsGuardInstalled = false;
-  for (const type of CLICK_ADS_GUARDED_EVENTS)
-    document.documentElement.removeEventListener(type, clickAdsGuard);
+  const frame = document.createElement("iframe");
+  frame.id = CLICK_ADS_SCRIPT_ID;
+  frame.title = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  // No allow-same-origin: opaque origin, so the ad script cannot
+  // read this page's localStorage/cookies/DOM (fix #13). Popups
+  // are allowed so its tap can open the advertiser tab, escaping
+  // the sandbox like a normal link target=_blank.
+  frame.setAttribute(
+    "sandbox",
+    "allow-scripts allow-popups allow-popups-to-escape-sandbox",
+  );
+  frame.setAttribute("referrerpolicy", "origin");
+  // Fresh load every arm/re-arm so a spent script is replaced;
+  // the server reads the current Admin code for the frame.
+  frame.src = `/click-ads-frame?r=${Date.now()}`;
+  frame.style.cssText =
+    "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;" +
+    "border:0;pointer-events:none;background:transparent;z-index:2147483647";
+  document.body.appendChild(frame);
+  clickAdsFrameEl = frame;
 }
 
 export function ensureClickAdsArmed(code?: string) {
@@ -2754,32 +2429,19 @@ export function ensureClickAdsArmed(code?: string) {
   if (code !== undefined && code !== clickAdsCode) {
     clickAdsCode = code;
     clickAdsConfig = parseClickAdsCode(code);
-    CLICK_ADS_SCRIPT_HOSTS =
-      clickAdsConfig?.kind === "script"
-        ? [new URL(clickAdsConfig.src, location.href).hostname, "255md.com"]
-        : [];
-    CLICK_ADS_PLACEMENT_KEY =
-      clickAdsConfig?.kind === "script"
-        ? (clickAdsConfig.attrs["data-zone"] ?? "")
-        : "";
     removeClickAdsScript();
-    sweepClickAdsOverlay();
     clickAdsScriptStatus = "idle";
     if (clickAdsConfig?.kind !== "script") {
-      // Smartlink / empty code: no script, no overlay, no guard
-      // in the way of ordinary click/scroll anywhere.
-      removeClickAdsBubbleGuard();
+      // Smartlink / empty code: no frame, nothing in the way of
+      // ordinary click/scroll anywhere.
       return;
     }
-    installClickAdsBubbleGuard();
     injectClickAdsScript();
     return;
   }
   if (clickAdsConfig?.kind !== "script") {
-    removeClickAdsBubbleGuard();
     return;
   }
-  installClickAdsBubbleGuard();
   if (
     clickAdsScriptStatus === "idle" ||
     clickAdsScriptStatus === "failed" ||
@@ -2791,27 +2453,18 @@ export function ensureClickAdsArmed(code?: string) {
 // Fresh script for the next tap, injected right after a click
 // finishes so it has the whole idle time to load.
 function rearmClickAdsScript() {
-  if (clickAdsGuardInstalled && clickAdsConfig?.kind === "script")
-    injectClickAdsScript();
+  if (clickAdsConfig?.kind === "script") injectClickAdsScript();
 }
 
 function disarmClickAds() {
-  // Allow decision cleared: every gated script handler is now a
-  // no-op everywhere. The gate and overlay observer deliberately
-  // stay installed for the page session — the script's listeners
-  // and layer cannot be uninstalled, only gated/removed — while
-  // the bubble guard comes off so other screens (Admin) keep
-  // their own document listeners.
-  clickAdsAllowHandler = null;
+  // Removing the frame removes the script with it — nothing of
+  // the ad network stays alive in this page.
   clickAdsOverlayTapHandler = null;
-  clickAdsOverlayArmed = false;
   if (clickAdsRetryTimer !== null) {
     window.clearTimeout(clickAdsRetryTimer);
     clickAdsRetryTimer = null;
   }
-  removeClickAdsBubbleGuard();
   removeClickAdsScript();
-  sweepClickAdsOverlay();
   clickAdsScriptStatus = "idle";
 }
 
@@ -2911,79 +2564,8 @@ function ClickAdsSection({ token }: { token: string }) {
   const rewardsKnownOffRef = useRef(false);
   rewardsKnownOffRef.current = stats.data !== undefined && perClickMillicents <= 0;
 
-  // Guard decision for the armed pop-under script: only the Click
-  // Ad button's own events may reach it, only in an allowed state
-  // (not while counting past the tap sequence, not at the daily
-  // limit, not when rewards are known off in Admin). The decision
-  // is cached per event object: both the registration gate and
-  // the bubble guard ask about the same event (in either order —
-  // capture handlers reach the gate first, the script's iPhone
-  // bubble touchend reaches the guard first), and the once-per-
-  // type rule must not let the first asker consume the pass and
-  // the second refuse the script.
-  const allowDecisionCacheRef = useRef(new WeakMap<Event, boolean>());
-  const allowButtonEventRef = useRef((event: Event): boolean => {
-    const cached = allowDecisionCacheRef.current.get(event);
-    if (cached !== undefined) return cached;
-    const decide = (): boolean => {
-      const target = event.target;
-      if (!(target instanceof Element)) return false;
-      const onButton = target.closest(`[${CLICK_ADS_BUTTON_ATTR}]`);
-      const onOverlay = target.closest(`[${CLICK_ADS_OVERLAY_ATTR}]`);
-      if (!onButton && !onOverlay) return false;
-      if (onOverlay && !onButton) {
-        // The adopted overlay is clipped to the button, so its
-        // taps are button taps — but verify the coordinates are
-        // really inside the button rect, so a mispositioned or
-        // script-restyled layer can never let an outside tap
-        // through to the script.
-        const button = document.querySelector<HTMLElement>(
-          `[${CLICK_ADS_BUTTON_ATTR}]`,
-        );
-        if (!button) return false;
-        const rect = button.getBoundingClientRect();
-        const point =
-          event instanceof TouchEvent
-            ? (event.touches[0] ?? event.changedTouches[0])
-            : event instanceof MouseEvent
-              ? event
-              : null;
-        if (
-          point &&
-          (point.clientX < rect.left - 2 ||
-            point.clientX > rect.right + 2 ||
-            point.clientY < rect.top - 2 ||
-            point.clientY > rect.bottom + 2)
-        )
-          return false;
-      }
-      const active = activeClickRef.current;
-      if (active) {
-        // The tap sequence itself: let each event type through
-        // once in the first moments after the tap so the script
-        // receives the tap that started the click; block
-        // everything after. Movement types are exempt from the
-        // once rule: the script's iPhone tap detection tracks
-        // touchmove, and movement alone cannot fire a pop without
-        // the touchend that stays gated.
-        if (Date.now() - active.startedAtMs > 2000) return false;
-        if (event.type === "touchmove" || event.type === "mousemove")
-          return true;
-        if (passedButtonEventsRef.current.has(event.type)) return false;
-        passedButtonEventsRef.current.add(event.type);
-        return true;
-      }
-      if (clicksLeftRef.current === 0) return false;
-      if (rewardsKnownOffRef.current) return false;
-      return true;
-    };
-    const decision = decide();
-    allowDecisionCacheRef.current.set(event, decision);
-    return decision;
-  });
-
-  // The script was preloaded/armed when the dashboard mounted;
-  // the section registers its allow decision while open. If a
+  // The frame was armed when the dashboard mounted; the section
+  // registers its tap handler while open. If a
   // script is already present it may be spent (the user left the
   // section mid-count, so finishClick never re-armed it, and the
   // next tap ran the countdown and credited with NO ad opening —
@@ -2998,10 +2580,9 @@ function ClickAdsSection({ token }: { token: string }) {
     // can coalesce with the in-flight request).
     if (clickAdsScriptSpent && clickAdsScriptStatus === "ready")
       rearmClickAdsScript();
-    clickAdsAllowHandler = (event) => allowButtonEventRef.current(event);
-    // iOS third-party browsers: the adopted overlay clipped over
-    // the button is the ad opener; its taps start the same flow.
-    // Re-sync its rect every frame while the section is open so
+    // The isolated frame clipped over the button is the ad
+    // opener; its reported taps start the same flow. Re-sync its
+    // rect every frame while the section is open so
     // scroll/resize/layout shifts can never leave it covering
     // anything but the button, and hide it in every non-clickable
     // state (counting past the tap hold, limit, rewards off).
@@ -3019,7 +2600,6 @@ function ClickAdsSection({ token }: { token: string }) {
     raf = requestAnimationFrame(syncLoop);
     return () => {
       cancelAnimationFrame(raf);
-      clickAdsAllowHandler = null;
       clickAdsOverlayTapHandler = null;
       hideClickAdsOverlay();
     };
@@ -3192,8 +2772,7 @@ function ClickAdsSection({ token }: { token: string }) {
   // Started on pointerdown so the click record exists before the
   // script's touchend/click trigger; the click handler is the
   // keyboard fallback and dedupes on the active record. Returns
-  // whether a click actually started (the adopted-overlay click
-  // gate depends on it to decide if the anchor may open).
+  // whether a click actually started.
   const startClick = (eventType = "click"): boolean => {
     // Self-heal a wedged click record (hung request, missed
     // return): a stale active record must never eat later taps.
@@ -4750,7 +4329,33 @@ function HistoryTab({ token }: { token: string }) {
       <h1 className="font-display text-[30px] font-bold">{tr("History")}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
       {history.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">{tr("Loading…")}</p>
+        // Fix #34: reserve one day-group card (heading + 4 rows) at
+        // the loaded size, so the heading and page do not jump when
+        // the entries arrive.
+        <div className="mt-5" aria-busy="true">
+          <span className="sr-only">{tr("Loading…")}</span>
+          <section
+            aria-hidden="true"
+            className="rounded-[20px] bg-[var(--surface)] px-3 py-3 ring-1 ring-[var(--border)] sm:px-4"
+          >
+            <div className="mx-1 h-4 w-16 animate-pulse rounded bg-[var(--border)]" />
+            <ul className="mt-2 space-y-2">
+              {[
+                { title: "w-2/5", sub: "w-1/3" },
+                { title: "w-1/3", sub: "w-1/4" },
+                { title: "w-1/2", sub: "w-1/3" },
+                { title: "w-1/4", sub: "w-1/5" },
+              ].map((w, i) => (
+                <li
+                  key={i}
+                  className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 ring-1 ring-[var(--border)]"
+                >
+                  <HistorySkeletonRow iconClass="h-11 w-11" titleWidth={w.title} subWidth={w.sub} pill tallText />
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
       ) : history.isError && entries.length === 0 ? (
         <ErrorRetry message="History could not be loaded just now." onRetry={() => void history.refetch()} fetching={history.isFetching} />
       ) : entries.length > 0 ? (
@@ -5564,7 +5169,7 @@ function AffiliateTab({ token }: { token: string }) {
     queryKey: ["affiliate", token],
     queryFn: () => api.getAffiliate({ token }),
   });
-  const [copied, setCopied] = useState(false);
+  const { copyState, copy } = useCopyFeedback();
   const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
   // Demo 5 Big Cards (owner pick 2026-12-08, Invite Friends only): soft peach
   // white page background, 30px plain heading (no underline bar),
@@ -5601,15 +5206,15 @@ function AffiliateTab({ token }: { token: string }) {
           <button
             type="button"
             disabled={!link}
-            onClick={() => {
-              void navigator.clipboard?.writeText(link).then(() => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              });
-            }}
+            aria-live="polite"
+            onClick={() => copy(link)}
             className="rounded-full bg-[#f77419] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
-            {copied ? t("Copied!") : t("Copy link")}
+            {copyState === "copied"
+              ? t("Copied!")
+              : copyState === "failed"
+                ? t("Copy failed")
+                : t("Copy link")}
           </button>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
@@ -5693,10 +5298,13 @@ function AffiliateTab({ token }: { token: string }) {
 
 // -------------------------------------------------------------- profile tab
 
-// Owner order 2026-12-13: email stays on ONE line however long it
-// is — never wraps below. Longer emails shrink their font to fit;
-// only extreme lengths that cannot fit even shrunk ellipsis-truncate
-// on the same single line.
+// Fix #60 (owner-approved 2026-12-17): a long name/email must stay
+// READABLE. It may shrink a little, but never below the floor for
+// its surface (email/sidebar/menu 11px, username/profile greeting
+// 12px, dashboard greeting 13px). Past that it wraps onto the next
+// line at the floor size (sidebar/menu truncate with a title, as
+// their boxes are fixed) instead of shrinking to 6-9.5px. Normal
+// names/emails keep exactly their previous size and one line.
 function emailFitCls(email: string, narrow = false): string {
   const n = email.length;
   // The email under the Profile greeting sits beside the avatar, so
@@ -5704,27 +5312,19 @@ function emailFitCls(email: string, narrow = false): string {
   if (narrow) {
     if (n <= 24) return "text-[13.5px]";
     if (n <= 28) return "text-[11.5px] min-[420px]:text-[12.5px] sm:text-[13.5px]";
-    if (n <= 32) return "text-[10.5px] min-[420px]:text-[11.5px] sm:text-[13.5px]";
-    if (n <= 36) return "text-[9.5px] min-[420px]:text-[10.5px] sm:text-[12.5px]";
-    if (n <= 44) return "text-[7.5px] min-[420px]:text-[9.5px] min-[768px]:text-[11px]";
-    if (n <= 52) return "text-[6.5px] min-[420px]:text-[8px] min-[768px]:text-[10px]";
-    return "text-[6px] min-[420px]:text-[7.5px]";
+    if (n <= 32) return "text-[11px] min-[420px]:text-[11.5px] sm:text-[13.5px]";
+    if (n <= 36) return "text-[11px] min-[420px]:text-[11.5px] sm:text-[12.5px]";
+    return "text-[11px] min-[768px]:text-[11.5px]";
   }
   if (n <= 24) return "text-[13.5px]";
   // Normal-length emails (owner's is 28 chars) stay at/near the
   // original 13.5px — shrinking them looked too small (2026-12-13).
   if (n <= 28) return "text-[12.5px] min-[390px]:text-[13px] min-[420px]:text-[13.5px]";
   if (n <= 32) return "text-[11.5px] min-[420px]:text-[12.5px] min-[768px]:text-[13.5px]";
-  if (n <= 36) return "text-[10.5px] min-[420px]:text-[11.5px] min-[768px]:text-[13.5px]";
-  if (n <= 44) return "text-[7.5px] min-[420px]:text-[9.5px] min-[768px]:text-[11px]";
-  if (n <= 52) return "text-[6.5px] min-[420px]:text-[8px] min-[768px]:text-[10px]";
-  return "text-[6px] min-[420px]:text-[7.5px]";
+  if (n <= 36) return "text-[11px] min-[420px]:text-[11.5px] min-[768px]:text-[13.5px]";
+  return "text-[11px] min-[768px]:text-[11.5px]";
 }
 
-// Owner order 2026-12-13: a name must never hide behind "..." —
-// greetings and the Username value stay on ONE straight line and
-// the font shrinks by length so the full name is visible, same
-// rule as email. Normal names keep the original size.
 function dashGreetingCls(text: string): string {
   const n = text.length;
   if (n <= 16) return "text-2xl sm:text-3xl";
@@ -5735,8 +5335,7 @@ function dashGreetingCls(text: string): string {
   if (n <= 28) return "text-[17px]! min-[420px]:text-[19px]! sm:text-[24px]! lg:text-3xl!";
   if (n <= 34) return "text-[15px]! min-[420px]:text-[17px]! sm:text-[22px]! lg:text-3xl!";
   if (n <= 40) return "text-[13px]! min-[420px]:text-[15px]! sm:text-[20px]! lg:text-[26px]!";
-  if (n <= 48) return "text-[11px]! min-[420px]:text-[13px]! sm:text-[17px]! lg:text-[22px]!";
-  return "text-[9.5px]! min-[420px]:text-[11px]! sm:text-[15px]! lg:text-[19px]!";
+  return "text-[13px]! min-[420px]:text-[14px]! sm:text-[17px]! lg:text-[22px]!";
 }
 function profileGreetingCls(text: string): string {
   const n = text.length;
@@ -5744,9 +5343,7 @@ function profileGreetingCls(text: string): string {
   if (n <= 24) return "text-[15px] min-[390px]:text-[18px] min-[420px]:text-xl";
   if (n <= 28) return "text-[15px] min-[420px]:text-[17px] sm:text-xl";
   if (n <= 36) return "text-[13px] min-[420px]:text-[15px] sm:text-[18px] lg:text-xl";
-  if (n <= 44) return "text-[10.5px] min-[420px]:text-[12px] sm:text-[16px] lg:text-xl";
-  if (n <= 52) return "text-[9px] min-[420px]:text-[10.5px] sm:text-[14px] lg:text-[18px]";
-  return "text-[8px] min-[420px]:text-[9.5px] sm:text-[12.5px] lg:text-[16px]";
+  return "text-[12px] min-[420px]:text-[13px] sm:text-[15px] lg:text-[18px]";
 }
 function usernameCls(name: string): string {
   const n = name.length;
@@ -5754,23 +5351,19 @@ function usernameCls(name: string): string {
   if (n <= 26) return "text-[14px] min-[420px]:text-base";
   if (n <= 30) return "text-[13px] min-[390px]:text-[14px] min-[420px]:text-base";
   if (n <= 36) return "text-[12px] min-[420px]:text-[13.5px] sm:text-base";
-  if (n <= 44) return "text-[10px] min-[420px]:text-[11.5px] sm:text-[14px]";
-  return "text-[8.5px] min-[420px]:text-[10px] sm:text-[12.5px]";
+  return "text-[12px] min-[420px]:text-[12.5px] sm:text-[14px]";
 }
 function sidebarNameCls(name: string): string {
   const n = name.length;
   if (n <= 15) return "text-sm";
-  if (n <= 20) return "text-[11px]";
-  if (n <= 26) return "text-[8.5px]";
-  if (n <= 30) return "text-[7.5px]";
-  return "text-[6.5px]";
+  if (n <= 20) return "text-[11.5px]";
+  return "text-[11px]";
 }
 function menuNameCls(name: string): string {
   const n = name.length;
   if (n <= 22) return "text-sm";
-  if (n <= 28) return "text-[11px]";
-  if (n <= 34) return "text-[9px]";
-  return "text-[8px]";
+  if (n <= 28) return "text-[11.5px]";
+  return "text-[11px]";
 }
 
 // Avatar bandwidth fix (owner-approved 2026-12-16): a profile photo
@@ -5796,6 +5389,60 @@ async function shrinkAvatar(file: File): Promise<{ dataBase64: string; mimeType:
   } catch {
     // Any decode failure: fall back to the original upload path.
     return await fileToBase64(file);
+  }
+}
+
+// Proof/Help screenshot shrink (owner-approved 2026-12-16): these
+// screenshots were stored at full phone size (up to 2.2 MB each), so
+// storage grew fast. Shrink in the browser before upload — longest
+// side max 1920px, WebP — small enough to save storage, still big
+// enough for Admin to read every word full-size. If the result is
+// still heavy, step quality/size down; never upload something bigger
+// than the original. Any decode failure falls back to the original.
+async function shrinkScreenshot(
+  file: File,
+): Promise<{ dataBase64: string; mimeType: string; bytes: number }> {
+  try {
+    let bmp: ImageBitmap;
+    try {
+      bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      bmp = await createImageBitmap(file);
+    }
+    const longest = Math.max(bmp.width, bmp.height);
+    const attempts: Array<[number, number]> = [
+      [1920, 0.88],
+      [1600, 0.8],
+      [1280, 0.72],
+    ];
+    let best: Blob | null = null;
+    for (const [maxSide, quality] of attempts) {
+      const scale = Math.min(1, maxSide / longest);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const g = canvas.getContext("2d");
+      if (!g) throw new Error("no canvas");
+      g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((res) =>
+        canvas.toBlob(res, "image/webp", quality),
+      );
+      if (!blob) throw new Error("no blob");
+      if (!best || blob.size < best.size) best = blob;
+      if (blob.size <= 700_000) break;
+    }
+    bmp.close();
+    if (!best || best.size >= file.size) {
+      const orig = await fileToBase64(file);
+      return { ...orig, bytes: file.size };
+    }
+    const shrunk = await fileToBase64(
+      new File([best], "screenshot.webp", { type: "image/webp" }),
+    );
+    return { ...shrunk, bytes: best.size };
+  } catch {
+    const orig = await fileToBase64(file);
+    return { ...orig, bytes: file.size };
   }
 }
 
@@ -5847,7 +5494,7 @@ function ProfileTab({
     },
     onError: (e) => setNameError(t(e.message)),
   });
-  const [tokenCopied, setTokenCopied] = useState(false);
+  const { copyState: tokenCopyState, copy: copyToken } = useCopyFeedback();
   // Profile shows NO IP address and NO login method — those stay
   // admin-only (never even sent to this client). Country + flag ARE
   // shown here (owner order 2026-11-30, display only — the user
@@ -5946,10 +5593,10 @@ function ProfileTab({
             </span>
           )}
           <div className={`min-w-0 flex-1 ${`${t(greeting)}, ${firstName}`.length > 24 ? "basis-full" : ""}`}>
-            <p className={`truncate whitespace-nowrap font-display font-semibold text-[#1a1a1a] ${profileGreetingCls(`${t(greeting)}, ${firstName}`)}`}>
+            <p className={`break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${profileGreetingCls(`${t(greeting)}, ${firstName}`)}`}>
               {t(greeting)}, {firstName}
             </p>
-            <p className={`truncate whitespace-nowrap text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
+            <p className={`break-all leading-snug text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
             <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
@@ -5974,7 +5621,7 @@ function ProfileTab({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className={`min-w-0 flex-1 ${user.name.length > 20 ? "basis-full" : user.name.length > 12 ? "max-[419px]:basis-full" : ""}`}>
               <p className="text-xs font-normal text-[#666]">{t("Username")}</p>
-              <p className={`mt-0.5 truncate whitespace-nowrap font-display font-semibold text-[#1a1a1a] ${usernameCls(user.name)}`}>{user.name}</p>
+              <p className={`mt-0.5 break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${usernameCls(user.name)}`}>{user.name}</p>
             </div>
             {!editingName &&
               (user.nameChangesLeft > 0 ? (
@@ -6144,22 +5791,22 @@ function ProfileTab({
               </dt>
               <dd className="min-w-0 break-words text-right font-display text-[13.5px] font-semibold text-[#1a1a1a]">
                 {label === "Email" ? (
-                  <span className={`block truncate whitespace-nowrap no-underline ${emailFitCls(user.email)}`}>{value}</span>
+                  <span className={`block break-all leading-snug no-underline ${emailFitCls(user.email)}`}>{value}</span>
                 ) : label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
                     <span className="break-all">{value}</span>
                     <button
                       type="button"
                       aria-label="Copy your Offer Token"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(user.offerToken).then(() => {
-                          setTokenCopied(true);
-                          window.setTimeout(() => setTokenCopied(false), 2000);
-                        });
-                      }}
+                      aria-live="polite"
+                      onClick={() => copyToken(user.offerToken)}
                       className="shrink-0 rounded-full border border-[#efe3d3] bg-[#fff3e5] px-3 py-1.5 font-sans text-xs font-semibold text-[#f77419]"
                     >
-                      {tokenCopied ? t("Copied!") : t("Copy")}
+                      {tokenCopyState === "copied"
+                        ? t("Copied!")
+                        : tokenCopyState === "failed"
+                          ? t("Copy failed")
+                          : t("Copy")}
                     </button>
                   </span>
                 ) : (
@@ -6496,11 +6143,15 @@ function RedeemTab({ token }: { token: string }) {
       setProofError(t("Please choose a PNG, JPG or WebP image."));
       return;
     }
-    if (file.size > 2_200_000) {
+    if (file.size > 20_000_000) {
       setProofError(t("That image is too large — please pick one under 2 MB."));
       return;
     }
-    const { dataBase64, mimeType } = await fileToBase64(file);
+    const { dataBase64, mimeType, bytes } = await shrinkScreenshot(file);
+    if (bytes > 2_200_000) {
+      setProofError(t("That image is too large — please pick one under 2 MB."));
+      return;
+    }
     const shot = {
       fileName: file.name,
       preview: URL.createObjectURL(file),
@@ -7066,11 +6717,15 @@ function HelpTab({ token }: { token: string }) {
       setFormError(t("Please choose a PNG, JPG or WebP image."));
       return;
     }
-    if (file.size > 2_200_000) {
+    if (file.size > 20_000_000) {
       setFormError(t("That image is too large — please pick one under 2 MB."));
       return;
     }
-    const { dataBase64, mimeType } = await fileToBase64(file);
+    const { dataBase64, mimeType, bytes } = await shrinkScreenshot(file);
+    if (bytes > 2_200_000) {
+      setFormError(t("That image is too large — please pick one under 2 MB."));
+      return;
+    }
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
     setImageData({ dataBase64, mimeType });

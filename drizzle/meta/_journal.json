@@ -146,17 +146,49 @@
       "idx": 20,
       "version": "6",
       "when": 1795338600000,
-      "tag": "0021_help_images_and_announcements", "breakpoints": true }, { "idx": 21, "version": "6", "when": 1795547316000, "tag": "0022_completed_offer_pictures_and_live_feed",
+      "tag": "0021_help_images_and_announcements",
       "breakpoints": true
-    }, { "idx": 22, "version": "6", "when": 1795593365173, "tag": "0023_withdraw_notifications",
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1795547316000,
+      "tag": "0022_completed_offer_pictures_and_live_feed",
       "breakpoints": true
-    }, { "idx": 23, "version": "6", "when": 1795624428698, "tag": "0024_generic_admin_system",
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1795593365173,
+      "tag": "0023_withdraw_notifications",
       "breakpoints": true
-    }, { "idx": 24, "version": "6", "when": 1795757541675, "tag": "0025_daily_contest",
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1795624428698,
+      "tag": "0024_generic_admin_system",
       "breakpoints": true
-    }, { "idx": 25, "version": "6", "when": 1795758106385, "tag": "0026_live_chat",
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795757541675,
+      "tag": "0025_daily_contest",
       "breakpoints": true
-    }, { "idx": 26, "version": "6", "when": 1795838000000, "tag": "0028_login_options",
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795758106385,
+      "tag": "0026_live_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795838000000,
+      "tag": "0028_login_options",
       "breakpoints": true
     },
     {
@@ -206,6 +238,48 @@
       "version": "6",
       "when": 1797024064311,
       "tag": "0052_username_lowercase",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797027664311,
+      "tag": "0053_welcome_bonus_lifetime",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797031264311,
+      "tag": "0054_admin_scaling_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797034864311,
+      "tag": "0055_admin_audit_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1797038464311,
+      "tag": "0056_promoter_panel_suspended",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797042064311,
+      "tag": "0057_announcement_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1797045664311,
+      "tag": "0058_one_held_withdrawal",
       "breakpoints": true
     }
   ]

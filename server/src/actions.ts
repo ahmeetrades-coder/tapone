@@ -12,7 +12,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import {
@@ -36,6 +36,68 @@ import { checkProxycheck, isVpnOrg } from "./vpnDetect";
 const scryptAsync = promisify(scrypt);
 
 type DB = ReturnType<Ctx["db"]>;
+
+// Admin list pagination/search (#23): every Admin list pages on the
+// server with a total count, so old entries are never silently cut
+// off. Search is a plain substring match (LIKE wildcards escaped).
+function adminSearchPattern(search: string): string | null {
+  const q = search.trim();
+  if (!q) return null;
+  return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+// Upload file-type check (fix #55): the claimed mime type is never
+// trusted on its own — the decoded bytes must really be that image
+// kind (magic bytes + basic structure), so a renamed script/HTML/
+// executable cannot be stored and later served as a "photo". The
+// detected type is what gets stored. Same user message as before.
+type UploadImageMime = "image/png" | "image/jpeg" | "image/webp";
+function detectImageMime(bytes: Buffer): UploadImageMime | null {
+  // PNG: 8-byte signature, IHDR first chunk, IEND trailer.
+  if (
+    bytes.length >= 33 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e &&
+    bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
+    bytes[6] === 0x1a && bytes[7] === 0x0a &&
+    bytes.toString("ascii", 12, 16) === "IHDR" &&
+    bytes.toString("ascii", bytes.length - 8, bytes.length - 4) === "IEND"
+  )
+    return "image/png";
+  // JPEG: SOI + marker start, EOI at the very end.
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff &&
+    bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9
+  )
+    return "image/jpeg";
+  // WebP: RIFF container whose size field covers the whole file,
+  // WEBP form type, and a VP8/VP8L/VP8X image chunk first.
+  if (
+    bytes.length >= 21 &&
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.readUInt32LE(4) >= bytes.length - 9 &&
+    bytes.readUInt32LE(4) <= bytes.length - 8 &&
+    bytes.toString("ascii", 8, 12) === "WEBP" &&
+    ["VP8 ", "VP8L", "VP8X"].includes(bytes.toString("ascii", 12, 16))
+  )
+    return "image/webp";
+  return null;
+}
+function decodeImageUpload(
+  dataBase64: string,
+  claimedMimeType: string,
+): { bytes: Buffer; mimeType: UploadImageMime } {
+  if (
+    !["image/png", "image/jpeg", "image/webp"].includes(claimedMimeType) ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)
+  )
+    throw new Error("Please choose a PNG, JPG or WebP image.");
+  const bytes = Buffer.from(dataBase64, "base64");
+  const detected = detectImageMime(bytes);
+  if (!detected || detected !== claimedMimeType)
+    throw new Error("Please choose a PNG, JPG or WebP image.");
+  return { bytes, mimeType: detected };
+}
 
 // ------------------------------------------------- login brute-force lockout
 //
@@ -105,6 +167,73 @@ function checkEmailCheckRate(key: string): void {
   emailChecks.set(key, recent);
 }
 
+// Route-word check (fix 2026-12-16): the public client no longer
+// receives the Admin/panel words. It sends only the hash word the
+// visitor typed and the server answers which panel it opens, if any.
+// Wrong guesses are capped per connection (30/hour) so the words
+// cannot be brute-forced through this check.
+const ROUTE_WORD_MISS_MAX_PER_HOUR = 30;
+const routeWordMisses = new Map<string, number[]>();
+function routeWordMissLimited(key: string): boolean {
+  const now = Date.now();
+  const recent = (routeWordMisses.get(key) ?? []).filter(
+    (t) => now - t < 60 * 60 * 1000,
+  );
+  routeWordMisses.set(key, recent);
+  return recent.length >= ROUTE_WORD_MISS_MAX_PER_HOUR;
+}
+function recordRouteWordMiss(key: string): void {
+  const recent = routeWordMisses.get(key) ?? [];
+  recent.push(Date.now());
+  routeWordMisses.set(key, recent);
+}
+
+// Abuse rate limits (fix #71, owner order 2026-12-16): signup,
+// redeem guessing, image uploads and Click Ads session minting were
+// unlimited, so one connection/account could hammer them (fake
+// signups + code emails, code guessing, storage fill, pending-click
+// row spam). Sliding-window caps, in-memory like the lockouts above
+// (a restart resets them — they are abuse brakes, not account
+// state). Limits are deliberately generous: many real users share
+// one mobile-network IP, so per-IP caps sit far above normal use,
+// and the tighter caps key on the account/email itself.
+const rateLimitBuckets = new Map<string, number[]>();
+function checkRateLimit(
+  bucket: string,
+  key: string,
+  max: number,
+  windowMs: number,
+  message: string,
+): void {
+  const now = Date.now();
+  const mapKey = `${bucket}:${key}`;
+  const recent = (rateLimitBuckets.get(mapKey) ?? []).filter(
+    (t) => now - t < windowMs,
+  );
+  if (recent.length >= max) {
+    rateLimitBuckets.set(mapKey, recent);
+    throw new Error(message);
+  }
+  recent.push(now);
+  rateLimitBuckets.set(mapKey, recent);
+  // Bound memory: an attacker rotating keys must not grow the map
+  // forever. Occasionally drop buckets whose window has passed.
+  if (rateLimitBuckets.size > 20000) {
+    for (const [k, times] of rateLimitBuckets) {
+      if (times.every((t) => now - t >= windowMs))
+        rateLimitBuckets.delete(k);
+    }
+  }
+}
+function clientIpFromCtx(ctx: Ctx): string | null {
+  const ip = (ctx as { clientIp?: unknown }).clientIp;
+  return typeof ip === "string" && ip.trim() !== ""
+    ? ip.trim().slice(0, 64)
+    : null;
+}
+const RATE_LIMIT_MESSAGE = "Too many attempts — please try again later.";
+const HOUR_MS = 60 * 60 * 1000;
+
 // ---------------------------------------------------------------- settings
 
 const DEFAULT_SETTINGS: Record<string, string> = {
@@ -117,6 +246,10 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // or, before one is saved, the ADMIN_PASSWORD environment value.
   admin_route_word: "ahmee",
   panel_route_word: "panel",
+  // Health-check link word (fix #58, owner order 2026-12-16): the
+  // real health page lives at /<word> (default /health) and the
+  // owner can change the end word himself in Admin → Settings.
+  health_link_word: "health",
   min_withdraw_cents: "500",
   user_share_pct: "70",
   // Click Ads (owner order 2026-12-12, Adsterra pop-under): the
@@ -215,6 +348,12 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // until the owner turns it ON in Admin. "1" = ON: the card shows
   // the REAL count of verified signups in the last 24 hours.
   show_signup_count_24h: "0",
+  // New signups ON/OFF (owner fix #41, 2026-12-16): emergency switch
+  // in Admin → Settings. "1" = ON (default): new Google/email
+  // accounts can be created. "0" = OFF: no new account is created
+  // and an unverified email signup cannot activate, while existing
+  // users sign in exactly as before.
+  signups_enabled: "1",
   // One-time proof rewards INVITE notification (owner order
   // 2026-11-28, title-only since fix round 2, 2026-11-29): the
   // notification is ONLY the title "Two quick tasks — earn $0.20"
@@ -629,6 +768,14 @@ function showSignupCount24hFrom(settings: Record<string, string>): boolean {
   return v === "1" || v === "true" || v === "on" || v === "yes";
 }
 
+// New signups ON/OFF in force (owner fix #41, 2026-12-16): default
+// ON — only an explicit "0"/"false" from the Admin emergency switch
+// stops new accounts. Existing-user sign-in never reads this.
+function signupsEnabledFrom(settings: Record<string, string>): boolean {
+  const v = (settings["signups_enabled"] ?? "").trim().toLowerCase();
+  return v !== "0" && v !== "false";
+}
+
 // ---------------------------------------------------------------- helpers
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -690,8 +837,62 @@ export function normalizeUsername(name: string): string {
   return name.trim().toLowerCase();
 }
 
+// Reserved usernames (owner order 2026-12-16): nobody may take a name
+// that looks like the site itself — admin, admins, owner, tapone,
+// support and friends — at sign-up or by renaming. Existing accounts
+// are never touched: re-saving your current name stays allowed, and
+// no migration renames anyone. Emoji and symbol characters are also
+// refused in NEW usernames (letters, numbers, space, dot, dash and
+// underscore only, like every big platform).
+const RESERVED_USERNAMES = new Set([
+  "admin", "admins", "administrator", "administrators",
+  "owner", "owners", "tapone", "support", "moderator", "moderators",
+  "mod", "mods", "staff", "official", "system", "root", "helpdesk",
+  "help", "team", "ceo", "founder",
+]);
+
+export function isReservedUsername(name: string): boolean {
+  const clean = normalizeUsername(name);
+  // Any word of the name being reserved counts ("admin ahmed",
+  // "tapone.support"), and so does the whole name with separators
+  // and trailing numbers removed ("a.d.m.i.n", "admin123").
+  const words = clean.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.some((w) => RESERVED_USERNAMES.has(w))) return true;
+  const squashed = clean.replace(/[^\p{L}\p{N}]+/gu, "").replace(/\d+$/, "");
+  return RESERVED_USERNAMES.has(squashed);
+}
+
+// Throws a plain error when a NEW username may not be used. Callers
+// skip this when the user is keeping the name they already have.
+export function validateNewUsername(name: string): void {
+  const clean = normalizeUsername(name);
+  if (clean.length > 40)
+    throw new Error("Username can be at most 40 characters.");
+  if (!/^[\p{L}\p{M}\p{N} ._-]+$/u.test(clean) || !/[\p{L}\p{N}]/u.test(clean))
+    throw new Error(
+      "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.",
+    );
+  if (isReservedUsername(clean))
+    throw new Error("This username is reserved — please choose another.");
+}
+
+// Google names are not chosen by the user, so instead of refusing
+// them, strip emoji/symbols out; a name that ends up empty or
+// reserved falls back to a plain "tapone user" base.
+function sanitizeUsernameBase(name: string): string {
+  const clean = normalizeUsername(name)
+    .replace(/[^\p{L}\p{M}\p{N} ._-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40)
+    .trim();
+  if (!clean || !/[\p{L}\p{N}]/u.test(clean) || isReservedUsername(clean))
+    return "tapone user";
+  return clean;
+}
+
 async function uniqueUsername(db: DB, base: string): Promise<string> {
-  const clean = normalizeUsername(base) || "tapone user";
+  const clean = sanitizeUsernameBase(base);
   if (!(await isUsernameTaken(db, clean))) return clean;
   const stem = clean.length > 38 ? clean.slice(0, 38) : clean;
   for (let n = 2; n < 1000; n++) {
@@ -1192,6 +1393,77 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);
   return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+/** Checks an admin username + password against the saved settings
+ *  (scrypt hash, legacy plaintext, or the ADMIN_PASSWORD env value
+ *  before one is saved). Shared by adminLogin and the security
+ *  question set/remove actions, which re-ask the current password. */
+async function verifyAdminCredentials(
+  settings: Record<string, string>,
+  username: string,
+  password: string,
+): Promise<{ ok: boolean; migrateToHash: boolean }> {
+  if (username !== (settings["admin_username"] ?? ""))
+    return { ok: false, migrateToHash: false };
+  const stored = settings["admin_password"] ?? "";
+  if (stored.startsWith("scrypt$v1$"))
+    return { ok: await verifyPassword(password, stored), migrateToHash: false };
+  if (stored !== "") {
+    const ok =
+      !isOldPublicAdminPassword(password) &&
+      timingSafeStringEqual(password, stored);
+    return { ok, migrateToHash: ok };
+  }
+  const envPassword = process.env.ADMIN_PASSWORD ?? "";
+  const ok =
+    envPassword !== "" &&
+    !isOldPublicAdminPassword(password) &&
+    timingSafeStringEqual(password, envPassword);
+  return { ok, migrateToHash: ok };
+}
+
+// ------------------------------------------------- admin security question
+//
+// Owner fix #45 (2026-12-16): an optional second step on the Admin
+// login — after the username + password prove correct, the owner
+// answers his own security question before a session is issued. The
+// question is set/changed/removed from Admin → Settings (current
+// password re-asked); the answer is stored ONLY as a scrypt hash of
+// its normalized form (trimmed, lower-cased, spaces collapsed), so
+// "  Blue   Sky " and "blue sky" match but the answer itself is
+// never readable anywhere. The question is revealed only after a
+// correct password — a stranger never sees it.
+//
+// Recovery: setting/changing the question issues a one-time recovery
+// code (shown once in Admin, stored only as a scrypt hash). If the
+// owner forgets the answer, the code signs him in once and turns
+// the security question OFF, so he can set a fresh one from Admin —
+// he can never be locked out for good, and a used code never works
+// twice. Wrong answers/codes count toward the same 5-attempt /
+// 15-minute login lockout as a wrong password.
+function normalizeSecurityAnswer(raw: string): string {
+  return raw.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizeRecoveryCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function adminSecurityQuestionFrom(
+  settings: Record<string, string>,
+): string {
+  const question = (settings["admin_security_question"] ?? "").trim();
+  const answerHash = settings["admin_security_answer"] ?? "";
+  // Both halves must exist; a half-saved scene reads as OFF so the
+  // owner is never locked out by corrupt settings.
+  return question && answerHash.startsWith("scrypt$v1$") ? question : "";
+}
+
+async function clearAdminSecurityQuestion(db: DB): Promise<void> {
+  await saveSetting(db, "admin_security_question", "");
+  await saveSetting(db, "admin_security_answer", "");
+  await saveSetting(db, "admin_security_recovery", "");
 }
 
 /** Plain Resend send, shared by the code mails below. Best effort:
@@ -2214,100 +2486,126 @@ function paidTitleRewards(user: UserRow): Set<string> {
  * because a reward can itself carry the user into the next title.
  */
 async function checkLevelUps(db: DB, userId: number): Promise<void> {
-  const rows = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-  const user = rows[0];
-  if (!user) return;
-  // Level pace + title table come from the owner's settings (Admin →
-  // Settings → Levels & Title Rewards), defaulting to $1 per level and
-  // the built-in table with the $1,000 reward split.
-  const settings = await getSettings(db);
-  const levelCfg = levelConfigFrom(settings);
-  // Contest unlock gate amount in force (owner order 2026-12-04).
-  const unlockCents = contestUnlockAmountFrom(settings);
-  const paid = paidTitleRewards(user);
-  // Belt-and-braces duplicate guard: titles already present in the
-  // ledger as a Level Reward count as paid even if the row's paid set
-  // was lost. Old per-10-levels bonus rows ("Title Bonus — Level …")
-  // do NOT match the "Level Reward — " prefix, so they never block a
-  // title's one-time reward.
-  const ledger = await db
-    .select()
-    .from(schema.transactions)
-    .where(
-      and(
-        eq(schema.transactions.userId, userId),
-        eq(schema.transactions.kind, "level_reward"),
-      ),
-    );
-  for (const row of ledger) {
-    for (const title of levelCfg.titles) {
-      if (row.note.startsWith(`Level Reward — ${title.name} `)) {
-        paid.add(title.name);
+  // Fix #26 (level reward double-pay race): two credits landing at the
+  // same moment both used to read the same unpaid title and both pay
+  // it. The claim below is a compare-and-swap on the paid set: the
+  // update only lands if title_rewards_paid_json still equals the
+  // value this call read, so exactly one concurrent call claims (and
+  // pays) a title. The loser re-reads and re-checks — by then the
+  // title is in the paid set, so it pays nothing for it (a further
+  // title the other credit unlocked is still picked up).
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const rows = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .limit(1);
+    const user = rows[0];
+    if (!user) return;
+    // Level pace + title table come from the owner's settings (Admin →
+    // Settings → Levels & Title Rewards), defaulting to $1 per level and
+    // the built-in table with the $1,000 reward split.
+    const settings = await getSettings(db);
+    const levelCfg = levelConfigFrom(settings);
+    // Contest unlock gate amount in force (owner order 2026-12-04).
+    const unlockCents = contestUnlockAmountFrom(settings);
+    const paid = paidTitleRewards(user);
+    // Belt-and-braces duplicate guard: titles already present in the
+    // ledger as a Level Reward count as paid even if the row's paid set
+    // was lost. Old per-10-levels bonus rows ("Title Bonus — Level …")
+    // do NOT match the "Level Reward — " prefix, so they never block a
+    // title's one-time reward.
+    const ledger = await db
+      .select()
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, userId),
+          eq(schema.transactions.kind, "level_reward"),
+        ),
+      );
+    for (const row of ledger) {
+      for (const title of levelCfg.titles) {
+        if (row.note.startsWith(`Level Reward — ${title.name} `)) {
+          paid.add(title.name);
+        }
       }
     }
-  }
-  let totalEarned = user.totalEarnedCents;
-  let balance = user.balanceCents;
-  const rewardRows: { amountCents: number; note: string }[] = [];
-  for (let guard = 0; guard < 20; guard++) {
-    const levelNow = levelForEarned(totalEarned, levelCfg.centsPerLevel);
-    const due = levelCfg.titles.find(
-      (t) => levelNow >= t.level && t.rewardCents > 0 && !paid.has(t.name),
-    );
-    if (!due) break;
-    paid.add(due.name);
-    rewardRows.push({
-      amountCents: due.rewardCents,
-      note: `Level Reward — ${due.name} (Level ${due.level})`,
-    });
-    balance += due.rewardCents;
-    totalEarned += due.rewardCents;
-  }
-  const newLevel = levelForEarned(totalEarned, levelCfg.centsPerLevel);
-  const paidJson = JSON.stringify([...paid]);
-  // Contest unlock gate (owner order 2026-12-04): the moment the
-  // user's FINAL lifetime (after any level reward above) reaches the
-  // Admin-set gate amount, the unlock becomes permanent — set the
-  // stored flag so raising the gate later never re-locks them. The
-  // flag is never cleared, not even by a chargeback.
-  const contestUnlocked =
-    user.contestUnlocked === 1 || totalEarned >= unlockCents ? 1 : 0;
-  if (
-    newLevel === user.level &&
-    rewardRows.length === 0 &&
-    paidJson === (user.titleRewardsPaidJson || "[]") &&
-    contestUnlocked === user.contestUnlocked
-  ) {
-    return;
-  }
-  const statements: BatchItem<"sqlite">[] = [
-    db
+    let totalEarned = user.totalEarnedCents;
+    let balance = user.balanceCents;
+    const rewardRows: { amountCents: number; note: string }[] = [];
+    for (let guard = 0; guard < 20; guard++) {
+      const levelNow = levelForEarned(totalEarned, levelCfg.centsPerLevel);
+      const due = levelCfg.titles.find(
+        (t) => levelNow >= t.level && t.rewardCents > 0 && !paid.has(t.name),
+      );
+      if (!due) break;
+      paid.add(due.name);
+      rewardRows.push({
+        amountCents: due.rewardCents,
+        note: `Level Reward — ${due.name} (Level ${due.level})`,
+      });
+      balance += due.rewardCents;
+      totalEarned += due.rewardCents;
+    }
+    const newLevel = levelForEarned(totalEarned, levelCfg.centsPerLevel);
+    const paidJson = JSON.stringify([...paid]);
+    // Contest unlock gate (owner order 2026-12-04): the moment the
+    // user's FINAL lifetime (after any level reward above) reaches the
+    // Admin-set gate amount, the unlock becomes permanent — set the
+    // stored flag so raising the gate later never re-locks them. The
+    // flag is never cleared, not even by a chargeback.
+    const contestUnlocked =
+      user.contestUnlocked === 1 || totalEarned >= unlockCents ? 1 : 0;
+    if (
+      newLevel <= user.level &&
+      rewardRows.length === 0 &&
+      paidJson === (user.titleRewardsPaidJson || "[]") &&
+      contestUnlocked === user.contestUnlocked
+    ) {
+      return;
+    }
+    // The claim: paid set + reward increments land only if nobody else
+    // changed the paid set since the read above. Level and the contest
+    // flag only ever move forward (max), so a stale read can never
+    // regress what a concurrent credit already raised.
+    const claimed = await db
       .update(schema.users)
       .set({
-        level: newLevel,
+        level: sql`max(${schema.users.level}, ${newLevel})`,
         titleRewardsPaidJson: paidJson,
-        balanceCents: balance,
-        totalEarnedCents: totalEarned,
-        contestUnlocked,
+        // Atomic increments (balance-race fix): a credit landing
+        // between the read above and this claim must not be erased
+        // by writing back the stale absolute totals.
+        balanceCents: sql`${schema.users.balanceCents} + ${balance - user.balanceCents}`,
+        totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${totalEarned - user.totalEarnedCents}`,
+        contestUnlocked: sql`max(${schema.users.contestUnlocked}, ${contestUnlocked})`,
       })
-      .where(eq(schema.users.id, user.id)),
-  ];
-  for (const r of rewardRows) {
-    statements.push(
-      db.insert(schema.transactions).values({
+      .where(
+        and(
+          eq(schema.users.id, user.id),
+          eq(
+            schema.users.titleRewardsPaidJson,
+            user.titleRewardsPaidJson ?? "[]",
+          ),
+        ),
+      )
+      .returning({ id: schema.users.id });
+    if (claimed.length === 0) continue; // lost the race — re-read
+    // Ledger rows only after the claim is won, so a losing call never
+    // writes a duplicate History row. (A crash between claim and
+    // ledger loses only the History row: balance and paid set are
+    // already correct and the title can never pay again.)
+    for (const r of rewardRows) {
+      await db.insert(schema.transactions).values({
         userId: user.id,
         kind: "level_reward",
         amountCents: r.amountCents,
         note: r.note,
-      }),
-    );
+      });
+    }
+    return;
   }
-  const [first, ...rest] = statements;
-  if (first) await db.batch([first, ...rest]);
 }
 
 // ------------------------------------------------------------ check-in
@@ -2336,7 +2634,8 @@ function dayKeyOf(d: Date): string {
 //     streak at the moment the missed window expired. The day
 //     completes only when the user earns the daily goal INSIDE that
 //     day's 24-hour window [windowOpen, windowOpen + 24h) — from ANY
-//     earning source: offers/surveys/games (offer_credit) and
+//     earning source: offers/surveys/games (offer_credit), Click Ads
+//     whole-cent payouts (click_ads, #35) and
 //     invite-friend withdrawal commissions (affiliate_earning — 8%
 //     of an invitee's first approved withdrawal, 5% of every later
 //     one; the old affiliate_spending kind is retired and never
@@ -2421,6 +2720,8 @@ const CHECKIN_EARNING_KINDS = [
   "offer_credit",
   "affiliate_earning",
   "affiliate_spending",
+  // Click Ads whole-cent payouts (#35) count like any earning.
+  "click_ads",
 ] as const;
 /** One check-in "day": a rolling 24-hour window. */
 const CHECKIN_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -2741,7 +3042,11 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   statements.push(
     db
       .update(schema.users)
-      .set({ balanceCents: balance, totalEarnedCents: totalEarned })
+      .set({
+        // Atomic increments — never overwrite a concurrent credit.
+        balanceCents: sql`${schema.users.balanceCents} + ${balance - user.balanceCents}`,
+        totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${totalEarned - user.totalEarnedCents}`,
+      })
       .where(eq(schema.users.id, userId)),
   );
   const [first, ...rest] = statements;
@@ -2907,8 +3212,9 @@ async function affiliateEarnedTotalCents(
 //    users were confused that only offer earnings showed):
 //    transactions of kinds offer_credit (offers/surveys/games),
 //    affiliate_earning (invite-friend withdrawal commissions),
-//    checkin_bonus (daily check-in rewards), level_reward, redeem_code
-//    and proof_reward (see DAILY_CONTEST_EARNING_KINDS below) —
+//    checkin_bonus (daily check-in rewards), level_reward, redeem_code,
+//    proof_reward and click_ads (Click Ads whole-cent payouts, #35)
+//    (see DAILY_CONTEST_EARNING_KINDS below) —
 //    PLUS every positive admin_adjust balance credit from Admin
 //    (owner order 2026-11-29; see dailyContestTotals for the
 //    exactly-once rule on "daily" adds).
@@ -3050,7 +3356,8 @@ function dailyContestLadder(totalCents: number): number[] {
  * offers/surveys/games (offer_credit), invite-friend withdrawal
  * commissions (affiliate_earning), daily check-in rewards
  * (checkin_bonus), level rewards (level_reward), redeem codes
- * (redeem_code) and proof rewards (proof_reward). Positive
+ * (redeem_code), proof rewards (proof_reward) and Click Ads
+ * whole-cent payouts (click_ads, #35). Positive
  * admin_adjust balance credits count too (owner order 2026-11-29),
  * but they are summed separately in the two functions below — not
  * in this list — because a "daily" add must be excluded there (it is
@@ -3064,6 +3371,8 @@ const DAILY_CONTEST_EARNING_KINDS = [
   "level_reward",
   "redeem_code",
   "proof_reward",
+  // Click Ads whole-cent payouts (#35) count like any earning.
+  "click_ads",
 ] as const;
 
 /**
@@ -3304,9 +3613,10 @@ async function dailyContestEarnedFor(
 
 /**
  * Settle one finished UTC day: credit the top-30 prizes in full.
- * IDEMPOTENT — the settlement row (UNIQUE day_key) is inserted FIRST
- * with onConflictDoNothing; if it already exists (or another request
- * won the race) nothing is paid again. Returns settled:false when the
+ * IDEMPOTENT + ATOMIC (#6) — the settlement row (UNIQUE day_key)
+ * and every prize land in ONE batch; a crash rolls both back so a
+ * retry still pays, and a concurrent settle loses on the UNIQUE
+ * index with its payments rolled back. Returns settled:false when the
  * day was already settled. Prizes are real earnings (owner order
  * 2026-11-30): each prize is added to the winner's lifetime
  * totalEarnedCents in the same batch as the balance credit, and
@@ -3343,80 +3653,87 @@ async function settleDailyContestDay(
       prizeCents: ladder[i] ?? 0,
     }))
     .filter((w) => w.prizeCents > 0);
-  // Marker first: if a concurrent settle already inserted this day,
-  // onConflictDoNothing returns no row and we pay nothing.
-  const inserted = await db
-    .insert(schema.dailyContestSettlements)
-    .values({
-      dayKey,
+  const users =
+    winners.length > 0
+      ? await db
+          .select()
+          .from(schema.users)
+          .where(
+            inArray(
+              schema.users.id,
+              winners.map((w) => w.userId),
+            ),
+          )
+      : [];
+  const byId = new Map(users.map((u) => [u.id, u]));
+  // Atomic marker + payments (#6): the settlement marker and every
+  // prize credit/history/bell land in ONE batch (one SQLite
+  // transaction). A crash or failure rolls the marker back with the
+  // payments, so the next settle call retries and pays — a marker
+  // can never exist without its prizes. A concurrent settle loses
+  // on the marker's UNIQUE index and its whole batch (payments
+  // included) rolls back, so nobody is paid twice.
+  const statements: BatchItem<"sqlite">[] = [
+    db.insert(schema.dailyContestSettlements).values({
+      dayKey: dayKey,
       totalCents,
       winnersJson: JSON.stringify(winners),
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (inserted.length === 0)
-    return { settled: false, winners: [], totalPaidCents: 0 };
-  if (winners.length > 0) {
-    const users = await db
-      .select()
-      .from(schema.users)
-      .where(
-        inArray(
-          schema.users.id,
-          winners.map((w) => w.userId),
-        ),
-      );
-    const byId = new Map(users.map((u) => [u.id, u]));
-    const statements: BatchItem<"sqlite">[] = [];
-    for (const w of winners) {
-      const user = byId.get(w.userId);
-      if (!user) continue;
-      statements.push(
-        db
-          .update(schema.users)
-          .set({
-            balanceCents: user.balanceCents + w.prizeCents,
-            // Prize counts toward lifetime earnings (owner order
-            // 2026-11-30): Top 100 ranks by totalEarnedCents.
-            totalEarnedCents: user.totalEarnedCents + w.prizeCents,
-          })
-          .where(eq(schema.users.id, w.userId)),
-        db.insert(schema.transactions).values({
-          userId: w.userId,
-          kind: "contest_prize",
-          amountCents: w.prizeCents,
-          note: `Daily Contest prize — Rank #${w.rank} — ${dayKey}`,
-        }),
-        // Winner bell notice, in the same batch as the credit — so a
-        // prize is never paid without its notice, and a failed settle
-        // never leaves a notice behind. target "contest" opens the
-        // Daily Contest tab when the winner taps it.
-        db.insert(schema.announcements).values({
-          userId: w.userId,
-          kind: "contest",
-          title: `Daily Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
-          body: `You finished Rank #${w.rank} in the Daily Contest for ${dayKey} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
-          target: "contest",
-        }),
-      );
-    }
+    }),
+  ];
+  for (const w of winners) {
+    const user = byId.get(w.userId);
+    if (!user) continue;
+    statements.push(
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${w.prizeCents}`,
+          // Prize counts toward lifetime earnings (owner order
+          // 2026-11-30): Top 100 ranks by totalEarnedCents.
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${w.prizeCents}`,
+        })
+        .where(eq(schema.users.id, w.userId)),
+      db.insert(schema.transactions).values({
+        userId: w.userId,
+        kind: "contest_prize",
+        amountCents: w.prizeCents,
+        note: `Daily Contest prize — Rank #${w.rank} — ${dayKey}`,
+      }),
+      // Winner bell notice, in the same batch as the credit — so a
+      // prize is never paid without its notice, and a failed settle
+      // never leaves a notice behind. target "contest" opens the
+      // Daily Contest tab when the winner taps it.
+      db.insert(schema.announcements).values({
+        userId: w.userId,
+        kind: "contest",
+        title: `Daily Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
+        body: `You finished Rank #${w.rank} in the Daily Contest for ${dayKey} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
+        target: "contest",
+      }),
+    );
+  }
+  try {
     const [first, ...rest] = statements;
     if (first) await db.batch([first, ...rest]);
-    // Prizes move levels too: checkLevelUps re-reads each winner
-    // (so it runs AFTER the batch, never inside it) and pays any
-    // title reward the prize unlocked — exactly like the referral
-    // commission path (creditReferralWithdrawalCommission). A
-    // prize-triggered level reward is an ordinary level_reward row:
-    // it counts in the Daily Contest of the day it is paid (the new
-    // day, since settlement runs at/after midnight), never back
-    // into the settled day. syncWeeklyCheckin is deliberately NOT
-    // called here: neither contest_prize nor level_reward is in
-    // CHECKIN_EARNING_KINDS, so a prize cannot complete a check-in
-    // day.
-    for (const w of winners) {
-      if (!byId.has(w.userId)) continue;
-      await checkLevelUps(db, w.userId);
-    }
+  } catch (err) {
+    // Lost the race (marker UNIQUE) or the batch failed: if a
+    // marker now exists, the winner paid — report not-settled.
+    // Otherwise nothing was recorded; rethrow so the next call
+    // retries the whole settlement.
+    const nowExisting = await db
+      .select({ id: schema.dailyContestSettlements.id })
+      .from(schema.dailyContestSettlements)
+      .where(eq(schema.dailyContestSettlements.dayKey, dayKey))
+      .limit(1);
+    if (nowExisting.length > 0)
+      return { settled: false, winners: [], totalPaidCents: 0 };
+    throw err;
+  }
+  // Prizes move levels too: checkLevelUps re-reads each winner
+  // after the batch and pays any title reward the prize unlocked.
+  for (const w of winners) {
+    if (!byId.has(w.userId)) continue;
+    await checkLevelUps(db, w.userId);
   }
   return {
     settled: true,
@@ -3424,6 +3741,79 @@ async function settleDailyContestDay(
     totalPaidCents: winners.reduce((s, w) => s + w.prizeCents, 0),
   };
 }
+
+// ------------------------------------------------- settle throttle (#73)
+// settleDueContests is reachable without sign-in (the midnight timer
+// dispatches it with no token), and every dashboard/contest read
+// also settles lazily — so before this gate, anyone could make the
+// server re-read all settings and re-check both contests on every
+// request, forever, for free. The gate bounds that load:
+//   - Once a contest is caught up for the current UTC day/week,
+//     further calls in the same period return at once, no DB work.
+//     A new period always runs again, so the midnight timer is
+//     never throttled by a run from the period before.
+//   - Concurrent calls share ONE in-flight run instead of each
+//     starting its own settlement scan.
+//   - If a run fails or makes no progress, retries in the same
+//     period are at most one per 10 seconds; the next dashboard
+//     load / timer after that still settles. A run that settled
+//     backlog periods may be followed at once — backlog is finite
+//     (each period settles once, ever), so that cannot be spammed.
+// Settlement itself is unchanged and still idempotent (UNIQUE
+// marker), so the gate can only ever delay a retry by seconds —
+// it can never skip a period or pay twice.
+const SETTLE_RETRY_MIN_MS = 10_000;
+interface ContestSettleGateState<R> {
+  inFlight: Promise<R> | null;
+  caughtUpPeriod: string;
+  lastRunPeriod: string;
+  lastRunStartedAt: number;
+  lastRunProcessed: number;
+}
+function newSettleGateState<R>(): ContestSettleGateState<R> {
+  return { inFlight: null, caughtUpPeriod: "", lastRunPeriod: "", lastRunStartedAt: 0, lastRunProcessed: 0 };
+}
+async function runSettleGated<R extends { caughtUp: boolean; processed: number }>(
+  state: ContestSettleGateState<R>,
+  periodKey: string,
+  empty: () => R,
+  run: () => Promise<R>,
+): Promise<R> {
+  if (state.caughtUpPeriod === periodKey) return empty();
+  if (state.inFlight) return state.inFlight;
+  const now = Date.now();
+  if (
+    state.lastRunPeriod === periodKey &&
+    state.lastRunProcessed === 0 &&
+    now - state.lastRunStartedAt < SETTLE_RETRY_MIN_MS
+  )
+    return empty();
+  state.lastRunPeriod = periodKey;
+  state.lastRunStartedAt = now;
+  state.lastRunProcessed = 0;
+  const p = (async () => {
+    const r = await run();
+    state.lastRunProcessed = r.processed;
+    if (r.caughtUp) state.caughtUpPeriod = periodKey;
+    return r;
+  })();
+  state.inFlight = p;
+  try {
+    return await p;
+  } finally {
+    if (state.inFlight === p) state.inFlight = null;
+  }
+}
+const dailySettleGate = newSettleGateState<{
+  settledDays: string[];
+  caughtUp: boolean;
+  processed: number;
+}>();
+const affiliateSettleGate = newSettleGateState<{
+  settledWeeks: string[];
+  caughtUp: boolean;
+  processed: number;
+}>();
 
 /**
  * Settle every finished UTC day that is not settled yet, from the
@@ -3433,11 +3823,11 @@ async function settleDailyContestDay(
  * Safe to call on any read: already-settled days are skipped, and a
  * failure settles nothing — the next read retries.
  */
-async function settleDueDailyContests(
+async function settleDueDailyContestsRun(
   db: DB,
-): Promise<{ settledDays: string[] }> {
-  const settings = await getSettings(db);
-  const totalCents = dailyContestTotalFrom(settings);
+): Promise<{ settledDays: string[]; caughtUp: boolean; processed: number }> {
+  const settings = await ensureContestPoolHistory(db, await getSettings(db));
+  const dailyPoolHistory = contestPoolHistoryFrom(settings, "daily_contest_pool_history_json");
   const todayKey = utcDayKeyOf(new Date());
   let startKey = (settings["daily_contest_start_day"] ?? "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey)) {
@@ -3448,14 +3838,52 @@ async function settleDueDailyContests(
       .onConflictDoNothing();
   }
   const settledDays: string[] = [];
+  // Forever rolling (#38): resume after the LATEST settled day, not
+  // from the contest's first day. Restarting at startKey every call
+  // meant the per-call cap below was spent re-checking old settled
+  // days, so after ~366 days recent days were never reached and the
+  // contest silently stopped paying. Settlement is sequential, so
+  // settled days are contiguous from startKey and latest+1 is the
+  // first unsettled day. The cap now only bounds one call's work;
+  // the next call resumes where this one stopped, forever.
   let day = startKey;
+  const latestDaily = await db
+    .select({ dayKey: schema.dailyContestSettlements.dayKey })
+    .from(schema.dailyContestSettlements)
+    .where(
+      and(
+        gte(schema.dailyContestSettlements.dayKey, startKey),
+        lt(schema.dailyContestSettlements.dayKey, todayKey),
+      ),
+    )
+    .orderBy(desc(schema.dailyContestSettlements.dayKey))
+    .limit(1);
+  if (latestDaily[0]) {
+    const next = shiftUtcDayKey(latestDaily[0].dayKey, 1);
+    if (next > day) day = next;
+  }
   let guard = 0;
+  let processed = 0;
   while (day < todayKey && guard++ < 366) {
-    const r = await settleDailyContestDay(db, day, totalCents);
+    processed++;
+    const r = await settleDailyContestDay(db, day,
+      contestPoolForPeriodEnd(dailyPoolHistory, utcDayStartMs(day) + 86400000, dailyContestTotalFrom(settings)));
     if (r.settled) settledDays.push(day);
     day = shiftUtcDayKey(day, 1);
   }
-  return { settledDays };
+  return { settledDays, caughtUp: day >= todayKey, processed };
+}
+
+/** Gated entry point — see the settle throttle (#73) above. */
+async function settleDueDailyContests(
+  db: DB,
+): Promise<{ settledDays: string[]; caughtUp: boolean; processed: number }> {
+  return runSettleGated(
+    dailySettleGate,
+    utcDayKeyOf(new Date()),
+    () => ({ settledDays: [], caughtUp: true, processed: 0 }),
+    () => settleDueDailyContestsRun(db),
+  );
 }
 
 /** Settle due days, but never let a settlement failure break a read. */
@@ -3549,6 +3977,49 @@ function nextUtcMondayMs(now = new Date()): number {
 function affiliateContestTotalFrom(settings: Record<string, string>): number {
   const n = settingInt(settings, "affiliate_contest_total_cents");
   return n >= 0 && n <= 100_000_000 ? n : AFFILIATE_CONTEST_DEFAULT_TOTAL_CENTS;
+}
+
+// Contest pool history (owner fix #68, 2026-12-17): yesterday's prize
+// must come from yesterday's pool, never from a pool the owner changed
+// today. Every Admin pool change is recorded with the moment it took
+// effect; settlement for a finished day/week uses the last pool that
+// was in force before that period ended. The first recorded entry is
+// the pool that was already in force (effective from the epoch), so a
+// change made today can never rewrite an earlier unsettled period.
+interface ContestPoolEntry { effectiveAt: number; totalCents: number }
+function contestPoolHistoryFrom(settings: Record<string, string>, key: string): ContestPoolEntry[] {
+  try {
+    const v: unknown = JSON.parse(settings[key] ?? "[]");
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((e): e is ContestPoolEntry => !!e && typeof e === "object"
+        && Number.isFinite((e as ContestPoolEntry).effectiveAt)
+        && Number.isFinite((e as ContestPoolEntry).totalCents))
+      .map((e) => ({ effectiveAt: e.effectiveAt, totalCents: Math.max(0, Math.round(e.totalCents)) }))
+      .sort((a, b) => a.effectiveAt - b.effectiveAt);
+  } catch { return []; }
+}
+function contestPoolForPeriodEnd(history: ContestPoolEntry[], periodEndMs: number, fallbackCents: number): number {
+  let pool = fallbackCents;
+  for (const e of history) {
+    if (e.effectiveAt < periodEndMs) pool = e.totalCents;
+    else break;
+  }
+  return pool;
+}
+async function ensureContestPoolHistory(db: DB, settings: Record<string, string>): Promise<Record<string, string>> {
+  const out = { ...settings };
+  for (const [historyKey, current] of [
+    ["daily_contest_pool_history_json", dailyContestTotalFrom(settings)],
+    ["affiliate_contest_pool_history_json", affiliateContestTotalFrom(settings)],
+  ] as const) {
+    if (contestPoolHistoryFrom(settings, historyKey).length === 0) {
+      const seeded = JSON.stringify([{ effectiveAt: 0, totalCents: current }]);
+      await saveSetting(db, historyKey, seeded);
+      out[historyKey] = seeded;
+    }
+  }
+  return out;
 }
 
 /**
@@ -3709,9 +4180,10 @@ async function affiliateContestInvitesFor(
 
 /**
  * Settle one finished UTC week: credit the top-30 prizes in full.
- * IDEMPOTENT — the settlement row (UNIQUE week_key) is inserted FIRST
- * with onConflictDoNothing; if it already exists (or another request
- * won the race) nothing is paid again. Returns settled:false when the
+ * IDEMPOTENT + ATOMIC (#6) — the settlement row (UNIQUE week_key)
+ * and every prize land in ONE batch; a crash rolls both back so a
+ * retry still pays, and a concurrent settle loses on the UNIQUE
+ * index with its payments rolled back. Returns settled:false when the
  * week was already settled. Prizes are real earnings (owner order
  * 2026-11-30): each prize is added to the winner's lifetime
  * totalEarnedCents in the same batch as the balance credit, and
@@ -3747,77 +4219,87 @@ async function settleAffiliateContestWeek(
       prizeCents: ladder[i] ?? 0,
     }))
     .filter((w) => w.prizeCents > 0);
-  // Marker first: if a concurrent settle already inserted this week,
-  // onConflictDoNothing returns no row and we pay nothing.
-  const inserted = await db
-    .insert(schema.affiliateContestSettlements)
-    .values({
-      weekKey,
+  const users =
+    winners.length > 0
+      ? await db
+          .select()
+          .from(schema.users)
+          .where(
+            inArray(
+              schema.users.id,
+              winners.map((w) => w.userId),
+            ),
+          )
+      : [];
+  const byId = new Map(users.map((u) => [u.id, u]));
+  // Atomic marker + payments (#6): the settlement marker and every
+  // prize credit/history/bell land in ONE batch (one SQLite
+  // transaction). A crash or failure rolls the marker back with the
+  // payments, so the next settle call retries and pays — a marker
+  // can never exist without its prizes. A concurrent settle loses
+  // on the marker's UNIQUE index and its whole batch (payments
+  // included) rolls back, so nobody is paid twice.
+  const statements: BatchItem<"sqlite">[] = [
+    db.insert(schema.affiliateContestSettlements).values({
+      weekKey: weekKey,
       totalCents,
       winnersJson: JSON.stringify(winners),
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (inserted.length === 0)
-    return { settled: false, winners: [], totalPaidCents: 0 };
-  if (winners.length > 0) {
-    const users = await db
-      .select()
-      .from(schema.users)
-      .where(
-        inArray(
-          schema.users.id,
-          winners.map((w) => w.userId),
-        ),
-      );
-    const byId = new Map(users.map((u) => [u.id, u]));
-    const statements: BatchItem<"sqlite">[] = [];
-    for (const w of winners) {
-      const user = byId.get(w.userId);
-      if (!user) continue;
-      statements.push(
-        db
-          .update(schema.users)
-          .set({
-            balanceCents: user.balanceCents + w.prizeCents,
-            // Prize counts toward lifetime earnings (owner order
-            // 2026-11-30): Top 100 ranks by totalEarnedCents.
-            totalEarnedCents: user.totalEarnedCents + w.prizeCents,
-          })
-          .where(eq(schema.users.id, w.userId)),
-        db.insert(schema.transactions).values({
-          userId: w.userId,
-          kind: "affiliate_contest_prize",
-          amountCents: w.prizeCents,
-          note: `Affiliate Contest prize — Rank #${w.rank} — week of ${weekKey}`,
-        }),
-        // Winner bell notice, in the same batch as the credit — so a
-        // prize is never paid without its notice, and a failed settle
-        // never leaves a notice behind. target "affiliate-contest"
-        // opens the Affiliate Contest tab when the winner taps it.
-        db.insert(schema.announcements).values({
-          userId: w.userId,
-          kind: "contest",
-          title: `Affiliate Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
-          body: `You finished Rank #${w.rank} in the Affiliate Contest for the week of ${weekKey} with ${w.validInvites} valid invite${w.validInvites === 1 ? "" : "s"} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
-          target: "affiliate-contest",
-        }),
-      );
-    }
+    }),
+  ];
+  for (const w of winners) {
+    const user = byId.get(w.userId);
+    if (!user) continue;
+    statements.push(
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${w.prizeCents}`,
+          // Prize counts toward lifetime earnings (owner order
+          // 2026-11-30): Top 100 ranks by totalEarnedCents.
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${w.prizeCents}`,
+        })
+        .where(eq(schema.users.id, w.userId)),
+      db.insert(schema.transactions).values({
+        userId: w.userId,
+        kind: "affiliate_contest_prize",
+        amountCents: w.prizeCents,
+        note: `Affiliate Contest prize — Rank #${w.rank} — week of ${weekKey}`,
+      }),
+      // Winner bell notice, in the same batch as the credit — so a
+      // prize is never paid without its notice, and a failed settle
+      // never leaves a notice behind. target "affiliate-contest"
+      // opens the Affiliate Contest tab when the winner taps it.
+      db.insert(schema.announcements).values({
+        userId: w.userId,
+        kind: "contest",
+        title: `Affiliate Contest prize — $${(w.prizeCents / 100).toFixed(2)}`,
+        body: `You finished Rank #${w.rank} in the Affiliate Contest for the week of ${weekKey} with ${w.validInvites} valid invite${w.validInvites === 1 ? "" : "s"} and won $${(w.prizeCents / 100).toFixed(2)}. The prize is already in your balance.`,
+        target: "affiliate-contest",
+      }),
+    );
+  }
+  try {
     const [first, ...rest] = statements;
     if (first) await db.batch([first, ...rest]);
-    // Prizes move levels too: checkLevelUps re-reads each winner
-    // (so it runs AFTER the batch, never inside it) and pays any
-    // title reward the prize unlocked — exactly like the referral
-    // commission path (creditReferralWithdrawalCommission).
-    // syncWeeklyCheckin is deliberately NOT called here: neither
-    // affiliate_contest_prize nor level_reward is in
-    // CHECKIN_EARNING_KINDS, so a prize cannot complete a check-in
-    // day.
-    for (const w of winners) {
-      if (!byId.has(w.userId)) continue;
-      await checkLevelUps(db, w.userId);
-    }
+  } catch (err) {
+    // Lost the race (marker UNIQUE) or the batch failed: if a
+    // marker now exists, the winner paid — report not-settled.
+    // Otherwise nothing was recorded; rethrow so the next call
+    // retries the whole settlement.
+    const nowExisting = await db
+      .select({ id: schema.affiliateContestSettlements.id })
+      .from(schema.affiliateContestSettlements)
+      .where(eq(schema.affiliateContestSettlements.weekKey, weekKey))
+      .limit(1);
+    if (nowExisting.length > 0)
+      return { settled: false, winners: [], totalPaidCents: 0 };
+    throw err;
+  }
+  // Prizes move levels too: checkLevelUps re-reads each winner
+  // after the batch and pays any title reward the prize unlocked.
+  for (const w of winners) {
+    if (!byId.has(w.userId)) continue;
+    await checkLevelUps(db, w.userId);
   }
   return {
     settled: true,
@@ -3834,11 +4316,11 @@ async function settleAffiliateContestWeek(
  * runs. Safe to call on any read: already-settled weeks are skipped,
  * and a failure settles nothing — the next read retries.
  */
-async function settleDueAffiliateContests(
+async function settleDueAffiliateContestsRun(
   db: DB,
-): Promise<{ settledWeeks: string[] }> {
-  const settings = await getSettings(db);
-  const totalCents = affiliateContestTotalFrom(settings);
+): Promise<{ settledWeeks: string[]; caughtUp: boolean; processed: number }> {
+  const settings = await ensureContestPoolHistory(db, await getSettings(db));
+  const affiliatePoolHistory = contestPoolHistoryFrom(settings, "affiliate_contest_pool_history_json");
   const thisWeekKey = utcWeekKeyOf(new Date());
   let startKey = (settings["affiliate_contest_start_week"] ?? "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey)) {
@@ -3849,14 +4331,49 @@ async function settleDueAffiliateContests(
       .onConflictDoNothing();
   }
   const settledWeeks: string[] = [];
+  // Forever rolling (#38): same fix as the Daily Contest — resume
+  // after the latest settled week instead of recounting from the
+  // first week, which spent the per-call cap on old weeks and
+  // stopped settlement after ~53 weeks. The cap only bounds one
+  // call; the next call continues, forever.
   let week = startKey;
+  const latestWeekly = await db
+    .select({ weekKey: schema.affiliateContestSettlements.weekKey })
+    .from(schema.affiliateContestSettlements)
+    .where(
+      and(
+        gte(schema.affiliateContestSettlements.weekKey, startKey),
+        lt(schema.affiliateContestSettlements.weekKey, thisWeekKey),
+      ),
+    )
+    .orderBy(desc(schema.affiliateContestSettlements.weekKey))
+    .limit(1);
+  if (latestWeekly[0]) {
+    const next = shiftUtcWeekKey(latestWeekly[0].weekKey, 1);
+    if (next > week) week = next;
+  }
   let guard = 0;
+  let processed = 0;
   while (week < thisWeekKey && guard++ < 53) {
-    const r = await settleAffiliateContestWeek(db, week, totalCents);
+    processed++;
+    const r = await settleAffiliateContestWeek(db, week,
+      contestPoolForPeriodEnd(affiliatePoolHistory, utcDayStartMs(week) + 7 * 86400000, affiliateContestTotalFrom(settings)));
     if (r.settled) settledWeeks.push(week);
     week = shiftUtcWeekKey(week, 1);
   }
-  return { settledWeeks };
+  return { settledWeeks, caughtUp: week >= thisWeekKey, processed };
+}
+
+/** Gated entry point — see the settle throttle (#73) above. */
+async function settleDueAffiliateContests(
+  db: DB,
+): Promise<{ settledWeeks: string[]; caughtUp: boolean; processed: number }> {
+  return runSettleGated(
+    affiliateSettleGate,
+    utcWeekKeyOf(new Date()),
+    () => ({ settledWeeks: [], caughtUp: true, processed: 0 }),
+    () => settleDueAffiliateContestsRun(db),
+  );
 }
 
 /** Settle due weeks, but never let a settlement failure break a read. */
@@ -3986,7 +4503,9 @@ export async function backfillContestPrizeLifetime(db: DB): Promise<{
     await db.batch([
       db
         .update(schema.users)
-        .set({ totalEarnedCents: user.totalEarnedCents + row.prizeCents })
+        .set({
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${row.prizeCents}`,
+        })
         .where(eq(schema.users.id, row.userId)),
       db.insert(schema.contestPrizeBackfill).values({
         userId: row.userId,
@@ -4032,10 +4551,12 @@ export async function backfillContestPrizeLifetime(db: DB): Promise<{
 // "affiliate_earning" with refId = the invitee, so it shows in the
 // inviter's History and in Invite Friends per referral, and it counts
 // toward the inviter's level and weekly check-in like the old
-// commission did. IDEMPOTENT: the marker row in
+// commission did. IDEMPOTENT + ATOMIC (#6): the marker row in
 // affiliateWithdrawalCommissions (UNIQUE withdrawal_id) is inserted
-// FIRST with onConflictDoNothing — a withdrawal pays its inviter at
-// most once, ever.
+// in the SAME batch as the credit — a crash rolls both back and the
+// next approve/retry pays; a concurrent duplicate loses on the
+// UNIQUE index and its whole batch rolls back. A withdrawal pays
+// its inviter at most once, ever, and never zero times by accident.
 async function creditReferralWithdrawalCommission(
   db: DB,
   w: typeof schema.withdrawals.$inferSelect,
@@ -4080,20 +4601,6 @@ async function creditReferralWithdrawalCommission(
     .limit(1);
   const referrer = referrers[0];
   if (!referrer) return;
-  // Marker first: if this withdrawal already paid its commission,
-  // onConflictDoNothing returns no row and we pay nothing.
-  const inserted = await db
-    .insert(schema.affiliateWithdrawalCommissions)
-    .values({
-      withdrawalId: w.id,
-      referrerId: referrer.id,
-      inviteeId: user.id,
-      pct,
-      commissionCents: commission,
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (inserted.length === 0) return;
   // History note: when the first-withdrawal cap applies, show the
   // capped base ($5.00) next to the real withdrawal amount, so the
   // inviter can see why the commission is $0.40 on a $50 withdrawal.
@@ -4103,22 +4610,45 @@ async function creditReferralWithdrawalCommission(
   const note = capped
     ? `Referral commission — ${pct}% of $5.00 on ${firstName}'s first withdrawal of $${(w.amountCents / 100).toFixed(2)}`
     : `Referral commission — ${pct}% of ${firstName}'s ${isFirst ? "first " : ""}withdrawal of $${(w.amountCents / 100).toFixed(2)}`;
-  await db.batch([
-    db
-      .update(schema.users)
-      .set({
-        balanceCents: referrer.balanceCents + commission,
-        totalEarnedCents: referrer.totalEarnedCents + commission,
-      })
-      .where(eq(schema.users.id, referrer.id)),
-    db.insert(schema.transactions).values({
-      userId: referrer.id,
-      kind: "affiliate_earning",
-      amountCents: commission,
-      note,
-      refId: user.id,
-    }),
-  ]);
+  try {
+    await db.batch([
+      // Marker first INSIDE the batch: UNIQUE withdrawal_id makes a
+      // concurrent/repeated commission roll back whole (credit and
+      // History included), while a crash before commit leaves no
+      // marker behind, so a retry can still pay.
+      db.insert(schema.affiliateWithdrawalCommissions).values({
+        withdrawalId: w.id,
+        referrerId: referrer.id,
+        inviteeId: user.id,
+        pct,
+        commissionCents: commission,
+      }),
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${commission}`,
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${commission}`,
+        })
+        .where(eq(schema.users.id, referrer.id)),
+      db.insert(schema.transactions).values({
+        userId: referrer.id,
+        kind: "affiliate_earning",
+        amountCents: commission,
+        note,
+        refId: user.id,
+      }),
+    ]);
+  } catch (err) {
+    // Already paid (marker UNIQUE) = idempotent no-op. Anything
+    // else left no marker behind, so surface it for a retry.
+    const existing = await db
+      .select({ id: schema.affiliateWithdrawalCommissions.id })
+      .from(schema.affiliateWithdrawalCommissions)
+      .where(eq(schema.affiliateWithdrawalCommissions.withdrawalId, w.id))
+      .limit(1);
+    if (existing.length > 0) return;
+    throw err;
+  }
   await checkLevelUps(db, referrer.id);
   await syncWeeklyCheckin(db, referrer.id);
 }
@@ -4305,6 +4835,52 @@ function defaultShowIn(
       : "games";
 }
 
+/**
+ * Strips credential query params (api_key, secret, …) from a partner
+ * URL before it goes into a PUBLIC payload. TheoremReach's wall URL
+ * the admin saved carries ?api_key=… — that key must never reach a
+ * signed-out visitor (audit #11, 2026-12-16). The stored row keeps
+ * the full URL: the server-side survey feed reads the key from the
+ * row, Admin sees/edits the real URL (adminContent), and a signed-in
+ * user's personalised wall link is built from the raw row in
+ * listContent — so surveys and the wall keep working exactly as
+ * before; only the unauthenticated copy loses the credential.
+ */
+function stripCredentialParams(url: string): string {
+  if (!url || !url.includes("?")) return url;
+  const hashAt = url.indexOf("#");
+  const hash = hashAt >= 0 ? url.slice(hashAt) : "";
+  const main = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const qAt = main.indexOf("?");
+  if (qAt < 0) return url;
+  const sensitive = new Set([
+    "api_key",
+    "apikey",
+    "secret",
+    "secret_key",
+    "access_token",
+    "auth_token",
+    "private_key",
+    "password",
+  ]);
+  const kept = main
+    .slice(qAt + 1)
+    .split("&")
+    .filter((part) => {
+      if (!part) return false;
+      let key = part.split("=")[0] ?? "";
+      try {
+        key = decodeURIComponent(key);
+      } catch {
+        /* keep raw key */
+      }
+      return !sensitive.has(key.trim().toLowerCase().replace(/-/g, "_"));
+    });
+  return (
+    main.slice(0, qAt) + (kept.length ? `?${kept.join("&")}` : "") + hash
+  );
+}
+
 function publicContent(row: typeof schema.contentItems.$inferSelect) {
   return {
     id: row.id,
@@ -4314,7 +4890,7 @@ function publicContent(row: typeof schema.contentItems.$inferSelect) {
     provider: row.provider,
     description: row.description,
     rewardCents: row.rewardCents ?? null,
-    url: row.url,
+    url: stripCredentialParams(row.url),
     imageUrl: row.imageUrl ?? null,
     badge: row.badge ?? null,
     platform: row.platform ?? "android",
@@ -4330,6 +4906,9 @@ function publicContent(row: typeof schema.contentItems.$inferSelect) {
 function adminContent(row: typeof schema.contentItems.$inferSelect) {
   return {
     ...publicContent(row),
+    // Admin edits the REAL stored URL (with its api_key) — saving
+    // the stripped public copy would silently delete the key.
+    url: row.url,
     feedUrl: row.feedUrl ?? null,
     feedAuthKind: row.feedAuthKind === "bearer" ? ("bearer" as const) : ("none" as const),
     feedCategory: row.feedCategory ?? "",
@@ -5728,8 +6307,8 @@ async function applyRewardCredit(
     db
       .update(schema.users)
       .set({
-        balanceCents: user.balanceCents + creditedCents,
-        totalEarnedCents: user.totalEarnedCents + creditedCents,
+        balanceCents: sql`${schema.users.balanceCents} + ${creditedCents}`,
+        totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${creditedCents}`,
       })
       .where(eq(schema.users.id, user.id)),
     db.insert(schema.transactions).values({
@@ -5816,7 +6395,7 @@ function publicWithdrawal(
 const signInResponse = z.object({
   // "vpn_blocked" was removed 2026-11-27 (owner order): VPN sign-ups
   // and logins now work, so no sign-in ever returns it.
-  status: z.enum(["ok", "blocked", "country_banned"]),
+  status: z.enum(["ok", "blocked", "country_banned", "signups_closed"]),
   token: z.string().nullable(),
   user: userShape.nullable(),
   // No banned-country name/code/flag fields: no country is ever sent
@@ -6058,6 +6637,39 @@ function manyWaysGamesFrom(settings: Record<string, string>): ManyWaysGame[] {
 // carousel games so nothing breaks.
 function topSignInGamesFrom(settings: Record<string, string>): ManyWaysGame[] {
   return parseManyWaysGames(settings["top_signin_games_json"], 3);
+}
+
+// One game, several identities: the same game can sit in the Top-3
+// picks and the carousel picks under different keys (permanent
+// snapshot vs feed snapshot) — title and picture still match, so
+// all three count as "the same game" (owner fix #20, 2026-12-16:
+// top-3 aur carousel mein same game do baar na dikhe).
+function manyWaysIdentityKeys(g: ManyWaysGame): string[] {
+  const keys = [`key:${g.key}`, `title:${g.title.trim().toLowerCase()}`];
+  if (g.imageUrl) keys.push(`img:${g.imageUrl}`);
+  return keys;
+}
+
+// Dedupe a game list against itself and an exclusion set (the
+// Top-3 games), keeping order and stopping at `limit`. Used so the
+// carousel never repeats a game already shown in the top-3 hero.
+function dedupeManyWaysGames(
+  pool: ManyWaysGame[],
+  exclude: ManyWaysGame[],
+  limit: number,
+): ManyWaysGame[] {
+  const seen = new Set<string>();
+  for (const g of exclude)
+    for (const k of manyWaysIdentityKeys(g)) seen.add(k);
+  const out: ManyWaysGame[] = [];
+  for (const g of pool) {
+    const keys = manyWaysIdentityKeys(g);
+    if (keys.some((k) => seen.has(k))) continue;
+    for (const k of keys) seen.add(k);
+    out.push(g);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 function manyWaysCatalogFrom(settings: Record<string, string>): ManyWaysCatalogGame[] {
@@ -6958,8 +7570,11 @@ function dedupeFeedGamesByName(items: SurveyFeedItem[]): SurveyFeedItem[] {
 // once 1,000 millicents have accumulated
 // (users.click_ads_paid_cents is the high-water mark). The
 // section shows the true accumulated amount (3 decimals); the
-// balance moves in whole cents. No History rows (sub-cent rows
-// would confuse users into thinking each click pays $0.01).
+// balance moves in whole cents. No History rows are SHOWN
+// (sub-cent rows would confuse users into thinking each click
+// pays $0.01); a whole-cent payout writes one internal
+// click_ads ledger row, excluded from History, so the cent
+// counts toward weekly check-in and Daily Contest (#35).
 //
 // Idempotency: startClickAd mints a pending session row;
 // completeClickAd flips it pending -> credited in one guarded
@@ -7062,9 +7677,10 @@ async function getClickAdsDailyUsage(
 // the promoter panel at /#/<panel word> (default "panel"). The owner
 // can change both words himself in Admin → Settings → Route words;
 // the old word stops working the moment the new one is saved. The
-// words live in settings; getRouteWords exposes ONLY the two current
-// words (the client needs them at load to match the hash route) and
-// only an authenticated admin can change them.
+// words live in settings and are NEVER sent to the public client
+// (fix 2026-12-16): checkRouteWord only confirms a word the visitor
+// already typed, and only an authenticated admin can read/change
+// the current words.
 const ROUTE_WORD_RE = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 // Hash routes the site already owns — a route word may never take one
 // of these, or it would shadow a real page.
@@ -7090,6 +7706,50 @@ function routeWordsFrom(settings: Record<string, string>): {
   if (panelRouteWord === adminRouteWord)
     panelRouteWord = adminRouteWord === "panel" ? "promoter" : "panel";
   return { adminRouteWord, panelRouteWord };
+}
+
+// ----------------------------------------------------- health link
+//
+// Real health check (fix #58, owner order 2026-12-16): before this,
+// /health fell through to the SPA shell, so it answered 200 HTML
+// even when the database was broken — nobody could tell the site
+// was down. Now the standalone server answers /<health word> with a
+// real check (database readable + website files present): 200 JSON
+// when healthy, 503 when not. The end word is the owner's to
+// change in Admin → Settings → Health link (default "health"); the
+// old word stops answering the moment a new one is saved. The word
+// is only ever read by an authenticated admin — it is not sent to
+// the public client.
+const RESERVED_HEALTH_WORDS = new Set([
+  "app",
+  "terms",
+  "privacy",
+  "actions",
+  "assets",
+  "blobs",
+  "click-ads-frame",
+  "admin-backup",
+  "admin-restore",
+  "admin-audit-log",
+  "partner-callback",
+  "theoremreach-callback",
+  "pubscale-callback",
+  "pubscale-chargeback",
+  "index",
+  "sitemap",
+  "robots",
+  "favicon",
+]);
+
+function validHealthWord(raw: string): string | null {
+  const word = raw.trim().toLowerCase();
+  if (!ROUTE_WORD_RE.test(word)) return null;
+  if (RESERVED_HEALTH_WORDS.has(word)) return null;
+  return word;
+}
+
+function healthWordFrom(settings: Record<string, string>): string {
+  return validHealthWord(settings["health_link_word"] ?? "") ?? "health";
 }
 
 // ---------------------------------------------------- promoter panels
@@ -7358,6 +8018,10 @@ async function requirePromoterPanel(
     .limit(1);
   const panel = panels[0];
   if (!panel) throw new Error("Please sign in to your panel again.");
+  // Suspended panel (owner fix #42): even a session that somehow
+  // survived the suspend (race) stops working at once.
+  if (panel.suspended === 1)
+    throw new Error("This promoter panel is suspended.");
   const owners = await db
     .select()
     .from(schema.users)
@@ -7390,6 +8054,11 @@ export const Actions = {
       // last 24 hours — null when the Admin toggle is OFF, so the
       // client shows nothing at all.
       signupCount24h: z.number().nullable(),
+      // New signups emergency switch (owner fix #41): false only
+      // while the owner has signups OFF in Admin → Settings, so the
+      // sign-in card can say new signups are paused. Existing users
+      // can still sign in either way.
+      signupsEnabled: z.boolean(),
       socialLinks: z.array(
         z.object({
           platform: z.string(),
@@ -7466,12 +8135,64 @@ export const Actions = {
             )
         ).length
         : null;
+      // Public counts + featured games (#69): content rows are
+      // PARTNER rows, not inventory — counting rows by kind said
+      // "2 offerwalls / 1 survey / 1 game" while three walls are
+      // live and the saved games catalogue holds real games, and
+      // featured was empty whenever no row carried the flag. Counts
+      // now say what is really there, never invented: offerwalls =
+      // distinct active partners, surveys = the largest real
+      // per-country TheoremReach survey count on record (falling
+      // back to distinct survey partners before any inventory
+      // sweep), games = unique saved games (permanent catalogue +
+      // feed catalogue + the owner's picks, deduped).
+      const partnerKeys = new Set(items.map((i) => partnerKeyOf(i.provider, i.title)).filter(Boolean));
+      const surveyPartnerKeys = new Set(
+        items.filter((i) => i.kind === "survey").map((i) => partnerKeyOf(i.provider, i.title)).filter(Boolean),
+      );
+      const inventory = parseTheoremReachInventory(settings["theoremreach_inventory_json"]);
+      const inventorySurveys = inventory.reduce((m, a) => Math.max(m, a.count), 0);
+      const savedGames = dedupeManyWaysGames(
+        [
+          ...topSignInGamesFrom(settings),
+          ...manyWaysGamesFrom(settings),
+          ...PERMANENT_GAMES,
+          ...manyWaysCatalogFrom(settings),
+        ],
+        [],
+        500,
+      );
+      const savedGameContent = savedGames.map((g, idx) => ({
+        id: -(idx + 1),
+        kind: "game" as const,
+        showIn: "games" as const,
+        title: g.title,
+        provider: g.provider,
+        description: "",
+        rewardCents: g.payoutCents,
+        url: "",
+        imageUrl: g.imageUrl,
+        badge: null,
+        platform: "android",
+        milestones: [],
+        countries: "",
+        featured: true,
+        active: true,
+        sortOrder: idx,
+        createdAt: new Date(0).toISOString(),
+      }));
+      const featuredRows = items
+        .filter((i) => i.kind === "game" && i.featured === 1)
+        .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
+        .map(publicContent);
+      const gameRows = items
+        .filter((i) => i.kind === "game")
+        .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
+        .map(publicContent);
+      const gameRowTitles = new Set(gameRows.map((g) => g.title.trim().toLowerCase()));
       return {
         googleClientId: settings["google_client_id"] ?? "",
-        featuredGames: items
-          .filter((i) => i.kind === "game" && i.featured === 1)
-          .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-          .map(publicContent),
+        featuredGames: (featuredRows.length > 0 ? featuredRows : savedGameContent).slice(0, 7),
         offerwalls: items
           .filter((i) => i.kind === "offerwall")
           .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
@@ -7482,18 +8203,18 @@ export const Actions = {
           .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
           .slice(0, 6)
           .map(publicContent),
-        games: items
-          .filter((i) => i.kind === "game")
-          .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-          .slice(0, 6)
-          .map(publicContent),
+        games: [
+          ...gameRows,
+          ...savedGameContent.filter((g) => !gameRowTitles.has(g.title.trim().toLowerCase())),
+        ].slice(0, 6),
         counts: {
-          offerwalls: items.filter((i) => i.kind === "offerwall").length,
-          surveys: items.filter((i) => i.kind === "survey").length,
-          games: items.filter((i) => i.kind === "game").length,
+          offerwalls: partnerKeys.size,
+          surveys: Math.max(inventorySurveys, surveyPartnerKeys.size),
+          games: Math.max(savedGames.length, gameRows.length),
         },
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
         signupCount24h,
+        signupsEnabled: signupsEnabledFrom(settings),
         socialLinks: socialLinksFrom(settings),
         siteControls: parseSiteControls(settings),
         recentPayouts: payouts.map((p) => ({
@@ -7532,42 +8253,51 @@ export const Actions = {
       const topPicks = topSignInGamesFrom(settings);
       if (picks.length > 0) {
         const chosen = picks.slice(0, 7);
-        // Owner 2026-12-15: on a wide laptop ~9 cards are visible at
-        // once, so a 7-game loop showed the same game twice on one
-        // screen. The carousel set is therefore lengthened with the
-        // other permanent catalogue games (real pictures/prices, the
-        // owner's own saved games) after his 7 picks — his picks
-        // still come first, card size and glide are unchanged, and
-        // no game repeats within one screen up to ~2100px wide.
-        // Deduped by title/image so e.g. the two Monopoly entries
-        // never show side by side.
-        const seen = new Set<string>();
-        const games: ManyWaysGame[] = [];
-        for (const g of [...chosen, ...PERMANENT_GAMES]) {
-          const titleKey = g.title.trim().toLowerCase();
-          if (seen.has(titleKey) || (g.imageUrl && seen.has(g.imageUrl)))
-            continue;
-          seen.add(titleKey);
-          if (g.imageUrl) seen.add(g.imageUrl);
-          games.push(g);
-          if (games.length >= 14) break;
-        }
-        return {
-          games,
-          topGames: topPicks.length > 0 ? topPicks : chosen.slice(0, 3),
-        };
+        // Top-3 hero first (owner fix #20, 2026-12-16): a game shown
+        // in the top-3 must NOT repeat in the carousel below it.
+        // With no top picks the hero falls back to the first 3
+        // carousel picks — and those 3 then leave the carousel too,
+        // so the same game never shows twice on the sign-in page.
+        const topGames =
+          topPicks.length > 0
+            ? dedupeManyWaysGames(topPicks, [], 3)
+            : dedupeManyWaysGames(chosen, [], 3);
+        // Owner 2026-12-17: Top 7 means exactly 7 games in the
+        // carousel — no extra games added. Card size, glide and
+        // look are unchanged. Deduped by key/title/image so e.g.
+        // the two Monopoly entries never show side by side, and
+        // the top-3 games are excluded; the permanent catalogue
+        // only fills a gap left by that exclusion so the carousel
+        // still holds exactly 7.
+        const games = dedupeManyWaysGames(
+          [...chosen, ...PERMANENT_GAMES, ...manyWaysCatalogFrom(settings)],
+          topGames,
+          7,
+        );
+        return { games, topGames };
       }
       let cc = args.countryCode?.trim().toUpperCase() || null;
       if (!cc && args.ip?.trim())
         cc = (await lookupGeo(args.ip.trim(), { vpnCheck: false })).countryCode;
       if (!cc) cc = (await lookupGeo(null, { vpnCheck: false })).countryCode;
       const feed = await manyWaysFeedForVisitor(db, settings, cc);
-      // 14, not 7: same no-repeat-on-one-screen reason as above.
-      const games = feed.slice(0, 14);
-      return {
-        games,
-        topGames: topPicks.length > 0 ? topPicks : games.slice(0, 3),
-      };
+      // Same #20 rule on the feed fallback: top-3 games (picked, or
+      // the first 3 feed games) never repeat in the carousel; the
+      // rest of the feed — then the permanent games — fills the
+      // carousel back up to exactly 7 (owner 2026-12-17).
+      const topGames =
+        topPicks.length > 0
+          ? dedupeManyWaysGames(topPicks, [], 3)
+          : dedupeManyWaysGames(feed, [], 3);
+      const games =
+        feed.length === 0
+          ? []
+          : dedupeManyWaysGames(
+              [...feed, ...PERMANENT_GAMES, ...manyWaysCatalogFrom(settings)],
+              topGames,
+              7,
+            );
+      return { games, topGames };
     },
   }),
 
@@ -7608,6 +8338,9 @@ export const Actions = {
     }),
     response: signInResponse,
     async handler(ctx, args): Promise<SignInResult> {
+      const googleIp = clientIpFromCtx(ctx);
+      if (googleIp)
+        checkRateLimit("google-signin-ip", googleIp, 120, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
 
@@ -7665,6 +8398,11 @@ export const Actions = {
       }
 
       if (!user) {
+        // Emergency signup switch (owner fix #41): OFF means no new
+        // Google account is created. An existing Google user never
+        // reaches this branch and signs in as before.
+        if (!signupsEnabledFrom(settings))
+          return { status: "signups_closed", token: null, user: null };
         const banned = await findBannedCountry(db, geo.countryCode);
         if (banned) {
           // The ban is enforced here server-side; WHICH country is
@@ -7696,7 +8434,15 @@ export const Actions = {
           if (!clash[0]) break;
           userCode = `TO-${randomCode(6)}`;
         }
-        const inserted = await db
+        // Signup race (owner fix #53): two simultaneous first
+        // sign-ins for one email both pass the lookup above; the
+        // UNIQUE email index lets only one account (and one pending
+        // welcome bonus) be created. The loser signs in to the
+        // winner's account instead of erroring.
+        let inserted;
+        let racedExisting = false;
+        try {
+          inserted = await db
           .insert(schema.users)
           .values({
             userCode,
@@ -7728,11 +8474,20 @@ export const Actions = {
             referredById,
           })
           .returning();
+        } catch (err) {
+          if (!/unique|constraint/i.test(err instanceof Error ? err.message : String(err))) throw err;
+          const raced = await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
+          if (!raced[0]) throw err;
+          if (raced[0].blocked === 1) return { status: "blocked", token: null, user: null };
+          inserted = raced;
+          racedExisting = true;
+        }
         user = inserted[0];
         if (!user) throw new Error("Could not create your account.");
         // Registration alert for the owner — stored on the server so it
         // shows in the admin Notifications / Inbox for every new account.
-        await db.insert(schema.adminNotifications).values({
+        // A race loser created nothing, so it sends no second alert.
+        if (!racedExisting) await db.insert(schema.adminNotifications).values({
           type: "registration",
           userId: user.id,
           userName: user.name,
@@ -7855,16 +8610,26 @@ export const Actions = {
         "email_in_use",
         "email_unavailable",
         "country_banned",
+        "signups_closed",
       ]),
     }),
     async handler(
       ctx,
       args,
     ): Promise<{
-      status: "code_sent" | "email_in_use" | "email_unavailable" | "country_banned";
+      status:
+        | "code_sent"
+        | "email_in_use"
+        | "email_unavailable"
+        | "country_banned"
+        | "signups_closed";
     }> {
       const email = normalizeEmail(args.email);
       if (!email) throw new Error("Enter a valid email address.");
+      const signupIp = clientIpFromCtx(ctx);
+      if (signupIp)
+        checkRateLimit("signup-ip", signupIp, 60, HOUR_MS, RATE_LIMIT_MESSAGE);
+      checkRateLimit("signup-email", email, 10, HOUR_MS, RATE_LIMIT_MESSAGE);
       if (args.password.length < 8)
         throw new Error("Password must be at least 8 characters.");
       // A username is REQUIRED (owner order 2026-11-27): an empty
@@ -7883,12 +8648,21 @@ export const Actions = {
       const user = existing[0];
       if (user) {
         if (user.loginMethod === "email" && user.emailVerified === 0) {
+          // Emergency signup switch (owner fix #41): an unverified
+          // account has not finished signing up, so while signups
+          // are OFF it gets no fresh code and nothing is updated.
+          if (!signupsEnabledFrom(await getSettings(db)))
+            return { status: "signups_closed" };
           // Still unverified: a fresh code, and the password they just
           // typed becomes the account password.
           const typedName = args.name ? normalizeUsername(args.name) : undefined;
           // Usernames are unique (owner order 2026-11-27): a typed
           // username that belongs to someone else is refused before
           // anything is updated and before any code is sent.
+          // Reserved/emoji names are refused for a NEW name; keeping
+          // the name already on the account is never blocked.
+          if (typedName && typedName !== normalizeUsername(user.name))
+            validateNewUsername(typedName);
           if (
             typedName &&
             typedName.toLowerCase() !== user.name.toLowerCase() &&
@@ -7922,7 +8696,13 @@ export const Actions = {
       // and before any code is sent. The username is required (see the
       // check at the top of this handler) — the old email-prefix
       // default is no longer used for an empty username.
+      // Emergency signup switch (owner fix #41): OFF means no new
+      // email account row and no code. Checked before the username
+      // work so a closed signup creates nothing at all.
+      if (!signupsEnabledFrom(await getSettings(db)))
+        return { status: "signups_closed" };
       const typedUsername = normalizeUsername(args.name ?? "");
+      validateNewUsername(typedUsername);
       if (await isUsernameTaken(db, typedUsername))
         throw new Error(
           "This username is already taken — please choose another.",
@@ -7962,7 +8742,13 @@ export const Actions = {
       // Welcome bonus OFF rule (owner order 2026-12-02): the toggle
       // is read at signup — pending is set only while it is ON.
       const settings = await getSettings(db);
-      const inserted = await db
+      // Signup race (owner fix #53): a simultaneous signup with the
+      // same email wins the UNIQUE email index; only one account
+      // (and one pending welcome bonus) exists. The loser gets the
+      // plain email_in_use answer, never a raw database error.
+      let inserted;
+      try {
+        inserted = await db
         .insert(schema.users)
         .values({
           userCode,
@@ -7994,6 +8780,11 @@ export const Actions = {
           referredById,
         })
         .returning();
+      } catch (err) {
+        if (/unique|constraint/i.test(err instanceof Error ? err.message : String(err)))
+          return { status: "email_in_use" };
+        throw err;
+      }
       const created = inserted[0];
       if (!created) throw new Error("Could not create your account.");
       const issued = await issueEmailCode(db, email, "signup");
@@ -8016,6 +8807,19 @@ export const Actions = {
       if (!email) throw new Error("Enter a valid email address.");
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
+      // Emergency signup switch (owner fix #41): while signups are
+      // OFF an unverified account cannot activate — checked BEFORE
+      // the code is consumed, so the code is not burned by the
+      // refusal. An already-verified user is untouched.
+      if (!signupsEnabledFrom(settings)) {
+        const pendingRows = await db
+          .select({ emailVerified: schema.users.emailVerified })
+          .from(schema.users)
+          .where(eq(schema.users.email, email))
+          .limit(1);
+        if (pendingRows[0] && pendingRows[0].emailVerified === 0)
+          return { status: "signups_closed", token: null, user: null };
+      }
       const check = await checkEmailCode(db, email, "signup", args.code);
       if (check === "not_found")
         throw new Error("No code was sent to this email — request a new one.");
@@ -8229,14 +9033,25 @@ export const Actions = {
       "Re-sends the sign-up verification code to a still-unverified email account (at most one code per minute).",
     request: z.object({ email: z.string().trim().min(3).max(254) }),
     response: z.object({
-      status: z.enum(["code_sent", "not_pending", "email_unavailable"]),
+      status: z.enum([
+        "code_sent",
+        "not_pending",
+        "email_unavailable",
+        "signups_closed",
+      ]),
     }),
     async handler(
       ctx,
       args,
-    ): Promise<{ status: "code_sent" | "not_pending" | "email_unavailable" }> {
+    ): Promise<{
+      status: "code_sent" | "not_pending" | "email_unavailable" | "signups_closed";
+    }> {
       const email = normalizeEmail(args.email);
       if (!email) throw new Error("Enter a valid email address.");
+      const resendIp = clientIpFromCtx(ctx);
+      if (resendIp)
+        checkRateLimit("resend-ip", resendIp, 30, HOUR_MS, RATE_LIMIT_MESSAGE);
+      checkRateLimit("resend-email", email, 5, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -8246,6 +9061,10 @@ export const Actions = {
       const user = rows[0];
       if (!user || user.loginMethod !== "email" || user.emailVerified === 1)
         return { status: "not_pending" };
+      // Emergency signup switch (owner fix #41): no fresh signup
+      // code while signups are OFF.
+      if (!signupsEnabledFrom(await getSettings(db)))
+        return { status: "signups_closed" };
       const issued = await issueEmailCode(db, email, "signup");
       if (issued === "too_soon")
         throw new Error(
@@ -8370,6 +9189,11 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       const settings = await getSettings(db);
+      // Mint brake (fix #71): completed clicks are capped at
+      // 10/24h, but pending sessions could be minted endlessly.
+      // 30 mints/hour is far above real tapping (10 completions +
+      // early-return retries) and stops row spam.
+      checkRateLimit("click-mint-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
       const gross = clickAdsGrossMillicentsFrom(settings);
       const userMillicents = Math.floor((gross * CLICK_ADS_USER_SHARE_PCT) / 100);
       const totals = await clickAdsTotals(db, user.id);
@@ -8416,7 +9240,7 @@ export const Actions = {
 
   completeClickAd: defineAction({
     description:
-      "Click Ads: finishes one click when the user returns. Returning 10+ seconds after the tap credits the click (guarded pending -> credited flip, so a refresh, double tap or replayed request can never credit twice); returning sooner flips it to rejected with no credit. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. NO History row is created (sub-cent rows would confuse users).",
+      "Click Ads: finishes one click when the user returns. Returning 10+ seconds after the tap credits the click (guarded pending -> credited flip, so a refresh, double tap or replayed request can never credit twice); returning sooner flips it to rejected with no credit. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. No History row is shown (sub-cent rows would confuse users); a whole-cent payout writes one internal click_ads ledger row so it counts toward weekly check-in and Daily Contest.",
     request: z.object({
       token: z.string().min(1).max(200),
       sessionId: z.string().min(1).max(100),
@@ -8503,12 +9327,46 @@ export const Actions = {
           creditedCents: 0,
         });
       }
-      // Daily user cap, re-checked before crediting (defense in
-      // depth): pending sessions do not reduce `remaining`, so
-      // several sessions minted while 1 slot was left could
-      // otherwise all complete.
-      const usage = await getClickAdsDailyUsage(db, user.id);
-      if (usage.remaining <= 0) {
+      // Daily user cap (#52): the cap lives INSIDE the guarded
+      // flip as a subquery, so check-and-credit is one atomic
+      // UPDATE. Pending sessions do not reduce `remaining`, so
+      // several sessions minted while 1 slot was left can all
+      // try to complete at once — SQLite serialises the writes
+      // and each flip re-counts credited clicks in the rolling
+      // 24h window, so exactly the clicks that fit under the
+      // cap land and the rest flip nothing. (The old separate
+      // usage check let every concurrent completion see the
+      // same free slot and all credit.)
+      const windowStartMs = Date.now() - CLICK_ADS_WINDOW_MS;
+      const flipped = await db
+        .update(schema.clickAdClicks)
+        .set({ status: "credited", creditedAt: new Date() })
+        .where(
+          and(
+            eq(schema.clickAdClicks.id, args.sessionId),
+            eq(schema.clickAdClicks.status, "pending"),
+            sql`(select count(*) from ${schema.clickAdClicks} where ${schema.clickAdClicks.userId} = ${user.id} and ${schema.clickAdClicks.status} = 'credited' and ${schema.clickAdClicks.creditedAt} >= ${windowStartMs}) < ${CLICK_ADS_PER_USER_PER_DAY}`,
+          ),
+        )
+        .returning({ id: schema.clickAdClicks.id });
+      if (flipped.length === 0) {
+        // Nothing flipped: either a concurrent request already
+        // finished this session, or the cap subquery refused it.
+        const nowRows = await db
+          .select({ status: schema.clickAdClicks.status })
+          .from(schema.clickAdClicks)
+          .where(eq(schema.clickAdClicks.id, args.sessionId));
+        if (nowRows[0]?.status === "credited")
+          return result({
+            credited: false,
+            alreadyCredited: true,
+            tooEarly: false,
+            limitReached: false,
+            creditedCents: 0,
+          });
+        // Still pending (or rejected by a twin limit refusal):
+        // the cap is full. End the session so it cannot be
+        // completed later when a slot frees up.
         await db
           .update(schema.clickAdClicks)
           .set({ status: "rejected" })
@@ -8526,38 +9384,38 @@ export const Actions = {
           creditedCents: 0,
         });
       }
-      // The guarded flip: only a still-pending row changes. If
-      // this returns nothing, a concurrent request already
-      // finished it.
-      const flipped = await db
-        .update(schema.clickAdClicks)
-        .set({ status: "credited", creditedAt: new Date() })
-        .where(
-          and(
-            eq(schema.clickAdClicks.id, args.sessionId),
-            eq(schema.clickAdClicks.status, "pending"),
-          ),
-        )
-        .returning({ id: schema.clickAdClicks.id });
-      if (flipped.length === 0)
-        return result({
-          credited: false,
-          alreadyCredited: true,
-          tooEarly: false,
-          limitReached: false,
-          creditedCents: 0,
-        });
-      const fresh = await db
-        .select()
-        .from(schema.users)
-        .where(eq(schema.users.id, user.id));
-      const freshUser = fresh[0] ?? user;
-      const after = await clickAdsTotals(db, user.id);
-      const newPaidTotal = Math.floor(after.earnedMillicents / 1000);
-      const dueCents = newPaidTotal - (freshUser.clickAdsPaidCents ?? 0);
-      if (dueCents > 0) {
+      // Whole-cent payout claim (#52): concurrent completions
+      // can all see the same due cent. The paid marker is
+      // claimed compare-and-swap (exact old value -> new total)
+      // before paying, so exactly one request pays each cent;
+      // losers re-read and either find nothing due or claim the
+      // remainder a later click added.
+      let creditedCents = 0;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const fresh = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, user.id));
+        const freshUser = fresh[0] ?? user;
+        const after = await clickAdsTotals(db, user.id);
+        const newPaidTotal = Math.floor(after.earnedMillicents / 1000);
+        const paidBefore = freshUser.clickAdsPaidCents ?? 0;
+        const dueCents = newPaidTotal - paidBefore;
+        if (dueCents <= 0) break;
+        const claimed = await db
+          .update(schema.users)
+          .set({ clickAdsPaidCents: newPaidTotal })
+          .where(
+            and(
+              eq(schema.users.id, user.id),
+              eq(schema.users.clickAdsPaidCents, paidBefore),
+            ),
+          )
+          .returning({ id: schema.users.id });
+        if (claimed.length === 0) continue;
         // Same ledger shape as every other earning: postbacks row
-        // for audit, balance + lifetime up — but NO History row.
+        // for audit, internal click_ads transaction, balance +
+        // lifetime up — but no History row is ever shown.
         // The batch-credit happens only when whole cents are due
         // — most single clicks add millicents only and credit
         // $0.00 this time.
@@ -8576,26 +9434,54 @@ export const Actions = {
             offerTitle: "Click Ads",
             kind: "offer",
           }),
+          // Internal ledger row (#35): without it the whole cent
+          // was invisible to the check-in replay and Daily Contest
+          // totals, which sum transactions by kind. Excluded from
+          // History / dashboard recent, so the interface is
+          // unchanged — users still see no per-click rows.
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "click_ads",
+            amountCents: dueCents,
+            note: "Click Ads",
+            refId: newPaidTotal,
+          }),
           db
             .update(schema.users)
             .set({
-              balanceCents: freshUser.balanceCents + dueCents,
-              totalEarnedCents: freshUser.totalEarnedCents + dueCents,
-              clickAdsPaidCents: newPaidTotal,
+              balanceCents: sql`${schema.users.balanceCents} + ${dueCents}`,
+              totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${dueCents}`,
             })
             .where(eq(schema.users.id, user.id)),
         ];
         const [first, ...rest] = statements;
-        if (first) await db.batch([first, ...rest]);
+        try {
+          if (first) await db.batch([first, ...rest]);
+        } catch (err) {
+          // Paying failed after the marker claim: hand the claim
+          // back so the cent stays due for the next click.
+          await db
+            .update(schema.users)
+            .set({ clickAdsPaidCents: paidBefore })
+            .where(
+              and(
+                eq(schema.users.id, user.id),
+                eq(schema.users.clickAdsPaidCents, newPaidTotal),
+              ),
+            );
+          throw err;
+        }
+        creditedCents = dueCents;
         await checkLevelUps(db, user.id);
         await syncWeeklyCheckin(db, user.id);
+        break;
       }
       return result({
         credited: true,
         alreadyCredited: false,
         tooEarly: false,
         limitReached: false,
-        creditedCents: dueCents,
+        creditedCents,
       });
     },
   }),
@@ -8738,8 +9624,11 @@ export const Actions = {
             // Signed-in users get a personal link: {user_id} → their
             // Offer Token, {transaction_id} → a fresh unique ID, so a
             // completed offer/survey can be credited back to them.
+            // Built from the RAW stored URL (item.url is the public
+            // copy with credential params stripped — the wall itself
+            // still needs its api_key to open for this user).
             if (viewer) {
-              item.url = personalizeContentUrl(item.url, viewer);
+              item.url = personalizeContentUrl(r.url, viewer);
               // Signed wall link: HMAC-SHA256(salt, user Offer Token).
               // Only the server ever sees the salt.
               const signing = linkSigning.get(
@@ -9072,6 +9961,8 @@ export const Actions = {
           and(
             eq(schema.transactions.userId, user.id),
             ne(schema.transactions.amountCents, 0),
+            // #35: internal Click Ads cent rows never show.
+            ne(schema.transactions.kind, "click_ads"),
           ),
         )
         .orderBy(desc(schema.transactions.id))
@@ -9257,14 +10148,15 @@ export const Actions = {
         .returning({ id: schema.users.id });
       if (deducted.length === 0)
         throw new Error("Amount is more than your available balance.");
-      const statements: BatchItem<"sqlite">[] = [
-        db.insert(schema.withdrawals).values({
+      const insertWithdrawal = db.insert(schema.withdrawals).values({
           userId: user.id,
           amountCents: args.amountCents,
           method: method.id,
           detailsJson: JSON.stringify(args.details),
           status: withdrawalStatus,
-        }),
+        }).returning({ id: schema.withdrawals.id });
+      const statements: BatchItem<"sqlite">[] = [
+        insertWithdrawal,
         db.insert(schema.transactions).values({
           userId: user.id,
           kind: "withdrawal_hold",
@@ -9273,8 +10165,12 @@ export const Actions = {
         }),
       ];
       const [first, ...rest] = statements;
+      let createdId: number | null = null;
       try {
-        if (first) await db.batch([first, ...rest]);
+        if (first) {
+          const results = await db.batch([first, ...rest]);
+          createdId = (results[0] as { id: number }[] | undefined)?.[0]?.id ?? null;
+        }
       } catch (err) {
         await db
           .update(schema.users)
@@ -9282,14 +10178,32 @@ export const Actions = {
             balanceCents: sql`${schema.users.balanceCents} + ${args.amountCents}`,
           })
           .where(eq(schema.users.id, user.id));
+        // #70 race: two simultaneous requests from an unverified
+        // user — the unique held-withdrawal index lets only one
+        // awaiting_verification row exist. The loser is refunded
+        // above and gets the winner's held withdrawal back, exactly
+        // like the early return, never a second hold.
+        if (needsFaceVerification) {
+          const [heldNow] = await db.select().from(schema.withdrawals)
+            .where(and(
+              eq(schema.withdrawals.userId, user.id),
+              eq(schema.withdrawals.status, "awaiting_verification"),
+            )).orderBy(desc(schema.withdrawals.id)).limit(1);
+          if (heldNow) {
+            return {
+              withdrawal: publicWithdrawal(heldNow, await customMethodLabels(db)),
+              verificationRequired: user.faceVerificationStatus !== "pending",
+            };
+          }
+        }
         throw err;
       }
-      const rows = await db
-        .select()
-        .from(schema.withdrawals)
-        .where(eq(schema.withdrawals.userId, user.id))
-        .orderBy(desc(schema.withdrawals.id))
-        .limit(1);
+      const rows = createdId != null
+        ? await db.select().from(schema.withdrawals)
+            .where(eq(schema.withdrawals.id, createdId)).limit(1)
+        : await db.select().from(schema.withdrawals)
+            .where(eq(schema.withdrawals.userId, user.id))
+            .orderBy(desc(schema.withdrawals.id)).limit(1);
       const created = rows[0];
       if (!created) throw new Error("Withdrawal could not be saved.");
       if (needsFaceVerification) {
@@ -9390,6 +10304,8 @@ export const Actions = {
             // rows. Filtering is done here in SQL (not after the
             // limit) so the page still fills with real entries.
             sql`(${schema.transactions.kind} <> 'admin_adjust' OR lower(${schema.transactions.note}) LIKE '%chargeback%')`,
+            // #35: internal Click Ads cent rows never show in History.
+            ne(schema.transactions.kind, "click_ads"),
           ),
         )
         // Order by time, not by id: rows can be backdated (seeded,
@@ -9520,22 +10436,20 @@ export const Actions = {
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
+      checkRateLimit("upload-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
       // Photo is REQUIRED (owner order 2026-11-28): the request
       // schema above already rejects a missing photo, and the
       // client blocks sending without one — this handler is the
       // server-side enforcement for any other caller.
       let imageUrl: string | null = null;
-      if (
-        !["image/png", "image/jpeg", "image/webp"].includes(
-          args.imageMimeType,
-        )
-      )
-        throw new Error("Please choose a PNG, JPG or WebP image.");
-      const bytes = Buffer.from(args.imageDataBase64, "base64");
+      const { bytes, mimeType } = decodeImageUpload(
+        args.imageDataBase64,
+        args.imageMimeType,
+      );
       if (bytes.length === 0 || bytes.length > 2_200_000)
         throw new Error("That image is too large — please pick one under 2 MB.");
       const key = `help/user-${user.id}-${randomBytes(16).toString("hex")}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
+      await ctx.blobs.put(key, bytes, { contentType: mimeType });
       imageUrl = await ctx.blobs.getUrl(key);
       const inserted = await db
         .insert(schema.messages)
@@ -10547,20 +11461,71 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      if (!["image/png", "image/jpeg", "image/webp"].includes(args.mimeType))
-        throw new Error("Please choose a PNG, JPG or WebP image.");
-      const bytes = Buffer.from(args.dataBase64, "base64");
+      checkRateLimit("upload-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
+      const { bytes, mimeType } = decodeImageUpload(
+        args.dataBase64,
+        args.mimeType,
+      );
       if (bytes.length === 0 || bytes.length > 2_200_000)
         throw new Error("That image is too large — please pick one under 2 MB.");
-      const key = `avatars/user-${user.id}-${randomBytes(16).toString("hex")}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.mimeType, public: true });
-      const url = await ctx.blobs.getUrl(key);
-      await db
-        .update(schema.users)
-        .set({ pictureUrl: url })
-        .where(eq(schema.users.id, user.id));
-      ctx.invalidateQueries();
-      return { pictureUrl: url };
+      // #30: replacing the photo deletes the old stored blob, so
+      // storage holds only the current photo. Guarded update on
+      // the previous URL: concurrent uploads race, the loser
+      // cleans its own blob and retries; the winning photo is
+      // never deleted. External (Google) photos are untouched,
+      // and a URL another account also uses is never deleted.
+      const avatarKeyOf = (url: string | null): string | null => {
+        if (!url) return null;
+        const at = url.indexOf("/blobs/");
+        if (at < 0) return null;
+        try {
+          const k = decodeURIComponent(
+            url.slice(at + "/blobs/".length).split(/[?#]/)[0] ?? "",
+          );
+          return k.startsWith(`avatars/user-${user.id}-`) ? k : null;
+        } catch {
+          return null;
+        }
+      };
+      let previousUrl = user.pictureUrl ?? null;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const key = `avatars/user-${user.id}-${randomBytes(16).toString("hex")}`;
+        await ctx.blobs.put(key, bytes, { contentType: mimeType, public: true });
+        const url = await ctx.blobs.getUrl(key);
+        const claimed = await db
+          .update(schema.users)
+          .set({ pictureUrl: url })
+          .where(
+            and(
+              eq(schema.users.id, user.id),
+              previousUrl === null
+                ? isNull(schema.users.pictureUrl)
+                : eq(schema.users.pictureUrl, previousUrl),
+            ),
+          )
+          .returning({ id: schema.users.id });
+        if (claimed.length === 0) {
+          await ctx.blobs.delete(key);
+          const [fresh] = await db
+            .select({ pictureUrl: schema.users.pictureUrl })
+            .from(schema.users)
+            .where(eq(schema.users.id, user.id))
+            .limit(1);
+          previousUrl = fresh?.pictureUrl ?? null;
+          continue;
+        }
+        const oldKey = avatarKeyOf(previousUrl);
+        if (oldKey && previousUrl) {
+          const [shared] = await db
+            .select({ n: sql<number>`count(*)` })
+            .from(schema.users)
+            .where(eq(schema.users.pictureUrl, previousUrl));
+          if (Number(shared?.n ?? 0) === 0) await ctx.blobs.delete(oldKey);
+        }
+        ctx.invalidateQueries();
+        return { pictureUrl: url };
+      }
+      throw new Error("That image could not be saved — please try again.");
     },
   }),
 
@@ -10585,6 +11550,9 @@ export const Actions = {
       if (newName === normalizeUsername(user.name)) {
         return { name: newName, nameChangesLeft: nameChangesLeft(user) };
       }
+      // Reserved / emoji names refused before a change is consumed
+      // (#29); re-saving the current name returned above.
+      validateNewUsername(newName);
       if (user.nameChanges >= MAX_NAME_CHANGES)
         throw new Error(
           `You have used all ${MAX_NAME_CHANGES} username changes — your username is now locked as "${user.name}".`,
@@ -10708,7 +11676,7 @@ export const Actions = {
 
   theoremReachCallback: defineAction({
     description:
-      "TheoremReach server-to-server reward callback: verifies the HMAC-SHA1 signature with the app's Secret Key (Admin → Settings), then credits the user — found by the Offer Token TheoremReach sends back as user_id — the configured user share of the reward. Idempotent per TheoremReach tx_id; reversals never credit.",
+      "TheoremReach server-to-server reward callback: verifies the HMAC-SHA1 signature with the app's Secret Key (Admin → Settings), then credits the user — found by the Offer Token TheoremReach sends back as user_id — the configured user share of the reward. Idempotent per TheoremReach tx_id. A reversal (reversal=true / negative reward) is recorded in Admin → Postbacks and deducts only what the matching credit paid, never more (#67).",
     request: z.object({
       // All values are strings on purpose: they arrive as URL query
       // parameters and the exact text is part of the signed string.
@@ -10726,8 +11694,9 @@ export const Actions = {
       signed_url: z.string().trim().max(4000).optional(),
     }),
     response: z.object({
-      status: z.enum(["credited", "duplicate", "unknown_user", "rejected"]),
+      status: z.enum(["credited", "duplicate", "unknown_user", "rejected", "reversed", "mismatched_user", "no_original_credit"]),
       creditedCents: z.number(),
+      deductedCents: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -10791,15 +11760,111 @@ export const Actions = {
       if (!Number.isFinite(payout))
         throw new Error("Invalid reward amount.");
 
-      // Reversals (negative reward / reversal=true) never credit and
-      // never debit automatically — the owner reconciles them by hand.
-      if (reversal === "true" || payout <= 0) {
-        return { status: "rejected" as const, creditedCents: 0 };
+      const txnKey = `theoremreach:${txId}`;
+      const rawJson = JSON.stringify({
+        network: "TheoremReach",
+        user_id: userId,
+        tx_id: txId,
+        reward,
+        reward_amount_in_dollars: rewardDollars,
+        external_transaction_id: externalTxId,
+        reversal: reversal ?? null,
+      });
+      const findUser = async () => {
+        let rows = await db.select().from(schema.users)
+          .where(eq(schema.users.offerToken, userId)).limit(1);
+        if (!rows[0])
+          rows = await db.select().from(schema.users)
+            .where(eq(schema.users.userCode, userId)).limit(1);
+        return rows[0];
+      };
+
+      // Reversal (#67): record it and take back only what the
+      // matching credit paid — the same scene as GemiAd/PubScale
+      // chargebacks. Before, a reversal vanished with no record and
+      // the user kept money TheoremReach had taken back.
+      if (reversal === "true" || payout < 0) {
+        const [originalRow] = await db.select().from(schema.postbacks)
+          .where(eq(schema.postbacks.txnId, txnKey)).limit(1);
+        const user = await findUser();
+        if (!originalRow) {
+          // No credit on record: the reversal itself is recorded so
+          // Admin → Postbacks shows it, and a late credit for the
+          // same tx_id can never land after its reversal.
+          try {
+            await db.insert(schema.postbacks).values({
+              txnId: txnKey, network: "TheoremReach",
+              userId: user?.id ?? null, payout: Math.abs(payout),
+              creditedCents: 0, status: "reversed", rawJson,
+              kind: "survey",
+            });
+          } catch {
+            return { status: "duplicate" as const, creditedCents: 0, deductedCents: 0 };
+          }
+          ctx.invalidateQueries();
+          return { status: "no_original_credit" as const, creditedCents: 0, deductedCents: 0 };
+        }
+        if (originalRow.status === "reversed") {
+          const [prior] = originalRow.userId != null
+            ? await db.select().from(schema.transactions).where(and(
+                eq(schema.transactions.userId, originalRow.userId),
+                eq(schema.transactions.kind, "admin_adjust"),
+                eq(schema.transactions.note, `TheoremReach chargeback (tx_id ${txId})`),
+              )).limit(1)
+            : [];
+          return { status: "duplicate" as const, creditedCents: 0, deductedCents: prior ? -prior.amountCents : 0 };
+        }
+        if (originalRow.status !== "credited" || originalRow.creditedCents <= 0) {
+          // unknown_user / rejected original: nothing was paid, so
+          // nothing is taken — flip the record to reversed.
+          await db.update(schema.postbacks)
+            .set({ status: "reversed", rawJson })
+            .where(and(eq(schema.postbacks.id, originalRow.id), eq(schema.postbacks.status, originalRow.status)));
+          ctx.invalidateQueries();
+          return { status: "reversed" as const, creditedCents: 0, deductedCents: 0 };
+        }
+        if (!user) return { status: "unknown_user" as const, creditedCents: 0, deductedCents: 0 };
+        if (originalRow.userId !== user.id)
+          return { status: "mismatched_user" as const, creditedCents: 0, deductedCents: 0 };
+        // Guarded flip first: only one concurrent reversal deducts.
+        const flipped = await db.update(schema.postbacks)
+          .set({ status: "reversed" })
+          .where(and(eq(schema.postbacks.id, originalRow.id), eq(schema.postbacks.status, "credited")))
+          .returning({ id: schema.postbacks.id });
+        if (flipped.length === 0)
+          return { status: "duplicate" as const, creditedCents: 0, deductedCents: 0 };
+        const deductCents = Math.min(originalRow.creditedCents, user.balanceCents);
+        try {
+          if (deductCents > 0) {
+            const statements: BatchItem<"sqlite">[] = [
+              db.update(schema.users).set({
+                balanceCents: sql`max(0, ${schema.users.balanceCents} - ${deductCents})`,
+                totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${deductCents})`,
+              }).where(eq(schema.users.id, user.id)),
+              db.insert(schema.transactions).values({
+                userId: user.id, kind: "admin_adjust",
+                amountCents: -deductCents,
+                note: `TheoremReach chargeback (tx_id ${txId})`,
+              }),
+            ];
+            const [first, ...rest] = statements;
+            if (first) await db.batch([first, ...rest]);
+            await checkLevelUps(db, user.id);
+          }
+        } catch (err) {
+          await db.update(schema.postbacks).set({ status: "credited" })
+            .where(and(eq(schema.postbacks.id, originalRow.id), eq(schema.postbacks.status, "reversed")));
+          throw err;
+        }
+        ctx.invalidateQueries();
+        return { status: "reversed" as const, creditedCents: 0, deductedCents: deductCents };
+      }
+      if (payout <= 0) {
+        return { status: "rejected" as const, creditedCents: 0, deductedCents: 0 };
       }
 
       // Idempotent per TheoremReach transaction ID (namespaced so it
       // can never collide with another network's transaction IDs).
-      const txnKey = `theoremreach:${txId}`;
       const existing = await db
         .select()
         .from(schema.postbacks)
@@ -10808,33 +11873,11 @@ export const Actions = {
       if (existing[0]) {
         return {
           status: "duplicate" as const,
-          creditedCents: existing[0].creditedCents,
+          creditedCents: existing[0].status === "credited" ? existing[0].creditedCents : 0,
+          deductedCents: 0,
         };
       }
-
-      // user_id is the publisher user ID from the entry link = the
-      // user's Offer Token (OT-…); fall back to the user code.
-      let userRows = await db
-        .select()
-        .from(schema.users)
-        .where(eq(schema.users.offerToken, userId))
-        .limit(1);
-      if (!userRows[0]) {
-        userRows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.userCode, userId))
-          .limit(1);
-      }
-      const user = userRows[0];
-      const rawJson = JSON.stringify({
-        network: "TheoremReach",
-        user_id: userId,
-        tx_id: txId,
-        reward,
-        reward_amount_in_dollars: rewardDollars,
-        external_transaction_id: externalTxId,
-      });
+      const user = await findUser();
       if (!user) {
         await db.insert(schema.postbacks).values({
           txnId: txnKey,
@@ -10845,7 +11888,7 @@ export const Actions = {
           status: "unknown_user",
           rawJson,
         });
-        return { status: "unknown_user" as const, creditedCents: 0 };
+        return { status: "unknown_user" as const, creditedCents: 0, deductedCents: 0 };
       }
 
       const creditedCents = await applyRewardCredit(db, settings, user, {
@@ -10856,7 +11899,7 @@ export const Actions = {
         rawJson,
       });
       ctx.invalidateQueries();
-      return { status: "credited" as const, creditedCents };
+      return { status: "credited" as const, creditedCents, deductedCents: 0 };
     },
   }),
 
@@ -11115,11 +12158,8 @@ export const Actions = {
         db
           .update(schema.users)
           .set({
-            balanceCents: user.balanceCents - deductCents,
-            totalEarnedCents: Math.max(
-              0,
-              user.totalEarnedCents - deductCents,
-            ),
+            balanceCents: sql`max(0, ${schema.users.balanceCents} - ${deductCents})`,
+            totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${deductCents})`,
           })
           .where(eq(schema.users.id, user.id)),
         db.insert(schema.transactions).values({
@@ -11305,11 +12345,8 @@ export const Actions = {
           db
             .update(schema.users)
             .set({
-              balanceCents: revUser.balanceCents - deductCents,
-              totalEarnedCents: Math.max(
-                0,
-                revUser.totalEarnedCents - deductCents,
-              ),
+              balanceCents: sql`max(0, ${schema.users.balanceCents} - ${deductCents})`,
+              totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${deductCents})`,
             })
             .where(eq(schema.users.id, revUser.id)),
           db.insert(schema.transactions).values({
@@ -11635,42 +12672,28 @@ export const Actions = {
   // ------------------------------------------------------------ admin auth
 
   adminLogin: defineAction({
-    description: "Signs the site owner into the hidden admin panel with username and password.",
+    description:
+      "Signs the site owner into the hidden admin panel with username and password. When a security question is set, a correct password returns the question first (no token); the owner then signs in again with the answer — or the one-time recovery code, which turns the question off.",
     request: z.object({
       username: z.string().trim().min(1).max(80),
       password: z.string().min(1).max(200),
+      securityAnswer: z.string().max(200).optional(),
+      recoveryCode: z.string().max(60).optional(),
     }),
-    response: z.object({ token: z.string() }),
+    response: z.object({
+      token: z.string().nullable(),
+      securityQuestion: z.string().nullable(),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       // Brute-force protection (audit fix 2026-12-07, B3): 5 wrong
-      // attempts lock the admin login for 15 minutes.
+      // attempts lock the admin login for 15 minutes. A wrong
+      // security answer / recovery code counts the same way.
       const lockKey = `admin:${args.username}`;
       checkLoginLockout(lockKey);
-      const storedAdminPassword = settings["admin_password"] ?? "";
-      let passwordOk = false;
-      let migrateToHash = false;
-      if (args.username === (settings["admin_username"] ?? "")) {
-        if (storedAdminPassword.startsWith("scrypt$v1$")) {
-          passwordOk = await verifyPassword(
-            args.password,
-            storedAdminPassword,
-          );
-        } else if (storedAdminPassword !== "") {
-          passwordOk =
-            !isOldPublicAdminPassword(args.password) &&
-            timingSafeStringEqual(args.password, storedAdminPassword);
-          migrateToHash = passwordOk;
-        } else {
-          const envPassword = process.env.ADMIN_PASSWORD ?? "";
-          passwordOk =
-            envPassword !== "" &&
-            !isOldPublicAdminPassword(args.password) &&
-            timingSafeStringEqual(args.password, envPassword);
-          migrateToHash = passwordOk;
-        }
-      }
+      const { ok: passwordOk, migrateToHash } =
+        await verifyAdminCredentials(settings, args.username, args.password);
       if (!passwordOk) {
         recordLoginFailure(lockKey);
         throw new Error("Wrong username or password.");
@@ -11681,10 +12704,126 @@ export const Actions = {
           "admin_password",
           await hashPassword(args.password),
         );
+      // Second step (fix #45): only a correct password ever reveals
+      // the question, and no session exists until it is answered.
+      const question = adminSecurityQuestionFrom(settings);
+      if (question) {
+        const answer = normalizeSecurityAnswer(args.securityAnswer ?? "");
+        const recovery = normalizeRecoveryCode(args.recoveryCode ?? "");
+        if (!answer && !recovery)
+          return { token: null, securityQuestion: question };
+        let secondStepOk = false;
+        if (recovery) {
+          secondStepOk = await verifyPassword(
+            recovery,
+            settings["admin_security_recovery"] ?? "",
+          );
+          if (secondStepOk) {
+            // One-time code: using it turns the question OFF so the
+            // owner sets a fresh question + answer from Admin and
+            // is never locked out by a forgotten answer.
+            await clearAdminSecurityQuestion(db);
+          }
+        } else {
+          secondStepOk = await verifyPassword(
+            answer,
+            settings["admin_security_answer"] ?? "",
+          );
+        }
+        if (!secondStepOk) {
+          recordLoginFailure(lockKey);
+          throw new Error(
+            recovery
+              ? "Wrong recovery code."
+              : "Wrong answer to the security question.",
+          );
+        }
+      }
       clearLoginFailures(lockKey);
       const token = newToken("adm");
       await db.insert(schema.sessions).values({ token, userId: -1 });
-      return { token };
+      return { token, securityQuestion: null };
+    },
+  }),
+
+  adminSetSecurityQuestion: defineAction({
+    description:
+      "Sets or changes the Admin login security question and answer (owner fix #45). The current admin password is re-asked; the answer is stored only as a scrypt hash. Returns a one-time recovery code, shown once — using it at sign-in turns the question off. Other admin sessions are signed out.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      currentPassword: z.string().min(1).max(200),
+      question: z.string().trim().min(5).max(200),
+      answer: z.string().min(1).max(200),
+    }),
+    response: z.object({ ok: z.literal(true), recoveryCode: z.string() }),
+    async handler(ctx, args): Promise<{ ok: true; recoveryCode: string }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const { ok } = await verifyAdminCredentials(
+        settings,
+        settings["admin_username"] ?? "",
+        args.currentPassword,
+      );
+      if (!ok) throw new Error("Current admin password is wrong.");
+      const answer = normalizeSecurityAnswer(args.answer);
+      if (answer.length < 4)
+        throw new Error("The answer must be at least 4 characters.");
+      const recoveryCode = `${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+      await saveSetting(db, "admin_security_question", args.question.trim());
+      await saveSetting(
+        db,
+        "admin_security_answer",
+        await hashPassword(answer),
+      );
+      await saveSetting(
+        db,
+        "admin_security_recovery",
+        await hashPassword(normalizeRecoveryCode(recoveryCode)),
+      );
+      // Sign out every OTHER admin session; this one stays.
+      await db
+        .delete(schema.sessions)
+        .where(
+          and(
+            eq(schema.sessions.userId, -1),
+            ne(schema.sessions.token, args.adminToken),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true, recoveryCode };
+    },
+  }),
+
+  adminRemoveSecurityQuestion: defineAction({
+    description:
+      "Turns the Admin login security question off (owner fix #45). The current admin password is re-asked. Other admin sessions are signed out.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      currentPassword: z.string().min(1).max(200),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const { ok } = await verifyAdminCredentials(
+        settings,
+        settings["admin_username"] ?? "",
+        args.currentPassword,
+      );
+      if (!ok) throw new Error("Current admin password is wrong.");
+      await clearAdminSecurityQuestion(db);
+      await db
+        .delete(schema.sessions)
+        .where(
+          and(
+            eq(schema.sessions.userId, -1),
+            ne(schema.sessions.token, args.adminToken),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -11717,6 +12856,10 @@ export const Actions = {
       settings: z.object({
         googleClientId: z.string(),
         adminUsername: z.string(),
+        // Security question (fix #45): the question text only, and
+        // only to a signed-in Admin — "" means the second step is
+        // off. The answer hash never leaves the server.
+        adminSecurityQuestion: z.string(),
         minWithdrawCents: z.number(),
         userSharePct: z.number(),
         // Click Ads (owner order 2026-12-12): gross value of one
@@ -11744,6 +12887,8 @@ export const Actions = {
         // "Sign ups in the past 24 hours" line on the sign-in card
         // (owner order 2026-12-02): Admin toggle, OFF by default.
         showSignupCount24h: z.boolean(),
+        // New signups emergency switch (owner fix #41).
+        signupsEnabled: z.boolean(),
         // Sign-in page games carousel (owner order 2026-12-02): the
         // owner's 7 picked games, as snapshots.
         manyWaysGames: z.array(manyWaysGameShape),
@@ -11800,24 +12945,36 @@ export const Actions = {
       // created verified (default 1), so they are unaffected.
       // blockedUsers follows the same verified-only base: a blocked
       // unverified row must not count either. Rows are NOT deleted.
-      const allUsers = await db
-        .select()
+      // #37 scaling: aggregates in SQL — the Overview polls every
+      // 30s, so it must never load whole tables into memory. Each
+      // query returns ONE row of counts/sums, however many users.
+      const num = (v: unknown) => Number(v ?? 0);
+      const [userAgg] = await db
+        .select({
+          users: sql<number>`count(*)`,
+          blockedUsers: sql<number>`coalesce(sum(case when ${schema.users.blocked} = 1 then 1 else 0 end), 0)`,
+        })
         .from(schema.users)
         .where(eq(schema.users.emailVerified, 1));
-      const pending = await db
-        .select()
-        .from(schema.withdrawals)
-        .where(eq(schema.withdrawals.status, "pending"));
-      const approved = await db
-        .select()
-        .from(schema.withdrawals)
-        .where(eq(schema.withdrawals.status, "approved"));
-      const credited = await db
-        .select()
-        .from(schema.postbacks)
-        .where(eq(schema.postbacks.status, "credited"));
-      const unread = await db
-        .select()
+      const [withdrawalAgg] = await db
+        .select({
+          pendingWithdrawals: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'pending' then 1 else 0 end), 0)`,
+          pendingCents: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'pending' then ${schema.withdrawals.amountCents} else 0 end), 0)`,
+          paidOutCents: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'approved' then ${schema.withdrawals.amountCents} else 0 end), 0)`,
+        })
+        .from(schema.withdrawals);
+      const postbacksLastReviewedId = settingInt(
+        settings,
+        "admin_postbacks_last_reviewed_id",
+      );
+      const [postbackAgg] = await db
+        .select({
+          creditedCents: sql<number>`coalesce(sum(case when ${schema.postbacks.status} = 'credited' then ${schema.postbacks.creditedCents} else 0 end), 0)`,
+          unreviewedUnknownPostbacks: sql<number>`coalesce(sum(case when ${schema.postbacks.status} = 'unknown_user' and ${schema.postbacks.id} > ${postbacksLastReviewedId} then 1 else 0 end), 0)`,
+        })
+        .from(schema.postbacks);
+      const [messageAgg] = await db
+        .select({ unreadMessages: sql<number>`count(*)` })
         .from(schema.messages)
         .where(
           and(
@@ -11825,13 +12982,20 @@ export const Actions = {
             eq(schema.messages.readByAdmin, 0),
           ),
         );
-      const content = await db.select().from(schema.contentItems);
-      const bannedRows = await db.select().from(schema.bannedCountries);
-      const notifRows = await db.select().from(schema.adminNotifications);
-      // Admin section badges (owner order 2026-12-02): all counts
-      // are read live from the DB — nothing is hardcoded.
-      const pendingProofs = await db
-        .select()
+      const [contentAgg] = await db
+        .select({ contentItems: sql<number>`count(*)` })
+        .from(schema.contentItems);
+      const [bannedAgg] = await db
+        .select({ bannedCountries: sql<number>`count(*)` })
+        .from(schema.bannedCountries);
+      const [notifAgg] = await db
+        .select({
+          totalNotifications: sql<number>`count(*)`,
+          unreadNotifications: sql<number>`coalesce(sum(case when ${schema.adminNotifications.read} = 0 then 1 else 0 end), 0)`,
+        })
+        .from(schema.adminNotifications);
+      const [proofAgg] = await db
+        .select({ pendingProofs: sql<number>`count(*)` })
         .from(schema.proofSubmissions)
         .where(eq(schema.proofSubmissions.status, "pending"));
       // Live Chat: only messages FROM users/managers count — the
@@ -11840,8 +13004,8 @@ export const Actions = {
       // records the newest message id seen (see
       // adminMarkLiveChatRead).
       const chatLastReadId = settingInt(settings, "admin_livechat_last_read_id");
-      const unreadChat = await db
-        .select()
+      const [chatAgg] = await db
+        .select({ unreadChatMessages: sql<number>`count(*)` })
         .from(schema.chatMessages)
         .where(
           and(
@@ -11849,44 +13013,27 @@ export const Actions = {
             gt(schema.chatMessages.id, chatLastReadId),
           ),
         );
-      // Postbacks: only "unknown_user" rows need the owner's
-      // attention (a conversion arrived but matched no user, so
-      // nothing was credited). A row counts until the owner opens
-      // the Admin → Postbacks section (see
-      // adminMarkPostbacksReviewed).
-      const postbacksLastReviewedId = settingInt(
-        settings,
-        "admin_postbacks_last_reviewed_id",
-      );
-      const unreviewedUnknown = await db
-        .select()
-        .from(schema.postbacks)
-        .where(
-          and(
-            eq(schema.postbacks.status, "unknown_user"),
-            gt(schema.postbacks.id, postbacksLastReviewedId),
-          ),
-        );
       return {
         stats: {
-          users: allUsers.length,
-          blockedUsers: allUsers.filter((u) => u.blocked === 1).length,
-          pendingWithdrawals: pending.length,
-          pendingCents: pending.reduce((s, w) => s + w.amountCents, 0),
-          paidOutCents: approved.reduce((s, w) => s + w.amountCents, 0),
-          creditedCents: credited.reduce((s, p) => s + p.creditedCents, 0),
-          unreadMessages: unread.length,
-          contentItems: content.length,
-          bannedCountries: bannedRows.length,
-          unreadNotifications: notifRows.filter((n) => n.read === 0).length,
-          totalNotifications: notifRows.length,
-          pendingProofs: pendingProofs.length,
-          unreadChatMessages: unreadChat.length,
-          unreviewedUnknownPostbacks: unreviewedUnknown.length,
+          users: num(userAgg?.users),
+          blockedUsers: num(userAgg?.blockedUsers),
+          pendingWithdrawals: num(withdrawalAgg?.pendingWithdrawals),
+          pendingCents: num(withdrawalAgg?.pendingCents),
+          paidOutCents: num(withdrawalAgg?.paidOutCents),
+          creditedCents: num(postbackAgg?.creditedCents),
+          unreadMessages: num(messageAgg?.unreadMessages),
+          contentItems: num(contentAgg?.contentItems),
+          bannedCountries: num(bannedAgg?.bannedCountries),
+          unreadNotifications: num(notifAgg?.unreadNotifications),
+          totalNotifications: num(notifAgg?.totalNotifications),
+          pendingProofs: num(proofAgg?.pendingProofs),
+          unreadChatMessages: num(chatAgg?.unreadChatMessages),
+          unreviewedUnknownPostbacks: num(postbackAgg?.unreviewedUnknownPostbacks),
         },
         settings: {
           googleClientId: settings["google_client_id"] ?? "",
           adminUsername: settings["admin_username"] ?? "",
+          adminSecurityQuestion: adminSecurityQuestionFrom(settings),
           minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
           userSharePct: settingInt(settings, "user_share_pct"),
           clickAdsGrossMillicents: clickAdsGrossMillicentsFrom(settings),
@@ -11904,6 +13051,7 @@ export const Actions = {
           welcomeBonusAmountCents: welcomeBonusAmountFrom(settings),
           welcomeBonusEnabled: welcomeBonusEnabledFrom(settings),
           showSignupCount24h: showSignupCount24hFrom(settings),
+          signupsEnabled: signupsEnabledFrom(settings),
           manyWaysGames: manyWaysGamesFrom(settings),
           topSignInGames: topSignInGamesFrom(settings),
           proofNotificationMessage: effectiveProofInviteMessage(settings),
@@ -11937,8 +13085,13 @@ export const Actions = {
   adminListClickAds: defineAction({
     description:
       "Admin Click Ads totals: per user, clicks completed and Click Ads earnings (millicents), plus the whole cents already paid into their balance.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().nonnegative().default(0),
+    }),
     response: z.object({
+      total: z.number(),
       totals: z.object({
         users: z.number(),
         clicksCompleted: z.number(),
@@ -11961,43 +13114,56 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      // #37: join + SQL totals + server page — never an inArray of
+      // every clicking user (SQLite variable limit) and never all
+      // rows in one response.
+      const [totAgg] = await db
+        .select({
+          users: sql<number>`count(distinct ${schema.clickAdClicks.userId})`,
+          clicksCompleted: sql<number>`count(*)`,
+          earnedMillicents: sql<number>`coalesce(sum(${schema.clickAdClicks.userMillicents}), 0)`,
+        })
+        .from(schema.clickAdClicks)
+        .where(eq(schema.clickAdClicks.status, "credited"));
+      const [paidAgg] = await db
+        .select({
+          paidCents: sql<number>`coalesce(sum(${schema.users.clickAdsPaidCents}), 0)`,
+        })
+        .from(schema.users)
+        .where(
+          sql`${schema.users.id} in (select distinct user_id from click_ad_clicks where status = 'credited')`,
+        );
       const agg = await db
         .select({
           userId: schema.clickAdClicks.userId,
+          name: schema.users.name,
+          email: schema.users.email,
+          paidCents: schema.users.clickAdsPaidCents,
           clicks: sql<number>`count(*)`,
           earned: sql<number>`coalesce(sum(${schema.clickAdClicks.userMillicents}), 0)`,
         })
         .from(schema.clickAdClicks)
+        .leftJoin(schema.users, eq(schema.users.id, schema.clickAdClicks.userId))
         .where(eq(schema.clickAdClicks.status, "credited"))
         .groupBy(schema.clickAdClicks.userId)
-        .orderBy(desc(sql`count(*)`));
-      const ids = agg.map((a) => a.userId);
-      const usersById = new Map<number, { name: string; email: string; paidCents: number }>();
-      if (ids.length > 0) {
-        const users = await db
-          .select()
-          .from(schema.users)
-          .where(inArray(schema.users.id, ids));
-        for (const u of users)
-          usersById.set(u.id, { name: u.name, email: u.email, paidCents: u.clickAdsPaidCents });
-      }
-      const rows = agg.map((a) => {
-        const u = usersById.get(a.userId);
-        return {
-          userId: a.userId,
-          name: u?.name ?? "Unknown user",
-          email: u?.email ?? "",
-          clicksCompleted: Number(a.clicks ?? 0),
-          earnedMillicents: Number(a.earned ?? 0),
-          paidCents: u?.paidCents ?? 0,
-        };
-      });
+        .orderBy(desc(sql`count(*)`), schema.clickAdClicks.userId)
+        .limit(args.limit)
+        .offset(args.offset);
+      const rows = agg.map((a) => ({
+        userId: a.userId,
+        name: a.name ?? "Unknown user",
+        email: a.email ?? "",
+        clicksCompleted: Number(a.clicks ?? 0),
+        earnedMillicents: Number(a.earned ?? 0),
+        paidCents: a.paidCents ?? 0,
+      }));
       return {
+        total: Number(totAgg?.users ?? 0),
         totals: {
-          users: rows.length,
-          clicksCompleted: rows.reduce((s, r) => s + r.clicksCompleted, 0),
-          earnedMillicents: rows.reduce((s, r) => s + r.earnedMillicents, 0),
-          paidCents: rows.reduce((s, r) => s + r.paidCents, 0),
+          users: Number(totAgg?.users ?? 0),
+          clicksCompleted: Number(totAgg?.clicksCompleted ?? 0),
+          earnedMillicents: Number(totAgg?.earnedMillicents ?? 0),
+          paidCents: Number(paidAgg?.paidCents ?? 0),
         },
         rows,
         verifyCode: (await getSettings(db))["click_ads_verify_code"] ?? "",
@@ -12408,9 +13574,12 @@ export const Actions = {
       "Admin user list with full details: unique user ID, email, IP, country, login method, balances, referral and block state.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
-      limit: z.number().int().positive().max(200).default(100),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().nonnegative().default(0),
+      search: z.string().max(200).default(""),
     }),
     response: z.object({
+      total: z.number(),
       users: z.array(
         userShape.extend({
           // Admin-only fields: the user's IP, ISP and country code
@@ -12444,19 +13613,46 @@ export const Actions = {
       // the moment verifyEmailCode flips emailVerified to 1. Google
       // accounts are created verified (default 1), so they are
       // unaffected.
+      const pattern = adminSearchPattern(args.search);
+      const where = pattern
+        ? and(
+            eq(schema.users.emailVerified, 1),
+            or(
+              like(schema.users.name, pattern),
+              like(schema.users.email, pattern),
+              like(schema.users.userCode, pattern),
+              like(schema.users.offerToken, pattern),
+              like(schema.users.countryName, pattern),
+              like(schema.users.countryCode, pattern),
+            ),
+          )
+        : eq(schema.users.emailVerified, 1);
+      const [totalRows] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.users)
+        .where(where);
       const rows = await db
         .select()
         .from(schema.users)
-        .where(eq(schema.users.emailVerified, 1))
+        .where(where)
         .orderBy(desc(schema.users.id))
-        .limit(args.limit);
-      const byId = new Map(rows.map((u) => [u.id, u]));
-      const all = await db.select().from(schema.users);
-      const allById = new Map(all.map((u) => [u.id, u]));
-      void byId;
+        .limit(args.limit)
+        .offset(args.offset);
+      // Referrer codes for just this page (#37: never whole table).
+      const referrerIds = [
+        ...new Set(rows.map((u) => u.referredById).filter((id): id is number => id != null)),
+      ];
+      const referrers = referrerIds.length
+        ? await db
+            .select({ id: schema.users.id, userCode: schema.users.userCode })
+            .from(schema.users)
+            .where(inArray(schema.users.id, referrerIds))
+        : [];
+      const allById = new Map(referrers.map((u) => [u.id, u]));
       const settings = await getSettings(db);
       const titles = levelConfigFrom(settings).titles;
       return {
+        total: Number(totalRows?.n ?? 0),
         users: rows.map((u) => ({
           ...publicUser(
             u,
@@ -12599,6 +13795,114 @@ export const Actions = {
         .where(eq(schema.users.id, args.userId));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  // ADMIN RESET USER LOGIN (owner fix #48, 2026-12-16): a user who
+  // lost their Google account / email contacts the owner, and the
+  // owner sets up the SAME account with a new email + password to
+  // hand back to them — balance, history, invites, level, country
+  // lock, everything stays on the same user row. The account becomes
+  // an email-login account (loginMethod "email", verified — the owner
+  // himself set the address up, no code step), the password is stored
+  // only as a scrypt hash, every live session for the user is revoked
+  // (whoever was signed in on the old login is signed out at once),
+  // and any pending email codes for the old/new address are deleted.
+  // The new email must not belong to another account. Recorded in the
+  // Admin Audit Log automatically (fix #40) — the password argument
+  // is redacted there by name, only the user + new email show.
+  adminResetUserLogin: defineAction({
+    description:
+      "Admin-only: resets one user's login — sets a new email + password on the SAME account (for a user who lost their Google/email access and contacted the owner). Balance, history and everything else stay untouched; the account becomes an email-login account, every live session is revoked, and pending email codes for the old/new address are deleted. The new email must not belong to another account.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      userId: z.number().int().positive(),
+      newEmail: z.string().trim().min(3).max(254),
+      // No zod minimum here on purpose — the handler throws the clear
+      // 8-character error, same as the sign-up/reset flows.
+      newPassword: z.string().max(128),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      userId: z.number(),
+      previousEmail: z.string(),
+      email: z.string(),
+      sessionsRevoked: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const email = normalizeEmail(args.newEmail);
+      if (!email) throw new Error("Enter a valid email address.");
+      if (args.newPassword.length < 8)
+        throw new Error("New password must be at least 8 characters.");
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, args.userId))
+        .limit(1);
+      const user = rows[0];
+      if (!user) throw new Error("User not found.");
+      if (user.emailVerified === 0)
+        throw new Error(
+          "This account was never verified, so there is no login to reset.",
+        );
+      if (email !== user.email) {
+        const clash = await db
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.email, email))
+          .limit(1);
+        if (clash[0])
+          throw new Error("That email already belongs to another account.");
+      }
+      const liveSessions = await db
+        .select({ token: schema.sessions.token })
+        .from(schema.sessions)
+        .where(eq(schema.sessions.userId, user.id));
+      const passwordHash = await hashPassword(args.newPassword);
+      try {
+        await db.batch([
+          db
+            .update(schema.users)
+            .set({
+              email,
+              passwordHash,
+              loginMethod: "email",
+              emailVerified: 1,
+            })
+            .where(eq(schema.users.id, user.id)),
+          // Sessions revoke: the old login (lost Google/email, or
+          // whoever holds it) is signed out everywhere at once.
+          db
+            .delete(schema.sessions)
+            .where(eq(schema.sessions.userId, user.id)),
+          // Pending signup/reset codes for either address die too, so
+          // an old code can never be used after the reset.
+          db
+            .delete(schema.emailVerifications)
+            .where(
+              inArray(schema.emailVerifications.email, [user.email, email]),
+            ),
+        ]);
+      } catch (e) {
+        // Lost a race for the new email — the unique index refused.
+        if (String(e).toLowerCase().includes("unique"))
+          throw new Error("That email already belongs to another account.");
+        throw e;
+      }
+      // A lockout earned on either address must not block the fresh
+      // login the owner is about to hand over.
+      clearLoginFailures(`email:${user.email}`);
+      clearLoginFailures(`email:${email}`);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        userId: user.id,
+        previousEmail: user.email,
+        email,
+        sessionsRevoked: liveSessions.length,
+      };
     },
   }),
 
@@ -12850,11 +14154,11 @@ export const Actions = {
           db
             .update(schema.users)
             .set({
-              balanceCents: newBalance,
+              balanceCents: sql`max(0, ${schema.users.balanceCents} + ${balanceDelta})`,
               totalEarnedCents:
                 args.amountCents > 0
-                  ? user.totalEarnedCents + args.amountCents
-                  : user.totalEarnedCents,
+                  ? sql`${schema.users.totalEarnedCents} + ${args.amountCents}`
+                  : schema.users.totalEarnedCents,
             })
             .where(eq(schema.users.id, user.id)),
           db.insert(schema.transactions).values({
@@ -13018,8 +14322,8 @@ export const Actions = {
           db
             .update(schema.users)
             .set({
-              balanceCents: user.balanceCents + delta,
-              totalEarnedCents: user.totalEarnedCents + delta,
+              balanceCents: sql`max(0, ${schema.users.balanceCents} + ${delta})`,
+              totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} + ${delta})`,
             })
             .where(eq(schema.users.id, user.id)),
           db.insert(schema.transactions).values({
@@ -13139,8 +14443,8 @@ export const Actions = {
           db
             .update(schema.users)
             .set({
-              balanceCents: user.balanceCents + delta,
-              totalEarnedCents: user.totalEarnedCents + delta,
+              balanceCents: sql`max(0, ${schema.users.balanceCents} + ${delta})`,
+              totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} + ${delta})`,
             })
             .where(eq(schema.users.id, user.id)),
           db.insert(schema.transactions).values({
@@ -13326,7 +14630,12 @@ export const Actions = {
       const statements: BatchItem<"sqlite">[] = [
         db
           .update(schema.users)
-          .set({ totalEarnedCents: before + delta })
+          .set({
+            totalEarnedCents:
+              args.mode === "zero"
+                ? 0
+                : sql`max(0, ${schema.users.totalEarnedCents} + ${delta})`,
+          })
           .where(eq(schema.users.id, user.id)),
         db.insert(schema.adminAdjustments).values({
           userId: user.id,
@@ -13502,10 +14811,13 @@ export const Actions = {
     description: "Admin withdrawal queue with the user's payout details, filterable by status.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
-      status: z.enum(["pending", "approved", "rejected", "all"]).default("pending"),
-      limit: z.number().int().positive().max(200).default(100),
+      status: z.enum(["pending", "approved", "rejected", "awaiting_verification", "all"]).default("pending"),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().nonnegative().default(0),
+      search: z.string().max(200).default(""),
     }),
     response: z.object({
+      total: z.number(),
       withdrawals: z.array(
         withdrawalShape.extend({
           userName: z.string(),
@@ -13517,7 +14829,29 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const base = db
+      const pattern = adminSearchPattern(args.search);
+      const searchWhere = pattern
+        ? or(
+            like(schema.users.name, pattern),
+            like(schema.users.email, pattern),
+            like(schema.users.userCode, pattern),
+            like(schema.withdrawals.method, pattern),
+            like(schema.withdrawals.detailsJson, pattern),
+            like(schema.withdrawals.status, pattern),
+          )
+        : undefined;
+      const where =
+        args.status === "all"
+          ? searchWhere
+          : searchWhere
+            ? and(eq(schema.withdrawals.status, args.status), searchWhere)
+            : eq(schema.withdrawals.status, args.status);
+      const [totalRows] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.withdrawals)
+        .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+        .where(where);
+      const rows = await db
         .select({
           w: schema.withdrawals,
           name: schema.users.name,
@@ -13525,16 +14859,14 @@ export const Actions = {
           email: schema.users.email,
         })
         .from(schema.withdrawals)
-        .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id));
-      const rows =
-        args.status === "all"
-          ? await base.orderBy(desc(schema.withdrawals.id)).limit(args.limit)
-          : await base
-              .where(eq(schema.withdrawals.status, args.status))
-              .orderBy(desc(schema.withdrawals.id))
-              .limit(args.limit);
+        .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+        .where(where)
+        .orderBy(desc(schema.withdrawals.id))
+        .limit(args.limit)
+        .offset(args.offset);
       const customLabels = await customMethodLabels(db);
       return {
+        total: Number(totalRows?.n ?? 0),
         withdrawals: rows.map((r) => ({
           ...publicWithdrawal(r.w, customLabels),
           userName: r.name,
@@ -13565,8 +14897,17 @@ export const Actions = {
         .limit(1);
       const w = rows[0];
       if (!w) throw new Error("Withdrawal not found.");
-      if (w.status !== "pending")
+      if (w.status !== "pending") {
+        // #6 recovery: approve again after a crash between the
+        // decision and the commission pays the commission exactly
+        // once (idempotent marker); reject-after-approve refused.
+        if (w.status === "approved" && args.decision === "approved") {
+          await creditReferralWithdrawalCommission(db, w);
+          ctx.invalidateQueries();
+          return { ok: true as const };
+        }
         throw new Error("This withdrawal was already decided.");
+      }
       // Method label for the notification (built-in or owner-added method).
       const customLabels = await customMethodLabels(db);
       const methodLabel =
@@ -13580,15 +14921,25 @@ export const Actions = {
       const noteSuffix = args.note
         ? ` Note from admin: ${args.note}`
         : "";
+      // #5: guarded flip first — only one concurrent decide wins,
+      // so a double-click can never refund/notify twice.
+      const claimed = await db
+        .update(schema.withdrawals)
+        .set({
+          status: args.decision,
+          adminNote: args.note,
+          decidedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.withdrawals.id, w.id),
+            eq(schema.withdrawals.status, "pending"),
+          ),
+        )
+        .returning({ id: schema.withdrawals.id });
+      if (claimed.length === 0)
+        throw new Error("This withdrawal was already decided.");
       const statements: BatchItem<"sqlite">[] = [
-        db
-          .update(schema.withdrawals)
-          .set({
-            status: args.decision,
-            adminNote: args.note,
-            decidedAt: new Date(),
-          })
-          .where(eq(schema.withdrawals.id, w.id)),
         db.insert(schema.announcements).values({
           kind: "withdrawal",
           userId: w.userId,
@@ -13618,7 +14969,9 @@ export const Actions = {
           statements.push(
             db
               .update(schema.users)
-              .set({ balanceCents: user.balanceCents + w.amountCents })
+              .set({
+                balanceCents: sql`${schema.users.balanceCents} + ${w.amountCents}`,
+              })
               .where(eq(schema.users.id, user.id)),
             db.insert(schema.transactions).values({
               userId: user.id,
@@ -13660,7 +15013,22 @@ export const Actions = {
         );
       }
       const [first, ...rest] = statements;
-      if (first) await db.batch([first, ...rest]);
+      try {
+        if (first) await db.batch([first, ...rest]);
+      } catch (err) {
+        // Roll the claim back so the admin can decide again —
+        // never decided-without-refund.
+        await db
+          .update(schema.withdrawals)
+          .set({ status: "pending", decidedAt: null })
+          .where(
+            and(
+              eq(schema.withdrawals.id, w.id),
+              eq(schema.withdrawals.status, args.decision),
+            ),
+          );
+        throw err;
+      }
       // Approved withdrawals pay the inviter: 8% of the invitee's
       // FIRST approved withdrawal — calculated on at most $5.00
       // (owner order 2026-11-30, so at most $0.40) — and 5% of
@@ -14281,7 +15649,20 @@ export const Actions = {
         .from(schema.messages)
         .orderBy(desc(schema.messages.id))
         .limit(1000);
-      const users = await db.select().from(schema.users);
+      // #37: only the users who actually have threads, needed
+      // columns only — never the whole users table.
+      const threadUserIds = [...new Set(msgs.map((m) => m.userId))];
+      const users = threadUserIds.length
+        ? await db
+            .select({
+              id: schema.users.id,
+              name: schema.users.name,
+              userCode: schema.users.userCode,
+              email: schema.users.email,
+            })
+            .from(schema.users)
+            .where(inArray(schema.users.id, threadUserIds))
+        : [];
       const byId = new Map(users.map((u) => [u.id, u]));
       const seen = new Map<number, (typeof msgs)[number]>();
       const unread = new Map<number, number>();
@@ -14581,17 +15962,25 @@ export const Actions = {
       const blockedByUser = new Map(
         blocked.map((b) => [b.userId, b.expiresAt]),
       );
-      const users = await db.select().from(schema.users);
       const chatterIds = new Set(
         messages.filter((m) => m.userId > 0).map((m) => m.userId),
       );
+      // #37: managers + chatters + blocked only, needed columns.
+      const peopleIds = [...new Set([...chatterIds, ...blockedByUser.keys()])];
+      const users = await db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          pictureUrl: schema.users.pictureUrl,
+          isChatManager: schema.users.isChatManager,
+        })
+        .from(schema.users)
+        .where(
+          peopleIds.length
+            ? or(eq(schema.users.isChatManager, 1), inArray(schema.users.id, peopleIds))
+            : eq(schema.users.isChatManager, 1),
+        );
       const people = users
-        .filter(
-          (u) =>
-            chatterIds.has(u.id) ||
-            u.isChatManager === 1 ||
-            blockedByUser.has(u.id),
-        )
         .map((u) => ({
           userId: u.id,
           name: u.name,
@@ -14737,16 +16126,23 @@ export const Actions = {
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().nonnegative().default(0),
+      search: z.string().max(200).default(""),
     }),
     response: z.object({
+      total: z.number(),
       postbacks: z.array(
         z.object({
           id: z.number(),
           txnId: z.string(),
           network: z.string(),
           userCode: z.string().nullable(),
+          userName: z.string().nullable(),
           payout: z.number(),
           creditedCents: z.number(),
+          // What a manual credit would pay by default: the user
+          // share of the payout, same maths as applyRewardCredit.
+          suggestedCents: z.number(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -14755,23 +16151,50 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      const pattern = adminSearchPattern(args.search);
+      const where = pattern
+        ? or(
+            like(schema.postbacks.network, pattern),
+            like(schema.postbacks.txnId, pattern),
+            like(schema.postbacks.status, pattern),
+            like(schema.users.name, pattern),
+            like(schema.users.email, pattern),
+            like(schema.users.userCode, pattern),
+          )
+        : undefined;
+      const [totalRows] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.postbacks)
+        .leftJoin(schema.users, eq(schema.postbacks.userId, schema.users.id))
+        .where(where);
       const rows = await db
         .select({
           p: schema.postbacks,
           code: schema.users.userCode,
+          name: schema.users.name,
         })
         .from(schema.postbacks)
         .leftJoin(schema.users, eq(schema.postbacks.userId, schema.users.id))
+        .where(where)
         .orderBy(desc(schema.postbacks.id))
-        .limit(args.limit);
+        .limit(args.limit)
+        .offset(args.offset);
+      const settings = await getSettings(db);
+      const sharePct = settingInt(settings, "user_share_pct") || 70;
       return {
+        total: Number(totalRows?.n ?? 0),
         postbacks: rows.map((r) => ({
           id: r.p.id,
           txnId: r.p.txnId,
           network: r.p.network,
           userCode: r.code ?? null,
+          userName: r.name ?? null,
           payout: r.p.payout,
           creditedCents: r.p.creditedCents,
+          suggestedCents: Math.max(
+            0,
+            Math.round(r.p.payout * 100 * (sharePct / 100)),
+          ),
           status: r.p.status,
           createdAt: r.p.createdAt.toISOString(),
         })),
@@ -14802,6 +16225,228 @@ export const Actions = {
         });
       ctx.invalidateQueries();
       return { ok: true as const, lastReviewedId };
+    },
+  }),
+
+  adminManualCreditPostback: defineAction({
+    description:
+      "Admin manually credits a postback that matched no user (status unknown_user — nothing was paid): the owner names the user (user code, Offer Token or email) and the amount, confirms in Admin → Postbacks, and the money lands like a normal offer credit — balance + lifetime, ledger row, level-ups and weekly check-in included. The row flips unknown_user → credited with a guarded update, so a double click / two Admin tabs can never credit it twice. Recorded in the Admin Audit Log like every Admin change.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      postbackId: z.number().int().positive(),
+      userRef: z.string().trim().min(1).max(200),
+      amountCents: z.number().int().positive().max(10_000_000),
+      reason: z.string().trim().max(200).default(""),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      creditedCents: z.number(),
+      userCode: z.string(),
+      userName: z.string(),
+      balanceCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.postbacks)
+        .where(eq(schema.postbacks.id, args.postbackId))
+        .limit(1);
+      const postback = rows[0];
+      if (!postback) throw new Error("That postback no longer exists.");
+      if (postback.status === "credited")
+        throw new Error("This postback was already credited.");
+      if (postback.status === "reversed")
+        throw new Error("This postback was reversed — it cannot be credited again.");
+      if (postback.status !== "unknown_user")
+        throw new Error(`This postback cannot be credited (status: ${postback.status}).`);
+
+      // The owner names the user by user code, Offer Token or email.
+      const ref = args.userRef.trim();
+      let userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.userCode, ref))
+        .limit(1);
+      if (!userRows[0])
+        userRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.offerToken, ref))
+          .limit(1);
+      if (!userRows[0])
+        userRows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.email, ref.toLowerCase()))
+          .limit(1);
+      const user = userRows[0];
+      if (!user)
+        throw new Error("No user found with that code, Offer Token or email.");
+
+      // Guarded claim: only one concurrent call flips the row.
+      const claimed = await db
+        .update(schema.postbacks)
+        .set({
+          status: "credited",
+          userId: user.id,
+          creditedCents: args.amountCents,
+        })
+        .where(
+          and(
+            eq(schema.postbacks.id, postback.id),
+            eq(schema.postbacks.status, "unknown_user"),
+          ),
+        )
+        .returning({ id: schema.postbacks.id });
+      if (!claimed[0])
+        throw new Error("This postback was already credited.");
+
+      const note =
+        `Manual credit by Admin (${postback.network || "Partner"} ${postback.txnId})` +
+        (args.reason ? ` — ${args.reason}` : "");
+      try {
+        await db.batch([
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: sql`${schema.users.balanceCents} + ${args.amountCents}`,
+              totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${args.amountCents}`,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "offer_credit",
+            amountCents: args.amountCents,
+            note,
+            refId: postback.id,
+          }),
+        ]);
+      } catch (err) {
+        // Money did not land: put the row back so Admin can retry.
+        await db
+          .update(schema.postbacks)
+          .set({ status: "unknown_user", userId: null, creditedCents: 0 })
+          .where(eq(schema.postbacks.id, postback.id));
+        throw err;
+      }
+      await checkLevelUps(db, user.id);
+      await syncWeeklyCheckin(db, user.id);
+      const fresh = await db
+        .select({ balanceCents: schema.users.balanceCents })
+        .from(schema.users)
+        .where(eq(schema.users.id, user.id))
+        .limit(1);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        creditedCents: args.amountCents,
+        userCode: user.userCode,
+        userName: user.name,
+        balanceCents: fresh[0]?.balanceCents ?? user.balanceCents + args.amountCents,
+      };
+    },
+  }),
+
+  adminReversePostback: defineAction({
+    description:
+      "Admin manually reverses a credited postback (Admin → Postbacks, confirm first): the credited amount is taken back from the user's balance and lifetime earnings, capped at what the user still holds — the balance never goes below $0.00 and any shortfall (already withdrawn) is reported back, not chased. The row flips credited → reversed with a guarded update, so a double click can never deduct twice; a negative ledger row records it for the user, and the Admin Audit Log records who did it. A reversed postback cannot be credited again.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      postbackId: z.number().int().positive(),
+      reason: z.string().trim().max(200).default(""),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      deductedCents: z.number(),
+      creditedCents: z.number(),
+      shortfallCents: z.number(),
+      userCode: z.string().nullable(),
+      balanceCents: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.postbacks)
+        .where(eq(schema.postbacks.id, args.postbackId))
+        .limit(1);
+      const postback = rows[0];
+      if (!postback) throw new Error("That postback no longer exists.");
+      if (postback.status === "reversed")
+        throw new Error("This postback was already reversed.");
+      if (postback.status !== "credited" || postback.creditedCents <= 0)
+        throw new Error("Only a credited postback can be reversed.");
+      if (postback.userId == null)
+        throw new Error("This postback has no user to take the money back from.");
+      const userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, postback.userId))
+        .limit(1);
+      const user = userRows[0];
+      if (!user) throw new Error("That user no longer exists.");
+
+      // Guarded claim: only one concurrent call flips the row, so
+      // the deduction below can only ever run once per postback.
+      const claimed = await db
+        .update(schema.postbacks)
+        .set({ status: "reversed" })
+        .where(
+          and(
+            eq(schema.postbacks.id, postback.id),
+            eq(schema.postbacks.status, "credited"),
+          ),
+        )
+        .returning({ id: schema.postbacks.id });
+      if (!claimed[0])
+        throw new Error("This postback was already reversed.");
+
+      const deductCents = Math.min(postback.creditedCents, user.balanceCents);
+      const note =
+        `Manual reversal by Admin (${postback.network || "Partner"} ${postback.txnId})` +
+        (args.reason ? ` — ${args.reason}` : "");
+      try {
+        await db.batch([
+          db
+            .update(schema.users)
+            .set({
+              balanceCents: sql`max(0, ${schema.users.balanceCents} - ${deductCents})`,
+              totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${deductCents})`,
+            })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.transactions).values({
+            userId: user.id,
+            kind: "admin_adjust",
+            amountCents: -deductCents,
+            note,
+            refId: postback.id,
+          }),
+        ]);
+      } catch (err) {
+        await db
+          .update(schema.postbacks)
+          .set({ status: "credited" })
+          .where(eq(schema.postbacks.id, postback.id));
+        throw err;
+      }
+      await checkLevelUps(db, user.id);
+      const fresh = await db
+        .select({ balanceCents: schema.users.balanceCents })
+        .from(schema.users)
+        .where(eq(schema.users.id, user.id))
+        .limit(1);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        deductedCents: deductCents,
+        creditedCents: postback.creditedCents,
+        shortfallCents: postback.creditedCents - deductCents,
+        userCode: user.userCode,
+        balanceCents: fresh[0]?.balanceCents ?? Math.max(0, user.balanceCents - deductCents),
+      };
     },
   }),
 
@@ -15080,32 +16725,55 @@ export const Actions = {
         .from(schema.users)
         .orderBy(desc(schema.users.totalEarnedCents))
         .limit(args.limit);
-      const credited = await db
-        .select()
-        .from(schema.postbacks)
-        .where(eq(schema.postbacks.status, "credited"))
-        .limit(10000);
-      const allCheckins = await db.select().from(schema.checkins).limit(10000);
+      // #37: aggregates only for the listed top users — never
+      // 10,000 postbacks/check-ins or the whole users table.
+      const topIds = allUsers.map((u) => u.id);
       const offersByUser = new Map<number, number>();
       const surveysByUser = new Map<number, number>();
-      for (const pb of credited) {
-        if (pb.userId == null) continue;
-        offersByUser.set(pb.userId, (offersByUser.get(pb.userId) ?? 0) + 1);
-        if (isSurveyNetwork(pb.network))
-          surveysByUser.set(pb.userId, (surveysByUser.get(pb.userId) ?? 0) + 1);
-      }
       const checkinsByUser = new Map<number, { count: number; cents: number }>();
-      for (const c of allCheckins) {
-        const cur = checkinsByUser.get(c.userId) ?? { count: 0, cents: 0 };
-        cur.count += 1;
-        cur.cents += c.amountCents;
-        checkinsByUser.set(c.userId, cur);
-      }
       const referralCounts = new Map<number, number>();
-      const everyone = await db.select().from(schema.users);
-      for (const u of everyone) {
-        if (u.referredById != null)
-          referralCounts.set(u.referredById, (referralCounts.get(u.referredById) ?? 0) + 1);
+      if (topIds.length > 0) {
+        const pbAgg = await db
+          .select({
+            userId: schema.postbacks.userId,
+            network: schema.postbacks.network,
+            n: sql<number>`count(*)`,
+          })
+          .from(schema.postbacks)
+          .where(
+            and(
+              eq(schema.postbacks.status, "credited"),
+              inArray(schema.postbacks.userId, topIds),
+            ),
+          )
+          .groupBy(schema.postbacks.userId, schema.postbacks.network);
+        for (const pb of pbAgg) {
+          if (pb.userId == null) continue;
+          offersByUser.set(pb.userId, (offersByUser.get(pb.userId) ?? 0) + Number(pb.n ?? 0));
+          if (isSurveyNetwork(pb.network))
+            surveysByUser.set(pb.userId, (surveysByUser.get(pb.userId) ?? 0) + Number(pb.n ?? 0));
+        }
+        const ciAgg = await db
+          .select({
+            userId: schema.checkins.userId,
+            count: sql<number>`count(*)`,
+            cents: sql<number>`coalesce(sum(${schema.checkins.amountCents}), 0)`,
+          })
+          .from(schema.checkins)
+          .where(inArray(schema.checkins.userId, topIds))
+          .groupBy(schema.checkins.userId);
+        for (const c of ciAgg)
+          checkinsByUser.set(c.userId, { count: Number(c.count ?? 0), cents: Number(c.cents ?? 0) });
+        const refAgg = await db
+          .select({
+            referredById: schema.users.referredById,
+            n: sql<number>`count(*)`,
+          })
+          .from(schema.users)
+          .where(inArray(schema.users.referredById, topIds))
+          .groupBy(schema.users.referredById);
+        for (const r of refAgg)
+          if (r.referredById != null) referralCounts.set(r.referredById, Number(r.n ?? 0));
       }
       const users = allUsers.map((u) => {
         const offers = offersByUser.get(u.id) ?? 0;
@@ -15311,9 +16979,12 @@ export const Actions = {
         .from(schema.adminNotifications)
         .orderBy(desc(schema.adminNotifications.id))
         .limit(args.limit);
-      const all = await db.select().from(schema.adminNotifications);
+      const [unreadAgg] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.adminNotifications)
+        .where(eq(schema.adminNotifications.read, 0));
       return {
-        unreadCount: all.filter((n) => n.read === 0).length,
+        unreadCount: Number(unreadAgg?.n ?? 0),
         notifications: rows.map((n) => ({
           id: n.id,
           type: n.type,
@@ -15404,9 +17075,17 @@ export const Actions = {
         .select()
         .from(schema.announcements)
         .where(
-          or(
-            isNull(schema.announcements.userId),
-            eq(schema.announcements.userId, user.id),
+          and(
+            or(
+              isNull(schema.announcements.userId),
+              eq(schema.announcements.userId, user.id),
+            ),
+            // Optional expiry (owner order 2026-12-16): an expired
+            // broadcast leaves every bell; NULL shows forever.
+            or(
+              isNull(schema.announcements.expiresAt),
+              gt(schema.announcements.expiresAt, new Date()),
+            ),
           ),
         )
         .orderBy(desc(schema.announcements.id))
@@ -15449,9 +17128,15 @@ export const Actions = {
               .select({ id: schema.announcements.id })
               .from(schema.announcements)
               .where(
-                or(
-                  isNull(schema.announcements.userId),
-                  eq(schema.announcements.userId, user.id),
+                and(
+                  or(
+                    isNull(schema.announcements.userId),
+                    eq(schema.announcements.userId, user.id),
+                  ),
+                  or(
+                    isNull(schema.announcements.expiresAt),
+                    gt(schema.announcements.expiresAt, new Date()),
+                  ),
                 ),
               )
           ).map((a) => a.id);
@@ -15483,6 +17168,8 @@ export const Actions = {
           kind: z.enum(["announcement", "event", "withdrawal", "contest", "help", "message", "face_verification"]),
           title: z.string(),
           body: z.string(),
+          // Optional expiry; null = shows forever.
+          expiresAt: z.string().nullable(),
           createdAt: z.string(),
           updatedAt: z.string(),
         }),
@@ -15505,6 +17192,7 @@ export const Actions = {
           kind: a.kind,
           title: a.title,
           body: a.body,
+          expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
           createdAt: a.createdAt.toISOString(),
           updatedAt: a.updatedAt.toISOString(),
         })),
@@ -15520,6 +17208,9 @@ export const Actions = {
       kind: z.enum(["announcement", "event"]),
       title: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
+      // Optional: show for this many days, then it leaves every
+      // bell by itself. Omitted/null = shows forever.
+      expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
     }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args) {
@@ -15527,7 +17218,14 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.announcements)
-        .values({ kind: args.kind, title: args.title, body: args.body })
+        .values({
+          kind: args.kind,
+          title: args.title,
+          body: args.body,
+          expiresAt: args.expiresInDays
+            ? new Date(Date.now() + args.expiresInDays * 24 * 60 * 60 * 1000)
+            : null,
+        })
         .returning({ id: schema.announcements.id });
       ctx.invalidateQueries();
       return { ok: true as const, id: inserted[0]?.id ?? 0 };
@@ -15542,6 +17240,9 @@ export const Actions = {
       kind: z.enum(["announcement", "event"]),
       title: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
+      // Optional expiry in days from now; null = shows forever,
+      // omitted = keep the current expiry.
+      expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
@@ -15553,6 +17254,13 @@ export const Actions = {
           kind: args.kind,
           title: args.title,
           body: args.body,
+          ...(args.expiresInDays !== undefined
+            ? {
+                expiresAt: args.expiresInDays
+                  ? new Date(Date.now() + args.expiresInDays * 24 * 60 * 60 * 1000)
+                  : null,
+              }
+            : {}),
           updatedAt: new Date(),
         })
         // Broadcasts only — a per-user withdraw notice can never be
@@ -15598,7 +17306,7 @@ export const Actions = {
 
   adminUpdateSettings: defineAction({
     description:
-      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password, and the Site Controls layout (section visibility, names, custom links), the 7 picked games for the sign-in page games carousel, and the Click Ads gross value per completed click (millicents).",
+      "Updates site settings: Google client ID, minimum withdrawal, revenue share, affiliate rates, postback secret, TheoremReach secret key, the weekly check-in goal + 7 day rewards, the level pace and title table, the Daily Contest total prize pool, the Affiliate Contest total prize pool, the contest unlock amount (lifetime earnings that unlock both contests), the Facebook follow and Trustpilot review proof rewards and their one-time invite message, the one-time welcome bonus amount and ON/OFF toggle for new users, the admin username/password (changing the password signs out every other Admin session), and the Site Controls layout (section visibility, names, custom links), the 7 picked games for the sign-in page games carousel, and the Click Ads gross value per completed click (millicents).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
@@ -15627,6 +17335,10 @@ export const Actions = {
       // (owner order 2026-12-02): the Admin toggle — OFF (default)
       // the line shows nowhere; ON the card shows the real count.
       showSignupCount24h: z.boolean().optional(),
+      // New signups emergency switch (owner fix #41): OFF stops new
+      // Google/email accounts and unverified activations at once;
+      // existing users keep signing in.
+      signupsEnabled: z.boolean().optional(),
       // Sign-in page games carousel (owner order 2026-12-02): the
       // owner's 7 picked games, as snapshots (title, picture, price
       // from the feed at pick time — never typed by hand). Max 7;
@@ -15731,10 +17443,31 @@ export const Actions = {
         updates.push(["google_client_id", args.googleClientId]);
       if (args.minWithdrawCents !== undefined)
         updates.push(["min_withdraw_cents", String(args.minWithdrawCents)]);
-      if (args.dailyContestTotalCents !== undefined)
-        updates.push(["daily_contest_total_cents", String(args.dailyContestTotalCents)]);
-      if (args.affiliateContestTotalCents !== undefined)
-        updates.push(["affiliate_contest_total_cents", String(args.affiliateContestTotalCents)]);
+      if (args.dailyContestTotalCents !== undefined || args.affiliateContestTotalCents !== undefined) {
+        // #68: record pool changes with their effective moment, so a
+        // finished day/week settles from ITS pool. The pool already
+        // in force is seeded from the epoch first, so today's change
+        // never rewrites yesterday. Saving the same value (the Admin
+        // form sends both totals on every save) records nothing.
+        const current = await ensureContestPoolHistory(db, await getSettings(db));
+        const nowMs = Date.now();
+        if (args.dailyContestTotalCents !== undefined) {
+          updates.push(["daily_contest_total_cents", String(args.dailyContestTotalCents)]);
+          if (args.dailyContestTotalCents !== dailyContestTotalFrom(current)) {
+            const history = contestPoolHistoryFrom(current, "daily_contest_pool_history_json");
+            history.push({ effectiveAt: nowMs, totalCents: args.dailyContestTotalCents });
+            updates.push(["daily_contest_pool_history_json", JSON.stringify(history)]);
+          }
+        }
+        if (args.affiliateContestTotalCents !== undefined) {
+          updates.push(["affiliate_contest_total_cents", String(args.affiliateContestTotalCents)]);
+          if (args.affiliateContestTotalCents !== affiliateContestTotalFrom(current)) {
+            const history = contestPoolHistoryFrom(current, "affiliate_contest_pool_history_json");
+            history.push({ effectiveAt: nowMs, totalCents: args.affiliateContestTotalCents });
+            updates.push(["affiliate_contest_pool_history_json", JSON.stringify(history)]);
+          }
+        }
+      }
       if (args.contestUnlockCents !== undefined)
         updates.push(["contest_unlock_cents", String(args.contestUnlockCents)]);
       if (args.facebookProofAmountCents !== undefined)
@@ -15747,6 +17480,8 @@ export const Actions = {
         updates.push(["welcome_bonus_enabled", args.welcomeBonusEnabled ? "1" : "0"]);
       if (args.showSignupCount24h !== undefined)
         updates.push(["show_signup_count_24h", args.showSignupCount24h ? "1" : "0"]);
+      if (args.signupsEnabled !== undefined)
+        updates.push(["signups_enabled", args.signupsEnabled ? "1" : "0"]);
       if (args.manyWaysGames !== undefined)
         updates.push(["many_ways_games_json", JSON.stringify(args.manyWaysGames)]);
       if (args.topSignInGames !== undefined)
@@ -15870,6 +17605,22 @@ export const Actions = {
             set: { value },
           });
       }
+      // Fix #76: changing the Admin password signs out every OTHER
+      // Admin session at once, so an old login (e.g. a session opened
+      // before the change, or on another device) cannot keep being
+      // used with the old password's session. The session making the
+      // change stays signed in. Saving settings without a new
+      // password touches no session.
+      if (args.adminPassword !== undefined) {
+        await db
+          .delete(schema.sessions)
+          .where(
+            and(
+              eq(schema.sessions.userId, -1),
+              ne(schema.sessions.token, args.adminToken),
+            ),
+          );
+      }
       // Turning the toggle OFF (owner order 2026-12-02) releases any
       // withdrawal held for a face scan: it goes back to "pending"
       // (the normal admin queue) and the owed scan is cleared, so
@@ -15885,7 +17636,14 @@ export const Actions = {
           await db
             .update(schema.withdrawals)
             .set({ status: "pending" })
-            .where(eq(schema.withdrawals.id, w.id));
+            .where(
+              and(
+                eq(schema.withdrawals.id, w.id),
+                // Guarded (#5): never resurrect a held withdrawal a
+                // concurrent face-reject just refunded + rejected.
+                eq(schema.withdrawals.status, "awaiting_verification"),
+              ),
+            );
           await db
             .update(schema.users)
             .set({ faceVerificationStatus: "none" })
@@ -15936,6 +17694,9 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const user = await requireUser(ctx, args.token);
+      // Guessing brake (fix #71): 20 tries/hour per account is far
+      // above real redeeming and makes code guessing pointless.
+      checkRateLimit("redeem-user", String(user.id), 20, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       const codeText = args.code.trim().toUpperCase();
       const rows = await db
@@ -15961,33 +17722,87 @@ export const Actions = {
         .limit(1);
       if (already.length > 0)
         throw new Error("You have already used this code.");
+      // Atomic slot claim (#27): ONE guarded UPDATE takes a use only
+      // while the code is still active and used_count < max_uses, and
+      // increments in SQL — never the stale value read above. Two
+      // users racing for the last use cannot both match: the loser
+      // updates zero rows and credits nothing, so a maxUses=1 code
+      // can never pay twice. (The checks above only give friendly
+      // errors early; this claim is the real gate, and it also
+      // re-checks active, so a code deactivated mid-race stops.)
+      const claimed = await db
+        .update(schema.redeemCodes)
+        .set({
+          usedCount: sql`${schema.redeemCodes.usedCount} + 1`,
+        })
+        .where(
+          and(
+            eq(schema.redeemCodes.id, row.id),
+            eq(schema.redeemCodes.active, 1),
+            lt(schema.redeemCodes.usedCount, schema.redeemCodes.maxUses),
+          ),
+        )
+        .returning({
+          id: schema.redeemCodes.id,
+          code: schema.redeemCodes.code,
+          amountCents: schema.redeemCodes.amountCents,
+        });
+      if (claimed.length === 0) {
+        // Lost the race for the last use, or the code was
+        // deactivated/deleted between the read and the claim.
+        const fresh = await db
+          .select()
+          .from(schema.redeemCodes)
+          .where(eq(schema.redeemCodes.id, row.id))
+          .limit(1);
+        if (!fresh[0]) throw new Error("That code is not valid. Check it and try again.");
+        if (fresh[0].active !== 1)
+          throw new Error("This code is no longer active.");
+        throw new Error("This code has already been used up.");
+      }
+      const amountCents = claimed[0]!.amountCents;
+      const claimedCode = claimed[0]!.code;
       const statements: BatchItem<"sqlite">[] = [
         db.insert(schema.redeemRedemptions).values({
           codeId: row.id,
-          code: row.code,
+          code: claimedCode,
           userId: user.id,
-          amountCents: row.amountCents,
+          amountCents,
         }),
-        db
-          .update(schema.redeemCodes)
-          .set({ usedCount: row.usedCount + 1 })
-          .where(eq(schema.redeemCodes.id, row.id)),
         db
           .update(schema.users)
           .set({
-            balanceCents: user.balanceCents + row.amountCents,
-            totalEarnedCents: user.totalEarnedCents + row.amountCents,
+            balanceCents: sql`${schema.users.balanceCents} + ${amountCents}`,
+            totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${amountCents}`,
           })
           .where(eq(schema.users.id, user.id)),
         db.insert(schema.transactions).values({
           userId: user.id,
           kind: "redeem_code",
-          amountCents: row.amountCents,
-          note: `Redeem code ${row.code}`,
+          amountCents,
+          note: `Redeem code ${claimedCode}`,
         }),
       ];
       const [first, ...rest] = statements;
-      if (first) await db.batch([first, ...rest]);
+      try {
+        if (first) await db.batch([first, ...rest]);
+      } catch (err) {
+        // The credit batch failed after the slot was claimed (e.g.
+        // the same user double-tapped and the UNIQUE (code_id,
+        // user_id) index rejected the second redemption): give the
+        // slot back so a failed redeem never eats a use, then say
+        // plainly what happened.
+        await db
+          .update(schema.redeemCodes)
+          .set({
+            usedCount: sql`max(0, ${schema.redeemCodes.usedCount} - 1)`,
+          })
+          .where(eq(schema.redeemCodes.id, row.id));
+        const message = err instanceof Error ? err.message : String(err);
+        if (/unique|constraint/i.test(message))
+          throw new Error("You have already used this code.");
+        throw err;
+      }
       await checkLevelUps(db, user.id);
       await syncWeeklyCheckin(db, user.id);
       return { ok: true as const, code: row.code, amountCents: row.amountCents };
@@ -16003,11 +17818,10 @@ export const Actions = {
   // ONLY while the Admin toggle is ON. When OFF, no new user sees
   // the popup at all (getMe hides the pending flag) and the claim
   // below refuses, so no credit path runs. The amount is added to
-  // the user's BALANCE ONLY when they click Continue — never to
-  // total lifetime earnings (no Top 100 move, no level, no $1
-  // contest-unlock effect), never to Daily Contest standings, never
-  // to Weekly Check-in progress: totalEarnedCents is NOT touched,
-  // checkLevelUps / syncWeeklyCheckin are NOT run, and the
+  // the user's balance AND total lifetime earnings when they click Continue (owner order
+  // 2026-12-16: it counts in Top 100 Earners) — never to Daily Contest standings or Weekly Check-in progress:
+  // checkLevelUps runs like other credits, syncWeeklyCheckin is NOT
+  // run, and the
   // "welcome_bonus" transaction kind is in neither
   // CHECKIN_EARNING_KINDS nor DAILY_CONTEST_EARNING_KINDS. The
   // credit IS recorded as a "welcome_bonus" transaction so the user
@@ -16019,7 +17833,7 @@ export const Actions = {
   // refused with an error and get nothing.
   claimWelcomeBonus: defineAction({
     description:
-      "Claims the one-time welcome bonus: adds the Admin-configured amount (default $0.50) to the signed-in NEW user's balance only, when they click Continue on the welcome popup. Refuses while the Admin welcome-bonus toggle is OFF. Idempotent — a repeat claim returns alreadyClaimed and credits nothing.",
+      "Claims the one-time welcome bonus: adds the Admin-configured amount (default $0.50) to the signed-in NEW user's balance and lifetime earnings, when they click Continue on the welcome popup. Refuses while the Admin welcome-bonus toggle is OFF. Idempotent — a repeat claim returns alreadyClaimed and credits nothing.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       ok: z.literal(true),
@@ -16041,12 +17855,40 @@ export const Actions = {
       // Atomic claim: one UPDATE that only matches while the bonus is
       // still pending. Two racing claims cannot both match — the
       // second sees zero rows. The balance is raised with a SQL
-      // increment (never a stale read-modify-write) and only the
-      // balance moves — totalEarnedCents stays exactly as it was.
+      // increment (never a stale read-modify-write); balance and
+      // lifetime earnings move together in the same UPDATE.
+      // History row, exactly once (owner fix #53): the insert only
+      // lands while NO welcome_bonus transaction exists for this
+      // user yet, so the claim winner, a racing loser and a later
+      // replay can never write it twice — and if a crash ever lost
+      // the row after the credit, the next claim call repairs it
+      // instead of crediting again.
+      const ensureWelcomeHistory = () =>
+        db.insert(schema.transactions).select(
+          db
+            .select({
+              id: sql<number>`NULL`.as("id"),
+              userId: sql<number>`${user.id}`.as("user_id"),
+              kind: sql<"welcome_bonus">`'welcome_bonus'`.as("kind"),
+              amountCents: sql<number>`${amountCents}`.as("amount_cents"),
+              note: sql<string>`'Welcome bonus'`.as("note"),
+              refId: sql<number | null>`NULL`.as("ref_id"),
+              createdAt: sql<Date>`${Date.now()}`.as("created_at"),
+            })
+            .from(schema.users)
+            .where(
+              and(
+                eq(schema.users.id, user.id),
+                eq(schema.users.welcomeBonusClaimed, 1),
+                sql`NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = ${user.id} AND transactions.kind = 'welcome_bonus')`,
+              ),
+            ),
+        );
       const claimed = await db
         .update(schema.users)
         .set({
           balanceCents: sql`${schema.users.balanceCents} + ${amountCents}`,
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${amountCents}`,
           welcomeBonusPending: 0,
           welcomeBonusClaimed: 1,
         })
@@ -16054,6 +17896,7 @@ export const Actions = {
           and(
             eq(schema.users.id, user.id),
             eq(schema.users.welcomeBonusPending, 1),
+            eq(schema.users.welcomeBonusClaimed, 0),
           ),
         )
         .returning({ id: schema.users.id });
@@ -16067,16 +17910,14 @@ export const Actions = {
           .from(schema.users)
           .where(eq(schema.users.id, user.id))
           .limit(1);
-        if (fresh[0]?.welcomeBonusClaimed === 1)
+        if (fresh[0]?.welcomeBonusClaimed === 1) {
+          await ensureWelcomeHistory();
           return { ok: true as const, amountCents: 0, alreadyClaimed: true };
+        }
         throw new Error("There is no welcome bonus waiting for you.");
       }
-      await db.insert(schema.transactions).values({
-        userId: user.id,
-        kind: "welcome_bonus",
-        amountCents,
-        note: "Welcome bonus",
-      });
+      await ensureWelcomeHistory();
+      await checkLevelUps(db, user.id);
       ctx.invalidateQueries();
       return { ok: true as const, amountCents, alreadyClaimed: false };
     },
@@ -16085,8 +17926,15 @@ export const Actions = {
   adminListRedeemCodes: defineAction({
     description:
       "Admin list of every redeem code with its used count, plus the latest redemptions (who redeemed which code, how much, when).",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().min(0).default(0),
+      search: z.string().trim().max(200).default(""),
+    }),
     response: z.object({
+      codesTotal: z.number(),
+      redemptionsTotal: z.number(),
       codes: z.array(
         z.object({
           id: z.number(),
@@ -16111,21 +17959,50 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      const pattern = adminSearchPattern(args.search);
+      const codeWhere = pattern ? like(schema.redeemCodes.code, pattern) : undefined;
+      const codesTotalRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.redeemCodes)
+        .where(codeWhere);
       const codes = await db
         .select()
         .from(schema.redeemCodes)
-        .orderBy(desc(schema.redeemCodes.id));
-      const reds = await db
-        .select()
+        .where(codeWhere)
+        .orderBy(desc(schema.redeemCodes.id))
+        .limit(args.limit)
+        .offset(args.offset);
+      const redWhere = pattern
+        ? or(
+            like(schema.redeemRedemptions.code, pattern),
+            like(schema.users.name, pattern),
+            like(schema.users.email, pattern),
+            like(schema.users.userCode, pattern),
+          )
+        : undefined;
+      const redTotalRows = await db
+        .select({ n: sql<number>`count(*)` })
         .from(schema.redeemRedemptions)
+        .innerJoin(schema.users, eq(schema.redeemRedemptions.userId, schema.users.id))
+        .where(redWhere);
+      const redRows = await db
+        .select({ r: schema.redeemRedemptions, userName: schema.users.name })
+        .from(schema.redeemRedemptions)
+        .innerJoin(schema.users, eq(schema.redeemRedemptions.userId, schema.users.id))
+        .where(redWhere)
         .orderBy(desc(schema.redeemRedemptions.id))
-        .limit(50);
+        .limit(args.limit)
+        .offset(args.offset);
+      const reds = redRows.map((x) => x.r);
+      const redNameById = new Map(redRows.map((x) => [x.r.id, x.userName]));
       const userIds = [...new Set(reds.map((r) => r.userId))];
       const users = userIds.length
         ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds))
         : [];
       const byId = new Map(users.map((u) => [u.id, u]));
       return {
+        codesTotal: codesTotalRows[0]?.n ?? 0,
+        redemptionsTotal: redTotalRows[0]?.n ?? 0,
         codes: codes.map((c) => ({
           id: c.id,
           code: c.code,
@@ -16138,7 +18015,7 @@ export const Actions = {
         redemptions: reds.map((r) => ({
           id: r.id,
           code: r.code,
-          userName: (byId.get(r.userId)?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
+          userName: (redNameById.get(r.id) ?? byId.get(r.userId)?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user",
           amountCents: r.amountCents,
           createdAt: r.createdAt.toISOString(),
         })),
@@ -16330,16 +18207,15 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
       const user = await requireUser(ctx, args.token);
+      checkRateLimit("upload-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       if (args.kind === "facebook_follow" && !args.username?.trim()) {
         throw new Error("Enter your Facebook username first.");
       }
-      if (
-        !["image/png", "image/jpeg", "image/webp"].includes(args.imageMimeType)
-      ) {
-        throw new Error("Please choose a PNG, JPG or WebP image.");
-      }
-      const bytes = Buffer.from(args.imageDataBase64, "base64");
+      const { bytes, mimeType } = decodeImageUpload(
+        args.imageDataBase64,
+        args.imageMimeType,
+      );
       if (bytes.length === 0 || bytes.length > 2_200_000) {
         throw new Error("That image is too large — please pick one under 2 MB.");
       }
@@ -16359,7 +18235,7 @@ export const Actions = {
         throw new Error("Your proof is already waiting for review.");
       }
       const key = `proof/user-${user.id}-${args.kind}-${randomBytes(16).toString("hex")}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.imageMimeType });
+      await ctx.blobs.put(key, bytes, { contentType: mimeType });
       const imageUrl = await ctx.blobs.getUrl(key);
       await db.insert(schema.proofSubmissions).values({
         userId: user.id,
@@ -16377,8 +18253,14 @@ export const Actions = {
   adminListProofRewards: defineAction({
     description:
       "Admin list of every proof-reward submission (newest first): who sent it, which task, Facebook username (Facebook only), proof screenshot, status and amount paid on Approve.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().min(0).default(0),
+      search: z.string().trim().max(200).default(""),
+    }),
     response: z.object({
+      total: z.number(),
       submissions: z.array(
         z.object({
           id: z.number(),
@@ -16396,17 +18278,38 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const rows = await db
-        .select()
+      const pattern = adminSearchPattern(args.search);
+      const where = pattern
+        ? or(
+            like(schema.users.name, pattern),
+            like(schema.users.email, pattern),
+            like(schema.users.userCode, pattern),
+            like(schema.proofSubmissions.username, pattern),
+            like(schema.proofSubmissions.kind, pattern),
+            like(schema.proofSubmissions.status, pattern),
+          )
+        : undefined;
+      const totalRows = await db
+        .select({ n: sql<number>`count(*)` })
         .from(schema.proofSubmissions)
+        .innerJoin(schema.users, eq(schema.proofSubmissions.userId, schema.users.id))
+        .where(where);
+      const joined = await db
+        .select({ s: schema.proofSubmissions })
+        .from(schema.proofSubmissions)
+        .innerJoin(schema.users, eq(schema.proofSubmissions.userId, schema.users.id))
+        .where(where)
         .orderBy(desc(schema.proofSubmissions.id))
-        .limit(100);
+        .limit(args.limit)
+        .offset(args.offset);
+      const rows = joined.map((x) => x.s);
       const userIds = [...new Set(rows.map((r) => r.userId))];
       const users = userIds.length
         ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds))
         : [];
       const byId = new Map(users.map((u) => [u.id, u]));
       return {
+        total: totalRows[0]?.n ?? 0,
         submissions: rows.map((r) => ({
           id: r.id,
           userName: byId.get(r.userId)?.name ?? "TapOne user",
@@ -16446,22 +18349,46 @@ export const Actions = {
       }
       const now = new Date();
       if (args.decision === "rejected") {
-        await db
+        // Double-click guard (#5): only one concurrent call may flip
+        // pending -> rejected; the loser throws and writes no
+        // second History row.
+        const claimed = await db
           .update(schema.proofSubmissions)
           .set({ status: "rejected", decidedAt: now })
-          .where(eq(schema.proofSubmissions.id, row.id));
+          .where(
+            and(
+              eq(schema.proofSubmissions.id, row.id),
+              eq(schema.proofSubmissions.status, "pending"),
+            ),
+          )
+          .returning({ id: schema.proofSubmissions.id });
+        if (claimed.length === 0)
+          throw new Error("This submission has already been decided.");
         // History row (owner order 2026-12-09): the user sees the
         // rejection in History. Amount 0 on purpose — rejecting
         // credits nothing and must change no total. History only:
         // no bell, no email (same as before — the user just sees
         // the task open again in Redeem Code and may send a new
         // proof). Shown via a targeted getHistory exception.
-        await db.insert(schema.transactions).values({
-          userId: row.userId,
-          kind: "proof_rejected",
-          amountCents: 0,
-          note: `Proof rejected — ${row.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}`,
-        });
+        try {
+          await db.insert(schema.transactions).values({
+            userId: row.userId,
+            kind: "proof_rejected",
+            amountCents: 0,
+            note: `Proof rejected — ${row.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}`,
+          });
+        } catch (err) {
+          await db
+            .update(schema.proofSubmissions)
+            .set({ status: "pending", decidedAt: row.decidedAt })
+            .where(
+              and(
+                eq(schema.proofSubmissions.id, row.id),
+                eq(schema.proofSubmissions.status, "rejected"),
+              ),
+            );
+          throw err;
+        }
         ctx.invalidateQueries();
         return { ok: true as const, amountCents: 0 };
       }
@@ -16501,16 +18428,60 @@ export const Actions = {
         row.kind === "facebook_follow"
           ? "Facebook follow"
           : "Trustpilot review";
-      const statements: BatchItem<"sqlite">[] = [
-        db
+      // Double-click guard (#5): claim pending -> approved first;
+      // only one concurrent call wins and reaches the credit below.
+      const claimed = await db
+        .update(schema.proofSubmissions)
+        .set({ status: "approved", amountCents, decidedAt: now })
+        .where(
+          and(
+            eq(schema.proofSubmissions.id, row.id),
+            eq(schema.proofSubmissions.status, "pending"),
+          ),
+        )
+        .returning({ id: schema.proofSubmissions.id });
+      if (claimed.length === 0)
+        throw new Error("This submission has already been decided.");
+      const rollbackClaim = async () => {
+        await db
           .update(schema.proofSubmissions)
-          .set({ status: "approved", amountCents, decidedAt: now })
-          .where(eq(schema.proofSubmissions.id, row.id)),
+          .set({
+            status: "pending",
+            amountCents: row.amountCents,
+            decidedAt: row.decidedAt,
+          })
+          .where(
+            and(
+              eq(schema.proofSubmissions.id, row.id),
+              eq(schema.proofSubmissions.status, "approved"),
+            ),
+          );
+      };
+      // Two DIFFERENT pending proofs for the same task decided at
+      // once: after claiming, re-check for another approved row —
+      // if one exists, undo this claim and pay nothing.
+      const otherApproved = await db
+        .select({ id: schema.proofSubmissions.id })
+        .from(schema.proofSubmissions)
+        .where(
+          and(
+            eq(schema.proofSubmissions.userId, row.userId),
+            eq(schema.proofSubmissions.kind, row.kind),
+            eq(schema.proofSubmissions.status, "approved"),
+            ne(schema.proofSubmissions.id, row.id),
+          ),
+        )
+        .limit(1);
+      if (otherApproved.length > 0) {
+        await rollbackClaim();
+        throw new Error("This user has already received this reward.");
+      }
+      const statements: BatchItem<"sqlite">[] = [
         db
           .update(schema.users)
           .set({
-            balanceCents: target.balanceCents + amountCents,
-            totalEarnedCents: target.totalEarnedCents + amountCents,
+            balanceCents: sql`${schema.users.balanceCents} + ${amountCents}`,
+            totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${amountCents}`,
           })
           .where(eq(schema.users.id, target.id)),
         db.insert(schema.transactions).values({
@@ -16539,8 +18510,13 @@ export const Actions = {
           target: "contact",
         }),
       ];
-      const [first, ...rest] = statements;
-      if (first) await db.batch([first, ...rest]);
+      try {
+        const [first, ...rest] = statements;
+        if (first) await db.batch([first, ...rest]);
+      } catch (err) {
+        await rollbackClaim();
+        throw err;
+      }
       await checkLevelUps(db, target.id);
       await syncWeeklyCheckin(db, target.id);
       ctx.invalidateQueries();
@@ -16590,6 +18566,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), duplicate: z.boolean() }),
     async handler(ctx, args) {
       const user = await requireUser(ctx, args.token);
+      checkRateLimit("upload-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       if (!faceVerificationEnabledFrom(settings))
@@ -16609,15 +18586,16 @@ export const Actions = {
       // before anything is stored.
       const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string }[] = [];
       for (const photo of ordered) {
-        if (!["image/png", "image/jpeg", "image/webp"].includes(photo.imageMimeType))
-          throw new Error("Please choose a PNG, JPG or WebP image.");
-        const bytes = Buffer.from(photo.imageDataBase64, "base64");
+        const { bytes, mimeType } = decodeImageUpload(
+          photo.imageDataBase64,
+          photo.imageMimeType,
+        );
         if (bytes.length === 0 || bytes.length > 2_200_000)
           throw new Error("That image is too large — please pick one under 2 MB.");
         decoded.push({
           direction: photo.direction,
           bytes,
-          mimeType: photo.imageMimeType,
+          mimeType,
           imageHash: createHash("sha256").update(bytes).digest("hex"),
         });
       }
@@ -16735,8 +18713,17 @@ export const Actions = {
   adminListFaceVerifications: defineAction({
     description:
       "Admin face-verification queue: every scan submitted, pending first then newest, with the user's name, picture and withdrawal amount, plus the duplicate-picture flag (the earlier account's name, email and picture) when the exact same picture was sent from another account.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      // #70 Admin filter: pending / approved / rejected / all,
+      // plus search by user name or email.
+      status: z.enum(["pending", "approved", "rejected", "all"]).default("all"),
+      search: z.string().max(200).default(""),
+      limit: z.number().int().positive().max(200).default(50),
+      offset: z.number().int().nonnegative().default(0),
+    }),
     response: z.object({
+      total: z.number(),
       items: z.array(
         z.object({
           id: z.number(),
@@ -16773,19 +18760,42 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const rows = await db
-        .select()
-        .from(schema.faceVerifications)
-        .orderBy(desc(schema.faceVerifications.id));
-      // Pending first, then newest — sorted here (the queue is small)
-      // so the order never depends on SQL dialect details.
-      rows.sort(
-        (a, b) =>
-          (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1),
+      // #37: pending first in SQL + server page + total — this
+      // list refetches every 5s, so it must stay one page.
+      // #70: status filter + name/email search, in SQL.
+      const pattern = adminSearchPattern(args.search);
+      const faceWhere = and(
+        args.status === "all" ? undefined : eq(schema.faceVerifications.status, args.status),
+        pattern ? or(like(schema.users.name, pattern), like(schema.users.email, pattern)) : undefined,
       );
+      const [faceTotal] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.faceVerifications)
+        .innerJoin(schema.users, eq(schema.faceVerifications.userId, schema.users.id))
+        .where(faceWhere);
+      const faceRows = await db
+        .select({ face: schema.faceVerifications })
+        .from(schema.faceVerifications)
+        .innerJoin(schema.users, eq(schema.faceVerifications.userId, schema.users.id))
+        .where(faceWhere)
+        .orderBy(
+          sql`case when ${schema.faceVerifications.status} = 'pending' then 0 else 1 end`,
+          desc(schema.faceVerifications.id),
+        )
+        .limit(args.limit)
+        .offset(args.offset);
+      const rows = faceRows.map((r) => r.face);
       const userIds = [...new Set(rows.map((r) => r.userId))];
       const usersArr = userIds.length
-        ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds))
+        ? await db
+            .select({
+              id: schema.users.id,
+              name: schema.users.name,
+              email: schema.users.email,
+              pictureUrl: schema.users.pictureUrl,
+            })
+            .from(schema.users)
+            .where(inArray(schema.users.id, userIds))
         : [];
       const byId = new Map(usersArr.map((u) => [u.id, u]));
       const withdrawalIds = rows
@@ -16793,12 +18803,16 @@ export const Actions = {
         .filter((id): id is number => id != null);
       const wRows = withdrawalIds.length
         ? await db
-            .select()
+            .select({
+              id: schema.withdrawals.id,
+              amountCents: schema.withdrawals.amountCents,
+            })
             .from(schema.withdrawals)
             .where(inArray(schema.withdrawals.id, withdrawalIds))
         : [];
       const wById = new Map(wRows.map((w) => [w.id, w]));
       return {
+        total: Number(faceTotal?.n ?? 0),
         items: rows.map((r) => {
           const u = byId.get(r.userId);
           // Four direction photos; old single-photo rows fall back to
@@ -16878,12 +18892,75 @@ export const Actions = {
               .limit(1)
           : [];
       const now = new Date();
-      const statements: BatchItem<"sqlite">[] = [
-        db
+      // Double-click guard (#5): claim pending -> decision with ONE
+      // guarded flip. Two concurrent calls both read "pending"
+      // above, but only one wins; the loser throws here and never
+      // reaches the refund/history/bell/email below.
+      const claimed = await db
+        .update(schema.faceVerifications)
+        .set({ status: args.decision, decidedAt: now })
+        .where(
+          and(
+            eq(schema.faceVerifications.id, row.id),
+            eq(schema.faceVerifications.status, "pending"),
+          ),
+        )
+        .returning({ id: schema.faceVerifications.id });
+      if (claimed.length === 0)
+        throw new Error("That verification was already decided.");
+      // On reject, claim the held withdrawal too (awaiting ->
+      // rejected) BEFORE refunding: the refund below is included
+      // only when this call won that flip, so the held amount can
+      // never be refunded twice.
+      let heldClaimed = false;
+      if (
+        args.decision === "rejected" &&
+        held &&
+        held.status === "awaiting_verification"
+      ) {
+        const heldFlip = await db
+          .update(schema.withdrawals)
+          .set({
+            status: "rejected",
+            decidedAt: now,
+            adminNote: "Face verification rejected — please verify again.",
+          })
+          .where(
+            and(
+              eq(schema.withdrawals.id, held.id),
+              eq(schema.withdrawals.status, "awaiting_verification"),
+            ),
+          )
+          .returning({ id: schema.withdrawals.id });
+        heldClaimed = heldFlip.length > 0;
+      }
+      const rollbackClaims = async () => {
+        if (heldClaimed && held) {
+          await db
+            .update(schema.withdrawals)
+            .set({
+              status: "awaiting_verification",
+              decidedAt: held.decidedAt,
+              adminNote: held.adminNote,
+            })
+            .where(
+              and(
+                eq(schema.withdrawals.id, held.id),
+                eq(schema.withdrawals.status, "rejected"),
+              ),
+            );
+        }
+        await db
           .update(schema.faceVerifications)
-          .set({ status: args.decision, decidedAt: now })
-          .where(eq(schema.faceVerifications.id, row.id)),
-      ];
+          .set({ status: "pending", decidedAt: row.decidedAt })
+          .where(
+            and(
+              eq(schema.faceVerifications.id, row.id),
+              eq(schema.faceVerifications.status, args.decision),
+            ),
+          );
+      };
+      const statements: BatchItem<"sqlite">[] = [];
       if (args.decision === "approved") {
         // Verified FOREVER: the flag stays 1 and requestWithdrawal's
         // gate never fires for this user again.
@@ -16909,7 +18986,12 @@ export const Actions = {
             db
               .update(schema.withdrawals)
               .set({ status: "pending" })
-              .where(eq(schema.withdrawals.id, held.id)),
+              .where(
+                and(
+                  eq(schema.withdrawals.id, held.id),
+                  eq(schema.withdrawals.status, "awaiting_verification"),
+                ),
+              ),
           );
         }
       } else {
@@ -16933,23 +19015,18 @@ export const Actions = {
             note: "Identity verification rejected",
           }),
         );
-        if (held && held.status === "awaiting_verification") {
+        if (held && heldClaimed) {
           // Refund the held amount (same pattern as a rejected
-          // withdrawal in adminDecideWithdrawal): balance back, the
-          // withdrawal marked rejected, one refund row in History.
+          // withdrawal in adminDecideWithdrawal): balance back, one
+          // refund row in History. The withdrawal itself was
+          // already flipped to rejected by the claim above.
           statements.push(
             db
               .update(schema.users)
-              .set({ balanceCents: target.balanceCents + held.amountCents })
-              .where(eq(schema.users.id, target.id)),
-            db
-              .update(schema.withdrawals)
               .set({
-                status: "rejected",
-                decidedAt: now,
-                adminNote: "Face verification rejected — please verify again.",
+                balanceCents: sql`${schema.users.balanceCents} + ${held.amountCents}`,
               })
-              .where(eq(schema.withdrawals.id, held.id)),
+              .where(eq(schema.users.id, target.id)),
             db.insert(schema.transactions).values({
               userId: target.id,
               kind: "withdrawal_refund",
@@ -16976,8 +19053,16 @@ export const Actions = {
           target: "withdraw",
         }),
       );
-      const [first, ...rest] = statements;
-      if (first) await db.batch([first, ...rest]);
+      try {
+        const [first, ...rest] = statements;
+        if (first) await db.batch([first, ...rest]);
+      } catch (err) {
+        // Batch failed after the claim(s): restore pending/awaiting
+        // so the admin can decide again — never leave a scan
+        // decided without its refund/history/bell.
+        await rollbackClaims();
+        throw err;
+      }
       await sendFaceVerificationEmail(target, args.decision);
       ctx.invalidateQueries();
       return { ok: true as const };
@@ -17132,15 +19217,38 @@ export const Actions = {
   }),
 
   // ----------------------------------------------------- route words
-  getRouteWords: defineAction({
+  checkRouteWord: defineAction({
     description:
-      "Public routing config: the current Admin route word and promoter panel route word (owner-changeable in Admin → Settings → Route words; defaults ahmee / panel). Exposes ONLY these two words — the client needs them at load to match the hash route.",
-    request: z.object({}),
+      "Public route check: given the hash word a visitor typed, says only whether it opens the Admin panel, the promoter panel, or nothing. The current route words themselves are never returned. Wrong guesses are rate limited per connection.",
+    request: z.object({ word: z.string().max(60) }),
+    response: z.object({
+      kind: z.enum(["admin", "panel", "none"]),
+    }),
+    async handler(ctx, args) {
+      const ip = (ctx as { clientIp?: unknown }).clientIp;
+      const key = typeof ip === "string" && ip ? ip : "unknown";
+      if (routeWordMissLimited(key)) return { kind: "none" as const };
+      const db = ctx.db<typeof schema>();
+      const { adminRouteWord, panelRouteWord } = routeWordsFrom(
+        await getSettings(db),
+      );
+      if (args.word === adminRouteWord) return { kind: "admin" as const };
+      if (args.word === panelRouteWord) return { kind: "panel" as const };
+      recordRouteWordMiss(key);
+      return { kind: "none" as const };
+    },
+  }),
+
+  adminGetRouteWords: defineAction({
+    description:
+      "Admin-only: returns the current Admin route word and promoter panel route word for Admin → Settings → Route words and the promoter panel link shown in Admin.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({
       adminRouteWord: z.string(),
       panelRouteWord: z.string(),
     }),
-    async handler(ctx) {
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       return routeWordsFrom(await getSettings(db));
     },
@@ -17175,10 +19283,58 @@ export const Actions = {
           "The Admin word and the panel word cannot be the same. Choose two different words.",
         );
       const db = ctx.db<typeof schema>();
+      // Keep every owner link word distinct (fix #58): a route word
+      // may not reuse the health link word, or the links confuse.
+      const healthWord = healthWordFrom(await getSettings(db));
+      if (adminRouteWord === healthWord || panelRouteWord === healthWord)
+        throw new Error(
+          "That word is already your health link word. Choose a different word.",
+        );
       await saveSetting(db, "admin_route_word", adminRouteWord);
       await saveSetting(db, "panel_route_word", panelRouteWord);
       ctx.invalidateQueries();
       return { adminRouteWord, panelRouteWord };
+    },
+  }),
+
+  adminGetHealthWord: defineAction({
+    description:
+      "Admin-only: returns the current health link word for Admin → Settings → Health link. The health page answers at /<word> (default /health).",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({ healthWord: z.string() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      return { healthWord: healthWordFrom(await getSettings(db)) };
+    },
+  }),
+
+  adminUpdateHealthWord: defineAction({
+    description:
+      "Admin-only: changes the health link end word (fix #58). The word must be 3-30 characters of lowercase letters, numbers and hyphens (not starting/ending with a hyphen), must not be a word the server already owns (actions, blobs, assets, callbacks, …) and must differ from the Admin/panel route words. The old health link stops answering as soon as the new word is saved.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      healthWord: z.string().trim().min(1).max(60),
+    }),
+    response: z.object({ healthWord: z.string() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const healthWord = validHealthWord(args.healthWord);
+      if (!healthWord)
+        throw new Error(
+          "Health link word must be 3-30 characters: lowercase letters, numbers and hyphens only, not starting or ending with a hyphen, and not a word the website already uses (like actions or blobs).",
+        );
+      const db = ctx.db<typeof schema>();
+      const { adminRouteWord, panelRouteWord } = routeWordsFrom(
+        await getSettings(db),
+      );
+      if (healthWord === adminRouteWord || healthWord === panelRouteWord)
+        throw new Error(
+          "That word is already your Admin or panel link word. Choose a different word.",
+        );
+      await saveSetting(db, "health_link_word", healthWord);
+      ctx.invalidateQueries();
+      return { healthWord };
     },
   }),
 
@@ -17256,6 +19412,7 @@ export const Actions = {
           userName: z.string(),
           userEmail: z.string(),
           createdAt: z.string(),
+          suspended: z.boolean(),
           totalInvites: z.number(),
           validInvites: z.number(),
           totalCommissionCents: z.number(),
@@ -17292,6 +19449,7 @@ export const Actions = {
           userName: owner?.name ?? "(deleted user)",
           userEmail: owner?.email ?? "",
           createdAt: panel.createdAt.toISOString(),
+          suspended: panel.suspended === 1,
           totalInvites: direct.length,
           validInvites: direct.filter(
             (u) => (withdrawals.get(u.id)?.count ?? 0) > 0,
@@ -17403,6 +19561,39 @@ export const Actions = {
     },
   }),
 
+  adminSetPromoterPanelSuspended: defineAction({
+    description:
+      "Admin-only emergency ON/OFF for one promoter panel (owner fix #42): suspending signs the promoter out everywhere at once and blocks panel sign-in until the owner turns it back ON. The promoter's TapOne account, invites and commission are untouched either way.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      panelId: z.number().int().positive(),
+      suspended: z.boolean(),
+    }),
+    response: z.object({ ok: z.literal(true), suspended: z.boolean() }),
+    async handler(ctx, args): Promise<{ ok: true; suspended: boolean }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const panels = await db
+        .select({ id: schema.promoterPanels.id })
+        .from(schema.promoterPanels)
+        .where(eq(schema.promoterPanels.id, args.panelId))
+        .limit(1);
+      if (!panels[0]) throw new Error("Panel not found. Refresh the list.");
+      await db
+        .update(schema.promoterPanels)
+        .set({ suspended: args.suspended ? 1 : 0, updatedAt: new Date() })
+        .where(eq(schema.promoterPanels.id, args.panelId));
+      if (args.suspended) {
+        // Sign the promoter out everywhere the moment it suspends.
+        await db
+          .delete(schema.promoterPanelSessions)
+          .where(eq(schema.promoterPanelSessions.panelId, args.panelId));
+      }
+      ctx.invalidateQueries();
+      return { ok: true, suspended: args.suspended };
+    },
+  }),
+
   adminDeletePromoterPanel: defineAction({
     description:
       "Admin-only: deletes a promoter panel and all its sign-in sessions. The promoter's TapOne account, invites and commission are untouched — only the panel login goes away.",
@@ -17457,6 +19648,11 @@ export const Actions = {
         throw new Error("Wrong panel ID or password.");
       }
       clearLoginFailures(lockKey);
+      // Suspended panel (owner fix #42): checked only AFTER the
+      // password proves correct, so a stranger cannot probe which
+      // panels are suspended. No session is issued.
+      if (panel.suspended === 1)
+        throw new Error("This promoter panel is suspended.");
       const owners = await db
         .select()
         .from(schema.users)
@@ -17501,35 +19697,4 @@ export const Actions = {
     },
   }),
 
-  adminGetDeployInfo: defineAction({
-    description:
-      "Admin GitHub & deploy checklist data: the target GitHub repo and the live configuration values a host needs (Google Client ID, admin username, postback secret state, money settings). The admin password is never returned.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
-    response: z.object({
-      repoUrl: z.string(),
-      googleClientId: z.string(),
-      adminUsername: z.string(),
-      minWithdrawCents: z.number(),
-      userSharePct: z.number(),
-      affiliateEarningPct: z.number(),
-      affiliateSpendingPct: z.number(),
-    }),
-    async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
-      const db = ctx.db<typeof schema>();
-      const settings = await getSettings(db);
-      return {
-        // The owner's GitHub repo for this app (created by the owner,
-        // public). The code is pushed there from a computer with git —
-        // the panel only shows the checklist and the live values.
-        repoUrl: "https://github.com/ahmeetrades-coder/tapone",
-        googleClientId: settings["google_client_id"] ?? "",
-        adminUsername: settings["admin_username"] ?? "",
-        minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
-        userSharePct: settingInt(settings, "user_share_pct"),
-        affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),
-        affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
-      };
-    },
-  }),
 } satisfies ActionsModule;
