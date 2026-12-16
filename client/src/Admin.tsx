@@ -7,6 +7,7 @@ import type { Actions } from "../../server/src/actions";
 import {
 COUNTRIES,
 Icons,
+copyTextToClipboard,
 MethodLogo,
 flagEmojiFor,
 fmt,
@@ -20,7 +21,11 @@ resetDisplayMoney,
 setAdminToken,
 } from "./lib";
 import { Wordmark, goHome } from "./App";
-import { PromoterPanelsTab, RouteWordsCard } from "./PromoterPanelsAdmin";
+import {
+  HealthLinkCard,
+  PromoterPanelsTab,
+  RouteWordsCard,
+} from "./PromoterPanelsAdmin";
 import {
   SITE_CONTROL_HOME,
   SITE_CONTROL_TABS,
@@ -31,7 +36,59 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type AdminTab = "overview" | "users" | "promoter-panels" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face";
+// Admin list pagination (#23): server-paged lists (50 per page) with
+// search, so old entries are always reachable — nothing is silently
+// cut off at 200/100/50 any more.
+const ADMIN_PAGE_SIZE = 50;
+
+function AdminPager({
+  page,
+  total,
+  shown,
+  onPage,
+}: {
+  page: number;
+  total: number;
+  shown: number;
+  onPage: (page: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
+  const from = total === 0 ? 0 : page * ADMIN_PAGE_SIZE + 1;
+  const to = page * ADMIN_PAGE_SIZE + shown;
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-[var(--dim)]">
+        Showing {from}–{to} of {total}
+      </p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={page <= 0}
+          onClick={() => onPage(page - 1)}
+          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+        >
+          Previous
+        </button>
+        <span className="text-sm font-semibold">
+          Page {page + 1} of {pages}
+        </span>
+        <button
+          type="button"
+          disabled={page + 1 >= pages}
+          onClick={() => onPage(page + 1)}
+          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const ADMIN_SEARCH_CLS =
+  "w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
+
+type AdminTab = "overview" | "users" | "promoter-panels" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "audit-log";
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -55,6 +112,7 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "content", label: "Offerwalls / Surveys / Games" },
   { id: "inventory-surveys", label: "Surveys Inventory" },
   { id: "inventory-games", label: "Games Inventory" },
+  { id: "audit-log", label: "Audit Log" },
 ];
 
 function NotifBadge({ token }: { token: string }) {
@@ -400,7 +458,11 @@ export function Admin() {
         <div className="mx-auto max-w-6xl px-4 pb-3">
           <AdminSearchBar onNavigate={goTo} />
         </div>
-        <nav className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-4 pb-3" aria-label="Admin">
+        {/* Fix #63: tabs wrap onto as many rows as needed instead of
+            hiding off the side behind a horizontal scroll with no
+            hint — every tab is visible at once, mobile and laptop.
+            Button size/labels/order unchanged. */}
+        <nav className="mx-auto flex max-w-6xl flex-wrap gap-1.5 px-4 pb-3" aria-label="Admin">
           {ADMIN_TABS.map((t) => (
             <button
               key={t.id}
@@ -445,6 +507,7 @@ export function Admin() {
         {tab === "redeem" && <RedeemCodesTab token={token} />}
         {tab === "proof" && <ProofRewardsTab token={token} />}
         {tab === "face" && <FaceVerificationTab token={token} />}
+        {tab === "audit-log" && <AuditLogTab token={token} />}
 
         <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
           <button
@@ -465,9 +528,31 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Security question second step (fix #45): the server returns the
+  // question only after a correct password; then the owner answers
+  // it (or uses the one-time recovery code) to finish signing in.
+  const [question, setQuestion] = useState<string | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
   const login = useMutation({
-    mutationFn: async () => api.adminLogin({ username: username.trim(), password }),
-    onSuccess: (r) => onLogin(r.token),
+    mutationFn: async () =>
+      api.adminLogin({
+        username: username.trim(),
+        password,
+        ...(question
+          ? useRecovery
+            ? { recoveryCode: answer }
+            : { securityAnswer: answer }
+          : {}),
+      }),
+    onSuccess: (r) => {
+      if (r.token) onLogin(r.token);
+      else if (r.securityQuestion) {
+        setQuestion(r.securityQuestion);
+        setAnswer("");
+        setUseRecovery(false);
+      }
+    },
     onError: (e) => setError(e.message),
   });
   return (
@@ -483,33 +568,67 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         <Wordmark />
         <p className="mt-4 font-display text-xl font-semibold">Owner sign in</p>
         <p className="mt-1 text-sm text-[var(--dim)]">This panel is not linked anywhere on the site.</p>
-        <div className="mt-5">
-          <label htmlFor="adm-user" className="text-sm font-normal">
-            Username
-          </label>
-          <input
-            id="adm-user"
-            {...FIELDS.adminLogin.username}
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
-          />
-        </div>
-        <div className="mt-3">
-          <label htmlFor="adm-pass" className="text-sm font-normal">
-            Password
-          </label>
-          <input
-            id="adm-pass"
-            type="password"
-            {...FIELDS.adminLogin.password}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
-          />
-        </div>
+        {!question ? (
+          <>
+            <div className="mt-5">
+              <label htmlFor="adm-user" className="text-sm font-normal">
+                Username
+              </label>
+              <input
+                id="adm-user"
+                {...FIELDS.adminLogin.username}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+              />
+            </div>
+            <div className="mt-3">
+              <label htmlFor="adm-pass" className="text-sm font-normal">
+                Password
+              </label>
+              <input
+                id="adm-pass"
+                type="password"
+                {...FIELDS.adminLogin.password}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+              />
+            </div>
+          </>
+        ) : (
+          <div className="mt-5">
+            <p className="text-sm font-semibold">Security question</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">{question}</p>
+            <label htmlFor="adm-answer" className="mt-3 block text-sm font-normal">
+              {useRecovery ? "Recovery code" : "Your answer"}
+            </label>
+            <input
+              id="adm-answer"
+              type="password"
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              autoComplete="off"
+              autoFocus
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+            />
+            <button
+              type="button"
+              onClick={() => { setUseRecovery(!useRecovery); setAnswer(""); setError(null); }}
+              className="mt-2 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]"
+            >
+              {useRecovery ? "Use the answer instead" : "Forgot the answer? Use recovery code"}
+            </button>
+            {useRecovery && (
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                The recovery code works once and turns the security
+                question off — set a new one from Admin → Settings.
+              </p>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
             {error}
@@ -517,17 +636,211 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         )}
         <button
           type="submit"
-          disabled={login.isPending}
+          disabled={login.isPending || (!!question && answer.trim() === "")}
           className="mt-5 w-full rounded-full bg-[var(--brand)] px-5 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
-          {login.isPending ? "Signing in…" : "Sign in"}
+          {login.isPending ? "Signing in…" : question ? "Verify & sign in" : "Sign in"}
         </button>
+        {question && (
+          <button
+            type="button"
+            onClick={() => { setQuestion(null); setAnswer(""); setUseRecovery(false); setError(null); }}
+            className="mt-3 w-full text-center text-sm font-medium text-[var(--dim)]"
+          >
+            Back
+          </button>
+        )}
       </form>
     </div>
   );
 }
 
 // --------------------------------------------------------------- overview
+
+// Full backup + restore (fix #12): backup ZIP carries the database
+// AND every photo; restore uploads are checked and staged server-side
+// and apply on the next restart, keeping current data as safety copy.
+function BackupSection({ token }: { token: string }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const restore = async () => {
+    if (!file || busy) return;
+    if (!window.confirm("Restore this backup? It applies after one restart/redeploy. The current data is kept as a safety copy."))
+      return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/admin-restore", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: file,
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { message?: string; error?: { message?: string } }
+        | null;
+      setMessage(
+        res.ok
+          ? (data?.message ?? "Backup ready. Restart/redeploy once to apply it.")
+          : (data?.error?.message ?? "Restore failed. Nothing was changed."),
+      );
+    } catch {
+      setMessage("Restore failed. Nothing was changed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Database backup">
+      <h2 className="font-display text-lg font-semibold">Database backup</h2>
+      <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+        Download one ZIP with the whole TapOne database and every uploaded
+        photo — profile, face verification, help and proof pictures. Keep it
+        somewhere safe and private; if the site ever breaks, this file brings
+        everything back.
+      </p>
+      <a
+        href={`/admin-backup?t=${encodeURIComponent(token)}`}
+        download
+        className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+      >
+        Download backup
+      </a>
+      <div className="mt-5 border-t border-[var(--border)] pt-4">
+        <p className="text-sm leading-relaxed text-[var(--dim)]">
+          Restore a backup ZIP: it is checked first, then applies after one
+          restart/redeploy. The current data is kept as a safety copy.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <input
+            type="file"
+            accept=".zip,application/zip"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="max-w-full text-sm"
+          />
+          <button
+            type="button"
+            disabled={!file || busy}
+            onClick={restore}
+            className="rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+          >
+            {busy ? "Checking…" : "Restore backup"}
+          </button>
+        </div>
+        {message ? <p className="mt-3 text-sm">{message}</p> : null}
+      </div>
+    </section>
+  );
+}
+
+
+// Admin audit log (fix #40, owner order 2026-12-16): every change
+// made from this panel is recorded on the server — what changed,
+// the Admin username, the IP and the time. Search + pagination
+// (50 per page, newest first), same style as the other Admin
+// lists. Secrets are never stored, so nothing here can leak one.
+type AuditLogRow = {
+  id: number;
+  action: string;
+  summary: string;
+  detail: string;
+  adminUsername: string;
+  ip: string | null;
+  createdAt: string;
+};
+
+function AuditLogTab({ token }: { token: string }) {
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const list = useQuery({
+    queryKey: ["admin-audit-log", token, page, search],
+    queryFn: async (): Promise<{ rows: AuditLogRow[]; total: number }> => {
+      const res = await fetch("/admin-audit-log", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ adminToken: token, page, search }),
+      });
+      if (!res.ok) throw new Error("Could not load the audit log. Sign in again.");
+      const json = (await res.json()) as {
+        data: { rows: AuditLogRow[]; total: number };
+      };
+      return json.data;
+    },
+    retry: false,
+  });
+  const rows = list.data?.rows ?? [];
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-bold">Audit Log</h1>
+      <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+        Every change made from this Admin panel is recorded here — what
+        changed, who did it, and when. Passwords and secret keys are never
+        stored in this log.
+      </p>
+      <input
+        aria-label="Search audit log"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setPage(0);
+        }}
+        placeholder="Search change, user, IP…"
+        className={`${ADMIN_SEARCH_CLS} mt-4`}
+      />
+      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+        <h2 className="font-display text-lg font-semibold">All Admin changes</h2>
+        {list.isPending ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+        ) : list.isError ? (
+          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+            {list.error.message}
+          </p>
+        ) : rows.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">
+            {search
+              ? "No changes match this search."
+              : "No Admin changes recorded yet. Changes you make from now on will appear here."}
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {rows.map((r) => (
+              <li
+                key={r.id}
+                className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]"
+              >
+                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="min-w-0 flex-1 text-sm font-semibold">
+                    {r.summary}
+                  </span>
+                  <span className="text-xs text-[var(--dim)]">
+                    {fmtDateTime(r.createdAt)}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-xs text-[var(--dim)]">
+                  By {r.adminUsername || "Admin"}
+                  {r.ip ? ` · IP ${r.ip}` : ""} · {r.action}
+                </span>
+                {r.detail && r.detail !== "{}" && (
+                  <span className="mt-1 block break-all font-mono text-[11px] leading-relaxed text-[var(--dim)]">
+                    {r.detail}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {rows.length > 0 && (
+          <AdminPager
+            page={page}
+            total={list.data?.total ?? 0}
+            shown={rows.length}
+            onPage={setPage}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
 
 function Overview({
   token,
@@ -579,21 +892,7 @@ function Overview({
             ))}
           </div>
 
-          <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Database backup">
-            <h2 className="font-display text-lg font-semibold">Database backup</h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-              Download a copy of the whole TapOne database — every user,
-              balance and withdrawal — in one file. Keep it somewhere safe;
-              if the site ever breaks, this file brings the data back.
-            </p>
-            <a
-              href={`/admin-backup?t=${encodeURIComponent(token)}`}
-              download
-              className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-            >
-              Download backup
-            </a>
-          </section>
+          <BackupSection token={token} />
 
           <DailyContestOverview token={token} />
 
@@ -850,6 +1149,7 @@ const MESSAGE_TEMPLATES = [
 function UsersTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [adjustFor, setAdjustFor] = useState<number | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustNote, setAdjustNote] = useState("");
@@ -862,12 +1162,36 @@ function UsersTab({ token }: { token: string }) {
   const [messageFor, setMessageFor] = useState<number | null>(null);
   const [messageText, setMessageText] = useState("");
   const [messageTemplate, setMessageTemplate] = useState("");
+  // "Reset login" (owner fix #48): set a new email + password on the
+  // same account for a user who lost their Google/email access, then
+  // hand the setup to the user. Two steps — form, then confirm —
+  // and a success box with the setup to copy. The password lives in
+  // state only until the box is closed.
+  const [resetFor, setResetFor] = useState<number | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetShowPassword, setResetShowPassword] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState(false);
+  const [resetDone, setResetDone] = useState<{
+    userId: number;
+    name: string;
+    email: string;
+    password: string;
+    sessionsRevoked: number;
+  } | null>(null);
+  const [resetCopied, setResetCopied] = useState<"idle" | "ok" | "fail">("idle");
   const [rowError, setRowError] = useState<string | null>(null);
   const [rowOk, setRowOk] = useState<string | null>(null);
 
   const users = useQuery({
-    queryKey: ["admin-users", token],
-    queryFn: () => api.adminListUsers({ adminToken: token, limit: 200 }),
+    queryKey: ["admin-users", token, page, search],
+    queryFn: () =>
+      api.adminListUsers({
+        adminToken: token,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+        search,
+      }),
   });
 
   const refresh = () => {
@@ -1013,6 +1337,47 @@ function UsersTab({ token }: { token: string }) {
     onError: (e) => setRowError(e.message),
   });
 
+  const resetLogin = useMutation({
+    mutationFn: async (input: { userId: number }) =>
+      api.adminResetUserLogin({
+        adminToken: token,
+        userId: input.userId,
+        newEmail: resetEmail.trim(),
+        newPassword: resetPassword,
+      }),
+    onSuccess: (d, input) => {
+      const name =
+        users.data?.users.find((x) => x.id === input.userId)?.name ??
+        "that user";
+      setResetDone({
+        userId: input.userId,
+        name,
+        email: d.email,
+        password: resetPassword,
+        sessionsRevoked: d.sessionsRevoked,
+      });
+      setResetCopied("idle");
+      setResetConfirm(false);
+      setRowOk(
+        `Login reset for ${name} — give them the email + password below. Their old login is signed out everywhere.`,
+      );
+      refresh();
+    },
+    onError: (e) => {
+      setResetConfirm(false);
+      setRowError(e.message);
+    },
+  });
+
+  const generateResetPassword = () => {
+    const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    const tail = [...bytes].map((b) => chars[b % chars.length]).join("");
+    setResetPassword(`TapOne-${tail}`);
+    setResetShowPassword(true);
+  };
+
   // "Recheck VPN flags" (owner orders 2026-12-11 + 2026-12-13):
   // rechecks old users with the new VPN detection so a premium VPN
   // the old check missed now shows in Admin. Small batch per click;
@@ -1029,15 +1394,7 @@ function UsersTab({ token }: { token: string }) {
     onError: (e) => setRowError(e.message),
   });
 
-  const filtered = (users.data?.users ?? []).filter((u) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      u.name.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      u.userCode.toLowerCase().includes(q)
-    );
-  });
+  const filtered = users.data?.users ?? [];
 
   return (
     <div>
@@ -1059,9 +1416,12 @@ function UsersTab({ token }: { token: string }) {
           <input
             aria-label="Search users"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
             placeholder="Search username, email or ID…"
-            className="w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+            className={ADMIN_SEARCH_CLS}
           />
         </div>
       </div>
@@ -1075,9 +1435,12 @@ function UsersTab({ token }: { token: string }) {
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : filtered.length === 0 ? (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No users yet. Accounts appear here the moment someone signs in.
+          {search
+            ? "No users match this search."
+            : "No users yet. Accounts appear here the moment someone signs in."}
         </p>
       ) : (
+        <>
         <ul className="mt-4 space-y-3">
           {filtered.map((u) => (
             <li key={u.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -1185,6 +1548,29 @@ function UsersTab({ token }: { token: string }) {
                   className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.mail("h-4 w-4")} Message
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRowError(null);
+                    setRowOk(null);
+                    if (resetFor === u.id) {
+                      setResetFor(null);
+                      setResetPassword("");
+                      setResetConfirm(false);
+                      setResetDone(null);
+                    } else {
+                      setResetFor(u.id);
+                      setResetEmail(u.email);
+                      setResetPassword("");
+                      setResetShowPassword(false);
+                      setResetConfirm(false);
+                      setResetDone(null);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
+                >
+                  {Icons.mail("h-4 w-4")} Reset login
                 </button>
               </div>
               {countryFor === u.id && (
@@ -1367,9 +1753,200 @@ function UsersTab({ token }: { token: string }) {
                   </div>
                 </div>
               )}
+              {resetFor === u.id && resetDone?.userId !== u.id && !resetConfirm && (
+                <form
+                  className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setRowError(null);
+                    setRowOk(null);
+                    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail.trim())) {
+                      setRowError("Enter a valid email address.");
+                      return;
+                    }
+                    if (resetPassword.length < 8) {
+                      setRowError("New password must be at least 8 characters.");
+                      return;
+                    }
+                    setResetConfirm(true);
+                  }}
+                >
+                  <p className="text-xs font-normal text-[var(--dim)]">
+                    For a user who lost their Google account or email: set a
+                    new email + password on this same account ({u.name},{" "}
+                    {u.userCode}) and give it to them. Balance, history and
+                    everything else stay the same. They will sign in with
+                    email + password.
+                  </p>
+                  <label className="flex flex-col gap-1 text-xs font-normal text-[var(--dim)]">
+                    New email (keep the same email to only change the password)
+                    <input
+                      aria-label="New login email"
+                      type="email"
+                      autoComplete="off"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder="new-email@example.com"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal text-[var(--text)] outline-none focus:border-[var(--brand)]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-normal text-[var(--dim)]">
+                    New password (at least 8 characters)
+                    <span className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        aria-label="New login password"
+                        type={resetShowPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        value={resetPassword}
+                        onChange={(e) => setResetPassword(e.target.value)}
+                        placeholder="New password"
+                        className="min-w-0 w-full flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal text-[var(--text)] outline-none focus:border-[var(--brand)]"
+                      />
+                      <span className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setResetShowPassword(!resetShowPassword)}
+                          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold"
+                        >
+                          {resetShowPassword ? "Hide" : "Show"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={generateResetPassword}
+                          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold"
+                        >
+                          Generate
+                        </button>
+                      </span>
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white"
+                    >
+                      Reset login…
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetFor(null);
+                        setResetPassword("");
+                      }}
+                      className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+              {resetFor === u.id && resetDone?.userId !== u.id && resetConfirm && (
+                <div
+                  role="alertdialog"
+                  aria-label="Confirm login reset"
+                  className="mt-3 flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3 ring-1 ring-amber-500/40"
+                >
+                  <p className="text-sm font-semibold">
+                    Reset login for {u.name} ({u.userCode})?
+                  </p>
+                  <p className="break-all text-sm">
+                    Old email: {u.email}
+                    <br />
+                    New email: {resetEmail.trim().toLowerCase()}
+                  </p>
+                  <p className="text-xs font-normal text-[var(--dim)]">
+                    The old password stops working and this user is signed
+                    out everywhere at once.
+                    {resetEmail.trim().toLowerCase() !== u.email
+                      ? " The old email / Google account will no longer open this account."
+                      : ""}{" "}
+                    Balance and history do not change. Give the new email +
+                    password to the user yourself.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={resetLogin.isPending}
+                      onClick={() => {
+                        setRowError(null);
+                        setRowOk(null);
+                        resetLogin.mutate({ userId: u.id });
+                      }}
+                      className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      {resetLogin.isPending
+                        ? "Resetting…"
+                        : "Yes, reset this login"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resetLogin.isPending}
+                      onClick={() => setResetConfirm(false)}
+                      className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
+                    >
+                      Back
+                    </button>
+                  </div>
+                </div>
+              )}
+              {resetFor === u.id && resetDone?.userId === u.id && (
+                <div className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3">
+                  <p className="text-sm font-semibold">
+                    New login for {resetDone.name} — give this to the user:
+                  </p>
+                  <p className="break-all rounded-lg bg-[var(--surface)] px-3 py-2 font-mono text-sm">
+                    Email: {resetDone.email}
+                    <br />
+                    Password: {resetDone.password}
+                  </p>
+                  <p className="text-xs font-normal text-[var(--dim)]">
+                    Signed out {resetDone.sessionsRevoked} old session
+                    {resetDone.sessionsRevoked === 1 ? "" : "s"}. Tell the
+                    user to sign in with email + password, then change the
+                    password themselves. This setup is shown only here —
+                    close it when you have given it.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void copyTextToClipboard(
+                          `TapOne login\nEmail: ${resetDone.email}\nPassword: ${resetDone.password}`,
+                        ).then((ok) => setResetCopied(ok ? "ok" : "fail"));
+                      }}
+                      className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white"
+                    >
+                      {resetCopied === "ok"
+                        ? "Copied"
+                        : resetCopied === "fail"
+                          ? "Copy failed"
+                          : "Copy setup"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetFor(null);
+                        setResetDone(null);
+                        setResetPassword("");
+                        setResetCopied("idle");
+                      }}
+                      className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
             </li>
           ))}
         </ul>
+        <AdminPager
+          page={page}
+          total={users.data?.total ?? 0}
+          shown={filtered.length}
+          onPage={setPage}
+        />
+        </>
       )}
     </div>
   );
@@ -1893,13 +2470,22 @@ function ManualAdjustPanel({
 
 function WithdrawalsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<"pending" | "approved" | "rejected" | "all">("pending");
+  const [status, setStatus] = useState<"pending" | "approved" | "rejected" | "awaiting_verification" | "all">("pending");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const list = useQuery({
-    queryKey: ["admin-withdrawals", token, status],
-    queryFn: () => api.adminListWithdrawals({ adminToken: token, status, limit: 100 }),
+    queryKey: ["admin-withdrawals", token, status, page, search],
+    queryFn: () =>
+      api.adminListWithdrawals({
+        adminToken: token,
+        status,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+        search,
+      }),
   });
 
   const decide = useMutation({
@@ -1925,20 +2511,39 @@ function WithdrawalsTab({ token }: { token: string }) {
         returns the amount to their balance.
       </p>
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Status filter">
-        {(["pending", "approved", "rejected", "all"] as const).map((s) => (
+        {([
+          ["pending", "Pending"],
+          ["awaiting_verification", "Awaiting verification"],
+          ["approved", "Approved"],
+          ["rejected", "Rejected"],
+          ["all", "All"],
+        ] as const).map(([s, label]) => (
           <button
             key={s}
             type="button"
             role="tab"
             aria-selected={status === s}
-            onClick={() => setStatus(s)}
-            className={`rounded-full px-4 py-2 text-sm font-semibold capitalize ring-1 transition ${
+            onClick={() => {
+              setStatus(s);
+              setPage(0);
+            }}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 transition ${
               status === s ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface)] ring-[var(--border)]"
             }`}
           >
-            {s}
+            {label}
           </button>
         ))}
+        <input
+          aria-label="Search withdrawals"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(0);
+          }}
+          placeholder="Search name, email, ID or method…"
+          className={ADMIN_SEARCH_CLS}
+        />
       </div>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -1946,6 +2551,7 @@ function WithdrawalsTab({ token }: { token: string }) {
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && list.data.withdrawals.length > 0 ? (
+        <>
         <ul className="mt-4 space-y-3">
           {list.data.withdrawals.map((w) => (
             <li key={w.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -1962,14 +2568,14 @@ function WithdrawalsTab({ token }: { token: string }) {
                 </div>
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    w.status === "pending"
+                    w.status === "pending" || w.status === "awaiting_verification"
                       ? "bg-[var(--gold)]/15 text-[#9a6200] dark:text-[var(--gold)]"
                       : w.status === "approved"
                         ? "bg-[var(--brand)]/15 text-[#f77419] dark:text-[var(--brand)]"
                         : "bg-red-500/10 text-red-600 dark:text-red-400"
                   }`}
                 >
-                  {w.status.toUpperCase()}
+                  {w.status === "awaiting_verification" ? "AWAITING VERIFICATION" : w.status.toUpperCase()}
                 </span>
               </div>
               <dl className="mt-3 grid gap-1.5 rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm sm:grid-cols-2">
@@ -2019,9 +2625,18 @@ function WithdrawalsTab({ token }: { token: string }) {
             </li>
           ))}
         </ul>
+        <AdminPager
+          page={page}
+          total={list.data.total}
+          shown={list.data.withdrawals.length}
+          onPage={setPage}
+        />
+        </>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No {status === "all" ? "" : status} withdrawals.
+          {search
+            ? "No withdrawals match this search."
+            : `No ${status === "all" ? "" : status === "awaiting_verification" ? "awaiting verification " : `${status} `}withdrawals.`}
         </p>
       )}
     </div>
@@ -3747,9 +4362,15 @@ function LiveChatTab({ token }: { token: string }) {
 
 function ClickAdsAdminTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(0);
   const q = useQuery({
-    queryKey: ["admin-click-ads", token],
-    queryFn: () => api.adminListClickAds({ adminToken: token }),
+    queryKey: ["admin-click-ads", token, page],
+    queryFn: () =>
+      api.adminListClickAds({
+        adminToken: token,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+      }),
   });
   const totals = q.data?.totals;
   const [verifyCode, setVerifyCode] = useState<string | null>(null);
@@ -3815,7 +4436,7 @@ function ClickAdsAdminTab({ token }: { token: string }) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="font-display font-semibold">
-                    <span className="text-[var(--dim)]">#{i + 1}</span> {u.name}
+                    <span className="text-[var(--dim)]">#{page * ADMIN_PAGE_SIZE + i + 1}</span> {u.name}
                   </p>
                   <p className="break-all text-sm text-[var(--dim)]">{u.email}</p>
                 </div>
@@ -3838,6 +4459,9 @@ function ClickAdsAdminTab({ token }: { token: string }) {
           No completed clicks yet — users appear here once they
           complete a click in Click Ads.
         </p>
+      )}
+      {q.data && q.data.total > 0 && (
+        <AdminPager page={page} total={q.data.total} shown={q.data.rows.length} onPage={setPage} />
       )}
     </div>
   );
@@ -4168,16 +4792,112 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
 
 type AnnouncementKind = "announcement" | "event";
 
+// Ready announcement options (owner order 2026-12-16): pick one and
+// the title/message fill in ready-made — the owner can edit every
+// word and the days before posting. "Custom" starts blank.
+const ANNOUNCEMENT_TEMPLATES = [
+  {
+    id: "withdrawal-late",
+    label: "⏳ Withdrawal late",
+    title: "Withdrawal update",
+    body: "Withdrawals may take a little longer than usual. Your money is safe and we will process every withdrawal as soon as possible. Thank you for your patience.",
+    days: "7",
+  },
+  {
+    id: "maintenance",
+    label: "🛠️ Maintenance",
+    title: "Scheduled maintenance",
+    body: "TapOne may be unavailable for a short time while we improve the website. Please try again later. Thank you for your patience.",
+    days: "3",
+  },
+  {
+    id: "new-offerwall",
+    label: "🎉 New offerwall",
+    title: "New offerwall added",
+    body: "A new offerwall is now available on TapOne. Open Earn to see new surveys, offers and games and start earning.",
+    days: "14",
+  },
+  { id: "custom", label: "✍️ Custom", title: "", body: "", days: "" },
+] as const;
+
+function parseExpiryDays(value: string): number | null | "invalid" {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const days = Number(trimmed);
+  if (!Number.isInteger(days) || days < 1 || days > 365) return "invalid";
+  return days;
+}
+
+function ExpiryDaysPicker({
+  value,
+  onChange,
+  id,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  id: string;
+}) {
+  return (
+    <div className="mt-3">
+      <label htmlFor={id} className="text-sm font-normal">
+        Show for how many days? <span className="text-[var(--dim)]">(optional — empty = forever)</span>
+      </label>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        {([
+          ["", "No expiry"],
+          ["1", "1 day"],
+          ["3", "3 days"],
+          ["7", "7 days"],
+          ["14", "14 days"],
+          ["30", "30 days"],
+        ] as const).map(([days, label]) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => onChange(days)}
+            aria-pressed={value === days}
+            className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ring-1 ${
+              value === days
+                ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
+                : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <input
+          id={id}
+          type="number"
+          min={1}
+          max={365}
+          inputMode="numeric"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Days"
+          aria-label="Expiry days"
+          className="w-24 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 outline-none focus:border-[var(--brand)]"
+        />
+      </div>
+      <p className="mt-1.5 text-xs text-[var(--dim)]">
+        After these days it leaves every user&apos;s notification bell by itself.
+      </p>
+    </div>
+  );
+}
+
 function AnnouncementsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const [kind, setKind] = useState<AnnouncementKind>("announcement");
+  const [templateId, setTemplateId] = useState<string>("custom");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [days, setDays] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editKind, setEditKind] = useState<AnnouncementKind>("announcement");
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
+  const [editDays, setEditDays] = useState("");
 
   const list = useQuery({
     queryKey: ["admin-announcements", token],
@@ -4195,10 +4915,13 @@ function AnnouncementsTab({ token }: { token: string }) {
         kind,
         title: title.trim(),
         body: body.trim(),
+        expiresInDays: parseExpiryDays(days) as number | null,
       }),
     onSuccess: () => {
+      setTemplateId("custom");
       setTitle("");
       setBody("");
+      setDays("");
       invalidate();
     },
     onError: (e) => setError(e.message),
@@ -4212,6 +4935,7 @@ function AnnouncementsTab({ token }: { token: string }) {
         kind: editKind,
         title: editTitle.trim(),
         body: editBody.trim(),
+        expiresInDays: parseExpiryDays(editDays) as number | null,
       }),
     onSuccess: () => {
       setEditingId(null);
@@ -4243,10 +4967,39 @@ function AnnouncementsTab({ token }: { token: string }) {
             setError("Write a title and a message first.");
             return;
           }
+          if (parseExpiryDays(days) === "invalid") {
+            setError("Days must be a whole number from 1 to 365, or empty for no expiry.");
+            return;
+          }
           create.mutate();
         }}
       >
         <p className="font-display text-base font-semibold">📣 Post to all users</p>
+        <p className="mt-3 text-sm font-normal">Ready options — pick one, then edit if you want</p>
+        <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Ready options">
+          {ANNOUNCEMENT_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => {
+                setTemplateId(tpl.id);
+                setKind("announcement");
+                setTitle(tpl.title);
+                setBody(tpl.body);
+                setDays(tpl.days);
+                setError(null);
+              }}
+              aria-pressed={templateId === tpl.id}
+              className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
+                templateId === tpl.id
+                  ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
+                  : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
+              }`}
+            >
+              {tpl.label}
+            </button>
+          ))}
+        </div>
         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type">
           {(["announcement", "event"] as const).map((k) => (
             <button
@@ -4291,6 +5044,7 @@ function AnnouncementsTab({ token }: { token: string }) {
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
         </div>
+        <ExpiryDaysPicker id="ann-days" value={days} onChange={setDays} />
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
         )}
@@ -4316,6 +5070,10 @@ function AnnouncementsTab({ token }: { token: string }) {
                     setError(null);
                     if (!editTitle.trim() || !editBody.trim()) {
                       setError("Write a title and a message first.");
+                      return;
+                    }
+                    if (parseExpiryDays(editDays) === "invalid") {
+                      setError("Days must be a whole number from 1 to 365, or empty for no expiry.");
                       return;
                     }
                     update.mutate(a.id);
@@ -4353,6 +5111,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                     rows={3}
                     className="mt-2 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
                   />
+                  <ExpiryDaysPicker id={`ann-edit-days-${a.id}`} value={editDays} onChange={setEditDays} />
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="submit"
@@ -4390,6 +5149,11 @@ function AnnouncementsTab({ token }: { token: string }) {
                       <p className="mt-1.5 text-xs text-[var(--dim)]">
                         Posted {fmtDateTime(a.createdAt)}
                         {a.updatedAt !== a.createdAt && ` · edited ${fmtDateTime(a.updatedAt)}`}
+                        {a.expiresAt
+                          ? new Date(a.expiresAt).getTime() <= Date.now()
+                            ? ` · expired ${fmtDateTime(a.expiresAt)}`
+                            : ` · expires ${fmtDateTime(a.expiresAt)}`
+                          : " · no expiry"}
                       </p>
                     </div>
                     <span className="flex shrink-0 gap-2">
@@ -4400,6 +5164,19 @@ function AnnouncementsTab({ token }: { token: string }) {
                           setEditKind(a.kind === "event" ? "event" : "announcement");
                           setEditTitle(a.title);
                           setEditBody(a.body);
+                          setEditDays(
+                            a.expiresAt && new Date(a.expiresAt).getTime() > Date.now()
+                              ? String(
+                                  Math.max(
+                                    1,
+                                    Math.ceil(
+                                      (new Date(a.expiresAt).getTime() - Date.now()) /
+                                        (24 * 60 * 60 * 1000),
+                                    ),
+                                  ),
+                                )
+                              : "",
+                          );
                         }}
                         className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                       >
@@ -4477,9 +5254,77 @@ function partnerCallbackUrl(origin: string, p: {
 
 function PostbacksTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  // Manual credit / reverse (#44): one open panel at a time, always
+  // a confirm step before money moves.
+  const [openPanel, setOpenPanel] = useState<{
+    id: number;
+    mode: "credit" | "reverse";
+    step: "form" | "confirm";
+  } | null>(null);
+  const [creditUserRef, setCreditUserRef] = useState("");
+  const [creditAmount, setCreditAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const closePanel = () => {
+    setOpenPanel(null);
+    setCreditUserRef("");
+    setCreditAmount("");
+    setReason("");
+  };
+  const refreshPostbacks = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-postbacks", token] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+  };
+  const manualCredit = useMutation({
+    mutationFn: async (postbackId: number) =>
+      api.adminManualCreditPostback({
+        adminToken: token,
+        postbackId,
+        userRef: creditUserRef.trim(),
+        amountCents: Math.round(Number.parseFloat(creditAmount) * 100),
+        reason: reason.trim(),
+      }),
+    onSuccess: (r) => {
+      setError("");
+      setNotice(
+        `Credited ${fmt(r.creditedCents)} to ${r.userName} (${r.userCode}). New balance ${fmt(r.balanceCents)}.`,
+      );
+      closePanel();
+      refreshPostbacks();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Manual credit failed."),
+  });
+  const reversePostback = useMutation({
+    mutationFn: async (postbackId: number) =>
+      api.adminReversePostback({
+        adminToken: token,
+        postbackId,
+        reason: reason.trim(),
+      }),
+    onSuccess: (r) => {
+      setError("");
+      setNotice(
+        r.shortfallCents > 0
+          ? `Reversed: took back ${fmt(r.deductedCents)} of ${fmt(r.creditedCents)} from ${r.userCode ?? "the user"} — the rest was already withdrawn, balance is now ${fmt(r.balanceCents)}.`
+          : `Reversed: took back ${fmt(r.deductedCents)} from ${r.userCode ?? "the user"}. New balance ${fmt(r.balanceCents)}.`,
+      );
+      closePanel();
+      refreshPostbacks();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Reverse failed."),
+  });
   const list = useQuery({
-    queryKey: ["admin-postbacks", token],
-    queryFn: () => api.adminListPostbacks({ adminToken: token, limit: 100 }),
+    queryKey: ["admin-postbacks", token, page, search],
+    queryFn: () =>
+      api.adminListPostbacks({
+        adminToken: token,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+        search,
+      }),
   });
 
   // Admin section badges (owner order 2026-12-02): opening this
@@ -4503,36 +5348,231 @@ function PostbacksTab({ token }: { token: string }) {
     <div>
       <h1 className="font-display text-2xl font-bold">Postbacks</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Every conversion partners send, credited to the user.
+        Every conversion partners send, credited to the user. A postback that
+        matched no user can be credited manually; a credited one can be
+        reversed if the money went by mistake.
       </p>
+      {notice && (
+        <p className="mt-3 rounded-2xl bg-[#fff3e5] px-4 py-3 text-sm font-semibold text-[#9a4a00] ring-1 ring-[#ffd9b3] dark:bg-[var(--surface)] dark:text-[var(--gold)]">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p className="mt-3 rounded-2xl bg-[#fff3e5] px-4 py-3 text-sm font-semibold text-[#b3261e] ring-1 ring-[#ffd9b3] dark:bg-[var(--surface)]">
+          {error}
+        </p>
+      )}
+      <input
+        aria-label="Search postbacks"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setPage(0);
+        }}
+        placeholder="Search network, transaction or user…"
+        className={`${ADMIN_SEARCH_CLS} mt-4`}
+      />
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && list.data.postbacks.length > 0 ? (
+        <>
         <ul className="mt-4 space-y-2.5">
-          {list.data.postbacks.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--surface)] px-4 py-3.5 ring-1 ring-[var(--border)]">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">
-                  {p.network || "Partner"} · <span className="font-mono font-normal">{p.txnId}</span>
-                </p>
-                <p className="text-xs text-[var(--dim)]">
-                  User {p.userCode ?? "unknown"} · {fmtDateTime(p.createdAt)}
-                </p>
+          {list.data.postbacks.map((p) => {
+            const panel = openPanel?.id === p.id ? openPanel : null;
+            const creditCents = Math.round(Number.parseFloat(creditAmount) * 100);
+            return (
+            <li key={p.id} className="rounded-2xl bg-[var(--surface)] px-4 py-3.5 ring-1 ring-[var(--border)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">
+                    {p.network || "Partner"} · <span className="font-mono font-normal">{p.txnId}</span>
+                  </p>
+                  <p className="text-xs text-[var(--dim)]">
+                    User {p.userCode ?? "unknown"}
+                    {p.userName ? ` (${p.userName})` : ""} · {fmtDateTime(p.createdAt)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-display text-sm font-bold">
+                    payout ${p.payout.toFixed(2)} → credited {fmt(p.creditedCents)}
+                  </p>
+                  <p className={`text-xs font-semibold ${p.status === "credited" ? "text-[#f77419] dark:text-[var(--brand)]" : "text-[#9a6200] dark:text-[var(--gold)]"}`}>
+                    {p.status === "unknown_user" ? "unknown user — not credited" : p.status}
+                  </p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="font-display text-sm font-bold">
-                  payout ${p.payout.toFixed(2)} → credited {fmt(p.creditedCents)}
-                </p>
-                <p className={`text-xs font-semibold ${p.status === "credited" ? "text-[#f77419] dark:text-[var(--brand)]" : "text-[#9a6200] dark:text-[var(--gold)]"}`}>
-                  {p.status}
-                </p>
-              </div>
+              {(p.status === "unknown_user" || p.status === "credited") && !panel && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {p.status === "unknown_user" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotice("");
+                        setError("");
+                        setCreditAmount((p.suggestedCents / 100).toFixed(2));
+                        setOpenPanel({ id: p.id, mode: "credit", step: "form" });
+                      }}
+                      className="rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      Credit manually
+                    </button>
+                  )}
+                  {p.status === "credited" && p.creditedCents > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotice("");
+                        setError("");
+                        setOpenPanel({ id: p.id, mode: "reverse", step: "confirm" });
+                      }}
+                      className="rounded-full px-4 py-2 text-sm font-semibold text-[#b3261e] ring-1 ring-[#f3c2bd] disabled:opacity-60"
+                    >
+                      Reverse — take money back
+                    </button>
+                  )}
+                </div>
+              )}
+              {panel?.mode === "credit" && panel.step === "form" && (
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-[#fff8f1] p-3.5 ring-1 ring-[#ffe3c7] dark:bg-[var(--bg)]">
+                  <p className="text-sm font-semibold">Credit this postback manually</p>
+                  <input
+                    aria-label="User code, Offer Token or email"
+                    value={creditUserRef}
+                    onChange={(e) => setCreditUserRef(e.target.value)}
+                    placeholder="User code, Offer Token or email"
+                    className={ADMIN_SEARCH_CLS}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-sm text-[var(--dim)]" htmlFor={`credit-amount-${p.id}`}>
+                      Amount $
+                    </label>
+                    <input
+                      id={`credit-amount-${p.id}`}
+                      aria-label="Credit amount in dollars"
+                      inputMode="decimal"
+                      value={creditAmount}
+                      onChange={(e) => setCreditAmount(e.target.value)}
+                      className="w-28 rounded-full bg-[var(--surface)] px-3 py-2 text-sm ring-1 ring-[var(--border)]"
+                    />
+                    <span className="text-xs text-[var(--dim)]">
+                      suggested {fmt(p.suggestedCents)} (user share of payout)
+                    </span>
+                  </div>
+                  <input
+                    aria-label="Reason (optional)"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Reason (optional)"
+                    className={ADMIN_SEARCH_CLS}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!creditUserRef.trim() || !(creditCents > 0)}
+                      onClick={() => setOpenPanel({ id: p.id, mode: "credit", step: "confirm" })}
+                      className="rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      Continue
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closePanel}
+                      className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {panel?.mode === "credit" && panel.step === "confirm" && (
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-[#fff8f1] p-3.5 ring-1 ring-[#ffe3c7] dark:bg-[var(--bg)]">
+                  <p className="text-sm">
+                    Credit <strong>{fmt(creditCents)}</strong> to{" "}
+                    <strong>{creditUserRef.trim()}</strong> for this{" "}
+                    {p.network || "partner"} postback?
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={manualCredit.isPending}
+                      onClick={() => manualCredit.mutate(p.id)}
+                      className="rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      {manualCredit.isPending ? "Crediting…" : "Yes, credit"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={manualCredit.isPending}
+                      onClick={() => setOpenPanel({ id: p.id, mode: "credit", step: "form" })}
+                      className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={manualCredit.isPending}
+                      onClick={closePanel}
+                      className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {panel?.mode === "reverse" && (
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-[#fff8f1] p-3.5 ring-1 ring-[#ffe3c7] dark:bg-[var(--bg)]">
+                  <p className="text-sm">
+                    Take back <strong>{fmt(p.creditedCents)}</strong> from{" "}
+                    <strong>
+                      {p.userName ?? "this user"}
+                      {p.userCode ? ` (${p.userCode})` : ""}
+                    </strong>
+                    ? If the balance is lower, only what is left is taken —
+                    the balance never goes below $0.00.
+                  </p>
+                  <input
+                    aria-label="Reason (optional)"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Reason (optional)"
+                    className={ADMIN_SEARCH_CLS}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={reversePostback.isPending}
+                      onClick={() => reversePostback.mutate(p.id)}
+                      className="rounded-full bg-[#b3261e] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      {reversePostback.isPending ? "Reversing…" : "Yes, take it back"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reversePostback.isPending}
+                      onClick={closePanel}
+                      className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
+        <AdminPager
+          page={page}
+          total={list.data.total}
+          shown={list.data.postbacks.length}
+          onPage={setPage}
+        />
+        </>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
-          No postbacks received yet. They will appear here when a partner sends a conversion.
+          {search
+            ? "No postbacks match this search."
+            : "No postbacks received yet. They will appear here when a partner sends a conversion."}
         </p>
       )}
     </div>
@@ -5363,12 +6403,20 @@ function PartnerCallbacksTab({ token }: { token: string }) {
 // submission can be decided, so an Approve can never pay twice.
 function ProofRewardsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const list = useQuery({
-    queryKey: ["admin-proof-rewards", token],
-    queryFn: () => api.adminListProofRewards({ adminToken: token }),
+    queryKey: ["admin-proof-rewards", token, page, search],
+    queryFn: () =>
+      api.adminListProofRewards({
+        adminToken: token,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+        search,
+      }),
     refetchInterval: 5000,
   });
   const submissions = list.data?.submissions ?? [];
@@ -5404,6 +6452,16 @@ function ProofRewardsTab({ token }: { token: string }) {
         user send a new proof. An approved task never shows to that
         user again.
       </p>
+      <input
+        aria-label="Search proof rewards"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setPage(0);
+        }}
+        placeholder="Search name, email or username…"
+        className={`${ADMIN_SEARCH_CLS} mt-4`}
+      />
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
           {error}
@@ -5417,7 +6475,7 @@ function ProofRewardsTab({ token }: { token: string }) {
         </p>
       ) : submissions.length === 0 ? (
         <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
-          No proof submissions yet.
+          {search ? "No proof submissions match this search." : "No proof submissions yet."}
         </p>
       ) : (
         <section className="mt-5 space-y-3" aria-label="Proof submissions">
@@ -5498,6 +6556,14 @@ function ProofRewardsTab({ token }: { token: string }) {
           ))}
         </section>
       )}
+      {submissions.length > 0 && (
+        <AdminPager
+          page={page}
+          total={list.data?.total ?? 0}
+          shown={submissions.length}
+          onPage={setPage}
+        />
+      )}
     </div>
   );
 }
@@ -5523,9 +6589,19 @@ function FaceVerificationTab({ token }: { token: string }) {
     queryKey: ["admin-overview", token],
     queryFn: () => api.adminGetOverview({ adminToken: token }),
   });
+  const [page, setPage] = useState(0);
+  const [faceStatus, setFaceStatus] = useState<"pending" | "approved" | "rejected" | "all">("all");
+  const [faceSearch, setFaceSearch] = useState("");
   const list = useQuery({
-    queryKey: ["admin-face-verifications", token],
-    queryFn: () => api.adminListFaceVerifications({ adminToken: token }),
+    queryKey: ["admin-face-verifications", token, page, faceStatus, faceSearch],
+    queryFn: () =>
+      api.adminListFaceVerifications({
+        adminToken: token,
+        status: faceStatus,
+        search: faceSearch,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+      }),
     refetchInterval: 5000,
   });
   const items = list.data?.items ?? [];
@@ -5622,6 +6698,35 @@ function FaceVerificationTab({ token }: { token: string }) {
         </div>
       </section>
 
+      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Face verification status filter">
+        {([
+          ["all", "All"],
+          ["pending", "Pending"],
+          ["approved", "Approved"],
+          ["rejected", "Rejected"],
+        ] as const).map(([s, label]) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={faceStatus === s}
+            onClick={() => { setFaceStatus(s); setPage(0); }}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 transition ${
+              faceStatus === s ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface)] ring-[var(--border)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <input
+          aria-label="Search face verifications"
+          value={faceSearch}
+          onChange={(e) => { setFaceSearch(e.target.value); setPage(0); }}
+          placeholder="Search name or email…"
+          className={ADMIN_SEARCH_CLS}
+        />
+      </div>
+
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
@@ -5632,7 +6737,7 @@ function FaceVerificationTab({ token }: { token: string }) {
         <p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">{list.error.message}</p>
       ) : items.length === 0 ? (
         <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
-          No face verifications yet.
+          {faceSearch || faceStatus !== "all" ? "No face verifications match this filter." : "No face verifications yet."}
         </p>
       ) : (
         <section className="mt-5 space-y-3" aria-label="Face verification submissions">
@@ -5788,6 +6893,9 @@ function FaceVerificationTab({ token }: { token: string }) {
           ))}
         </section>
       )}
+      {list.data && list.data.total > 0 && (
+        <AdminPager page={page} total={list.data.total} shown={items.length} onPage={setPage} />
+      )}
     </div>
   );
 }
@@ -5807,10 +6915,18 @@ function RedeemCodesTab({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
 
   const list = useQuery({
-    queryKey: ["admin-redeem-codes", token],
-    queryFn: () => api.adminListRedeemCodes({ adminToken: token }),
+    queryKey: ["admin-redeem-codes", token, page, search],
+    queryFn: () =>
+      api.adminListRedeemCodes({
+        adminToken: token,
+        limit: ADMIN_PAGE_SIZE,
+        offset: page * ADMIN_PAGE_SIZE,
+        search,
+      }),
   });
 
   const refresh = () =>
@@ -5955,6 +7071,16 @@ function RedeemCodesTab({ token }: { token: string }) {
         </form>
       </section>
 
+      <input
+        aria-label="Search redeem codes"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setPage(0);
+        }}
+        placeholder="Search code or user…"
+        className={`${ADMIN_SEARCH_CLS} mt-4`}
+      />
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 id="redeem-codes" className="font-display text-lg font-semibold">All codes</h2>
         {list.isPending ? (
@@ -5965,7 +7091,7 @@ function RedeemCodesTab({ token }: { token: string }) {
           </p>
         ) : codes.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
-            No codes yet. Create your first one above.
+            {search ? "No codes match this search." : "No codes yet. Create your first one above."}
           </p>
         ) : (
           <ul className="mt-3 space-y-2">
@@ -6017,13 +7143,21 @@ function RedeemCodesTab({ token }: { token: string }) {
             ))}
           </ul>
         )}
+        {codes.length > 0 && (
+          <AdminPager
+            page={page}
+            total={list.data?.codesTotal ?? 0}
+            shown={codes.length}
+            onPage={setPage}
+          />
+        )}
       </section>
 
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 id="redeem-redemptions" className="font-display text-lg font-semibold">Redemptions</h2>
         {redemptions.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
-            No one has redeemed a code yet.
+            {search ? "No redemptions match this search." : "No one has redeemed a code yet."}
           </p>
         ) : (
           <ul className="mt-3 space-y-2">
@@ -6043,6 +7177,14 @@ function RedeemCodesTab({ token }: { token: string }) {
               </li>
             ))}
           </ul>
+        )}
+        {redemptions.length > 0 && (
+          <AdminPager
+            page={page}
+            total={list.data?.redemptionsTotal ?? 0}
+            shown={redemptions.length}
+            onPage={setPage}
+          />
         )}
       </section>
     </div>
@@ -6233,6 +7375,31 @@ function SettingsTab({ token }: { token: string }) {
   // order 2026-12-02): OFF by default — the line shows to nobody
   // until the owner turns it ON here.
   const [showSignupCount24h, setShowSignupCount24h] = useState(false);
+  // New signups emergency switch (owner fix #41): saves IMMEDIATELY
+  // on tap (not with the big Settings save below), so in an
+  // emergency one tap stops new accounts even if another field on
+  // this page is half-edited. Existing users keep signing in.
+  const [pendingSignupsEnabled, setPendingSignupsEnabled] = useState<boolean | null>(null);
+  const signupsEnabled = pendingSignupsEnabled ?? s?.signupsEnabled ?? true;
+  const saveSignupsToggle = useMutation({
+    mutationFn: async (next: boolean) =>
+      api.adminUpdateSettings({ adminToken: token, signupsEnabled: next }),
+    onSuccess: (_data, next) => {
+      setPendingSignupsEnabled(null);
+      setError(null);
+      setOkMsg(
+        next
+          ? "New signups are ON — new users can create accounts again."
+          : "New signups are OFF — no new account can be created. Existing users can still sign in.",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+      void queryClient.invalidateQueries({ queryKey: ["public-home"] });
+    },
+    onError: (e) => {
+      setPendingSignupsEnabled(null);
+      setError(e.message);
+    },
+  });
   // Sign-in page games carousel picks (owner order 2026-12-02): the 7
   // games the sign-in page shows to everyone. The picker lists
   // Playtime games from every country (Android + iOS); the price on
@@ -6287,6 +7454,15 @@ function SettingsTab({ token }: { token: string }) {
   >([]);
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  // Security question (fix #45): set/change/remove from here; the
+  // answer is never read back (hashed on the server), and setting
+  // it shows a one-time recovery code exactly once.
+  const [securityQuestion, setSecurityQuestion] = useState("");
+  const [securityAnswer, setSecurityAnswer] = useState("");
+  const [securityCurrentPassword, setSecurityCurrentPassword] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [securityMsg, setSecurityMsg] = useState<string | null>(null);
+  const [securityError, setSecurityError] = useState<string | null>(null);
   const [loginMsg, setLoginMsg] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -6313,6 +7489,7 @@ function SettingsTab({ token }: { token: string }) {
       setAffiliateFirstWithdrawalPct(String(s.affiliateEarningPct));
       setAffiliateLifetimePct(String(s.affiliateSpendingPct));
       setAdminUsername(s.adminUsername);
+      setSecurityQuestion(s.adminSecurityQuestion ?? "");
       setCheckinGoal((s.checkinGoalCents / 100).toFixed(2));
       setCheckinDays(s.checkinRewardsCents.map((c) => (c / 100).toFixed(2)));
       setCentsPerLevel((s.levelCentsPerLevel / 100).toFixed(2));
@@ -6514,6 +7691,63 @@ function SettingsTab({ token }: { token: string }) {
     },
   });
 
+  // Security question set/change/remove (fix #45): dedicated
+  // actions, current password re-asked on the server. Setting it
+  // returns the one-time recovery code, shown here exactly once.
+  const saveSecurityQuestion = useMutation({
+    mutationFn: async () => {
+      if (securityQuestion.trim().length < 5)
+        throw new Error("Write your security question first (at least 5 characters).");
+      if (securityAnswer.trim().length < 4)
+        throw new Error("The answer must be at least 4 characters.");
+      if (!securityCurrentPassword)
+        throw new Error("Type your current admin password to save the security question.");
+      return api.adminSetSecurityQuestion({
+        adminToken: token,
+        currentPassword: securityCurrentPassword,
+        question: securityQuestion.trim(),
+        answer: securityAnswer,
+      });
+    },
+    onSuccess: (r) => {
+      setSecurityError(null);
+      setRecoveryCode(r.recoveryCode);
+      setSecurityMsg(
+        "Security question saved. Next sign-in asks it after your password. Save the recovery code below somewhere safe — it is shown only once.",
+      );
+      setSecurityAnswer("");
+      setSecurityCurrentPassword("");
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+    },
+    onError: (e) => {
+      setSecurityMsg(null);
+      setSecurityError(e.message);
+    },
+  });
+  const removeSecurityQuestion = useMutation({
+    mutationFn: async () => {
+      if (!securityCurrentPassword)
+        throw new Error("Type your current admin password to remove the security question.");
+      return api.adminRemoveSecurityQuestion({
+        adminToken: token,
+        currentPassword: securityCurrentPassword,
+      });
+    },
+    onSuccess: () => {
+      setSecurityError(null);
+      setRecoveryCode(null);
+      setSecurityQuestion("");
+      setSecurityAnswer("");
+      setSecurityCurrentPassword("");
+      setSecurityMsg("Security question removed. Sign-in is username + password only again.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
+    },
+    onError: (e) => {
+      setSecurityMsg(null);
+      setSecurityError(e.message);
+    },
+  });
+
   const fieldCls =
     "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
 
@@ -6530,6 +7764,9 @@ function SettingsTab({ token }: { token: string }) {
       )}
       <div className="mt-5">
         <RouteWordsCard token={token} />
+      </div>
+      <div className="mt-5">
+        <HealthLinkCard token={token} />
       </div>
       <form
         className="mt-5 space-y-6"
@@ -6823,6 +8060,43 @@ function SettingsTab({ token }: { token: string }) {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
+
+        {/* New signups emergency switch (owner fix #41): one tap,
+            saved immediately — it does NOT wait for "Save settings"
+            at the bottom. OFF stops new Google/email accounts and
+            unverified activations; existing users sign in as usual. */}
+        <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="New signups">
+          <h2 className="font-display text-lg font-semibold">New signups</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            Emergency switch. OFF stops every new account at once — Google
+            sign-up, email sign-up and email code activation. People who
+            already have an account keep signing in exactly as before.
+            This switch saves immediately when you tap it.
+          </p>
+          <div className={`mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl px-4 py-3 ring-1 ${signupsEnabled ? "bg-[var(--surface-2)] ring-[var(--border)]" : "bg-red-50 ring-red-200 dark:bg-red-950/40 dark:ring-red-900"}`}>
+            <label htmlFor="set-signups-enabled" className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm font-semibold">
+              <input
+                id="set-signups-enabled"
+                type="checkbox"
+                checked={signupsEnabled}
+                disabled={saveSignupsToggle.isPending}
+                onChange={(e) => {
+                  setPendingSignupsEnabled(e.target.checked);
+                  saveSignupsToggle.mutate(e.target.checked);
+                }}
+                className="h-5 w-5 accent-[var(--brand)]"
+              />
+              New signups {signupsEnabled ? "ON" : "OFF"}
+            </label>
+            <span className="shrink-0 text-xs text-[var(--dim)]">
+              {saveSignupsToggle.isPending
+                ? "Saving…"
+                : signupsEnabled
+                  ? "New users can create accounts."
+                  : "No new account can be created."}
+            </span>
           </div>
         </section>
 
@@ -7142,6 +8416,72 @@ function SettingsTab({ token }: { token: string }) {
           >
             {saveLogin.isPending ? "Saving…" : "Save admin login"}
           </button>
+
+          <div className="mt-6 border-t border-[var(--border)] pt-5">
+            <h3 className="font-display text-base font-semibold">
+              Security question — second step{" "}
+              {s?.adminSecurityQuestion ? (
+                <span className="text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">(ON)</span>
+              ) : (
+                <span className="text-sm font-medium text-[var(--dim)]">(OFF)</span>
+              )}
+            </h3>
+            <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
+              After your username and password, sign-in asks this
+              question — only you should know the answer, so do not
+              use anything public like your city or birthday. The
+              answer is saved hashed, never readable. You can change
+              the question and answer here any time. If you forget
+              the answer, the one-time recovery code signs you in
+              and turns the question off.
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="set-sec-question" className="text-sm font-normal">Your question</label>
+                <input id="set-sec-question" value={securityQuestion} onChange={(e) => setSecurityQuestion(e.target.value)} placeholder="e.g. What is my secret word?" className={fieldCls} />
+              </div>
+              <div>
+                <label htmlFor="set-sec-answer" className="text-sm font-normal">Your answer</label>
+                <input id="set-sec-answer" type="password" value={securityAnswer} onChange={(e) => setSecurityAnswer(e.target.value)} autoComplete="new-password" placeholder="Only you know this" className={fieldCls} />
+              </div>
+              <div>
+                <label htmlFor="set-sec-current" className="text-sm font-normal">Current admin password</label>
+                <input id="set-sec-current" type="password" value={securityCurrentPassword} onChange={(e) => setSecurityCurrentPassword(e.target.value)} autoComplete="current-password" className={fieldCls} />
+              </div>
+            </div>
+            {securityError && (
+              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{securityError}</p>
+            )}
+            {securityMsg && (
+              <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{securityMsg}</p>
+            )}
+            {recoveryCode && (
+              <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
+                <p className="text-xs font-normal">Recovery code — save it now, shown only once:</p>
+                <p className="mt-1 select-all font-mono text-base font-semibold tracking-wider">{recoveryCode}</p>
+              </div>
+            )}
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={saveSecurityQuestion.isPending}
+                onClick={() => { setSecurityMsg(null); setSecurityError(null); saveSecurityQuestion.mutate(); }}
+                className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+              >
+                {saveSecurityQuestion.isPending ? "Saving…" : s?.adminSecurityQuestion ? "Change question & answer" : "Turn on security question"}
+              </button>
+              {s?.adminSecurityQuestion && (
+                <button
+                  type="button"
+                  disabled={removeSecurityQuestion.isPending}
+                  onClick={() => { setSecurityMsg(null); setSecurityError(null); removeSecurityQuestion.mutate(); }}
+                  className="rounded-full px-6 py-2.5 font-display text-sm font-semibold ring-1 ring-[var(--border)] transition hover:bg-[var(--surface-2)] disabled:opacity-60"
+                >
+                  {removeSecurityQuestion.isPending ? "Removing…" : "Remove security question"}
+                </button>
+              )}
+            </div>
+          </div>
         </section>
 
         <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">

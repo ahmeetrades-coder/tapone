@@ -87,11 +87,11 @@ function PanelLogin({ onLogin }: { onLogin: (token: string) => void }) {
   });
 
   return (
-    <div className="min-h-screen bg-white text-[var(--text)]">
+    <div className="min-h-screen overflow-x-clip bg-white text-[var(--text)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3.5">
-          <Wordmark />
-          <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
+        <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
+          <Wordmark compactOnSmall />
+          <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-[10px] font-semibold text-[var(--ink)] sm:px-2.5 sm:text-xs">
             PROMOTER PANEL
           </span>
         </div>
@@ -169,11 +169,11 @@ function StatCard({
   sub?: string;
 }) {
   return (
-    <div className="rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-5">
+    <div className="h-full rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)] sm:p-5">
       <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--surface-2)] text-[var(--brand)] sm:h-10 sm:w-10 sm:rounded-2xl">
         {icon}
       </span>
-      <p className="mt-1.5 break-words font-display text-xl font-bold leading-tight text-[var(--brand)] sm:mt-3 sm:text-2xl">
+      <p className="mt-1.5 break-words font-display text-xl font-bold leading-tight text-[var(--brand)] [overflow-wrap:anywhere] sm:mt-3 sm:text-2xl">
         {value}
       </p>
       <p className="mt-0.5 text-[11px] font-normal leading-tight text-[var(--dim)] sm:text-xs">
@@ -190,12 +190,12 @@ function StatCard({
 
 function ValidPill({ valid }: { valid: boolean }) {
   return valid ? (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-100">
-      {Icons.check("h-3.5 w-3.5")} Valid invite
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#fff3e5] px-2.5 py-1 text-left text-xs font-semibold leading-snug text-[#f77419] ring-1 ring-[#ffd9b8]">
+      <span className="shrink-0">{Icons.check("h-3.5 w-3.5")}</span> Valid invite
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--dim)] ring-1 ring-[var(--border)]">
-      {Icons.clock("h-3.5 w-3.5")} Not valid yet — first withdrawal pending
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-left text-xs font-medium leading-snug text-[var(--dim)] ring-1 ring-[var(--border)]">
+      <span className="shrink-0">{Icons.clock("h-3.5 w-3.5")}</span> Not valid yet — first withdrawal pending
     </span>
   );
 }
@@ -204,7 +204,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
         <span
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--brand)] font-display text-lg font-extrabold text-white"
           aria-hidden="true"
@@ -212,7 +212,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
           {(invitee.name || "?").charAt(0).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="break-words text-sm font-semibold">{invitee.name}</p>
+          <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{invitee.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--dim)]">
             <FlagImg flagEmoji={invitee.flagEmoji} />
             <span>{invitee.countryName ?? "Country not set"}</span>
@@ -223,27 +223,35 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
             <ValidPill valid={invitee.valid} />
           </div>
         </div>
-        <div className="shrink-0 text-right">
-          <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
-          <p className="mt-0.5 text-sm font-semibold">
-            {fmt(invitee.totalEarnedCents)}
-          </p>
-          <p className="mt-2 text-[11px] font-normal text-[var(--dim)]">
-            Withdrawals
-          </p>
-          <p className="mt-0.5 text-sm font-semibold">
-            {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
-          </p>
-          <p className="mt-2 text-[11px] font-normal text-[var(--dim)]">
-            Their invites
-          </p>
-          <p className="mt-0.5 text-sm font-semibold">{invitee.invitesCount}</p>
-          <p className="mt-2 text-[11px] font-normal text-[var(--dim)]">
-            Your commission
-          </p>
-          <p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419]">
-            +{fmt(invitee.commissionCents)}
-          </p>
+        <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-14 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
+          <div>
+            <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
+            <p className="mt-0.5 break-all text-sm font-semibold">
+              {fmt(invitee.totalEarnedCents)}
+            </p>
+          </div>
+          <div className="sm:mt-2">
+            <p className="text-[11px] font-normal text-[var(--dim)]">
+              Withdrawals
+            </p>
+            <p className="mt-0.5 break-all text-sm font-semibold">
+              {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
+            </p>
+          </div>
+          <div className="sm:mt-2">
+            <p className="text-[11px] font-normal text-[var(--dim)]">
+              Their invites
+            </p>
+            <p className="mt-0.5 break-all text-sm font-semibold">{invitee.invitesCount}</p>
+          </div>
+          <div className="sm:mt-2">
+            <p className="text-[11px] font-normal text-[var(--dim)]">
+              Your commission
+            </p>
+            <p className="mt-0.5 inline-block max-w-full break-all rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419]">
+              +{fmt(invitee.commissionCents)}
+            </p>
+          </div>
         </div>
       </div>
       {invitee.invites.length > 0 && (
@@ -254,11 +262,11 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
             aria-expanded={open}
             className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-[var(--brand-deep)]"
           >
-            <span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {invitee.name}&rsquo;s invites ({invitee.invites.length}) — shown
               for information, not counted
             </span>
-            <span className={open ? "rotate-180 transition" : "transition"}>
+            <span className={`shrink-0 ${open ? "rotate-180 transition" : "transition"}`}>
               {Icons.chevronDown("h-4 w-4")}
             </span>
           </button>
@@ -277,7 +285,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
 
 function Level2Row({ invitee }: { invitee: Level2 }) {
   return (
-    <li className="flex items-start gap-3 rounded-2xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
+    <li className="flex flex-wrap items-start gap-3 rounded-2xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)] sm:flex-nowrap">
       <span
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--dim)] font-display text-base font-extrabold text-white"
         aria-hidden="true"
@@ -285,31 +293,35 @@ function Level2Row({ invitee }: { invitee: Level2 }) {
         {(invitee.name || "?").charAt(0).toUpperCase()}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="break-words text-sm font-semibold">{invitee.name}</p>
+        <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{invitee.name}</p>
         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--dim)]">
           <FlagImg flagEmoji={invitee.flagEmoji} />
           <span>{invitee.countryName ?? "Country not set"}</span>
           <span aria-hidden="true">·</span>
           <span>Joined {fmtDate(invitee.joinedAt)}</span>
         </p>
-        <p className="mt-1 text-xs font-semibold text-[var(--brand-deep)]">
+        <p className="mt-1 break-words text-xs font-semibold text-[var(--brand-deep)] [overflow-wrap:anywhere]">
           Invited by {invitee.invitedByName}
         </p>
         <div className="mt-1.5">
           <ValidPill valid={invitee.valid} />
         </div>
       </div>
-      <div className="shrink-0 text-right">
-        <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
-        <p className="mt-0.5 text-sm font-semibold">
-          {fmt(invitee.totalEarnedCents)}
-        </p>
-        <p className="mt-1.5 text-[11px] font-normal text-[var(--dim)]">
-          Withdrawals
-        </p>
-        <p className="mt-0.5 text-sm font-semibold">
-          {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
-        </p>
+      <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-12 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
+        <div>
+          <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
+          <p className="mt-0.5 break-all text-sm font-semibold">
+            {fmt(invitee.totalEarnedCents)}
+          </p>
+        </div>
+        <div className="sm:mt-1.5">
+          <p className="text-[11px] font-normal text-[var(--dim)]">
+            Withdrawals
+          </p>
+          <p className="mt-0.5 break-all text-sm font-semibold">
+            {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
+          </p>
+        </div>
       </div>
     </li>
   );
@@ -344,12 +356,12 @@ function PanelDashboard({
   const s = d?.stats;
 
   return (
-    <div className="min-h-screen bg-white text-[var(--text)]">
+    <div className="min-h-screen overflow-x-clip bg-white text-[var(--text)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
-          <span className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <Wordmark />
-            <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-[10px] font-semibold text-[var(--ink)] sm:px-2.5 sm:text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 min-[400px]:gap-2 sm:gap-3">
+            <Wordmark compactOnSmall />
+            <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-1.5 py-1 text-[9px] font-semibold text-[var(--ink)] min-[400px]:px-2 min-[400px]:text-[10px] sm:px-2.5 sm:text-xs">
               PROMOTER PANEL
             </span>
           </span>
@@ -357,7 +369,7 @@ function PanelDashboard({
             type="button"
             onClick={() => logout.mutate()}
             disabled={logout.isPending}
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--brand)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60 sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--brand)] px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60 min-[400px]:gap-1.5 min-[400px]:px-3.5 sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm"
           >
             {Icons.logout("h-4 w-4")} Logout
           </button>

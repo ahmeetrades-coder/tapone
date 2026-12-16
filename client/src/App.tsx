@@ -271,8 +271,11 @@ export function SignInCard({
   onSignedIn,
   compact,
   signupCount24h,
+  signupsEnabled,
 }: {
-  googleClientId: string;
+  // null = home data still loading (reserve the button space);
+  // "" = loaded, Google not configured.
+  googleClientId: string | null;
   onSignedIn: (token: string) => void;
   compact?: boolean; onOpenLegal?: (page: "terms" | "privacy") => void;
   // "Sign ups in the last 24 hours" (owner order 2026-12-02): the
@@ -280,6 +283,10 @@ export function SignInCard({
   // getPublicHome — null when the Admin toggle is OFF, so the line
   // shows nowhere at all. Exact number, never "+" and never rounded.
   signupCount24h?: number | null;
+  // New signups emergency switch (owner fix #41): false only while
+  // the owner has signups OFF — the card then says new signups are
+  // paused. Existing users sign in exactly as before either way.
+  signupsEnabled?: boolean;
 }) {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -321,6 +328,8 @@ export function SignInCard({
         setBlockedMsg("blocked");
       } else if (result.status === "country_banned") {
         setBlockedMsg("country_banned");
+      } else if (result.status === "signups_closed") {
+        setBlockedMsg("signups_closed");
       }
     },
     onError: (error) => setFormError(error.message),
@@ -361,6 +370,8 @@ export function SignInCard({
       setBlockedMsg("blocked");
     } else if (result.status === "country_banned") {
       setBlockedMsg("country_banned");
+    } else if (result.status === "signups_closed") {
+      setBlockedMsg("signups_closed");
     }
     // No "email_not_verified" branch on purpose: login is email +
     // password only (owner order 2026-11-27) — an unverified account
@@ -392,6 +403,8 @@ export function SignInCard({
         setEmailError("We could not send the verification email right now — please try again later.");
       } else if (result.status === "country_banned") {
         setBlockedMsg("country_banned");
+      } else if (result.status === "signups_closed") {
+        setBlockedMsg("signups_closed");
       }
     },
     onError: (error) => setEmailError(error.message),
@@ -454,6 +467,7 @@ export function SignInCard({
     mutationFn: async () => api.resendEmailCode({ email: codeEmail }),
     onSuccess: (result) => {
       if (result.status === "code_sent") setEmailInfo("A new code was sent — check your email.");
+      else if (result.status === "signups_closed") setBlockedMsg("signups_closed");
       else if (result.status === "email_unavailable") setEmailError("We could not send the email right now — please try again later.");
       else setEmailError("This account is not waiting for a code — sign in instead.");
     },
@@ -653,6 +667,29 @@ export function SignInCard({
     );
   }
 
+  if (blockedMsg === "signups_closed") {
+    // Emergency signup switch OFF (owner fix #41): new accounts are
+    // paused, existing accounts are not affected at all.
+    return (
+      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-left dark:border-amber-900 dark:bg-amber-950/40">
+        <p className="font-display text-base font-semibold text-amber-800 dark:text-amber-200">
+          New signups are paused right now
+        </p>
+        <p className="mt-1 text-sm text-amber-800/90 dark:text-amber-100/90">
+          New accounts cannot be created at the moment. If you already
+          have an account, you can still sign in as usual.
+        </p>
+        <button
+          type="button"
+          onClick={() => setBlockedMsg(null)}
+          className="mt-3 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white"
+        >
+          Sign in instead
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className={compact ? "" : "rounded-2xl bg-[var(--surface)] p-5 shadow-[0_30px_60px_rgba(51,51,51,0.10)] ring-1 ring-[var(--border)] sm:p-8"}>
       {/* Card redesign (owner order 2026-12-13): title only, no line
@@ -695,12 +732,15 @@ export function SignInCard({
             <span className="text-sm text-[var(--dim)]">or</span>
             <span className="h-px flex-1 bg-[var(--border)]" />
           </div>
-          <div className="relative mt-4 flex min-h-[44px] justify-center">
-            <div ref={gisRef} aria-label="Continue with Google" />
-            {googleClientId && gisState !== "ready" && (
+          {/* Fixed 44px-tall, max-400px-wide slot reserved from the
+              first paint (skeleton = exact button size) so nothing
+              below jumps when home data / Google's button arrives. */}
+          <div className="relative mx-auto mt-4 flex h-[44px] w-full max-w-[400px] items-center justify-center">
+            <div ref={gisRef} aria-label="Continue with Google" className="flex h-[44px] w-full items-center justify-center [&>div]:!w-full" />
+            {googleClientId !== "" && gisState !== "ready" && (
               <button
                 type="button"
-                aria-busy={gisState === "loading"}
+                aria-busy={googleClientId === null || gisState === "loading"}
                 onClick={() => {
                   if (gisState !== "failed") return;
                   setFormError(null);
@@ -933,9 +973,14 @@ export function SignInCard({
           </p>
         </div>
       )}
-      {!showEmail && !googleClientId && (
+      {!showEmail && googleClientId === "" && (
         <p className="mt-3 text-center text-sm leading-relaxed text-[var(--dim)]">
           Google sign-in is being set up — please check back shortly.
+        </p>
+      )}
+      {!showEmail && signupsEnabled === false && (
+        <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-center text-sm font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900">
+          New signups are paused right now. Existing users can still sign in.
         </p>
       )}
       {!showEmail && signupCount24h != null && (
@@ -1009,8 +1054,8 @@ export function FooterThemePill({ token }: { token?: string | null }) {
 // --------------------------------------------------------- owner entry
 
 // The owner reaches the Owner sign-in panel by typing
-// https://www.tapone.store/#/<admin route word> directly — the word
-// defaults to "ahmee" and the owner can change it in Admin →
+// https://www.tapone.store/#/<admin route word> directly — the owner
+// can change the word in Admin →
 // Settings → Route words (see the hash check in App below). The old
 // guessable admin route no longer opens anything. The footer's inert
 // RSS/WiFi icon was removed by the 2026-12-07 audit fix (D3) — it
@@ -1033,9 +1078,19 @@ export function goHome(): void {
 
 // --------------------------------------------------------------- wordmark
 
-export function Wordmark({ light }: { light?: boolean }) {
+export function Wordmark({
+  light,
+  compactOnSmall,
+}: {
+  light?: boolean;
+  // Header only: shrink a touch under 400px so logo + Sign in +
+  // Start earning now fit 320–390px phones without cutting.
+  compactOnSmall?: boolean;
+}) {
   return (
-    <span className="flex items-center gap-2">
+    <span
+      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1.5 min-[400px]:gap-2" : "gap-2"}`}
+    >
       <img
         src={squirrelLogoSmall}
         alt="TapOne logo"
@@ -1044,12 +1099,14 @@ export function Wordmark({ light }: { light?: boolean }) {
         fetchPriority="high"
         loading="eager"
         decoding="async"
-        className="h-9 w-9 rounded-xl object-cover shadow-md"
+        className={`rounded-xl object-cover shadow-md ${
+          compactOnSmall ? "h-8 w-8 min-[400px]:h-9 min-[400px]:w-9" : "h-9 w-9"
+        }`}
       />
       <span
-        className={`font-display text-xl font-bold tracking-tight ${
-          light ? "text-white" : "text-[var(--text)]"
-        }`}
+        className={`whitespace-nowrap font-display font-bold tracking-tight ${
+          compactOnSmall ? "text-lg min-[400px]:text-xl" : "text-xl"
+        } ${light ? "text-white" : "text-[var(--text)]"}`}
       >
         Tap<span className="text-[var(--brand)]">One</span>
       </span>
@@ -1692,19 +1749,14 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   });
 
   // Owner-changeable route words (owner order 2026-12-12): Admin
-  // opens at /#/<admin word> (default "ahmee") and the promoter
-  // panel at /#/<panel word> (default "panel"). The words come from
-  // the server at load; until they arrive, an unknown hash shows a
-  // plain loading screen instead of flashing the homepage (the
-  // homepage must never flash for the owner/promoter links, and an
-  // old/unknown word must fall back to the normal site with no hint).
-  const routeWords = useQuery({
-    queryKey: ["route-words"],
-    queryFn: () => api.getRouteWords({}),
-    staleTime: 60 * 1000,
-  });
-  const adminRouteWord = routeWords.data?.adminRouteWord ?? "ahmee";
-  const panelRouteWord = routeWords.data?.panelRouteWord ?? "panel";
+  // opens at /#/<admin word> and the promoter panel at
+  // /#/<panel word>. The words themselves are never sent to the
+  // public client (fix 2026-12-16) — the typed hash word is sent to
+  // the server, which only answers which panel it opens. Until the
+  // answer arrives, an unknown hash shows a plain loading screen
+  // instead of flashing the homepage (the homepage must never flash
+  // for the owner/promoter links, and an old/unknown word must fall
+  // back to the normal site with no hint).
   const hashWord = hash.replace(/^#\//, "").split("/")[0] ?? "";
   const knownHash =
     hash === "" ||
@@ -1712,17 +1764,24 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     hash.startsWith("#/app") ||
     hash in STATIC_HASH_PAGES ||
     hash === "#/support";
-  if (!knownHash && routeWords.isPending) {
+  const routeCheck = useQuery({
+    queryKey: ["route-word-check", hashWord],
+    queryFn: () => api.checkRouteWord({ word: hashWord }),
+    enabled: !knownHash && hashWord !== "",
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+  if (!knownHash && hashWord !== "" && routeCheck.isPending) {
     return <div className="min-h-screen bg-white" aria-label="Loading" />;
   }
-  if (hashWord !== "" && hashWord === adminRouteWord) {
+  if (routeCheck.data?.kind === "admin") {
     return (
       <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
         <Admin />
       </Suspense>
     );
   }
-  if (hashWord !== "" && hashWord === panelRouteWord) {
+  if (routeCheck.data?.kind === "panel") {
     return (
       <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
         <PromoterPanel />
@@ -1744,8 +1803,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               ← Back to home
             </button>
             <SignInCard
-              googleClientId={home.data?.googleClientId ?? ""}
+              googleClientId={home.data ? home.data.googleClientId : null}
               signupCount24h={home.data?.signupCount24h ?? null}
+              signupsEnabled={home.data?.signupsEnabled ?? true}
               onSignedIn={(t) => setToken(t)} onOpenLegal={openLegal}
             />
           </main>
@@ -1815,27 +1875,27 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           + Sign in / Start earning now stay pinned at the top no
           matter how far the user scrolls down the login page. */}
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3">
-          <Wordmark />
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-3 min-[400px]:gap-3 min-[400px]:px-4">
+          <Wordmark compactOnSmall />
           {memberChrome ? (
             <button
               type="button"
               onClick={() => goApp()}
-              className="flex items-center rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+              className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-3 py-2 font-display text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
             >
               Open dashboard
             </button>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 min-[400px]:gap-2">
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-4 py-2 font-display text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 py-2 font-display text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[400px]:px-4 min-[400px]:text-sm"
               >
                 Sign in
               </a>
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-4 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-2.5 py-2 font-display text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
               >
                 Start earning now
               </a>
@@ -1870,8 +1930,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             Sign up / Log in
           </p>
           <SignInCard
-            googleClientId={home.data?.googleClientId ?? ""}
+            googleClientId={home.data ? home.data.googleClientId : null}
             signupCount24h={home.data?.signupCount24h ?? null}
+            signupsEnabled={home.data?.signupsEnabled ?? true}
             onOpenLegal={openLegal} onSignedIn={(t) => {
               setToken(t);
               goApp();

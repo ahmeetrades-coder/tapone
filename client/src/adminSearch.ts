@@ -27,7 +27,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   // ---- tabs ----
   { label: "Overview", keywords: "home dashboard totals stats users earnings", tab: "overview" },
   { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
-  { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password", tab: "promoter-panels" },
+  { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password suspend on off emergency", tab: "promoter-panels" },
   { label: "Click Ads", keywords: "click ads popunder smartlink adsterra per user clicks earnings", tab: "click-ads" },
   { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
   { label: "Withdraw Methods", keywords: "withdraw payment easypaisa jazzcash paypal binance methods logo", tab: "methods" },
@@ -39,13 +39,14 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Notifications", keywords: "alerts new users registration bell", tab: "notifications" },
   { label: "Announcements", keywords: "announce post news", tab: "announcements" },
   { label: "Countries", keywords: "ban country block country users from", tab: "countries" },
-  { label: "Postbacks", keywords: "callback postback unknown user review", tab: "postbacks" },
+  { label: "Postbacks", keywords: "callback postback unknown user review manual credit reverse take money back", tab: "postbacks" },
   { label: "Partner Callbacks", keywords: "partner callback postback url secret", tab: "callbacks" },
   { label: "Settings", keywords: "settings money pools amounts", tab: "settings" },
   { label: "Site Controls", keywords: "dashboard sections show hide rename menu links layout", tab: "sitecontrols" },
   { label: "Redeem Codes", keywords: "redeem code coupon social links facebook trustpilot proof", tab: "redeem" },
   { label: "Proof Rewards", keywords: "proof rewards facebook follow trustpilot review approve", tab: "proof" },
   { label: "Face verification", keywords: "face verification scan withdraw approve photos", tab: "face" },
+  { label: "Audit Log", keywords: "audit log record history changes who changed admin activity", tab: "audit-log" },
 
   // ---- Overview ----
   { label: "Daily Contest", keywords: "overview daily contest standings pool", tab: "overview", anchor: "ov-daily-contest" },
@@ -56,6 +57,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Check-in & contests", keywords: "users check-in contests adjust daily affiliate lifetime", tab: "users" },
   { label: "Message a user", keywords: "users message send email bell", tab: "users" },
   { label: "Block a user", keywords: "users block unblock account", tab: "users" },
+  { label: "Reset a user's login", keywords: "users reset login email password forgot lost google account recovery", tab: "users" },
 
   // ---- Withdraw Methods ----
   { label: "Add a withdraw method", keywords: "methods withdraw payment add logo image", tab: "methods", anchor: "wm-label" },
@@ -88,6 +90,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Google sign-in client ID", keywords: "settings google sign-in client id oauth", tab: "settings", anchor: "set-gcid" },
   { label: "Welcome bonus amount ($)", keywords: "settings welcome bonus new user popup amount", tab: "settings", anchor: "set-welcome-bonus" },
   { label: "Welcome bonus on/off", keywords: "settings welcome bonus toggle on off popup", tab: "settings", anchor: "set-welcome-bonus-enabled" },
+  { label: "New signups on/off", keywords: "settings new signups emergency switch stop signup on off", tab: "settings", anchor: "set-signups-enabled" },
   { label: "Sign ups in the last 24 hours", keywords: "settings signup count 24 hours signups line", tab: "settings", anchor: "set-signup-count-24h" },
   { label: "Sign-in page games", keywords: "settings sign-in page games carousel picker", tab: "settings", anchor: "set-many-ways" },
   { label: "Earnings per level ($)", keywords: "settings levels earnings per level", tab: "settings", anchor: "set-per-level" },
@@ -96,7 +99,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "PubScale secret", keywords: "settings pubscale secret key s2s", tab: "settings", anchor: "set-ps-secret" },
   { label: "GemiAd secret key", keywords: "settings gemiad secret key games api", tab: "settings", anchor: "set-gm-secret" },
   { label: "Admin login username & password", keywords: "settings admin login username password change", tab: "settings", anchor: "set-admuser" },
-  { label: "Route words (Admin + panel links)", keywords: "settings route words admin link ahmee panel link secret word change", tab: "settings", anchor: "set-route-words" },
+  { label: "Route words (Admin + panel links)", keywords: "settings route words admin link panel link secret word change", tab: "settings", anchor: "set-route-words" },
+  { label: "Health link word", keywords: "settings health link word check website running down status change end word", tab: "settings", anchor: "set-health-link" },
   { label: "Create a promoter panel", keywords: "promoter panel create search user panel id password", tab: "promoter-panels", anchor: "promoter-create" },
 
   // ---- Site Controls ----

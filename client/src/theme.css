@@ -322,3 +322,35 @@
     margin-top: 0.375rem;
   }
 }
+
+/* Dark mode fix #15: hardcoded pale surfaces / dark text become
+   readable in dark; light mode untouched. */
+:root[data-theme="dark"] .bg-white,
+:root[data-theme="dark"] .bg-\[\#ffffff\] { background-color: var(--surface); }
+:root[data-theme="dark"] .bg-\[\#fff3e5\],
+:root[data-theme="dark"] .bg-\[\#fffaf4\],
+:root[data-theme="dark"] .bg-\[\#fff9e8\],
+:root[data-theme="dark"] .bg-\[\#fff1e6\],
+:root[data-theme="dark"] .bg-\[\#faf5ee\],
+:root[data-theme="dark"] .bg-\[\#f8e8d9\],
+:root[data-theme="dark"] .bg-\[\#fdf6e3\],
+:root[data-theme="dark"] .bg-\[\#fdf3d9\],
+:root[data-theme="dark"] .bg-\[\#fdf3c4\],
+:root[data-theme="dark"] .bg-\[\#fdeeda\],
+:root[data-theme="dark"] .bg-\[\#fbeed3\],
+:root[data-theme="dark"] .bg-\[\#f3f1fb\],
+:root[data-theme="dark"] .bg-\[\#efedf7\] { background-color: #332619; }
+:root[data-theme="dark"] .text-black,
+:root[data-theme="dark"] .text-\[\#1a1a1a\] { color: var(--text); }
+:root[data-theme="dark"] .text-black.bg-\[\#ffa25e\],
+:root[data-theme="dark"] .text-\[\#1a1a1a\].bg-\[\#ffa25e\] { color: #1a1a1a; }
+:root[data-theme="dark"] .text-\[\#626262\],
+:root[data-theme="dark"] .text-\[\#666\],
+:root[data-theme="dark"] .text-\[\#8a7a6a\] { color: var(--dim); }
+:root[data-theme="dark"] .text-\[\#9a6200\] { color: var(--gold); }
+:root[data-theme="dark"] .border-\[\#efe3d3\],
+:root[data-theme="dark"] .border-\[\#ffd9b3\],
+:root[data-theme="dark"] .border-\[\#f6e7d6\] { border-color: var(--border); }
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] textarea,
+:root[data-theme="dark"] select { color: var(--text); }

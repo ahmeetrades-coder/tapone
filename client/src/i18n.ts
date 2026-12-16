@@ -79,7 +79,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Games: "Games",
     Balance: "Balance",
     "Sign out": "Sign out karein",
-    Logout: "Logout",
     Account: "Account",
     Currency: "Currency",
     "Follow us": "Humein follow karein",
@@ -103,50 +102,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Total earned:": "Total kamai:",
     "Earn more": "Aur kamayein",
     "Pending withdrawals": "Pending withdrawals",
-    Referrals: "Referrals",
-    "Affiliate earned": "Affiliate kamai",
     // ---- weekly check-in ----
     "Weekly Check-in": "Haftawar Check-in",
     "Next day in {0}": "Agla din {0} mein milega",
     "Finish today in {0}": "Aaj ka din {0} mein khatam hoga",
     "earn up to {0} per 7-day streak":
       "7 din ki streak par {0} tak kamayein",
-    "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
-      "24 ghanton mein {0} kamayein — offers, surveys, games ya jin doston ko bulaya un se — aur us din ka check-in khud hi mukammal ho jayega. Bonus foran aap ke balance mein aa jayega; koi button dabane ki zaroorat nahi. Agla din pichle din ke mukammal hone ke theek 24 ghante baad shuru hota hai, aur neeche timer us ki gintee kar raha hai. Saare 7 inaam hasil karne ke liye lagatar 7 din mukammal karein",
-    "— Day 1 {0} up to Day 7 {1} —":
-      "— Din 1 {0} se Din 7 {1} tak —",
-    "and miss a day and the streak restarts at Day 1.":
-      "aur ek din chhoot gaya to streak dobara Din 1 se shuru hogi.",
     "Day {0} of 7": "Din {0} / 7",
     "✓ Done": "✓ Mukammal",
     Missed: "Chhoot gaya",
     Today: "Aaj",
     Next: "Agla",
     "Loading your streak…": "Aap ki streak load ho rahi hai…",
-    "Day {0} check-in is complete — {1} was added to your balance.":
-      "Din {0} ka check-in mukammal — {1} aap ke balance mein shamil ho gaya.",
-    "Day {0} starts in": "Din {0} shuru hone mein",
-    "Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.":
-      "Tab tak ki kamai agle din mein nahi gini jayegi — agla 24 ghante ka waqt timer khatam hone par khulega.",
-    "Day {0}: {1} of {2} earned":
-      "Din {0}: {2} mein se {1} kamaya",
-    "{0} to go — completes for {1}":
-      "{0} baaki hai — {1} par mukammal hoga",
-    "Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.":
-      "Is 24 ghante ke waqt mein kamaya hua har dollar gina jayega — offers, surveys, games aur invite commission sab jama honge.",
-    "Check-in bonuses earned in this streak: {0}":
-      "Is streak mein mile check-in bonus: {0}",
-    " · All time: {0}": " · Kul: {0}",
     // ---- offerwalls / surveys / games sections ----
-    "Showing what's available for your account. This space fills as partners are approved and added.":
-      "Aap ke account ke liye jo maujood hai wo dikhaya ja raha hai. Jaise partners approve honge, yahan aur cheezein aati jayengi.",
     "No offerwalls are live yet. Our partners are reviewing TapOne — as soon as one approves us, its offers will appear here for you.":
       "Abhi koi offerwall live nahi hai. Hamare partners TapOne ko dekh rahe hain — jaise hi koi approve karega, us ki offers yahan aap ko nazar aayengi.",
     "No survey partners are live yet. When a survey network approves TapOne, surveys for you will appear here.":
       "Abhi koi survey partner live nahi hai. Jab koi survey network TapOne ko approve karega, aap ke liye surveys yahan aayengi.",
     "No games are live yet. Game partners are reviewing TapOne — approved games will appear here, with the best ones featured on the home page.":
       "Abhi koi game live nahi hai. Game partners TapOne ko dekh rahe hain — approve hone wale games yahan aayenge, behtareen games home page par dikhaye jayenge.",
-    "All Providers": "Saare Providers",
     "Loading surveys…": "Surveys load ho rahe hain…",
     "Loading games…": "Games load ho rahe hain…",
     "Choose your device platform": "Apne device ka platform chunein",
@@ -157,16 +131,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     // ---- withdraw ----
     "Payment methods available for your account.":
       "Aap ke account ke liye payment methods.",
-    "Minimum withdrawal {0}. No fees taken by TapOne.":
-      "Kam se kam withdrawal {0}. TapOne koi fee nahi leta.",
     "Payment method": "Payment method",
-    "Amount (USD)": "Raqam (USD)",
-    "Request withdrawal": "Withdrawal ki darkhwast karein",
     "Sending…": "Bheja ja raha hai…",
-    "My requests": "Meri darkhwastein",
-    "My withdrawal requests": "Meri withdrawal darkhwastein",
-    "You have not requested a withdrawal yet.":
-      "Aap ne abhi tak koi withdrawal nahi manga.",
     "You will receive your withdrawal within 5 days.": "Aap ko aap ki withdrawal 5 din ke andar mil jayegi.",
     "Request sent. You will receive your withdrawal within 5 days.":
       "Darkhwast bhej di gayi. Aap ko aap ki withdrawal 5 din ke andar mil jayegi.",
@@ -178,7 +144,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Pending: "Pending",
     Approved: "Approved",
     Rejected: "Rejected",
-    "Note:": "Note:",
     // ---- history ----
     "Every dollar in and out of your account.":
       "Aap ke account mein aane aur jaane wala har dollar.",
@@ -199,46 +164,16 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "Affiliate muqabla inaam",
     Withdrawal: "Withdrawal",
     // ---- contests ----
-    "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
-      "Aaj ki kamai ke hisaab se top 30 — offers, surveys aur games se. Inaam winners ke balance mein poora mil jayega jab din raat 12 baje UTC par khatam hoga — phir naya muqabla shuru hoga.",
-    "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
-      "Is hafte valid invites ke hisaab se top 30. Invite sirf tab gina jayega jab aap ka bulaya hua dost apni pehli withdrawal le — sirf signup ginna nahi. Inaam winners ke balance mein poora mil jayega jab hafta Peer 00:00 UTC par khatam hoga — phir naya muqabla shuru hoga.",
     "Could not load the contest — pull to retry.":
       "Muqabla load nahi ho saka — dobara koshish karein.",
     "Earn {0} to unlock": "{0} kama kar unlock karein",
     "{0} earned — {1} left": "{0} kamaya — {1} baaki hai",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} kholne ke liye offers, surveys aur games se kul {0} kamayein. Aap ki kamai is mein gini jayegi chahe jitna waqt lage — ek minute ya das din.",
-    "Today's prize pool": "Aaj ka inaam pool",
-    "Left until midnight UTC": "Aadhi raat UTC tak baaki",
-    "Left until Monday 00:00 UTC": "Peer 00:00 UTC tak baaki",
-    "Your rank today": "Aaj aap ki rank",
-    "Your rank this week": "Is hafte aap ki rank",
-    "Your earnings today": "Aaj aap ki kamai",
-    "This week's prize pool": "Is hafte ka inaam pool",
     // ---- level ----
-    "Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically":
-      "Kamaya hua har $1 aap ka ek level barhata hai. Jaise hi aap kisi naye title par pahuncheinge, us ka ek dafa ka Level Inaam foran aap ke balance mein aa jayega",
-    "{0} in total across all {1} titles": "{0} kul {1} titles mein",
-    "— and it is saved in your history, not just shown here.":
-      "— aur ye aap ki history mein mehfooz ho jata hai, sirf yahan dikhaya nahi jata.",
     "Your level": "Aap ka level",
-    "Progress to {0} — {1}% · {2} earned in total":
-      "{0} ki taraf progress — {1}% · kul {2} kamaya",
-    "{0} earned in total · Master title reached":
-      "kul {0} kamaya · Master title hasil kar liya",
-    "Next reward: {0} when you reach {1} (Level {2})":
-      "Agla inaam: {0} jab aap {1} par pahuncheinge (Level {2})",
-    "Every title reward collected — {0} in total":
-      "Saare title inaam mil gaye — kul {0}",
-    "Loading your rewards…": "Aap ke inaam load ho rahe hain…",
-    "Titles & Level Rewards": "Titles aur Level Inaam",
-    "Unlocks at Level {0} · One-time reward {1}":
-      "Level {0} par khulta hai · Ek dafa ka inaam {1}",
     "Your title": "Aap ka title",
     "✓ Paid": "✓ Mil gaya",
-    "Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.":
-      "Har title apna inaam ek dafa deta hai, jaise hi aap us par pahuncheinge — har user ko, khud ba khud, mangne ki zaroorat nahi.",
     "Together the {0} titles pay {1}.":
       "{0} titles mil kar {1} dete hain.",
     "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
@@ -257,21 +192,18 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your referral link": "Aap ka referral link",
     "Copy link": "Link copy karein",
     "Copied!": "Copy ho gaya!",
+    "Copy failed": "Copy nahi hua",
     "Your code:": "Aap ka code:",
     "Total referrals": "Kul referrals",
     "Lifetime commission earned": "Zindagi bhar ki commission kamai",
     "My referrals": "Mere referrals",
     "Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.":
       "Wo sab jin hon ne aap ke link se signup kiya — har signup, un mein se har ek ne kitna kamaya, aur un se aap ko kitni commission mili.",
-    Name: "Naam",
     Joined: "Shamil hue",
     "They earned": "Unhon ne kamaya",
     "Your commission": "Aap ki commission",
     "First withdrawal:": "Pehli withdrawal:",
     "Done ✓": "Ho gaya ✓",
-    "Total · {0} {1}": "Kul · {0} {1}",
-    referral: "referral",
-    referrals: "referrals",
     "No referrals yet. Share your link and start earning commission.":
       "Abhi koi referral nahi hai. Apna link share karein aur commission kamana shuru karein.",
     // ---- profile ----
@@ -287,8 +219,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Saving…": "Save ho raha hai…",
     Cancel: "Cancel karein",
     "Type a username.": "Username likhein.",
-    "This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —":
-      "Ye wahi username hai jo aap ke referrals ko dikhaya jata hai. Aap ka email address wahi rahega. Aap apna username kul 3 dafa badal sakte hain —",
     change: "dafa",
     changes: "dafa",
     left: "baaki hain",
@@ -302,12 +232,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Email: "Email",
     "Offer Token": "Offer Token",
     "Member since": "Member kab se",
-    "Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.":
-      "Aap ka Offer Token sirf aap ke account ka hai — har TapOne user ka alag hai. Offers, surveys, games aur payment methods aap ke account se khud hi match ho jate hain.",
     Settings: "Settings",
-    Wallet: "Wallet",
-    "Your balance and cashout methods":
-      "Aap ka balance aur cashout methods",
     Open: "Kholein",
     "Your Offer Token ID is in your Profile.":
       "Aap ke Offer Token ki ID aap ki Profile mein hai.",
@@ -415,34 +340,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "Dekhein ke doosre TapOne users kya mukammal kar rahe hain aur cashout le rahe hain, live.",
     Survey: "Survey",
     Offer: "Offer",
-    earned: "kamaya",
-    "cashed out": "cashout liya",
     "{0} completed {1}": "{0} ne {1} mukammal kiya",
     "Country": "Country",
     "Theme": "Theme",
-    "Interface": "Interface",
     "All sections": "Saare sections",
     "Privileges →": "Privileges →",
     "Progress to {0} — {1}%": "{0} ki taraf progress — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} kamaya · {1} ki taraf progress — {2}%",
     "{0} earned · Highest title reached": "{0} kamaya · Sab se bara title hasil kar liya",
-    "prize": "inaam",
     "winner": "winner",
     "winners": "winners",
     "(you)": "(aap)",
     "invite": "invite",
     "invites": "invites",
-    "{0} valid {1} this week": "Is hafte {0} valid {1}",
-    "Your valid invites this week": "Is hafte aap ke valid invites",
-    "Earned {0} today": "Aaj {0} kamaya",
     "No earnings yet today — complete an offer, survey or game to join the contest.": "Aaj abhi koi kamai nahi hui — muqable mein shamil hone ke liye koi offer, survey ya game mukammal karein.",
     "No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.": "Is hafte abhi koi valid invite nahi hai — doston ko bulayein aur un ki pehli withdrawal mein madad karein taake muqable mein shamil hon.",
     "Last settled day ({0}): {1} {2} paid {3} from a {4} pool.": "Pichla tay shuda din ({0}): {1} {2} ko {3} diye gaye {4} ke pool se.",
     "Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.": "Pichla tay shuda hafta (hafta {0}): {1} {2} ko {3} diye gaye {4} ke pool se.",
     "Your username": "Aap ka username",
     "Please fill in: {0}": "Barah-e-karam bharein: {0}.",
-    "Requested {0}": "{0} par manga gaya",
-    "Decided {0}": "{0} par faisla hua",
     "Surveys Completed": "Surveys mukammal",
     "Survey Earnings": "Survey kamai",
     "Pending Earnings": "Pending kamai",
@@ -459,21 +375,11 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.": "Aap ke account ke liye abhi koi survey maujood nahi hai. Survey partners din bhar naye surveys accounts se match karte hain — jald dobara dekhein.",
     "{0} Available Surveys": "{0} Available Surveys",
     "Total Potential Earnings": "Kul Potential Kamai",
-    "Filter by Provider": "Provider ke hisaab se filter karein",
-    "Show All": "Sab dikhayein",
-    "No surveys from {0} right now — pick another provider or press Show All.": "Abhi {0} se koi survey nahi hai — koi aur provider chunein ya Show All dabayein.",
-    "Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.": "Har game partner ki taraf se aap ke account aur device se match kiye gaye games. Kisi game par tap karein aur dekhein ke us ki payout kaise banti hai.",
     "No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.": "Abhi koi game live nahi hai. Game partners TapOne ko dekh rahe hain — jaise hi koi approve karega aur us ke games shamil honge, wo yahan aap ke device ke liye nazar aayenge.",
     "No {0} games right now — try the other platform.": "Abhi koi {0} game nahi hai — doosra platform aazmayein.",
-    "Requirements:": "Zaroorat:",
-    "Loading payout steps…": "Payout steps load ho rahe hain…",
-    "Couldn't load the payout steps for this game — the total below is still what you can earn.": "Is game ke payout steps load nahi ho sake — neeche diya gaya total phir bhi wahi hai jo aap kama sakte hain.",
-    "Cash": "Cash",
-    "Total": "Kul",
     "Bonus": "Bonus",
     "Complete this game to earn {0}.": "Ye game mukammal karein aur {0} kamayein.",
     "This game is not open for play yet.": "Ye game abhi khelne ke liye nahi khula.",
-    "Type the code exactly as it was shared — for example TAPONE10.": "Code bilkul waisa hi likhein jaisa share kiya gaya tha — misaal TAPONE10.",
     "Redeemed! {0} from code {1} was added to your balance.": "Redeem ho gaya! Code {1} se {0} aap ke balance mein shamil ho gaya.",
     "Watch our videos and updates": "Hamari videos aur updates dekhein",
     "Short videos and announcements": "Chhoti videos aur announcements",
@@ -492,8 +398,54 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "{0} earned · {1} cashed out": "{0} kamaya · {1} cashout liya",
     // ---- common ----
     Close: "Band karein",
-    Save: "Save karein",
-    Back: "Wapas",
+    // ---- face verification / remaining chrome (#17) ----
+    "Verification sent": "Tasdeeq bhej di gayi",
+    "The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.": "TapOne team 24 ghante mein check karegi. Manzoor hote hi aap ki withdrawal aage barhegi.",
+    "Done": "Ho gaya",
+    "Verify your identity": "Apni pehchan ki tasdeeq karein",
+    "A quick face scan is needed before your withdrawal can be sent.": "Withdrawal bhejne se pehle ek chhota sa face scan zaroori hai.",
+    "Start face scan": "Face scan shuru karein",
+    "Loading face detection…": "Face detection load ho raha hai…",
+    "Face detection could not load.": "Face detection load nahi ho saka.",
+    "Step {0} of 4 — centre your face in the circle.": "Step {0} / 4 — apna chehra gol dairay ke beech mein rakhein.",
+    "Face not found — centre your face in the circle.": "Chehra nahi mila — apna chehra gol dairay ke beech mein rakhein.",
+    "Please move to a brighter place so your face is clearly visible.": "Baraye meharbani roshni wali jagah par jayein taake chehra saaf nazar aaye.",
+    "Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.": "Har harkat poori karein — scan us ka intezar karta hai. Har step mukammal hote hi chaar photos khud ba khud le li jati hain.",
+    "Try sending again": "Dobara bhejne ki koshish karein",
+    "Not now": "Abhi nahi",
+    "{0} of {1} earned": "{1} mein se {0} kamaya",
+    "Click Ads": "Click Ads",
+    "Total earning": "Kul kamai",
+    "Come back in": "Wapis aayein",
+    "You won": "Aap jeet gaye",
+    "No ads right now": "Abhi koi ad nahi hai",
+    "Wait": "Intezar karein",
+    "Provider:": "Provider:",
+    "Category:": "Qisam:",
+    "Game": "Game",
+    "Rewards": "Inaamaat",
+    "Start Offer": "Offer shuru karein",
+    "Your withdrawal is waiting for face verification. Please complete the scan.": "Aap ki withdrawal face tasdeeq ke intezar mein hai. Baraye meharbani scan mukammal karein.",
+    "Minimum withdrawal {0}.": "Kam se kam withdrawal {0} hai.",
+    "Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.": "Withdrawal bhejne se pehle chhota sa face scan zaroori hai. Sirf ek lamha lagega.",
+    "Verify now": "Abhi tasdeeq karein",
+    "Verification under review": "Tasdeeq check ho rahi hai",
+    "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "Aap ka face scan TapOne team ke paas hai. Manzoor hote hi withdrawal aage barhegi, aam tor par 24 ghante mein.",
+    "Amount": "Raqam",
+    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "Har $1 kamane par aap ek level upar jate hain. Naye title par pahunchein to us ka Level Reward khud ba khud balance mein aa jata hai.",
+    "You can change your username 3 times in total —": "Aap apna username kul 3 baar badal sakte hain —",
+    "Type the code exactly as it was shared.": "Code bilkul waisa hi likhein jaisa share kiya gaya tha.",
+    "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB se kam",
+    "Bring your face closer": "Apna chehra qareeb layein",
+    "Slowly turn your head left": "Aahista se sar bayein ghumayein",
+    "Slowly turn your head right": "Aahista se sar dayein ghumayein",
+    "Slowly tilt your head up": "Aahista se sar upar uthayein",
+    "Slowly tilt your head down": "Aahista se sar neeche jhukayein",
+    "Move a little closer.": "Thoda aur qareeb aayein.",
+    "Withdrawal rejected": "Withdrawal reject ho gayi",
+    "Proof rejected": "Proof reject ho gaya",
+    "Identity verified": "Pehchan ki tasdeeq ho gayi",
+    "Identity verification rejected": "Pehchan ki tasdeeq reject ho gayi",
   },
   hi: {
     // ---- shell / navigation ----
@@ -526,7 +478,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Games: "गेम्स",
     Balance: "बैलेंस",
     "Sign out": "साइन आउट करें",
-    Logout: "लॉगआउट",
     Account: "अकाउंट",
     Currency: "करेंसी",
     "Follow us": "हमें फॉलो करें",
@@ -549,50 +500,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Total earned:": "कुल कमाई:",
     "Earn more": "और कमाएँ",
     "Pending withdrawals": "लंबित निकासी",
-    Referrals: "रेफ़रल",
-    "Affiliate earned": "एफिलिएट कमाई",
     // ---- weekly check-in ----
     "Weekly Check-in": "साप्ताहिक चेक-इन",
     "Next day in {0}": "अगला दिन {0} में मिलेगा",
     "Finish today in {0}": "आज का दिन {0} में खत्म होगा",
     "earn up to {0} per 7-day streak":
       "7 दिन की स्ट्रीक पर {0} तक कमाएँ",
-    "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
-      "24 घंटों में {0} कमाएँ — ऑफर, सर्वे, गेम्स या जिन दोस्तों को बुलाया उनसे — और उस दिन का चेक-इन खुद ही पूरा हो जाएगा। बोनस तुरंत आपके बैलेंस में आ जाएगा; कोई बटन दबाने की ज़रूरत नहीं। अगला दिन पिछले दिन के पूरा होने के ठीक 24 घंटे बाद शुरू होता है, और नीचे टाइमर उसकी गिनती कर रहा है। सभी 7 इनाम पाने के लिए लगातार 7 दिन पूरे करें",
-    "— Day 1 {0} up to Day 7 {1} —":
-      "— दिन 1 {0} से दिन 7 {1} तक —",
-    "and miss a day and the streak restarts at Day 1.":
-      "और एक दिन छूट गया तो स्ट्रीक फिर से दिन 1 से शुरू होगी।",
     "Day {0} of 7": "दिन {0} / 7",
     "✓ Done": "✓ पूरा",
     Missed: "छूट गया",
     Today: "आज",
     Next: "अगला",
     "Loading your streak…": "आपकी स्ट्रीक लोड हो रही है…",
-    "Day {0} check-in is complete — {1} was added to your balance.":
-      "दिन {0} का चेक-इन पूरा — {1} आपके बैलेंस में जुड़ गया।",
-    "Day {0} starts in": "दिन {0} शुरू होने में",
-    "Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.":
-      "तब तक की कमाई अगले दिन में नहीं गिनी जाएगी — अगली 24 घंटे की अवधि टाइमर खत्म होने पर खुलेगी।",
-    "Day {0}: {1} of {2} earned":
-      "दिन {0}: {2} में से {1} कमाया",
-    "{0} to go — completes for {1}":
-      "{0} बाकी है — {1} पर पूरा होगा",
-    "Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.":
-      "इस 24 घंटे की अवधि में कमाया गया हर डॉलर गिना जाएगा — ऑफर, सर्वे, गेम्स और इन्वाइट कमीशन सब जुड़ेंगे।",
-    "Check-in bonuses earned in this streak: {0}":
-      "इस स्ट्रीक में मिले चेक-इन बोनस: {0}",
-    " · All time: {0}": " · कुल: {0}",
     // ---- offerwalls / surveys / games sections ----
-    "Showing what's available for your account. This space fills as partners are approved and added.":
-      "आपके अकाउंट के लिए जो उपलब्ध है वह दिखाया जा रहा है। जैसे-जैसे पार्टनर अप्रूव होंगे, यहाँ और चीज़ें आती जाएँगी।",
     "No offerwalls are live yet. Our partners are reviewing TapOne — as soon as one approves us, its offers will appear here for you.":
       "अभी कोई ऑफर वॉल लाइव नहीं है। हमारे पार्टनर TapOne की समीक्षा कर रहे हैं — जैसे ही कोई अप्रूव करेगा, उसके ऑफर यहाँ आपके लिए दिखेंगे।",
     "No survey partners are live yet. When a survey network approves TapOne, surveys for you will appear here.":
       "अभी कोई सर्वे पार्टनर लाइव नहीं है। जब कोई सर्वे नेटवर्क TapOne को अप्रूव करेगा, आपके लिए सर्वे यहाँ दिखेंगे।",
     "No games are live yet. Game partners are reviewing TapOne — approved games will appear here, with the best ones featured on the home page.":
       "अभी कोई गेम लाइव नहीं है। गेम पार्टनर TapOne की समीक्षा कर रहे हैं — अप्रूव किए गए गेम यहाँ दिखेंगे, और बेहतरीन गेम होम पेज पर दिखाए जाएँगे।",
-    "All Providers": "सभी प्रोवाइडर",
     "Loading surveys…": "सर्वे लोड हो रहे हैं…",
     "Loading games…": "गेम्स लोड हो रहे हैं…",
     "Choose your device platform": "अपने डिवाइस का प्लेटफ़ॉर्म चुनें",
@@ -603,16 +529,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     // ---- withdraw ----
     "Payment methods available for your account.":
       "आपके अकाउंट के लिए भुगतान के तरीके।",
-    "Minimum withdrawal {0}. No fees taken by TapOne.":
-      "न्यूनतम निकासी {0}। TapOne कोई शुल्क नहीं लेता।",
     "Payment method": "भुगतान का तरीका",
-    "Amount (USD)": "राशि (USD)",
-    "Request withdrawal": "निकासी का अनुरोध करें",
     "Sending…": "भेजा जा रहा है…",
-    "My requests": "मेरे अनुरोध",
-    "My withdrawal requests": "मेरी निकासी के अनुरोध",
-    "You have not requested a withdrawal yet.":
-      "आपने अभी तक निकासी का अनुरोध नहीं किया है।",
     "You will receive your withdrawal within 5 days.": "आपको आपकी निकासी 5 दिनों के भीतर मिल जाएगी।",
     "Request sent. You will receive your withdrawal within 5 days.":
       "अनुरोध भेज दिया गया। आपको आपकी निकासी 5 दिनों के भीतर मिल जाएगी।",
@@ -624,7 +542,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Pending: "लंबित",
     Approved: "स्वीकृत",
     Rejected: "अस्वीकृत",
-    "Note:": "नोट:",
     // ---- history ----
     "Every dollar in and out of your account.":
       "आपके अकाउंट में आने-जाने वाला हर डॉलर।",
@@ -645,46 +562,16 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता इनाम",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
-      "आज की कमाई के हिसाब से शीर्ष 30 — ऑफर, सर्वे और गेम्स से। दिन आधी रात UTC पर समाप्त होने पर विजेताओं को पूरा इनाम उनके बैलेंस में मिल जाएगा — फिर नई प्रतियोगिता शुरू होगी।",
-    "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
-      "इस सप्ताह मान्य इन्वाइट के हिसाब से शीर्ष 30। इन्वाइट तभी गिना जाएगा जब आपके बुलाए दोस्त ने अपनी पहली निकासी ली हो — सिर्फ़ साइनअप गिनती नहीं। सप्ताह सोमवार 00:00 UTC पर समाप्त होने पर विजेताओं को पूरा इनाम उनके बैलेंस में मिल जाएगा — फिर नई प्रतियोगिता शुरू होगी।",
     "Could not load the contest — pull to retry.":
       "प्रतियोगिता लोड नहीं हो सकी — फिर से कोशिश करें।",
     "Earn {0} to unlock": "{0} कमा कर अनलॉक करें",
     "{0} earned — {1} left": "{0} कमाया — {1} बाकी है",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} खोलने के लिए ऑफर, सर्वे और गेम्स से कुल {0} कमाएँ। आपकी कमाई इसमें गिनी जाएगी चाहे कितना भी समय लगे — एक मिनट या दस दिन।",
-    "Today's prize pool": "आज का इनाम पूल",
-    "Left until midnight UTC": "आधी रात UTC तक बाकी",
-    "Left until Monday 00:00 UTC": "सोमवार 00:00 UTC तक बाकी",
-    "Your rank today": "आज आपकी रैंक",
-    "Your rank this week": "इस सप्ताह आपकी रैंक",
-    "Your earnings today": "आज आपकी कमाई",
-    "This week's prize pool": "इस सप्ताह का इनाम पूल",
     // ---- level ----
-    "Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically":
-      "कमाया गया हर $1 आपका एक लेवल बढ़ाता है। जैसे ही आप किसी नए टाइटल पर पहुँचते हैं, उसका एक बार का लेवल इनाम तुरंत आपके बैलेंस में आ जाता है",
-    "{0} in total across all {1} titles": "{0} कुल {1} टाइटल में",
-    "— and it is saved in your history, not just shown here.":
-      "— और यह आपकी हिस्ट्री में सहेजा जाता है, सिर्फ़ यहाँ दिखाया नहीं जाता।",
     "Your level": "आपका लेवल",
-    "Progress to {0} — {1}% · {2} earned in total":
-      "{0} की ओर प्रगति — {1}% · कुल {2} कमाया",
-    "{0} earned in total · Master title reached":
-      "कुल {0} कमाया · मास्टर टाइटल मिल गया",
-    "Next reward: {0} when you reach {1} (Level {2})":
-      "अगला इनाम: {0} जब आप {1} पर पहुँचेंगे (लेवल {2})",
-    "Every title reward collected — {0} in total":
-      "सभी टाइटल इनाम मिल गए — कुल {0}",
-    "Loading your rewards…": "आपके इनाम लोड हो रहे हैं…",
-    "Titles & Level Rewards": "टाइटल और लेवल इनाम",
-    "Unlocks at Level {0} · One-time reward {1}":
-      "लेवल {0} पर खुलता है · एक बार का इनाम {1}",
     "Your title": "आपका टाइटल",
     "✓ Paid": "✓ मिल गया",
-    "Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.":
-      "हर टाइटल अपना इनाम एक बार देता है, जैसे ही आप उस पर पहुँचते हैं — हर उपयोगकर्ता को, अपने आप, माँगने की ज़रूरत नहीं।",
     "Together the {0} titles pay {1}.":
       "{0} टाइटल मिलकर {1} देते हैं।",
     "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
@@ -703,21 +590,18 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your referral link": "आपका रेफ़रल लिंक",
     "Copy link": "लिंक कॉपी करें",
     "Copied!": "कॉपी हो गया!",
+    "Copy failed": "कॉपी नहीं हुआ",
     "Your code:": "आपका कोड:",
     "Total referrals": "कुल रेफ़रल",
     "Lifetime commission earned": "जीवन भर की कमीशन कमाई",
     "My referrals": "मेरे रेफ़रल",
     "Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.":
       "वे सभी जिन्होंने आपके लिंक से साइनअप किया — हर साइनअप, उनमें से हर एक ने कितना कमाया, और उनसे आपको कितनी कमीशन मिली।",
-    Name: "नाम",
     Joined: "शामिल हुए",
     "They earned": "उन्होंने कमाया",
     "Your commission": "आपकी कमीशन",
     "First withdrawal:": "पहली निकासी:",
     "Done ✓": "हो गया ✓",
-    "Total · {0} {1}": "कुल · {0} {1}",
-    referral: "रेफ़रल",
-    referrals: "रेफ़रल",
     "No referrals yet. Share your link and start earning commission.":
       "अभी कोई रेफ़रल नहीं है। अपना लिंक शेयर करें और कमीशन कमाना शुरू करें।",
     // ---- profile ----
@@ -733,8 +617,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Saving…": "सहेजा जा रहा है…",
     Cancel: "रद्द करें",
     "Type a username.": "उपयोगकर्ता नाम लिखें।",
-    "This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —":
-      "यह वही उपयोगकर्ता नाम है जो आपके रेफ़रल को दिखाया जाता है। आपका ईमेल पता वही रहेगा। आप अपना उपयोगकर्ता नाम कुल 3 बार बदल सकते हैं —",
     change: "बार",
     changes: "बार",
     left: "बाकी हैं",
@@ -748,12 +630,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Email: "ईमेल",
     "Offer Token": "ऑफर टोकन",
     "Member since": "सदस्य कब से",
-    "Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.":
-      "आपका ऑफर टोकन सिर्फ़ आपके अकाउंट का है — हर TapOne उपयोगकर्ता का अलग है। ऑफर, सर्वे, गेम्स और भुगतान के तरीके आपके अकाउंट से खुद ही मिल जाते हैं।",
     Settings: "सेटिंग्स",
-    Wallet: "वॉलेट",
-    "Your balance and cashout methods":
-      "आपका बैलेंस और कैशआउट के तरीके",
     Open: "खोलें",
     "Your Offer Token ID is in your Profile.":
       "आपके ऑफर टोकन की ID आपकी प्रोफ़ाइल में है।",
@@ -861,34 +738,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "देखें कि अन्य TapOne उपयोगकर्ता क्या पूरा कर रहे हैं और कैशआउट ले रहे हैं, लाइव।",
     Survey: "सर्वे",
     Offer: "ऑफर",
-    earned: "कमाया",
-    "cashed out": "कैशआउट लिया",
     "{0} completed {1}": "{0} ने {1} पूरा किया",
     "Country": "देश",
     "Theme": "थीम",
-    "Interface": "इंटरफ़ेस",
     "All sections": "सभी सेक्शन",
     "Privileges →": "विशेषाधिकार →",
     "Progress to {0} — {1}%": "{0} की ओर प्रगति — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} कमाया · {1} की ओर प्रगति — {2}%",
     "{0} earned · Highest title reached": "{0} कमाया · सबसे बड़ा टाइटल मिल गया",
-    "prize": "इनाम",
     "winner": "विजेता",
     "winners": "विजेता",
     "(you)": "(आप)",
     "invite": "इन्वाइट",
     "invites": "इन्वाइट",
-    "{0} valid {1} this week": "इस सप्ताह {0} मान्य {1}",
-    "Your valid invites this week": "इस सप्ताह आपके मान्य इन्वाइट",
-    "Earned {0} today": "आज {0} कमाया",
     "No earnings yet today — complete an offer, survey or game to join the contest.": "आज अभी कोई कमाई नहीं हुई — प्रतियोगिता में शामिल होने के लिए कोई ऑफर, सर्वे या गेम पूरा करें।",
     "No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.": "इस सप्ताह अभी कोई मान्य इन्वाइट नहीं है — दोस्तों को बुलाएँ और उनकी पहली निकासी में मदद करें ताकि वे प्रतियोगिता में शामिल हो सकें।",
     "Last settled day ({0}): {1} {2} paid {3} from a {4} pool.": "पिछला तय दिन ({0}): {1} {2} को {3} दिए गए {4} के पूल से।",
     "Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.": "पिछला तय सप्ताह (सप्ताह {0}): {1} {2} को {3} दिए गए {4} के पूल से।",
     "Your username": "आपका उपयोगकर्ता नाम",
     "Please fill in: {0}": "कृपया भरें: {0}।",
-    "Requested {0}": "{0} को अनुरोध किया गया",
-    "Decided {0}": "{0} को निर्णय हुआ",
     "Surveys Completed": "सर्वे पूरे हुए",
     "Survey Earnings": "सर्वे कमाई",
     "Pending Earnings": "लंबित कमाई",
@@ -905,21 +773,11 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.": "आपके अकाउंट के लिए अभी कोई सर्वे उपलब्ध नहीं है। सर्वे पार्टनर दिन भर नए सर्वे अकाउंट से मिलाते हैं — जल्द ही फिर देखें।",
     "{0} Available Surveys": "{0} उपलब्ध सर्वे",
     "Total Potential Earnings": "कुल संभावित कमाई",
-    "Filter by Provider": "प्रोवाइडर के अनुसार फ़िल्टर करें",
-    "Show All": "सभी दिखाएँ",
-    "No surveys from {0} right now — pick another provider or press Show All.": "अभी {0} से कोई सर्वे नहीं है — कोई और प्रोवाइडर चुनें या सभी दिखाएँ दबाएँ।",
-    "Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.": "हर गेम पार्टनर की ओर से आपके अकाउंट और डिवाइस से मेल खाते गेम्स। किसी गेम पर टैप करें और देखें कि उसका भुगतान कैसे बनता है।",
     "No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.": "अभी कोई गेम लाइव नहीं है। गेम पार्टनर TapOne की समीक्षा कर रहे हैं — जैसे ही कोई अप्रूव करेगा और उसके गेम्स जुड़ेंगे, वे यहाँ आपके डिवाइस के लिए दिखेंगे।",
     "No {0} games right now — try the other platform.": "अभी कोई {0} गेम नहीं है — दूसरा प्लेटफ़ॉर्म आज़माएँ।",
-    "Requirements:": "आवश्यकताएँ:",
-    "Loading payout steps…": "भुगतान के चरण लोड हो रहे हैं…",
-    "Couldn't load the payout steps for this game — the total below is still what you can earn.": "इस गेम के भुगतान के चरण लोड नहीं हो सके — नीचे दिया गया कुल फिर भी वही है जो आप कमा सकते हैं।",
-    "Cash": "नकद",
-    "Total": "कुल",
     "Bonus": "बोनस",
     "Complete this game to earn {0}.": "यह गेम पूरा करें और {0} कमाएँ।",
     "This game is not open for play yet.": "यह गेम अभी खेलने के लिए नहीं खुला है।",
-    "Type the code exactly as it was shared — for example TAPONE10.": "कोड बिल्कुल वैसा ही लिखें जैसा शेयर किया गया था — उदाहरण TAPONE10।",
     "Redeemed! {0} from code {1} was added to your balance.": "रिडीम हो गया! कोड {1} से {0} आपके बैलेंस में जुड़ गया।",
     "Watch our videos and updates": "हमारे वीडियो और अपडेट देखें",
     "Short videos and announcements": "छोटे वीडियो और घोषणाएँ",
@@ -938,8 +796,54 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "{0} earned · {1} cashed out": "{0} कमाया · {1} कैशआउट लिया",
     // ---- common ----
     Close: "बंद करें",
-    Save: "सहेजें",
-    Back: "वापस",
+    // ---- face verification / remaining chrome (#17) ----
+    "Verification sent": "सत्यापन भेज दिया गया",
+    "The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.": "TapOne टीम 24 घंटे के अंदर इसकी जांच करेगी। मंज़ूर होते ही आपकी निकासी आगे बढ़ेगी।",
+    "Done": "हो गया",
+    "Verify your identity": "अपनी पहचान का सत्यापन करें",
+    "A quick face scan is needed before your withdrawal can be sent.": "निकासी भेजने से पहले एक छोटा फेस स्कैन ज़रूरी है।",
+    "Start face scan": "फेस स्कैन शुरू करें",
+    "Loading face detection…": "फेस डिटेक्शन लोड हो रहा है…",
+    "Face detection could not load.": "फेस डिटेक्शन लोड नहीं हो सका।",
+    "Step {0} of 4 — centre your face in the circle.": "चरण {0} / 4 — अपना चेहरा गोले के बीच में रखें।",
+    "Face not found — centre your face in the circle.": "चेहरा नहीं मिला — अपना चेहरा गोले के बीच में रखें।",
+    "Please move to a brighter place so your face is clearly visible.": "कृपया रोशनी वाली जगह पर जाएँ ताकि चेहरा साफ़ दिखाई दे।",
+    "Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.": "हर हरकत पूरी करें — स्कैन उसका इंतज़ार करता है। हर चरण पूरा होते ही चार फ़ोटो अपने आप ले ली जाती हैं।",
+    "Try sending again": "फिर से भेजने की कोशिश करें",
+    "Not now": "अभी नहीं",
+    "{0} of {1} earned": "{1} में से {0} कमाया",
+    "Click Ads": "क्लिक विज्ञापन",
+    "Total earning": "कुल कमाई",
+    "Come back in": "वापस आएँ",
+    "You won": "आप जीत गए",
+    "No ads right now": "अभी कोई विज्ञापन नहीं है",
+    "Wait": "इंतज़ार करें",
+    "Provider:": "प्रोवाइडर:",
+    "Category:": "श्रेणी:",
+    "Game": "गेम",
+    "Rewards": "इनाम",
+    "Start Offer": "ऑफ़र शुरू करें",
+    "Your withdrawal is waiting for face verification. Please complete the scan.": "आपकी निकासी फेस सत्यापन के इंतज़ार में है। कृपया स्कैन पूरा करें।",
+    "Minimum withdrawal {0}.": "न्यूनतम निकासी {0} है।",
+    "Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.": "निकासी भेजने से पहले छोटा फेस स्कैन ज़रूरी है। बस एक पल लगेगा।",
+    "Verify now": "अभी सत्यापन करें",
+    "Verification under review": "सत्यापन की जांच हो रही है",
+    "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "आपका फेस स्कैन TapOne टीम के पास है। मंज़ूर होते ही निकासी आगे बढ़ेगी, आमतौर पर 24 घंटे में।",
+    "Amount": "राशि",
+    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हर $1 कमाने पर आप एक लेवल ऊपर जाते हैं। नए टाइटल पर पहुँचें तो उसका लेवल इनाम अपने आप बैलेंस में आ जाता है।",
+    "You can change your username 3 times in total —": "आप अपना यूज़रनेम कुल 3 बार बदल सकते हैं —",
+    "Type the code exactly as it was shared.": "कोड बिल्कुल वैसा ही लिखें जैसा साझा किया गया था।",
+    "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB से कम",
+    "Bring your face closer": "अपना चेहरा करीब लाएँ",
+    "Slowly turn your head left": "धीरे से सिर बाईं ओर घुमाएँ",
+    "Slowly turn your head right": "धीरे से सिर दाईं ओर घुमाएँ",
+    "Slowly tilt your head up": "धीरे से सिर ऊपर उठाएँ",
+    "Slowly tilt your head down": "धीरे से सिर नीचे झुकाएँ",
+    "Move a little closer.": "थोड़ा और करीब आएँ।",
+    "Withdrawal rejected": "निकासी अस्वीकार हो गई",
+    "Proof rejected": "प्रमाण अस्वीकार हो गया",
+    "Identity verified": "पहचान का सत्यापन हो गया",
+    "Identity verification rejected": "पहचान का सत्यापन अस्वीकार हो गया",
   },
   ne: {
     // ---- shell / navigation ----
@@ -972,7 +876,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Games: "खेलहरू",
     Balance: "ब्यालेन्स",
     "Sign out": "साइन आउट गर्नुहोस्",
-    Logout: "लगआउट",
     Account: "खाता",
     Currency: "मुद्रा",
     "Follow us": "हामीलाई फलो गर्नुहोस्",
@@ -995,50 +898,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Total earned:": "कुल कमाइ:",
     "Earn more": "थप कमाउनुहोस्",
     "Pending withdrawals": "बाँकी रहेका निकासीहरू",
-    Referrals: "रेफरलहरू",
-    "Affiliate earned": "एफिलिएट कमाइ",
     // ---- weekly check-in ----
     "Weekly Check-in": "साप्ताहिक चेक-इन",
     "Next day in {0}": "अर्को दिन {0} मा मिल्नेछ",
     "Finish today in {0}": "आजको दिन {0} मा सकिन्छ",
     "earn up to {0} per 7-day streak":
       "७ दिनको स्ट्रिकमा {0} सम्म कमाउनुहोस्",
-    "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
-      "२४ घण्टामा {0} कमाउनुहोस् — अफर, सर्वे, खेल वा तपाईंले बोलाउनुभएका साथीहरूबाट — र त्यो दिनको चेक-इन आफै पूरा हुनेछ। बोनस तुरुन्त तपाईंको ब्यालेन्समा आउनेछ; कुनै बटन थिच्नु पर्दैन। अर्को दिन अघिल्लो दिन पूरा भएको ठीक २४ घण्टापछि सुरु हुन्छ, र तलको टाइमरले त्यसको गणना गरिरहेको छ। सबै ७ इनाम पाउन लगातार ७ दिन पूरा गर्नुहोस्",
-    "— Day 1 {0} up to Day 7 {1} —":
-      "— दिन १ {0} देखि दिन ७ {1} सम्म —",
-    "and miss a day and the streak restarts at Day 1.":
-      "र एक दिन छुट्यो भने स्ट्रिक फेरि दिन १ बाट सुरु हुनेछ।",
     "Day {0} of 7": "दिन {0} / ७",
     "✓ Done": "✓ पूरा",
     Missed: "छुट्यो",
     Today: "आज",
     Next: "अर्को",
     "Loading your streak…": "तपाईंको स्ट्रिक लोड हुँदैछ…",
-    "Day {0} check-in is complete — {1} was added to your balance.":
-      "दिन {0} को चेक-इन पूरा भयो — {1} तपाईंको ब्यालेन्समा थपियो।",
-    "Day {0} starts in": "दिन {0} सुरु हुन बाँकी",
-    "Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.":
-      "त्यतिबेलासम्मको कमाइ अर्को दिनमा गनिने छैन — अर्को २४ घण्टाको समय टाइमर सकिएपछि खुल्नेछ।",
-    "Day {0}: {1} of {2} earned":
-      "दिन {0}: {2} मध्ये {1} कमाइयो",
-    "{0} to go — completes for {1}":
-      "{0} बाँकी छ — {1} मा पूरा हुनेछ",
-    "Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.":
-      "यो २४ घण्टाको अवधिमा कमाएको हरेक डलर गनिन्छ — अफर, सर्वे, खेल र निम्तो कमिसन सबै जोडिन्छन्।",
-    "Check-in bonuses earned in this streak: {0}":
-      "यो स्ट्रिकमा कमाएका चेक-इन बोनसहरू: {0}",
-    " · All time: {0}": " · कुल: {0}",
     // ---- offerwalls / surveys / games sections ----
-    "Showing what's available for your account. This space fills as partners are approved and added.":
-      "तपाईंको खाताका लागि उपलब्ध कुरा देखाइँदैछ। पार्टनरहरू स्वीकृत हुँदै जाँदा यहाँ थप कुराहरू आउनेछन्।",
     "No offerwalls are live yet. Our partners are reviewing TapOne — as soon as one approves us, its offers will appear here for you.":
       "अहिले कुनै अफरवाल लाइभ छैन। हाम्रा पार्टनरहरू TapOne को समीक्षा गर्दैछन् — कुनैले स्वीकृत गरेपछि त्यसका अफरहरू यहाँ तपाईंका लागि देखिनेछन्।",
     "No survey partners are live yet. When a survey network approves TapOne, surveys for you will appear here.":
       "अहिले कुनै सर्वे पार्टनर लाइभ छैन। कुनै सर्वे नेटवर्कले TapOne लाई स्वीकृत गरेपछि तपाईंका लागि सर्वेहरू यहाँ देखिनेछन्।",
     "No games are live yet. Game partners are reviewing TapOne — approved games will appear here, with the best ones featured on the home page.":
       "अहिले कुनै खेल लाइभ छैन। खेल पार्टनरहरू TapOne को समीक्षा गर्दैछन् — स्वीकृत खेलहरू यहाँ देखिनेछन्, र उत्कृष्ट खेलहरू होम पेजमा देखाइनेछन्।",
-    "All Providers": "सबै प्रदायकहरू",
     "Loading surveys…": "सर्वेहरू लोड हुँदैछन्…",
     "Loading games…": "खेलहरू लोड हुँदैछन्…",
     "Choose your device platform": "तपाईंको डिभाइसको प्लेटफर्म छान्नुहोस्",
@@ -1049,16 +927,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     // ---- withdraw ----
     "Payment methods available for your account.":
       "तपाईंको खाताका लागि उपलब्ध भुक्तानी विधिहरू।",
-    "Minimum withdrawal {0}. No fees taken by TapOne.":
-      "न्यूनतम निकासी {0}। TapOne ले कुनै शुल्क लिँदैन।",
     "Payment method": "भुक्तानी विधि",
-    "Amount (USD)": "रकम (USD)",
-    "Request withdrawal": "निकासीको अनुरोध गर्नुहोस्",
     "Sending…": "पठाइँदैछ…",
-    "My requests": "मेरा अनुरोधहरू",
-    "My withdrawal requests": "मेरा निकासी अनुरोधहरू",
-    "You have not requested a withdrawal yet.":
-      "तपाईंले अहिलेसम्म निकासी अनुरोध गर्नुभएको छैन।",
     "You will receive your withdrawal within 5 days.": "तपाईंले आफ्नो निकासी ५ दिनभित्र पाउनुहुनेछ।",
     "Request sent. You will receive your withdrawal within 5 days.":
       "अनुरोध पठाइयो। तपाईंले आफ्नो निकासी ५ दिनभित्र पाउनुहुनेछ।",
@@ -1070,7 +940,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Pending: "बाँकी",
     Approved: "स्वीकृत",
     Rejected: "अस्वीकृत",
-    "Note:": "नोट:",
     // ---- history ----
     "Every dollar in and out of your account.":
       "तपाईंको खातामा आउने-जाने हरेक डलर।",
@@ -1091,46 +960,16 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "एफिलिएट प्रतियोगिता पुरस्कार",
     Withdrawal: "निकासी",
     // ---- contests ----
-    "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
-      "आजको कमाइअनुसार शीर्ष ३० — अफर, सर्वे र खेलहरूबाट। दिन मध्यरात UTC मा सकिएपछि विजेताहरूलाई पूरा पुरस्कार उनीहरूको ब्यालेन्समा दिइनेछ — त्यसपछि नयाँ प्रतियोगिता सुरु हुनेछ।",
-    "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
-      "यस हप्ता मान्य निम्तोअनुसार शीर्ष ३०। निम्तो तब मात्र गनिन्छ जब तपाईंले बोलाउनुभएको साथीले आफ्नो पहिलो निकासी लिन्छ — साइनअप मात्र गनिँदैन। हप्ता सोमबार ००:०० UTC मा सकिएपछि विजेताहरूलाई पूरा पुरस्कार उनीहरूको ब्यालेन्समा दिइनेछ — त्यसपछि नयाँ प्रतियोगिता सुरु हुनेछ।",
     "Could not load the contest — pull to retry.":
       "प्रतियोगिता लोड हुन सकेन — फेरि प्रयास गर्नुहोस्।",
     "Earn {0} to unlock": "{0} कमाएर अनलक गर्नुहोस्",
     "{0} earned — {1} left": "{0} कमाइयो — {1} बाँकी छ",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} खोल्न अफर, सर्वे र खेलहरूबाट कुल {0} कमाउनुहोस्। तपाईंको कमाइ त्यसमा गनिनेछ जति समय लागे पनि — एक मिनेट वा दस दिन।",
-    "Today's prize pool": "आजको पुरस्कार कोष",
-    "Left until midnight UTC": "मध्यरात UTC सम्म बाँकी",
-    "Left until Monday 00:00 UTC": "सोमबार ००:०० UTC सम्म बाँकी",
-    "Your rank today": "आज तपाईंको स्थान",
-    "Your rank this week": "यस हप्ता तपाईंको स्थान",
-    "Your earnings today": "आज तपाईंको कमाइ",
-    "This week's prize pool": "यस हप्ताको पुरस्कार कोष",
     // ---- level ----
-    "Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically":
-      "कमाएको हरेक $१ ले तपाईंको एक लेभल बढाउँछ। तपाईं नयाँ टाइटलमा पुग्नेबित्तिकै त्यसको एक पटकको लेभल इनाम तुरुन्त तपाईंको ब्यालेन्समा आउनेछ",
-    "{0} in total across all {1} titles": "{0} कुल {1} टाइटलमा",
-    "— and it is saved in your history, not just shown here.":
-      "— र यो तपाईंको इतिहासमा सुरक्षित हुन्छ, यहाँ मात्र देखाइँदैन।",
     "Your level": "तपाईंको लेभल",
-    "Progress to {0} — {1}% · {2} earned in total":
-      "{0} तर्फ प्रगति — {1}% · कुल {2} कमाइयो",
-    "{0} earned in total · Master title reached":
-      "कुल {0} कमाइयो · मास्टर टाइटल प्राप्त भयो",
-    "Next reward: {0} when you reach {1} (Level {2})":
-      "अर्को इनाम: {0} जब तपाईं {1} मा पुग्नुहुन्छ (लेभल {2})",
-    "Every title reward collected — {0} in total":
-      "सबै टाइटल इनामहरू प्राप्त भए — कुल {0}",
-    "Loading your rewards…": "तपाईंका इनामहरू लोड हुँदैछन्…",
-    "Titles & Level Rewards": "टाइटल र लेभल इनामहरू",
-    "Unlocks at Level {0} · One-time reward {1}":
-      "लेभल {0} मा खुल्छ · एक पटकको इनाम {1}",
     "Your title": "तपाईंको टाइटल",
     "✓ Paid": "✓ पाइयो",
-    "Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.":
-      "हरेक टाइटलले आफ्नो इनाम एक पटक दिन्छ, तपाईं त्यसमा पुग्नेबित्तिकै — हरेक प्रयोगकर्तालाई, आफै, माग्नु पर्दैन।",
     "Together the {0} titles pay {1}.":
       "{0} टाइटलहरू मिलेर {1} दिन्छन्।",
     "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
@@ -1149,21 +988,18 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your referral link": "तपाईंको रेफरल लिङ्क",
     "Copy link": "लिङ्क कपी गर्नुहोस्",
     "Copied!": "कपी भयो!",
+    "Copy failed": "कपी भएन",
     "Your code:": "तपाईंको कोड:",
     "Total referrals": "कुल रेफरलहरू",
     "Lifetime commission earned": "जीवनभर कमाएको कमिसन",
     "My referrals": "मेरा रेफरलहरू",
     "Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.":
       "तपाईंको लिङ्कबाट साइन अप गर्ने सबै — हरेक साइनअप, उनीहरूमध्ये हरेकले कति कमाए, र उनीहरूबाट तपाईंले कति कमिसन पाउनुभयो।",
-    Name: "नाम",
     Joined: "जोडिनुभयो",
     "They earned": "उनीहरूले कमाए",
     "Your commission": "तपाईंको कमिसन",
     "First withdrawal:": "पहिलो निकासी:",
     "Done ✓": "भयो ✓",
-    "Total · {0} {1}": "कुल · {0} {1}",
-    referral: "रेफरल",
-    referrals: "रेफरलहरू",
     "No referrals yet. Share your link and start earning commission.":
       "अहिले कुनै रेफरल छैन। आफ्नो लिङ्क सेयर गर्नुहोस् र कमिसन कमाउन सुरु गर्नुहोस्।",
     // ---- profile ----
@@ -1179,8 +1015,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Saving…": "सेभ हुँदैछ…",
     Cancel: "रद्द गर्नुहोस्",
     "Type a username.": "प्रयोगकर्ता नाम लेख्नुहोस्।",
-    "This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —":
-      "यो त्यही प्रयोगकर्ता नाम हो जुन तपाईंका रेफरलहरूलाई देखाइन्छ। तपाईंको इमेल ठेगाना उस्तै रहन्छ। तपाईं आफ्नो प्रयोगकर्ता नाम कुल ३ पटक बदल्न सक्नुहुन्छ —",
     change: "पटक",
     changes: "पटक",
     left: "बाँकी छन्",
@@ -1194,12 +1028,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Email: "इमेल",
     "Offer Token": "अफर टोकन",
     "Member since": "कहिलेदेखि सदस्य",
-    "Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.":
-      "तपाईंको अफर टोकन तपाईंको खाताको मात्र हो — हरेक TapOne प्रयोगकर्ताको फरक छ। अफर, सर्वे, खेल र भुक्तानी विधिहरू तपाईंको खातासँग आफै मिल्छन्।",
     Settings: "सेटिङहरू",
-    Wallet: "वालेट",
-    "Your balance and cashout methods":
-      "तपाईंको ब्यालेन्स र क्यासआउट विधिहरू",
     Open: "खोल्नुहोस्",
     "Your Offer Token ID is in your Profile.":
       "तपाईंको अफर टोकन ID तपाईंको प्रोफाइलमा छ।",
@@ -1307,34 +1136,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "अन्य TapOne प्रयोगकर्ताहरू के पूरा गर्दैछन् र क्यासआउट लिइरहेका छन् हेर्नुहोस्, लाइभ।",
     Survey: "सर्वे",
     Offer: "अफर",
-    earned: "कमायो",
-    "cashed out": "क्यासआउट लियो",
     "{0} completed {1}": "{0} ले {1} पूरा गर्‍यो",
     "Country": "देश",
     "Theme": "थिम",
-    "Interface": "इन्टरफेस",
     "All sections": "सबै सेक्सनहरू",
     "Privileges →": "विशेषाधिकार →",
     "Progress to {0} — {1}%": "{0} तर्फ प्रगति — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} कमाइयो · {1} तर्फ प्रगति — {2}%",
     "{0} earned · Highest title reached": "{0} कमाइयो · उच्चतम टाइटल प्राप्त भयो",
-    "prize": "पुरस्कार",
     "winner": "विजेता",
     "winners": "विजेताहरू",
     "(you)": "(तपाईं)",
     "invite": "निम्तो",
     "invites": "निम्तोहरू",
-    "{0} valid {1} this week": "यस हप्ता {0} मान्य {1}",
-    "Your valid invites this week": "यस हप्ता तपाईंका मान्य निम्तोहरू",
-    "Earned {0} today": "आज {0} कमाइयो",
     "No earnings yet today — complete an offer, survey or game to join the contest.": "आज अहिलेसम्म कुनै कमाइ भएन — प्रतियोगितामा सामेल हुन कुनै अफर, सर्वे वा खेल पूरा गर्नुहोस्।",
     "No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.": "यस हप्ता अहिलेसम्म कुनै मान्य निम्तो छैन — साथीहरूलाई बोलाउनुहोस् र उनीहरूको पहिलो निकासीमा मद्दत गर्नुहोस् ताकि प्रतियोगितामा सामेल हुन सकून्।",
     "Last settled day ({0}): {1} {2} paid {3} from a {4} pool.": "अघिल्लो तय दिन ({0}): {1} {2} लाई {3} दिइयो {4} को कोषबाट।",
     "Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.": "अघिल्लो तय हप्ता (हप्ता {0}): {1} {2} लाई {3} दिइयो {4} को कोषबाट।",
     "Your username": "तपाईंको प्रयोगकर्ता नाम",
     "Please fill in: {0}": "कृपया भर्नुहोस्: {0}।",
-    "Requested {0}": "{0} मा अनुरोध गरियो",
-    "Decided {0}": "{0} मा निर्णय भयो",
     "Surveys Completed": "सर्वेहरू पूरा भए",
     "Survey Earnings": "सर्वे कमाइ",
     "Pending Earnings": "बाँकी कमाइ",
@@ -1351,21 +1171,11 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.": "तपाईंको खाताका लागि अहिले कुनै सर्वे उपलब्ध छैन। सर्वे पार्टनरहरू दिनभरि नयाँ सर्वेहरू खाताहरूसँग मिलाउँछन् — छिट्टै फेरि हेर्नुहोस्।",
     "{0} Available Surveys": "{0} उपलब्ध सर्वेहरू",
     "Total Potential Earnings": "कुल सम्भावित कमाइ",
-    "Filter by Provider": "प्रदायकअनुसार फिल्टर गर्नुहोस्",
-    "Show All": "सबै देखाउनुहोस्",
-    "No surveys from {0} right now — pick another provider or press Show All.": "अहिले {0} बाट कुनै सर्वे छैन — अर्को प्रदायक छान्नुहोस् वा सबै देखाउनुहोस् थिच्नुहोस्।",
-    "Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.": "हरेक खेल पार्टनरबाट तपाईंको खाता र डिभाइससँग मिलेका खेलहरू। कुनै खेलमा ट्याप गर्नुहोस् र हेर्नुहोस् कि त्यसको भुक्तानी कसरी बन्छ।",
     "No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.": "अहिले कुनै खेल लाइभ छैन। खेल पार्टनरहरू TapOne को समीक्षा गर्दैछन् — कुनैले स्वीकृत गरेर त्यसका खेलहरू थप्नेबित्तिकै ती यहाँ तपाईंको डिभाइसका लागि देखिनेछन्।",
     "No {0} games right now — try the other platform.": "अहिले कुनै {0} खेल छैन — अर्को प्लेटफर्म प्रयास गर्नुहोस्।",
-    "Requirements:": "आवश्यकताहरू:",
-    "Loading payout steps…": "भुक्तानी चरणहरू लोड हुँदैछन्…",
-    "Couldn't load the payout steps for this game — the total below is still what you can earn.": "यो खेलका भुक्तानी चरणहरू लोड हुन सकेनन् — तल दिइएको कुल अझै पनि तपाईंले कमाउन सक्ने रकम हो।",
-    "Cash": "नगद",
-    "Total": "कुल",
     "Bonus": "बोनस",
     "Complete this game to earn {0}.": "यो खेल पूरा गर्नुहोस् र {0} कमाउनुहोस्।",
     "This game is not open for play yet.": "यो खेल अहिले खेल्नका लागि खुला छैन।",
-    "Type the code exactly as it was shared — for example TAPONE10.": "कोड ठ्याक्कै त्यस्तै लेख्नुहोस् जस्तो सेयर गरिएको थियो — उदाहरण TAPONE10।",
     "Redeemed! {0} from code {1} was added to your balance.": "रिडिम भयो! कोड {1} बाट {0} तपाईंको ब्यालेन्समा थपियो।",
     "Watch our videos and updates": "हाम्रा भिडियो र अपडेटहरू हेर्नुहोस्",
     "Short videos and announcements": "छोटा भिडियो र घोषणाहरू",
@@ -1384,8 +1194,54 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "{0} earned · {1} cashed out": "{0} कमाइयो · {1} क्यासआउट लिइयो",
     // ---- common ----
     Close: "बन्द गर्नुहोस्",
-    Save: "सेभ गर्नुहोस्",
-    Back: "पछाडि",
+    // ---- face verification / remaining chrome (#17) ----
+    "Verification sent": "प्रमाणीकरण पठाइयो",
+    "The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.": "TapOne टोलीले २४ घण्टाभित्र जाँच गर्नेछ। स्वीकृत भएपछि तपाईंको निकासी अगाडि बढ्नेछ।",
+    "Done": "भयो",
+    "Verify your identity": "आफ्नो पहिचान प्रमाणित गर्नुहोस्",
+    "A quick face scan is needed before your withdrawal can be sent.": "निकासी पठाउनुअघि सानो फेस स्क्यान आवश्यक छ।",
+    "Start face scan": "फेस स्क्यान सुरु गर्नुहोस्",
+    "Loading face detection…": "फेस डिटेक्सन लोड हुँदैछ…",
+    "Face detection could not load.": "फेस डिटेक्सन लोड हुन सकेन।",
+    "Step {0} of 4 — centre your face in the circle.": "चरण {0} / 4 — आफ्नो अनुहार गोलो घेराको बीचमा राख्नुहोस्।",
+    "Face not found — centre your face in the circle.": "अनुहार भेटिएन — आफ्नो अनुहार गोलो घेराको बीचमा राख्नुहोस्।",
+    "Please move to a brighter place so your face is clearly visible.": "कृपया उज्यालो ठाउँमा जानुहोस् ताकि अनुहार स्पष्ट देखियोस्।",
+    "Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.": "हरेक चाल पूरा गर्नुहोस् — स्क्यानले त्यसको प्रतीक्षा गर्छ। हरेक चरण सकिनासाथ चार फोटो आफैँ खिचिन्छन्।",
+    "Try sending again": "फेरि पठाउने प्रयास गर्नुहोस्",
+    "Not now": "अहिले होइन",
+    "{0} of {1} earned": "{1} मध्ये {0} कमाइयो",
+    "Click Ads": "क्लिक विज्ञापन",
+    "Total earning": "कुल कमाइ",
+    "Come back in": "फर्केर आउनुहोस्",
+    "You won": "तपाईं जित्नुभयो",
+    "No ads right now": "अहिले कुनै विज्ञापन छैन",
+    "Wait": "प्रतीक्षा गर्नुहोस्",
+    "Provider:": "प्रदायक:",
+    "Category:": "श्रेणी:",
+    "Game": "गेम",
+    "Rewards": "पुरस्कार",
+    "Start Offer": "अफर सुरु गर्नुहोस्",
+    "Your withdrawal is waiting for face verification. Please complete the scan.": "तपाईंको निकासी फेस प्रमाणीकरणको प्रतीक्षामा छ। कृपया स्क्यान पूरा गर्नुहोस्।",
+    "Minimum withdrawal {0}.": "न्यूनतम निकासी {0} हो।",
+    "Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.": "निकासी पठाउनुअघि सानो फेस स्क्यान आवश्यक छ। एकैछिन लाग्छ।",
+    "Verify now": "अहिले प्रमाणित गर्नुहोस्",
+    "Verification under review": "प्रमाणीकरण जाँच हुँदैछ",
+    "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "तपाईंको फेस स्क्यान TapOne टोलीसँग छ। स्वीकृत भएपछि निकासी अगाडि बढ्नेछ, सामान्यतया २४ घण्टामा।",
+    "Amount": "रकम",
+    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हरेक $1 कमाउँदा तपाईं एक लेभल माथि जानुहुन्छ। नयाँ उपाधिमा पुग्नुहोस् र त्यसको लेभल पुरस्कार आफैँ ब्यालेन्समा आउँछ।",
+    "You can change your username 3 times in total —": "तपाईं आफ्नो प्रयोगकर्ता नाम जम्मा ३ पटक बदल्न सक्नुहुन्छ —",
+    "Type the code exactly as it was shared.": "कोड ठ्याक्कै साझा गरिएको जस्तै लेख्नुहोस्।",
+    "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB भन्दा कम",
+    "Bring your face closer": "आफ्नो अनुहार नजिक ल्याउनुहोस्",
+    "Slowly turn your head left": "बिस्तारै टाउको बायाँ घुमाउनुहोस्",
+    "Slowly turn your head right": "बिस्तारै टाउको दायाँ घुमाउनुहोस्",
+    "Slowly tilt your head up": "बिस्तारै टाउको माथि उठाउनुहोस्",
+    "Slowly tilt your head down": "बिस्तारै टाउको तल झुकाउनुहोस्",
+    "Move a little closer.": "अलि नजिक आउनुहोस्।",
+    "Withdrawal rejected": "निकासी अस्वीकृत भयो",
+    "Proof rejected": "प्रमाण अस्वीकृत भयो",
+    "Identity verified": "पहिचान प्रमाणित भयो",
+    "Identity verification rejected": "पहिचान प्रमाणीकरण अस्वीकृत भयो",
   },
   bn: {
     // ---- shell / navigation ----
@@ -1418,7 +1274,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Games: "গেমস",
     Balance: "ব্যালেন্স",
     "Sign out": "সাইন আউট করুন",
-    Logout: "লগআউট",
     Account: "অ্যাকাউন্ট",
     Currency: "মুদ্রা",
     "Follow us": "আমাদের ফলো করুন",
@@ -1441,50 +1296,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Total earned:": "মোট আয়:",
     "Earn more": "আরও আয় করুন",
     "Pending withdrawals": "মুলতুবি উত্তোলন",
-    Referrals: "রেফারেল",
-    "Affiliate earned": "অ্যাফিলিয়েট আয়",
     // ---- weekly check-in ----
     "Weekly Check-in": "সাপ্তাহিক চেক-ইন",
     "Next day in {0}": "পরের দিন {0} এ পাবেন",
     "Finish today in {0}": "আজকের দিন {0} এ শেষ হবে",
     "earn up to {0} per 7-day streak":
       "৭ দিনের স্ট্রিকে {0} পর্যন্ত আয় করুন",
-    "Earn {0} within 24 hours — from offers, surveys, games or friends you invited — and that day's check-in completes by itself. The bonus lands in your balance right away; there is no button to press. Each next day starts exactly 24 hours after the previous day completes, and the timer below counts down to it. Complete 7 days in a row to earn all 7 rewards":
-      "২৪ ঘণ্টায় {0} আয় করুন — অফার, সার্ভে, গেমস বা আপনি যাদের আমন্ত্রণ জানিয়েছেন তাদের থেকে — এবং সেই দিনের চেক-ইন নিজে থেকেই সম্পূর্ণ হয়ে যাবে। বোনাস সঙ্গে সঙ্গে আপনার ব্যালেন্সে আসবে; কোনো বোতাম চাপতে হবে না। পরের দিন ঠিক আগের দিন সম্পূর্ণ হওয়ার ২৪ ঘণ্টা পর শুরু হয়, এবং নিচের টাইমার তার গণনা করছে। সব ৭টি পুরস্কার পেতে টানা ৭ দিন সম্পূর্ণ করুন",
-    "— Day 1 {0} up to Day 7 {1} —":
-      "— দিন ১ {0} থেকে দিন ৭ {1} পর্যন্ত —",
-    "and miss a day and the streak restarts at Day 1.":
-      "আর একদিন মিস হলে স্ট্রিক আবার দিন ১ থেকে শুরু হবে।",
     "Day {0} of 7": "দিন {0} / ৭",
     "✓ Done": "✓ সম্পন্ন",
     Missed: "মিস হয়েছে",
     Today: "আজ",
     Next: "পরের",
     "Loading your streak…": "আপনার স্ট্রিক লোড হচ্ছে…",
-    "Day {0} check-in is complete — {1} was added to your balance.":
-      "দিন {0}-এর চেক-ইন সম্পূর্ণ হয়েছে — {1} আপনার ব্যালেন্সে যোগ হয়েছে।",
-    "Day {0} starts in": "দিন {0} শুরু হতে বাকি",
-    "Earnings until then don't count toward the next day — the next 24-hour window opens when the timer ends.":
-      "ততক্ষণ পর্যন্ত আয় পরের দিনের জন্য গণনা করা হবে না — টাইমার শেষ হলে পরের ২৪ ঘণ্টার সময় খুলবে।",
-    "Day {0}: {1} of {2} earned":
-      "দিন {0}: {2}-এর মধ্যে {1} আয় হয়েছে",
-    "{0} to go — completes for {1}":
-      "{0} বাকি — {1}-এ সম্পূর্ণ হবে",
-    "Every dollar you earn in this 24-hour window counts — offers, surveys, games and invite commissions all add up.":
-      "এই ২৪ ঘণ্টার সময়ে আপনি যা আয় করবেন তার প্রতিটি ডলার গণনা করা হবে — অফার, সার্ভে, গেমস এবং আমন্ত্রণ কমিশন সব যোগ হবে।",
-    "Check-in bonuses earned in this streak: {0}":
-      "এই স্ট্রিকে পাওয়া চেক-ইন বোনাস: {0}",
-    " · All time: {0}": " · মোট: {0}",
     // ---- offerwalls / surveys / games sections ----
-    "Showing what's available for your account. This space fills as partners are approved and added.":
-      "আপনার অ্যাকাউন্টের জন্য যা উপলভ্য তা দেখানো হচ্ছে। পার্টনার অনুমোদিত হওয়ার সঙ্গে সঙ্গে এখানে আরও জিনিস আসবে।",
     "No offerwalls are live yet. Our partners are reviewing TapOne — as soon as one approves us, its offers will appear here for you.":
       "এখনো কোনো অফারওয়াল লাইভ নেই। আমাদের পার্টনাররা TapOne পর্যালোচনা করছেন — কেউ অনুমোদন করলেই তার অফার এখানে আপনার জন্য দেখা যাবে।",
     "No survey partners are live yet. When a survey network approves TapOne, surveys for you will appear here.":
       "এখনো কোনো সার্ভে পার্টনার লাইভ নেই। কোনো সার্ভে নেটওয়ার্ক TapOne অনুমোদন করলে আপনার জন্য সার্ভে এখানে দেখা যাবে।",
     "No games are live yet. Game partners are reviewing TapOne — approved games will appear here, with the best ones featured on the home page.":
       "এখনো কোনো গেম লাইভ নেই। গেম পার্টনাররা TapOne পর্যালোচনা করছেন — অনুমোদিত গেম এখানে দেখা যাবে, সেরা গেমগুলো হোম পেজে দেখানো হবে।",
-    "All Providers": "সব প্রোভাইডার",
     "Loading surveys…": "সার্ভে লোড হচ্ছে…",
     "Loading games…": "গেমস লোড হচ্ছে…",
     "Choose your device platform": "আপনার ডিভাইসের প্ল্যাটফর্ম বেছে নিন",
@@ -1495,16 +1325,8 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     // ---- withdraw ----
     "Payment methods available for your account.":
       "আপনার অ্যাকাউন্টের জন্য উপলভ্য পেমেন্ট পদ্ধতি।",
-    "Minimum withdrawal {0}. No fees taken by TapOne.":
-      "সর্বনিম্ন উত্তোলন {0}। TapOne কোনো ফি নেয় না।",
     "Payment method": "পেমেন্ট পদ্ধতি",
-    "Amount (USD)": "পরিমাণ (USD)",
-    "Request withdrawal": "উত্তোলনের অনুরোধ করুন",
     "Sending…": "পাঠানো হচ্ছে…",
-    "My requests": "আমার অনুরোধ",
-    "My withdrawal requests": "আমার উত্তোলনের অনুরোধ",
-    "You have not requested a withdrawal yet.":
-      "আপনি এখনো উত্তোলনের অনুরোধ করেননি।",
     "You will receive your withdrawal within 5 days.": "আপনি ৫ দিনের মধ্যে আপনার উত্তোলন পাবেন।",
     "Request sent. You will receive your withdrawal within 5 days.":
       "অনুরোধ পাঠানো হয়েছে। আপনি ৫ দিনের মধ্যে আপনার উত্তোলন পাবেন।",
@@ -1516,7 +1338,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Pending: "মুলতুবি",
     Approved: "অনুমোদিত",
     Rejected: "প্রত্যাখ্যাত",
-    "Note:": "নোট:",
     // ---- history ----
     "Every dollar in and out of your account.":
       "আপনার অ্যাকাউন্টে আসা-যাওয়া প্রতিটি ডলার।",
@@ -1537,46 +1358,16 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Affiliate Contest prize": "অ্যাফিলিয়েট প্রতিযোগিতা পুরস্কার",
     Withdrawal: "উত্তোলন",
     // ---- contests ----
-    "Top 30 by today's earnings from offers, surveys and games. Prizes are paid in full to the winners' balances when the day ends at midnight UTC — then a new contest starts.":
-      "আজকের আয়ের ভিত্তিতে শীর্ষ ৩০ — অফার, সার্ভে ও গেমস থেকে। দিন মধ্যরাত UTC-তে শেষ হলে বিজয়ীদের পুরো পুরস্কার তাদের ব্যালেন্সে দেওয়া হবে — তারপর নতুন প্রতিযোগিতা শুরু হবে।",
-    "Top 30 by valid invites this week. An invite counts only when the friend you invited takes their first withdrawal — signups alone do not count. Prizes are paid in full to the winners' balances when the week ends on Monday 00:00 UTC — then a new contest starts.":
-      "এই সপ্তাহে বৈধ আমন্ত্রণের ভিত্তিতে শীর্ষ ৩০। আমন্ত্রণ তখনই গণনা করা হবে যখন আপনার আমন্ত্রিত বন্ধু তার প্রথম উত্তোলন নেবে — শুধু সাইনআপ গণনা হবে না। সপ্তাহ সোমবার ০০:০০ UTC-তে শেষ হলে বিজয়ীদের পুরো পুরস্কার তাদের ব্যালেন্সে দেওয়া হবে — তারপর নতুন প্রতিযোগিতা শুরু হবে।",
     "Could not load the contest — pull to retry.":
       "প্রতিযোগিতা লোড করা যায়নি — আবার চেষ্টা করুন।",
     "Earn {0} to unlock": "{0} আয় করে আনলক করুন",
     "{0} earned — {1} left": "{0} আয় হয়েছে — {1} বাকি",
     "Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.":
       "{1} খুলতে অফার, সার্ভে ও গেমস থেকে মোট {0} আয় করুন। আপনার আয় এতে গণনা হবে যত সময়ই লাগুক না কেন — এক মিনিট বা দশ দিন।",
-    "Today's prize pool": "আজকের পুরস্কার পুল",
-    "Left until midnight UTC": "মধ্যরাত UTC পর্যন্ত বাকি",
-    "Left until Monday 00:00 UTC": "সোমবার ০০:০০ UTC পর্যন্ত বাকি",
-    "Your rank today": "আজ আপনার র‍্যাঙ্ক",
-    "Your rank this week": "এই সপ্তাহে আপনার র‍্যাঙ্ক",
-    "Your earnings today": "আজ আপনার আয়",
-    "This week's prize pool": "এই সপ্তাহের পুরস্কার পুল",
     // ---- level ----
-    "Every $1 you earn raises you one level. The moment you reach a new title, its one-time Level Reward is credited to your balance automatically":
-      "আপনি আয় করা প্রতিটি $১ আপনার এক লেভেল বাড়ায়। আপনি নতুন টাইটেলে পৌঁছানোর মুহূর্তেই তার এককালীন লেভেল পুরস্কার স্বয়ংক্রিয়ভাবে আপনার ব্যালেন্সে যোগ হবে",
-    "{0} in total across all {1} titles": "{0} মোট {1}টি টাইটেলে",
-    "— and it is saved in your history, not just shown here.":
-      "— এবং এটি আপনার ইতিহাসে সংরক্ষিত হয়, শুধু এখানে দেখানো হয় না।",
     "Your level": "আপনার লেভেল",
-    "Progress to {0} — {1}% · {2} earned in total":
-      "{0}-এর দিকে অগ্রগতি — {1}% · মোট {2} আয় হয়েছে",
-    "{0} earned in total · Master title reached":
-      "মোট {0} আয় হয়েছে · মাস্টার টাইটেল পৌঁছে গেছে",
-    "Next reward: {0} when you reach {1} (Level {2})":
-      "পরের পুরস্কার: {0} যখন আপনি {1}-এ পৌঁছাবেন (লেভেল {2})",
-    "Every title reward collected — {0} in total":
-      "সব টাইটেল পুরস্কার সংগ্রহ করা হয়েছে — মোট {0}",
-    "Loading your rewards…": "আপনার পুরস্কার লোড হচ্ছে…",
-    "Titles & Level Rewards": "টাইটেল ও লেভেল পুরস্কার",
-    "Unlocks at Level {0} · One-time reward {1}":
-      "লেভেল {0}-এ খুলবে · এককালীন পুরস্কার {1}",
     "Your title": "আপনার টাইটেল",
     "✓ Paid": "✓ পাওয়া গেছে",
-    "Each title pays its reward once, the moment you reach it — every user, automatically, no claiming needed.":
-      "প্রতিটি টাইটেল তার পুরস্কার একবার দেয়, আপনি তাতে পৌঁছানোর মুহূর্তেই — প্রত্যেক ব্যবহারকারীকে, স্বয়ংক্রিয়ভাবে, চাইতে হয় না।",
     "Together the {0} titles pay {1}.":
       "{0}টি টাইটেল মিলে {1} দেয়।",
     "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
@@ -1595,21 +1386,18 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your referral link": "আপনার রেফারেল লিঙ্ক",
     "Copy link": "লিঙ্ক কপি করুন",
     "Copied!": "কপি হয়েছে!",
+    "Copy failed": "কপি হয়নি",
     "Your code:": "আপনার কোড:",
     "Total referrals": "মোট রেফারেল",
     "Lifetime commission earned": "আজীবন কমিশন আয়",
     "My referrals": "আমার রেফারেল",
     "Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.":
       "যারা আপনার লিঙ্ক দিয়ে সাইন আপ করেছে — প্রতিটি সাইনআপ, তাদের প্রত্যেকে কত আয় করেছে, এবং তাদের থেকে আপনি কত কমিশন পেয়েছেন।",
-    Name: "নাম",
     Joined: "যোগ দিয়েছে",
     "They earned": "তারা আয় করেছে",
     "Your commission": "আপনার কমিশন",
     "First withdrawal:": "প্রথম উত্তোলন:",
     "Done ✓": "হয়েছে ✓",
-    "Total · {0} {1}": "মোট · {0} {1}",
-    referral: "রেফারেল",
-    referrals: "রেফারেল",
     "No referrals yet. Share your link and start earning commission.":
       "এখনো কোনো রেফারেল নেই। আপনার লিঙ্ক শেয়ার করুন এবং কমিশন আয় শুরু করুন।",
     // ---- profile ----
@@ -1625,8 +1413,6 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Saving…": "সংরক্ষণ হচ্ছে…",
     Cancel: "বাতিল করুন",
     "Type a username.": "ব্যবহারকারীর নাম লিখুন।",
-    "This is the username shown to your referrals. Your email address stays the same. You can change your username 3 times in total —":
-      "এটিই সেই ব্যবহারকারীর নাম যা আপনার রেফারেলদের দেখানো হয়। আপনার ইমেল ঠিকানা একই থাকবে। আপনি আপনার ব্যবহারকারীর নাম মোট ৩ বার পরিবর্তন করতে পারেন —",
     change: "বার",
     changes: "বার",
     left: "বাকি আছে",
@@ -1640,12 +1426,7 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     Email: "ইমেল",
     "Offer Token": "অফার টোকেন",
     "Member since": "কবে থেকে সদস্য",
-    "Your Offer Token is unique to your account — every TapOne user has a different one. Offers, surveys, games and payment methods are matched to your account automatically.":
-      "আপনার অফার টোকেন শুধু আপনার অ্যাকাউন্টের — প্রত্যেক TapOne ব্যবহারকারীর আলাদা। অফার, সার্ভে, গেমস ও পেমেন্ট পদ্ধতি আপনার অ্যাকাউন্টের সঙ্গে স্বয়ংক্রিয়ভাবে মিলে যায়।",
     Settings: "সেটিংস",
-    Wallet: "ওয়ালেট",
-    "Your balance and cashout methods":
-      "আপনার ব্যালেন্স ও ক্যাশআউট পদ্ধতি",
     Open: "খুলুন",
     "Your Offer Token ID is in your Profile.":
       "আপনার অফার টোকেন ID আপনার প্রোফাইলে আছে।",
@@ -1753,34 +1534,25 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
       "অন্য TapOne ব্যবহারকারীরা কী সম্পূর্ণ করছে ও ক্যাশআউট নিচ্ছে দেখুন, লাইভ।",
     Survey: "সার্ভে",
     Offer: "অফার",
-    earned: "আয় করেছে",
-    "cashed out": "ক্যাশআউট নিয়েছে",
     "{0} completed {1}": "{0} {1} সম্পূর্ণ করেছে",
     "Country": "দেশ",
     "Theme": "থিম",
-    "Interface": "ইন্টারফেস",
     "All sections": "সব সেকশন",
     "Privileges →": "সুবিধা →",
     "Progress to {0} — {1}%": "{0}-এর দিকে অগ্রগতি — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} আয় হয়েছে · {1}-এর দিকে অগ্রগতি — {2}%",
     "{0} earned · Highest title reached": "{0} আয় হয়েছে · সর্বোচ্চ টাইটেল পৌঁছে গেছে",
-    "prize": "পুরস্কার",
     "winner": "বিজয়ী",
     "winners": "বিজয়ী",
     "(you)": "(আপনি)",
     "invite": "আমন্ত্রণ",
     "invites": "আমন্ত্রণ",
-    "{0} valid {1} this week": "এই সপ্তাহে {0} বৈধ {1}",
-    "Your valid invites this week": "এই সপ্তাহে আপনার বৈধ আমন্ত্রণ",
-    "Earned {0} today": "আজ {0} আয় হয়েছে",
     "No earnings yet today — complete an offer, survey or game to join the contest.": "আজ এখনো কোনো আয় হয়নি — প্রতিযোগিতায় যোগ দিতে কোনো অফার, সার্ভে বা গেম সম্পূর্ণ করুন।",
     "No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.": "এই সপ্তাহে এখনো কোনো বৈধ আমন্ত্রণ নেই — বন্ধুদের আমন্ত্রণ জানান এবং তাদের প্রথম উত্তোলনে সাহায্য করুন যাতে তারা প্রতিযোগিতায় যোগ দিতে পারে।",
     "Last settled day ({0}): {1} {2} paid {3} from a {4} pool.": "গত নির্ধারিত দিন ({0}): {1} {2}-কে {3} দেওয়া হয়েছে {4}-এর পুল থেকে।",
     "Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.": "গত নির্ধারিত সপ্তাহ (সপ্তাহ {0}): {1} {2}-কে {3} দেওয়া হয়েছে {4}-এর পুল থেকে।",
     "Your username": "আপনার ব্যবহারকারীর নাম",
     "Please fill in: {0}": "অনুগ্রহ করে পূরণ করুন: {0}।",
-    "Requested {0}": "{0}-এ অনুরোধ করা হয়েছে",
-    "Decided {0}": "{0}-এ সিদ্ধান্ত হয়েছে",
     "Surveys Completed": "সার্ভে সম্পন্ন",
     "Survey Earnings": "সার্ভে আয়",
     "Pending Earnings": "মুলতুবি আয়",
@@ -1797,21 +1569,11 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.": "আপনার অ্যাকাউন্টের জন্য এখন কোনো সার্ভে উপলভ্য নেই। সার্ভে পার্টনাররা দিনভর নতুন সার্ভে অ্যাকাউন্টের সঙ্গে মেলায় — শীঘ্রই আবার দেখুন।",
     "{0} Available Surveys": "{0}টি উপলভ্য সার্ভে",
     "Total Potential Earnings": "মোট সম্ভাব্য আয়",
-    "Filter by Provider": "প্রোভাইডার অনুযায়ী ফিল্টার করুন",
-    "Show All": "সব দেখান",
-    "No surveys from {0} right now — pick another provider or press Show All.": "এখন {0} থেকে কোনো সার্ভে নেই — অন্য প্রোভাইডার বেছে নিন বা সব দেখান চাপুন।",
-    "Games matched to your account and your device, from every game partner. Tap a game to see how its payout adds up.": "প্রতিটি গেম পার্টনারের কাছ থেকে আপনার অ্যাকাউন্ট ও ডিভাইসের সঙ্গে মিলে যাওয়া গেমস। কোনো গেমে ট্যাপ করুন এবং দেখুন তার পেমেন্ট কীভাবে তৈরি হয়।",
     "No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.": "এখনো কোনো গেম লাইভ নেই। গেম পার্টনাররা TapOne পর্যালোচনা করছেন — কেউ অনুমোদন করলেই এবং তার গেম যোগ হলেই সেগুলো এখানে আপনার ডিভাইসের জন্য দেখা যাবে।",
     "No {0} games right now — try the other platform.": "এখন কোনো {0} গেম নেই — অন্য প্ল্যাটফর্ম চেষ্টা করুন।",
-    "Requirements:": "প্রয়োজনীয়তা:",
-    "Loading payout steps…": "পেমেন্ট ধাপ লোড হচ্ছে…",
-    "Couldn't load the payout steps for this game — the total below is still what you can earn.": "এই গেমের পেমেন্ট ধাপ লোড করা যায়নি — নিচে দেওয়া মোট এখনো তাই যা আপনি আয় করতে পারবেন।",
-    "Cash": "নগদ",
-    "Total": "মোট",
     "Bonus": "বোনাস",
     "Complete this game to earn {0}.": "এই গেমটি সম্পূর্ণ করুন এবং {0} আয় করুন।",
     "This game is not open for play yet.": "এই গেমটি এখনো খেলার জন্য খোলা হয়নি।",
-    "Type the code exactly as it was shared — for example TAPONE10.": "কোডটি ঠিক যেমন শেয়ার করা হয়েছিল তেমনই লিখুন — উদাহরণ TAPONE10।",
     "Redeemed! {0} from code {1} was added to your balance.": "রিডিম হয়েছে! কোড {1} থেকে {0} আপনার ব্যালেন্সে যোগ হয়েছে।",
     "Watch our videos and updates": "আমাদের ভিডিও ও আপডেট দেখুন",
     "Short videos and announcements": "ছোট ভিডিও ও ঘোষণা",
@@ -1830,8 +1592,54 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "{0} earned · {1} cashed out": "{0} আয় হয়েছে · {1} ক্যাশআউট নিয়েছে",
     // ---- common ----
     Close: "বন্ধ করুন",
-    Save: "সংরক্ষণ করুন",
-    Back: "ফিরে যান",
+    // ---- face verification / remaining chrome (#17) ----
+    "Verification sent": "যাচাইকরণ পাঠানো হয়েছে",
+    "The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.": "TapOne টিম ২৪ ঘণ্টার মধ্যে এটি পর্যালোচনা করবে। অনুমোদিত হলেই আপনার উত্তোলন এগিয়ে যাবে।",
+    "Done": "হয়ে গেছে",
+    "Verify your identity": "আপনার পরিচয় যাচাই করুন",
+    "A quick face scan is needed before your withdrawal can be sent.": "উত্তোলন পাঠানোর আগে একটি ছোট ফেস স্ক্যান প্রয়োজন।",
+    "Start face scan": "ফেস স্ক্যান শুরু করুন",
+    "Loading face detection…": "ফেস ডিটেকশন লোড হচ্ছে…",
+    "Face detection could not load.": "ফেস ডিটেকশন লোড করা যায়নি।",
+    "Step {0} of 4 — centre your face in the circle.": "ধাপ {0} / 4 — আপনার মুখ বৃত্তের মাঝখানে রাখুন।",
+    "Face not found — centre your face in the circle.": "মুখ পাওয়া যায়নি — আপনার মুখ বৃত্তের মাঝখানে রাখুন।",
+    "Please move to a brighter place so your face is clearly visible.": "অনুগ্রহ করে উজ্জ্বল জায়গায় যান যাতে মুখ স্পষ্ট দেখা যায়।",
+    "Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.": "প্রতিটি নড়াচড়া পুরোপুরি করুন — স্ক্যান তার জন্য অপেক্ষা করে। প্রতিটি ধাপ শেষ হলেই চারটি ছবি স্বয়ংক্রিয়ভাবে তোলা হয়।",
+    "Try sending again": "আবার পাঠানোর চেষ্টা করুন",
+    "Not now": "এখন নয়",
+    "{0} of {1} earned": "{1}-এর মধ্যে {0} আয় হয়েছে",
+    "Click Ads": "ক্লিক বিজ্ঞাপন",
+    "Total earning": "মোট আয়",
+    "Come back in": "ফিরে আসুন",
+    "You won": "আপনি জিতেছেন",
+    "No ads right now": "এখন কোনো বিজ্ঞাপন নেই",
+    "Wait": "অপেক্ষা করুন",
+    "Provider:": "প্রোভাইডার:",
+    "Category:": "বিভাগ:",
+    "Game": "গেম",
+    "Rewards": "পুরস্কার",
+    "Start Offer": "অফার শুরু করুন",
+    "Your withdrawal is waiting for face verification. Please complete the scan.": "আপনার উত্তোলন ফেস যাচাইকরণের অপেক্ষায় আছে। অনুগ্রহ করে স্ক্যান সম্পূর্ণ করুন।",
+    "Minimum withdrawal {0}.": "সর্বনিম্ন উত্তোলন {0}।",
+    "Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.": "উত্তোলন পাঠানোর আগে ছোট ফেস স্ক্যান প্রয়োজন। মাত্র এক মুহূর্ত লাগবে।",
+    "Verify now": "এখনই যাচাই করুন",
+    "Verification under review": "যাচাইকরণ পর্যালোচনাধীন",
+    "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "আপনার ফেস স্ক্যান TapOne টিমের কাছে আছে। অনুমোদিত হলেই উত্তোলন এগিয়ে যাবে, সাধারণত ২৪ ঘণ্টার মধ্যে।",
+    "Amount": "পরিমাণ",
+    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "প্রতি $1 আয় করলে আপনি এক লেভেল উপরে যান। নতুন উপাধিতে পৌঁছালে তার লেভেল পুরস্কার স্বয়ংক্রিয়ভাবে ব্যালেন্সে যোগ হয়।",
+    "You can change your username 3 times in total —": "আপনি মোট ৩ বার আপনার ব্যবহারকারীর নাম বদলাতে পারবেন —",
+    "Type the code exactly as it was shared.": "কোডটি ঠিক যেভাবে শেয়ার করা হয়েছিল সেভাবেই লিখুন।",
+    "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB-এর কম",
+    "Bring your face closer": "আপনার মুখ কাছে আনুন",
+    "Slowly turn your head left": "ধীরে ধীরে মাথা বামে ঘোরান",
+    "Slowly turn your head right": "ধীরে ধীরে মাথা ডানে ঘোরান",
+    "Slowly tilt your head up": "ধীরে ধীরে মাথা উপরে তুলুন",
+    "Slowly tilt your head down": "ধীরে ধীরে মাথা নিচে নামান",
+    "Move a little closer.": "আরেকটু কাছে আসুন।",
+    "Withdrawal rejected": "উত্তোলন প্রত্যাখ্যান হয়েছে",
+    "Proof rejected": "প্রমাণ প্রত্যাখ্যান হয়েছে",
+    "Identity verified": "পরিচয় যাচাই হয়েছে",
+    "Identity verification rejected": "পরিচয় যাচাইকরণ প্রত্যাখ্যান হয়েছে",
   },
 };
 
