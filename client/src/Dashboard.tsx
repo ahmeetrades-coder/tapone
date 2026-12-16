@@ -5773,6 +5773,32 @@ function menuNameCls(name: string): string {
   return "text-[8px]";
 }
 
+// Avatar bandwidth fix (owner-approved 2026-12-16): a profile photo
+// only ever displays at 64px or smaller, so shrink it in the browser
+// before upload — centre-crop square (the avatar is object-cover in a
+// circle, so the visible picture is unchanged), max 256px, WebP.
+// A multi-MB phone photo becomes a few KB; display/interface same.
+async function shrinkAvatar(file: File): Promise<{ dataBase64: string; mimeType: string }> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const side = Math.min(bmp.width, bmp.height);
+    const out = Math.min(256, side);
+    const canvas = document.createElement("canvas");
+    canvas.width = out;
+    canvas.height = out;
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("no canvas");
+    g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/webp", 0.85));
+    if (!blob) throw new Error("no blob");
+    return await fileToBase64(new File([blob], "avatar.webp", { type: "image/webp" }));
+  } catch {
+    // Any decode failure: fall back to the original upload path.
+    return await fileToBase64(file);
+  }
+}
+
 function ProfileTab({
   token,
   user,
@@ -5796,7 +5822,7 @@ function ProfileTab({
 
   const upload = useMutation({
     mutationFn: async (file: File) => {
-      const { dataBase64, mimeType } = await fileToBase64(file);
+      const { dataBase64, mimeType } = await shrinkAvatar(file);
       return api.updateProfilePicture({ token, dataBase64, mimeType });
     },
     onSuccess: () => {
