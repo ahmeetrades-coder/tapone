@@ -689,11 +689,34 @@ async function handleRequest(
           }
           if (!allowed) return new Response("Not found", { status: 404 });
         }
+        // Avatar cache (owner-approved 2026-12-16): avatar keys carry a
+        // random suffix and never change, so browsers and Cloudflare
+        // may cache them for a year — repeat views stop hitting
+        // FadeHost (one avatar was 363 MB of 483 MB data transfer).
+        // Private uploads stay no-store, exactly as before.
+        const isAvatar = key.startsWith("avatars/");
+        const etag = isAvatar ? `"${meta?.etag ?? ""}-${meta?.size ?? 0}"` : null;
+        if (etag && req.headers.get("if-none-match") === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              etag,
+              "cache-control": "public, max-age=31536000, immutable",
+            },
+          });
+        }
         return new Response(file, {
           headers: {
             "content-type": meta?.contentType ?? "application/octet-stream",
             "x-content-type-options": "nosniff",
-            ...(isPrivate ? { "cache-control": "private, no-store" } : {}),
+            ...(isPrivate
+              ? { "cache-control": "private, no-store" }
+              : isAvatar
+                ? {
+                    "cache-control": "public, max-age=31536000, immutable",
+                    ...(etag ? { etag } : {}),
+                  }
+                : {}),
           },
         });
       }
