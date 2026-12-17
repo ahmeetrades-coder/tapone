@@ -12,6 +12,24 @@
 //                  /data/app.db so the database survives redeploys on the
 //                  persistent disk — the app directory there is read-only)
 //   CLIENT_DIR     static client build to serve (default ./client/dist)
+//   CLOUDFLARE_ORIGIN_SECRET
+//                  shared secret proving a request really came
+//                  through Cloudflare (fresh audit #46). Set the
+//                  same value in a Cloudflare Transform Rule that
+//                  adds request header x-tapone-origin-secret on
+//                  the site hostname, and set it here: cf-*
+//                  headers are then trusted ONLY with that
+//                  header, so hitting the origin hostname
+//                  directly with forged cf-connecting-ip /
+//                  cf-ray no longer picks a fake country.
+//                  Until it is set, cf-* headers are trusted
+//                  only from a Cloudflare-range or private
+//                  (platform-proxy) socket — see requestClientIp.
+//   TRUST_CLOUDFLARE_HEADERS=1
+//                  escape hatch: trust cf-* headers from any
+//                  socket (only if the platform proxy in front
+//                  of this server has a public non-Cloudflare
+//                  address and country detection breaks).
 //
 // Behaviour:
 //   POST /actions { action, args }  — the exact envelope the built client
@@ -39,8 +57,9 @@
 //     ID, transaction ID, payout and signature).
 //   GET  /<health word>             — real health check (fix #58):
 //     200 JSON only when the database is readable and the website
-//     files are present, 503 otherwise. The end word defaults to
-//     "health" and the owner can change it in Admin → Settings.
+//     files are present, 503 otherwise. The end word is generated
+//     once into settings (never a guessable default — fresh audit
+//     #25) and the owner can change it in Admin → Settings.
 //   GET  /*                         — static files from CLIENT_DIR with an
 //     index.html fallback (the app is a hash-routed single page).
 //   in-process — the same job space.json schedules inside Muse.
@@ -53,23 +72,78 @@
 // actions never use them.
 
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { z, type BlobClient, type Ctx } from "@hatch/space-sdk";
-import { Actions, backfillContestPrizeLifetime } from "./actions";
-import { applyPendingRestore, buildBackupZip, stageRestore } from "./backup";
+import {
+  Actions,
+  backfillContestPrizeLifetime,
+  loadAbuseLimits,
+  resolvePartnerOpenUrl,
+} from "./actions";
+import { applyPendingRestore, stageRestore, streamBackupZip } from "./backup";
+import {
+  streamUsersCsv,
+  streamWithdrawalsCsv,
+  CSV_WITHDRAWAL_STATUSES,
+} from "./csvExport";
 import {
   ensureAuditTable,
   isAuditedAdminAction,
   listAdminAudit,
+  markAdminAuditOutcome,
   recordAdminAudit,
+  recordAdminLoginAudit,
 } from "./auditLog";
 import * as schema from "./schema";
 
 // ------------------------------------------------------------------ config
+
+
+// Final recheck #3: CSV/backup audit outcome is marked when the
+// stream actually finishes — succeeded at end, failed on error
+// or client cancel — never before the bytes are sent.
+function auditOutcomeStream(
+  stream: ReadableStream<Uint8Array>,
+  sqlite: unknown,
+  auditId: number,
+): ReadableStream<Uint8Array> {
+  const reader = stream.getReader();
+  let settled = false;
+  const mark = (outcome: "succeeded" | "failed") => {
+    if (settled) return;
+    settled = true;
+    try {
+      markAdminAuditOutcome(sqlite as never, auditId, outcome);
+    } catch (err) {
+      console.error("[tapone] audit outcome write failed:", err);
+    }
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          mark("succeeded");
+          controller.close();
+        } else if (value) {
+          controller.enqueue(value);
+        }
+      } catch (err) {
+        mark("failed");
+        controller.error(err);
+      }
+    },
+    async cancel(reason) {
+      mark("failed");
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+}
 
 const PORT = Number.parseInt(process.env.PORT ?? "3000", 10) || 3000;
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -77,6 +151,10 @@ const DB_PATH = resolve(process.env.DATABASE_PATH ?? "app.db");
 const CLIENT_DIR = resolve(process.env.CLIENT_DIR ?? "client/dist");
 const BLOBS_DIR = `${DB_PATH}.blobs`;
 const MIGRATIONS_DIR = resolve("drizzle");
+const CLOUDFLARE_ORIGIN_SECRET =
+  process.env.CLOUDFLARE_ORIGIN_SECRET?.trim() ?? "";
+const TRUST_CLOUDFLARE_HEADERS =
+  process.env.TRUST_CLOUDFLARE_HEADERS === "1";
 
 // ------------------------------------------------------- database + migrate
 
@@ -103,37 +181,130 @@ function applyMigrations(): string[] {
       .all()
       .map((r) => (r as { name: string }).name),
   );
-  // A database copied from the Muse runtime already ran every migration
-  // that existed then; its journal stores hashes, not names, so seed the
-  // bookkeeping from the file list position: if __drizzle_migrations has
-  // N rows, the first N migration files (in order) are already applied.
-  const journal = sqlite
-    .query(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
-    )
-    .get();
   const files = existsSync(MIGRATIONS_DIR)
     ? readdirSync(MIGRATIONS_DIR)
         .filter((f: string) => f.endsWith(".sql"))
         .sort()
     : [];
-  if (journal) {
+  // Audit fix #24 (journal drift): drizzle/meta/_journal.json must list
+  // every migration file, in filename order — it once missed 18 files
+  // (0027, 0029-0045). The standalone runner applies by filename, so a
+  // drifted journal never blocks boot; it is shouted about here instead
+  // of silently re-mapping anything, and verify-indexes-journal23-24.ts
+  // asserts the two lists match before upload.
+  try {
+    const journalPath = join(MIGRATIONS_DIR, "meta", "_journal.json");
+    if (existsSync(journalPath)) {
+      const tags = (
+        JSON.parse(readFileSync(journalPath, "utf8")) as {
+          entries?: { tag?: string }[];
+        }
+      ).entries?.map((e) => `${e.tag}.sql`);
+      if (tags && JSON.stringify(tags) !== JSON.stringify(files)) {
+        console.warn(
+          `[tapone] WARNING migration journal drift: journal=${tags.length} files=${files.length}; ` +
+            `missing from journal: ${files.filter((f) => !tags.includes(f)).join(", ") || "none"}; ` +
+            `missing on disk: ${tags.filter((t) => !files.includes(t)).join(", ") || "none"}`,
+        );
+      }
+    }
+  } catch (err) {
+    console.warn(
+      `[tapone] WARNING could not read migration journal: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  // A database copied from the Muse runtime already ran the migrations
+  // its journal recorded; that journal stores hashes, not names, so the
+  // only signal is its row count. Audit fix #24: map the count through
+  // the LEGACY journal order below (the 42 tags the runtime journal
+  // actually contained before it was completed), never through today's
+  // file list — adding/renaming a file mid-list can no longer re-map
+  // the count onto different migrations. Files the legacy journal never
+  // listed (0027, 0029-0045) were never run by the runtime, so they
+  // correctly run here. Seeding happens only while the bookkeeping
+  // table is empty; after that it alone is the source of truth.
+  const LEGACY_JOURNAL_TAGS = [
+    "0001_initial", "0002_tapone_core_tables",
+    "0003_banned_countries_and_admin_notifications", "0004_checkins_table",
+    "0005_contest_joins_table", "0006_contest_payouts_table",
+    "0007_user_level_column", "0008_contest_awards_and_title_bonus",
+    "0009_user_theme_preference", "0010_add_offer_token",
+    "0011_drop_twofa_column", "0012_withdraw_methods_per_country",
+    "0013_remove_temporary_preview_account", "0014_withdraw_method_image_url",
+    "0015_partner_callbacks_table", "0016_user_name_changes_counter",
+    "0017_game_platform_and_milestones", "0018_content_feed_url",
+    "0019_user_title_rewards_paid",
+    "0020_partner_callback_sig_format_and_divisor",
+    "0021_help_images_and_announcements",
+    "0022_completed_offer_pictures_and_live_feed",
+    "0023_withdraw_notifications", "0024_generic_admin_system",
+    "0025_daily_contest", "0026_live_chat", "0028_login_options",
+    "0046_remove_watch_ads_history_rows", "0047_vpn_suspected",
+    "0048_watch_ads_gross_200", "0049_click_ads", "0050_promoter_panels",
+    "0051_public_support", "0052_username_lowercase",
+    "0053_welcome_bonus_lifetime", "0054_admin_scaling_indexes",
+    "0055_admin_audit_log", "0056_promoter_panel_suspended",
+    "0057_announcement_expiry", "0058_one_held_withdrawal",
+    "0059_email_code_pending", "0060_scale_indexes",
+  ];
+  const journal = sqlite
+    .query(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
+    )
+    .get();
+  if (journal && done.size === 0) {
     const rows = sqlite.query("SELECT COUNT(*) AS n FROM __drizzle_migrations").get() as {
       n: number;
     };
-    files.slice(0, rows.n).forEach((f: string) => done.add(f));
+    const seed = sqlite.query(
+      "INSERT OR IGNORE INTO __standalone_migrations (name, applied_at) VALUES (?, ?)",
+    );
+    LEGACY_JOURNAL_TAGS.slice(0, rows.n).forEach((tag) => {
+      const f = `${tag}.sql`;
+      if (!files.includes(f)) return;
+      done.add(f);
+      seed.run(f, Date.now());
+    });
   }
   const applied: string[] = [];
   for (const file of files) {
     if (done.has(file)) continue;
     const sqlText = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-    for (const stmt of sqlText.split("--> statement-breakpoint")) {
-      const trimmed = stmt.trim();
-      if (trimmed) sqlite.exec(trimmed);
+    // Audit fix #35: each migration runs in ONE transaction together
+    // with its bookkeeping row. A crash mid-migration rolls the whole
+    // file back — the next boot retries it from a clean state instead
+    // of re-running the first half over itself (0053 double-adding
+    // lifetime, 0058 double-refunding, 0056/0057 ALTER failing on
+    // "duplicate column" and wedging every later boot).
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      for (const stmt of sqlText.split("--> statement-breakpoint")) {
+        const trimmed = stmt.trim();
+        if (!trimmed) continue;
+        try {
+          sqlite.exec(trimmed);
+        } catch (err) {
+          // Belt and braces for a database whose bookkeeping was lost
+          // after a migration had already landed: an ADD COLUMN / CREATE
+          // that is already there is the desired end state, not a
+          // failure. Anything else still aborts the migration.
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/duplicate column name|already exists/i.test(msg)) throw err;
+        }
+      }
+      sqlite
+        .query("INSERT INTO __standalone_migrations (name, applied_at) VALUES (?, ?)")
+        .run(file, Date.now());
+      sqlite.exec("COMMIT");
+    } catch (err) {
+      try {
+        sqlite.exec("ROLLBACK");
+      } catch {
+        // No transaction open (e.g. COMMIT itself failed) — the
+        // original error below is the one that matters.
+      }
+      throw err;
     }
-    sqlite
-      .query("INSERT INTO __standalone_migrations (name, applied_at) VALUES (?, ?)")
-      .run(file, Date.now());
     applied.push(file);
   }
   return applied;
@@ -149,22 +320,172 @@ if (newlyApplied.length > 0) {
 // database predates the migration.
 ensureAuditTable(sqlite);
 
+// Persistent abuse limits (fresh audit #32): preload login lockouts
+// and rate-limit buckets from the database and register the handle
+// for synchronous write-through, so a restart/redeploy no longer
+// resets them. Creates the table IF NOT EXISTS for restored older
+// backups that predate migration 0062.
+loadAbuseLimits(sqlite);
+
+// Audit fix #35: usernames are unique case-insensitively in code, but
+// there was no DB constraint, so two simultaneous sign-ups/renames
+// could both pass the check and create a duplicate. A unique index
+// on lower(name) closes that race for good. It is ensured here at
+// boot (not in a migration) because legacy duplicates, if any exist,
+// must be renamed first or index creation would fail and wedge the
+// deploy: the earliest account keeps the name, later duplicates get
+// " <id>" appended (then "x" until free), exactly the kind of suffix
+// Google sign-up already appends on a collision. Idempotent — once
+// the index exists this is one cheap catalog lookup per boot.
+function ensureUsernameUniqueIndex(): void {
+  const hasUsers = sqlite
+    .query("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")
+    .get();
+  if (!hasUsers) return;
+  const dupes = sqlite
+    .query(
+      `SELECT id, name FROM users
+       WHERE lower(name) IN (
+         SELECT lower(name) FROM users GROUP BY lower(name) HAVING COUNT(*) > 1
+       )
+       ORDER BY lower(name), id`,
+    )
+    .all() as { id: number; name: string }[];
+  if (dupes.length > 0) {
+    const taken = new Set(
+      (sqlite.query("SELECT lower(name) AS n FROM users").all() as { n: string }[]).map(
+        (r) => r.n,
+      ),
+    );
+    const seen = new Set<string>();
+    const rename = sqlite.query("UPDATE users SET name = ? WHERE id = ?");
+    for (const row of dupes) {
+      const key = row.name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key); // earliest account keeps the name
+        continue;
+      }
+      let candidate = `${row.name.slice(0, 32)} ${row.id}`;
+      while (taken.has(candidate.toLowerCase())) candidate = `${candidate}x`.slice(0, 40);
+      rename.run(candidate, row.id);
+      taken.add(candidate.toLowerCase());
+      console.log(
+        `[tapone] duplicate username renamed: user ${row.id} "${row.name}" -> "${candidate}"`,
+      );
+    }
+  }
+  sqlite.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower_unique_idx ON users (lower(name))",
+  );
+}
+ensureUsernameUniqueIndex();
+
+// Audit fix #35 (orphans): most tables carry a bare user_id with no
+// foreign key (sessions/chat even use the -1 owner sentinel, so a
+// blanket FK rebuild is not safe). There is no user-delete feature,
+// so orphans can only come from a restored/hand-edited database.
+// Sweep the rows that are pure state and worthless without their
+// user — live sessions, announcement reads, chat blocks, proof
+// notification sends, promoter panel sessions whose panel is gone —
+// and clear dangling referral pointers. Money/history rows
+// (transactions, withdrawals, postbacks, redemptions, proof, face,
+// messages, chat, commissions) are deliberately KEPT even if their
+// user is missing: they are the evidence trail, never deleted here.
+function sweepOrphanRows(): void {
+  const tableExists = (name: string) =>
+    !!sqlite
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
+      .get(name);
+  if (!tableExists("users")) return;
+  const sweeps: [string, string][] = [
+    ["sessions", "DELETE FROM sessions WHERE user_id <> -1 AND user_id NOT IN (SELECT id FROM users)"],
+    ["announcement_reads", "DELETE FROM announcement_reads WHERE user_id NOT IN (SELECT id FROM users) OR announcement_id NOT IN (SELECT id FROM announcements)"],
+    ["chat_blocks", "DELETE FROM chat_blocks WHERE user_id NOT IN (SELECT id FROM users)"],
+    ["proof_notification_sends", "DELETE FROM proof_notification_sends WHERE user_id NOT IN (SELECT id FROM users)"],
+    ["promoter_panel_sessions", "DELETE FROM promoter_panel_sessions WHERE panel_id NOT IN (SELECT id FROM promoter_panels)"],
+    ["users", "UPDATE users SET referred_by_id = NULL WHERE referred_by_id IS NOT NULL AND referred_by_id NOT IN (SELECT id FROM users)"],
+  ];
+  for (const [table, sqlText] of sweeps) {
+    if (!tableExists(table)) continue;
+    if (table === "announcement_reads" && !tableExists("announcements")) continue;
+    if (table === "promoter_panel_sessions" && !tableExists("promoter_panels")) continue;
+    const res = sqlite.query(sqlText).run() as { changes?: number };
+    if (res.changes) {
+      console.log(`[tapone] orphan sweep: ${table} cleaned ${res.changes} row(s)`);
+    }
+  }
+}
+sweepOrphanRows();
+
 const rawDb = drizzle(sqlite, { schema });
 
 // The portable SpaceDb surface also includes `batch`, which the
 // bun-sqlite driver does not implement: run the statements one by one
 // inside a real SQLite transaction so a batch stays atomic.
-async function batchImpl(statements: readonly unknown[]): Promise<unknown[]> {
-  sqlite.exec("BEGIN");
-  try {
-    const results: unknown[] = [];
-    for (const stmt of statements) results.push(await stmt);
-    sqlite.exec("COMMIT");
-    return results;
-  } catch (err) {
-    sqlite.exec("ROLLBACK");
-    throw err;
+//
+// Audit fix #2: batches are serialized through a mutex queue AND the
+// statements execute synchronously (bun-sqlite is a sync driver).
+// The old `await stmt` loop yielded to the event loop between BEGIN
+// and COMMIT, so a concurrent request on this shared connection
+// could run inside another request's transaction — its writes would
+// commit/roll back with that batch, and a second BEGIN would fail.
+// With no await between BEGIN and COMMIT, no other request can
+// interleave at all; the queue additionally keeps batches ordered
+// if a future statement type ever becomes asynchronous.
+type SyncBatchStatement = {
+  config?: { returning?: unknown; fields?: unknown };
+  sync?: () => unknown;
+  all?: () => unknown;
+  run?: () => unknown;
+  then?: unknown;
+};
+
+function executeBatchStatementSync(stmt: unknown): unknown {
+  if (!stmt || typeof stmt !== "object") return stmt;
+  const query = stmt as SyncBatchStatement;
+  // Raw sync results (db.run/all/get on the sync driver) expose
+  // .sync(); query builders expose .all()/.run() synchronously.
+  if (typeof query.sync === "function") return query.sync();
+  if (query.config?.returning || query.config?.fields) {
+    if (typeof query.all === "function") return query.all();
   }
+  if (typeof query.run === "function") return query.run();
+  if (typeof query.all === "function") return query.all();
+  if (typeof query.then === "function") {
+    // A thenable with no synchronous execution path must never be
+    // awaited inside the transaction — that is exactly the
+    // interleave this fix removes. Fail the batch (rollback)
+    // instead of silently reopening the hole.
+    throw new Error("Unsupported asynchronous statement in db.batch.");
+  }
+  return stmt;
+}
+
+let batchQueue: Promise<unknown> = Promise.resolve();
+
+function batchImpl(statements: readonly unknown[]): Promise<unknown[]> {
+  const runBatch = (): unknown[] => {
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const results: unknown[] = [];
+      for (const stmt of statements) {
+        results.push(executeBatchStatementSync(stmt));
+      }
+      sqlite.exec("COMMIT");
+      return results;
+    } catch (err) {
+      if (sqlite.inTransaction) sqlite.exec("ROLLBACK");
+      throw err;
+    }
+  };
+  const result = batchQueue.then(runBatch, runBatch);
+  // Keep the queue alive after a failed batch; the failure itself
+  // is delivered only to that batch's caller via `result`.
+  batchQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
 }
 
 const db = new Proxy(rawDb, {
@@ -288,27 +609,160 @@ type AnyAction = {
 };
 const actionTable = Actions as unknown as Record<string, AnyAction>;
 
+// Fresh audit #25: partner callback refusals must not reveal the
+// owner's configuration state to an unauthenticated caller —
+// "secret is not set", "unknown partner", the exact parameter
+// names a partner must send, a broken signature template and a
+// plain bad signature all answer with the SAME generic line.
+// The real reason goes to the server log only, where the owner
+// (via FadeHost logs) can still see why a partner was refused.
+// This wraps dispatch itself, so calling a callback action
+// directly through /actions gets the same generic answer as the
+// dedicated callback routes. Internal faults keep their 500.
+const CALLBACK_ACTIONS = new Set([
+  "theoremReachCallback",
+  "pubscaleCallback",
+  "pubscaleChargeback",
+  "gemiadCallback",
+  "partnerCallback",
+]);
+
+// HTTP flood brakes (fresh audit #31, owner order 2026-12-17):
+// /actions and the partner callback routes had NO global rate
+// limit — one connection could hammer public feeds (each call a
+// database scan and, for partner feeds, outbound API calls) or
+// flood callbacks (each a database write) as fast as it could
+// send. Fixed one-minute windows per connection IP, deliberately
+// generous so shared mobile-network IPs and a partner's legitimate
+// conversion bursts are never touched: 3,000 action calls/minute
+// per IP overall, tighter caps only on the public feed actions,
+// 3,000 callbacks/minute per partner IP and 12,000/minute across
+// all callbacks. Over the cap the answer is a plain 429 (partners
+// retry; the client shows its normal error line). The bucket map
+// is hard-capped like every other limit map (fix #32).
+const HTTP_RATE_MAX_BUCKETS = 20000;
+const httpRateBuckets = new Map<string, { windowStart: number; count: number }>();
+function httpRateLimited(key: string, maxPerMinute: number): boolean {
+  const now = Date.now();
+  const cur = httpRateBuckets.get(key);
+  if (!cur || now - cur.windowStart >= 60_000) {
+    httpRateBuckets.delete(key);
+    httpRateBuckets.set(key, { windowStart: now, count: 1 });
+    if (httpRateBuckets.size > HTTP_RATE_MAX_BUCKETS) {
+      for (const [k, v] of [...httpRateBuckets]) {
+        if (httpRateBuckets.size <= HTTP_RATE_MAX_BUCKETS) break;
+        if (now - v.windowStart >= 60_000) httpRateBuckets.delete(k);
+      }
+      for (const k of [...httpRateBuckets.keys()]) {
+        if (httpRateBuckets.size <= HTTP_RATE_MAX_BUCKETS) break;
+        httpRateBuckets.delete(k);
+      }
+    }
+    return false;
+  }
+  cur.count += 1;
+  return cur.count > maxPerMinute;
+}
+function rateLimitedResponse(): Response {
+  return Response.json(
+    { error: { message: "Too many requests — please try again in a minute." } },
+    { status: 429, headers: { "retry-after": "60" } },
+  );
+}
+// Public feed actions with a tighter per-IP cap (they are the ones
+// a script can call with no account at all).
+const PUBLIC_FEED_RATE_PER_MINUTE: Record<string, number> = {
+  detectNetwork: 120,
+  getManyWaysGames: 300,
+  getLiveCompletions: 600,
+  getTopEarners: 600,
+};
+// Shared answer cache for the two public boards (fix #31): the
+// same newest-4 / top-100 for every visitor, so one database read
+// serves everyone for a few seconds instead of one scan per call.
+// Errors are never cached; identical in-flight calls join one run.
+const PUBLIC_BOARD_CACHE_MS: Record<string, number> = {
+  getLiveCompletions: 10_000,
+  getTopEarners: 30_000,
+};
+const publicBoardCache = new Map<string, { at: number; value: unknown }>();
+const publicBoardInFlight = new Map<string, Promise<unknown>>();
+
 async function dispatch(
   actionName: string,
   rawArgs: unknown,
   clientIp: string | null = null,
 ): Promise<unknown> {
-  const def = actionTable[actionName];
-  if (!def) throw Object.assign(new Error("Unknown action."), { status: 404 });
-  const parsed = def.request.safeParse(rawArgs ?? {});
-  if (!parsed.success) {
-    throw Object.assign(new Error("Request did not match the action's fields."), {
-      status: 400,
-      issues: parsed.error.issues.map(
-        (i: { path: PropertyKey[]; code: string; message: string }) => ({
-          path: i.path,
-          code: i.code,
-          message: i.message,
-        }),
-      ),
-    });
+  // Fresh audit #25: only OWN properties of the action table are
+  // actions. Inherited names ("constructor", "__proto__",
+  // "toString", …) used to resolve to Object.prototype members
+  // and crash dispatch with a 500 instead of a clean 404.
+  const def = Object.prototype.hasOwnProperty.call(actionTable, actionName)
+    ? actionTable[actionName]
+    : undefined;
+  if (
+    !def ||
+    typeof def.handler !== "function" ||
+    !def.request ||
+    typeof def.request.safeParse !== "function"
+  )
+    throw Object.assign(new Error("Unknown action."), { status: 404 });
+  try {
+    const parsed = def.request.safeParse(rawArgs ?? {});
+    if (!parsed.success) {
+      throw Object.assign(new Error("Request did not match the action's fields."), {
+        status: 400,
+        issues: parsed.error.issues.map(
+          (i: { path: PropertyKey[]; code: string; message: string }) => ({
+            path: i.path,
+            code: i.code,
+            message: i.message,
+          }),
+        ),
+      });
+    }
+    const boardTtl = PUBLIC_BOARD_CACHE_MS[actionName];
+    if (boardTtl) {
+      const cached = publicBoardCache.get(actionName);
+      if (cached && Date.now() - cached.at < boardTtl) return cached.value;
+      const inFlight = publicBoardInFlight.get(actionName);
+      if (inFlight) return await inFlight;
+      const run = (async () => {
+        const value = await def.handler(makeCtx(clientIp), parsed.data as never);
+        publicBoardCache.set(actionName, { at: Date.now(), value });
+        return value;
+      })();
+      publicBoardInFlight.set(actionName, run);
+      try {
+        return await run;
+      } finally {
+        if (publicBoardInFlight.get(actionName) === run)
+          publicBoardInFlight.delete(actionName);
+      }
+    }
+    return await def.handler(makeCtx(clientIp), parsed.data as never);
+  } catch (err) {
+    if (CALLBACK_ACTIONS.has(actionName)) {
+      const explicitStatus =
+        typeof err === "object" && err !== null && "status" in err
+          ? Number((err as { status: unknown }).status) || 0
+          : 0;
+      if (
+        isUserFacingMessage(err) ||
+        (explicitStatus > 0 && explicitStatus < 500)
+      ) {
+        console.error(
+          "[tapone] callback refused:",
+          actionName,
+          err instanceof Error ? err.message : "refused",
+        );
+        throw Object.assign(new Error("Callback could not be verified."), {
+          status: 400,
+        });
+      }
+    }
+    throw err;
   }
-  return await def.handler(makeCtx(clientIp), parsed.data as never);
 }
 
 // Error-message leak guard (fix #56): messages written for the user
@@ -394,11 +848,91 @@ const MIME: Record<string, string> = {
 // Website-verify code from Admin -> Click Ads (owner 2026-12-14):
 // only <meta>/<link> tags are served, injected into <head> so a
 // network can verify the site without a code change/redeploy.
+// Fresh audit #25: the pasted tags are REBUILT from a whitelist
+// of attributes, never served verbatim — a pasted
+// <link onload=…>, a meta http-equiv="refresh" redirect or a
+// stylesheet href would otherwise run/redirect on every
+// visitor's page (a network's "paste this code" snippet is
+// exactly the kind of text that gets copied without reading).
+// Verification tags only ever need name/property + content
+// (meta) or rel + href (link), so those are all that survive.
+const VERIFY_LINK_RELS = new Set([
+  "me", "author", "canonical", "alternate", "icon",
+  "apple-touch-icon", "manifest", "preconnect", "dns-prefetch",
+  "publisher", "license", "help", "search",
+]);
+function decodeAttrEntities(value: string): string {
+  return value
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+function escapeAttrValue(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 function verifyHeadTags(): string {
   try {
     const row = sqlite.query("SELECT value FROM settings WHERE key = 'click_ads_verify_code'").get() as { value: string } | null;
     const code = row?.value ?? "";
-    return (code.match(/<(meta|link)\b[^>]*>/gi) ?? []).join("\n");
+    const tags: string[] = [];
+    for (const m of code.matchAll(/<(meta|link)\b([^>]*)>/gi)) {
+      if (tags.length >= 10) break;
+      const kind = (m[1] ?? "").toLowerCase();
+      const attrs = new Map<string, string>();
+      for (const a of (m[2] ?? "").matchAll(
+        /([a-zA-Z][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`>]+))/g,
+      )) {
+        const key = (a[1] ?? "").toLowerCase();
+        const value = decodeAttrEntities(a[2] ?? a[3] ?? a[4] ?? "");
+        if (key && !attrs.has(key)) attrs.set(key, value);
+      }
+      if (kind === "meta") {
+        const name = attrs.get("name") ?? "";
+        const property = attrs.get("property") ?? "";
+        const content = attrs.get("content") ?? "";
+        const label = name || property;
+        if (
+          !/^[a-zA-Z0-9_.:-]{1,100}$/.test(label) ||
+          !content ||
+          content.length > 500
+        )
+          continue;
+        const labelAttr = name ? "name" : "property";
+        tags.push(
+          `<meta ${labelAttr}="${escapeAttrValue(label)}" content="${escapeAttrValue(content)}">`,
+        );
+      } else {
+        const rel = (attrs.get("rel") ?? "").trim().toLowerCase();
+        const href = (attrs.get("href") ?? "").trim();
+        if (!VERIFY_LINK_RELS.has(rel) || href.length > 500) continue;
+        let safeHref = "";
+        if (href.startsWith("/") && !href.startsWith("//")) safeHref = href;
+        else {
+          try {
+            const u = new URL(href);
+            if (u.protocol === "https:") safeHref = u.href;
+          } catch { /* unusable href: tag dropped */ }
+        }
+        if (!safeHref) continue;
+        const extra: string[] = [];
+        const hreflang = attrs.get("hreflang") ?? "";
+        if (/^[a-zA-Z-]{2,20}$/.test(hreflang))
+          extra.push(`hreflang="${escapeAttrValue(hreflang)}"`);
+        const type = attrs.get("type") ?? "";
+        if (/^[\w.+-]+\/[\w.+-]+$/.test(type))
+          extra.push(`type="${escapeAttrValue(type)}"`);
+        tags.push(
+          `<link rel="${escapeAttrValue(rel)}" href="${escapeAttrValue(safeHref)}"${extra.length ? ` ${extra.join(" ")}` : ""}>`,
+        );
+      }
+    }
+    return tags.join("\n");
   } catch { return ""; }
 }
 // Click Ads script isolation (fix #13): a pop-under script set in
@@ -436,7 +970,7 @@ function clickAdsFrameHtml(): string {
   const m = code.match(/<script\b([^>]*)>/i);
   let config: { src: string; attrs: Record<string, string> } | null = null;
   if (m) {
-    const attrs: Record<string, string> = {};
+    const attrs: Record<string, string> = Object.create(null);
     for (const a of (m[1] ?? "").matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g)) {
       const key = (a[1] ?? "").toLowerCase();
       if (key && a[2] !== undefined) attrs[key] = a[2];
@@ -446,7 +980,7 @@ function clickAdsFrameHtml(): string {
     try {
       const url = new URL(src);
       if (url.protocol === "http:" || url.protocol === "https:") {
-        const safeAttrs: Record<string, string> = {};
+        const safeAttrs: Record<string, string> = Object.create(null);
         for (const [k, v] of Object.entries(attrs))
           if (k !== "src" && k !== "async" && /^[a-z][\w-]*$/.test(k) && !k.startsWith("on"))
             safeAttrs[k] = v;
@@ -531,8 +1065,10 @@ function serveClickAdsFrame(req: Request): Response {
   });
 }
 // Real health check (fix #58, owner order 2026-12-16): /<word>
-// (default /health, end word changeable in Admin → Settings →
-// Health link) answers from an actual check — the database must
+// (end word changeable in Admin → Settings → Health link;
+// fresh audit #25: generated once into settings as
+// health-<random>, never the guessable default /health)
+// answers from an actual check — the database must
 // answer a read of the settings and users tables and the built
 // website files must be present. Healthy = 200 JSON, anything
 // broken = 503 JSON, never the SPA shell (which used to make
@@ -542,8 +1078,8 @@ function serveClickAdsFrame(req: Request): Response {
 const HEALTH_WORD_RE = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 const RESERVED_HEALTH_WORDS = new Set([
   "app", "terms", "privacy", "actions", "assets", "blobs",
-  "click-ads-frame", "admin-backup", "admin-restore",
-  "admin-audit-log", "partner-callback", "theoremreach-callback",
+  "click-ads-frame", "admin-backup", "admin-restore", "admin-csv",
+  "admin-audit-log", "partner-callback", "partner-open", "theoremreach-callback",
   "pubscale-callback", "pubscale-chargeback", "index", "sitemap",
   "robots", "favicon",
 ]);
@@ -555,7 +1091,28 @@ function healthLinkWord(): string {
     const word = (row?.value ?? "").trim().toLowerCase();
     if (HEALTH_WORD_RE.test(word) && !RESERVED_HEALTH_WORDS.has(word))
       return word;
-  } catch { /* settings unreadable: default word, check will 503 */ }
+    if (!row) {
+      // Fresh audit #25: no word saved yet — generate a secret
+      // one and persist it (INSERT OR IGNORE + re-read, so a
+      // concurrent Admin read generating its own candidate can
+      // never split the word in two). The owner reads the real
+      // link in Admin → Settings → Health link; /health itself
+      // stops answering the moment this lands. A word the owner
+      // deliberately saved (even "health") is never overwritten.
+      const generated = `health-${randomBytes(6).toString("hex")}`;
+      sqlite
+        .query(
+          "INSERT OR IGNORE INTO settings (key, value) VALUES ('health_link_word', ?)",
+        )
+        .run(generated);
+      const saved = sqlite
+        .query("SELECT value FROM settings WHERE key = 'health_link_word'")
+        .get() as { value: string } | null;
+      const savedWord = (saved?.value ?? "").trim().toLowerCase();
+      if (HEALTH_WORD_RE.test(savedWord) && !RESERVED_HEALTH_WORDS.has(savedWord))
+        return savedWord;
+    }
+  } catch { /* settings unreadable: fallback word, check will 503 */ }
   return "health";
 }
 function serveHealth(req: Request): Response {
@@ -587,10 +1144,65 @@ async function serveIndexHtml(indexPath: string): Promise<Response> {
   if (tags) html = html.replace(/<\/head>/i, `${tags}\n</head>`);
   return new Response(html, { headers: { "content-type": MIME[".html"] ?? "text/html; charset=utf-8", "cache-control": "no-cache" } });
 }
+function mimeFor(ext: string): string {
+  return Object.prototype.hasOwnProperty.call(MIME, ext)
+    ? (MIME[ext] as string)
+    : "application/octet-stream";
+}
+function serveNotFound(): Response {
+  const body = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Page not found | TapOne</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff8f1;color:#2b1a08;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+  .code{font-size:64px;font-weight:800;color:#f59e0b;line-height:1}
+  h1{font-size:24px;margin:12px 0 8px}
+  p{margin:0 0 20px;color:#6b5540}
+  a{display:inline-block;background:#f59e0b;color:#fff;font-weight:700;text-decoration:none;padding:12px 24px;border-radius:999px}
+</style>
+</head>
+<body>
+<main>
+  <div class="code">404</div>
+  <h1>Page not found</h1>
+  <p>The page you are looking for does not exist.</p>
+  <a href="/">Go to TapOne home</a>
+</main>
+</body>
+</html>`;
+  return new Response(body, {
+    status: 404,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache",
+      "x-robots-tag": "noindex",
+    },
+  });
+}
 async function serveStatic(pathname: string): Promise<Response> {
   const rel = pathname.replace(/^\/+/, "");
   const filePath = resolve(CLIENT_DIR, rel === "" ? "index.html" : rel);
-  if (filePath.startsWith(CLIENT_DIR) && existsSync(filePath)) {
+  // Fresh audit #25: the prefix check needs a path separator —
+  // plain startsWith(CLIENT_DIR) also matches a sibling like
+  // "dist-evil/…" next to "dist". A symlink inside the build
+  // pointing outside it is refused the same way (real paths
+  // compared, so a symlinked CLIENT_DIR itself still works).
+  const insideClientDir =
+    filePath === CLIENT_DIR || filePath.startsWith(CLIENT_DIR + sep);
+  let realInside = false;
+  if (insideClientDir && existsSync(filePath)) {
+    try {
+      const realFile = realpathSync(filePath);
+      const realDir = realpathSync(CLIENT_DIR);
+      realInside =
+        realFile === realDir || realFile.startsWith(realDir + sep);
+    } catch { realInside = false; }
+  }
+  if (insideClientDir && realInside) {
     const st = await stat(filePath);
     if (st.isFile()) {
       const ext = filePath.slice(filePath.lastIndexOf("."));
@@ -606,13 +1218,28 @@ async function serveStatic(pathname: string): Promise<Response> {
       if (rel === "" || rel === "index.html") return serveIndexHtml(filePath);
       return new Response(Bun.file(filePath), {
         headers: {
-          "content-type": MIME[ext] ?? "application/octet-stream",
+          "content-type": mimeFor(ext),
           "cache-control": cacheControl,
         },
       });
     }
   }
-  /* SEO files: serve the real sitemap.xml / robots.txt / favicon.png / favicon.ico, never the SPA fallback. */ if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon.ico") { const sourcePath = join(process.cwd(), "client", rel); if (existsSync(sourcePath)) { const ext = sourcePath.slice(sourcePath.lastIndexOf(".")); return new Response(Bun.file(sourcePath), { headers: { "content-type": MIME[ext] ?? "application/octet-stream" } }); } return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }); } // SPA fallback: every unknown path returns the app shell (hash routing).
+  /* SEO files: serve the real sitemap.xml / robots.txt / favicon.png / favicon.ico, never the SPA fallback. */ if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon.ico" || rel === "og-image.png") { const sourcePath = join(process.cwd(), "client", rel); if (existsSync(sourcePath)) { const ext = sourcePath.slice(sourcePath.lastIndexOf(".")); return new Response(Bun.file(sourcePath), { headers: { "content-type": mimeFor(ext) } }); } return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }); }
+  // Fresh audit #5 (soft-404): the app is hash-routed, so the only
+  // real page paths are "/" (+ index.html) and the /terms + /privacy
+  // shortcuts the client rewrites to their hash pages. Those serve
+  // the app shell; every other unknown path is a proper 404 with a
+  // page-not-found body instead of the homepage at 200 (which
+  // search engines index as a duplicate homepage). Hash routes
+  // never reach the server, so they are unaffected.
+  const knownPage =
+    rel === "" ||
+    rel === "index.html" ||
+    rel === "terms" ||
+    rel === "terms/" ||
+    rel === "privacy" ||
+    rel === "privacy/";
+  if (!knownPage) return serveNotFound();
   const indexPath = join(CLIENT_DIR, "index.html");
   if (existsSync(indexPath)) return serveIndexHtml(indexPath);
   return new Response(
@@ -697,6 +1324,127 @@ function bodyTooLarge(): Response {
   );
 }
 
+// Audit fix #3 (2026-12-17): the client IP the actions trust for
+// country lock / VPN flag / rate limits comes only from the
+// connection the server itself sees. Behind Cloudflare that is
+// cf-connecting-ip — Cloudflare overwrites it on every proxied
+// request, so a visitor cannot forge it through the site; it is
+// accepted only alongside a cf-ray header. x-forwarded-for /
+// x-real-ip are NOT trusted: a visitor can send them himself and
+// they would otherwise let him pick any country with no VPN flag.
+// Without Cloudflare the socket address is the observed IP. A real
+// VPN exit IP is observed exactly the same way, so VPN sign-ups
+// still work and are flagged by the geo/VPN check in actions.ts.
+//
+// Fresh audit #46: cf-ray presence alone proves nothing — anyone
+// who reaches the origin hostname directly can send both headers
+// himself and pick any country. The cf-* headers are now trusted
+// only when the connection itself corroborates Cloudflare:
+//   1. CLOUDFLARE_ORIGIN_SECRET set (strongest, topology-proof):
+//      the request must carry the matching x-tapone-origin-secret
+//      header a Cloudflare Transform Rule adds; direct-origin
+//      requests cannot know it. Configure this to fully close
+//      the forge — see the env notes at the top of this file.
+//   2. Otherwise the socket peer must be a published Cloudflare
+//      range (direct Cloudflare-to-origin), or a private /
+//      loopback address (the platform proxy in front of this
+//      server on FadeHost — real visitors and direct-origin
+//      requests both arrive through it, so this case alone does
+//      not stop a direct-origin forge; case 1 does).
+//   A public non-Cloudflare socket peer is a direct connection:
+//   its cf-* headers are ignored and the socket IP is used.
+// TRUST_CLOUDFLARE_HEADERS=1 restores unconditional trust if a
+// platform proxy with a public address ever fronts this server.
+// Cloudflare ranges: cloudflare.com/ips, checked 2026-12-17;
+// they change rarely — refresh this list if country detection
+// ever breaks for real visitors after a Cloudflare change.
+const CLOUDFLARE_RANGES = [
+  "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+  "104.16.0.0/13", "104.24.0.0/14", "108.162.192.0/18",
+  "131.0.72.0/22", "141.101.64.0/18", "162.158.0.0/15",
+  "172.64.0.0/13", "173.245.48.0/20", "188.114.96.0/20",
+  "190.93.240.0/20", "197.234.240.0/22", "198.41.128.0/17",
+  "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32",
+  "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29",
+  "2c0f:f248::/32",
+];
+function ipToBigInt(ip: string): { value: bigint; bits: number } | null {
+  const v4 = ip.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) {
+    let value = 0n;
+    for (const part of v4.slice(1)) {
+      const n = Number(part);
+      if (n > 255) return null;
+      value = (value << 8n) | BigInt(n);
+    }
+    return { value, bits: 32 };
+  }
+  if (!ip.includes(":")) return null;
+  // IPv4-mapped IPv6 (::ffff:1.2.3.4) compares as IPv4.
+  const mapped = ip.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return ipToBigInt(mapped[1]!);
+  const [head, tail] = ip.split("::");
+  const headParts = head ? head.split(":") : [];
+  const tailParts = tail ? tail.split(":") : [];
+  if (ip.includes("::") && headParts.length + tailParts.length > 7)
+    return null;
+  if (!ip.includes("::") && headParts.length !== 8) return null;
+  const parts = ip.includes("::")
+    ? [
+        ...headParts,
+        ...Array(8 - headParts.length - tailParts.length).fill("0"),
+        ...tailParts,
+      ]
+    : headParts;
+  let value = 0n;
+  for (const part of parts) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
+    value = (value << 16n) | BigInt(parseInt(part, 16));
+  }
+  return { value, bits: 128 };
+}
+function ipInCidr(ip: string, cidr: string): boolean {
+  const [base, prefixText] = cidr.split("/");
+  const addr = ipToBigInt(ip);
+  const network = ipToBigInt(base ?? "");
+  const prefix = Number(prefixText);
+  if (!addr || !network || addr.bits !== network.bits) return false;
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > addr.bits)
+    return false;
+  const shift = BigInt(addr.bits - prefix);
+  return addr.value >> shift === network.value >> shift;
+}
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  return [
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12",
+    "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+    "::1/128", "fc00::/7", "fe80::/10",
+  ].some((cidr) => ipInCidr(ip, cidr));
+}
+function originSecretMatches(req: Request): boolean {
+  const given = req.headers.get("x-tapone-origin-secret") ?? "";
+  const a = Buffer.from(given);
+  const b = Buffer.from(CLOUDFLARE_ORIGIN_SECRET);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function requestClientIp(
+  req: Request,
+  srv: Bun.Server<undefined>,
+): string | null {
+  const socketIp = srv.requestIP(req)?.address?.trim() ?? "";
+  const socket = socketIp && isIP(socketIp) ? socketIp : null;
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim() ?? "";
+  if (!cfIp || !req.headers.get("cf-ray") || !isIP(cfIp)) return socket;
+  if (TRUST_CLOUDFLARE_HEADERS) return cfIp;
+  if (CLOUDFLARE_ORIGIN_SECRET)
+    return originSecretMatches(req) ? cfIp : socket;
+  if (!socket) return cfIp;
+  if (isPrivateOrLoopbackIp(socket)) return cfIp;
+  return CLOUDFLARE_RANGES.some((cidr) => ipInCidr(socket, cidr))
+    ? cfIp
+    : socket;
+}
+
 async function handleRequest(
   req: Request,
   srv: Bun.Server<undefined>,
@@ -736,46 +1484,188 @@ async function handleRequest(
           { status: 400 },
         );
       }
-      try {
-        // Request IP for Click Ads audit: forwarded headers
-        // first (the host proxy sets them), then socket address.
-        const forwardedFor = req.headers
-          .get("x-forwarded-for")
-          ?.split(",")[0]
-          ?.trim();
-        const clientIp =
-          req.headers.get("cf-connecting-ip")?.trim() ||
-          req.headers.get("x-real-ip")?.trim() ||
-          forwardedFor ||
-          srv.requestIP(req)?.address ||
-          null;
-        const data = await dispatch(body.action, body.args, clientIp);
-        // Admin audit log (fix #40): record every successful Admin
-        // change (read-only list/get/search actions are skipped;
-        // secrets are redacted inside recordAdminAudit). The change
-        // already happened, so a recording failure must never fail
-        // the owner's action — it is logged loudly instead.
-        // Security-question step 1 (fix #45) returns the question
-        // with no token — nobody signed in yet, so it is not
-        // recorded as a sign-in.
-        const loginStepOneOnly =
-          body.action === "adminLogin" &&
-          !(data as { token?: unknown } | null)?.token;
-        if (isAuditedAdminAction(body.action) && !loginStepOneOnly) {
+      const clientIp = requestClientIp(req, srv);
+      // Flood brake (fresh audit #31): generous per-IP caps, with
+      // tighter caps on the no-account public feed actions.
+      const ipKey = clientIp ?? "unknown";
+      const feedCap = PUBLIC_FEED_RATE_PER_MINUTE[body.action];
+      if (
+        httpRateLimited(`actions:${ipKey}`, 3000) ||
+        (feedCap !== undefined &&
+          httpRateLimited(`feed:${body.action}:${ipKey}`, feedCap))
+      )
+        return rateLimitedResponse();
+      // Admin audit log (fix #40, completed fix #31): the audit
+      // row is written BEFORE an Admin/manager change runs, and
+      // the action is refused if that write fails — a change can
+      // never happen unrecorded. The row is then marked succeeded
+      // or FAILED, so a signed-in admin's refused attempts are
+      // visible too. Only authenticated actors are pre-recorded
+      // (an unauthenticated caller with a made-up token must not
+      // flood the log). adminLogin is the exception (fresh audit
+      // #33): it is recorded AFTER the outcome is known, with
+      // failures coalesced, so a stranger guessing passwords
+      // cannot grow the audit table one row per attempt.
+      // Read-only list/get/search actions are skipped; secrets
+      // are redacted inside recordAdminAudit.
+      let auditRowId: number | null = null;
+      if (isAuditedAdminAction(body.action) && body.action !== "adminLogin") {
+        const args = (body.args ?? {}) as Record<string, unknown>;
+        let actor: string | null = null;
+        if (body.action.startsWith("manager")) {
+          const token = typeof args.token === "string" ? args.token : "";
+          const row = token
+            ? (sqlite
+                .query(
+                  `SELECT u.name AS name, u.id AS id FROM sessions s
+                     JOIN users u ON u.id = s.user_id
+                    WHERE s.token = ? AND u.is_chat_manager = 1
+                      AND u.blocked = 0`,
+                )
+                .get(token) as { name: string; id: number } | null)
+            : null;
+          if (row) actor = `Manager: ${row.name} (${row.id})`;
+        } else {
+          const token =
+            typeof args.adminToken === "string" ? args.adminToken : "";
+          const row = token
+            ? (sqlite
+                .query(
+                  "SELECT user_id, created_at FROM sessions WHERE token = ?",
+                )
+                .get(token) as { user_id: number; created_at: number } | null)
+            : null;
+          if (
+            row &&
+            row.user_id === -1 &&
+            Date.now() - row.created_at <= 24 * 60 * 60 * 1000
+          )
+            actor = "";
+        }
+        if (actor !== null) {
           try {
-            recordAdminAudit(sqlite, {
+            auditRowId = recordAdminAudit(sqlite, {
               action: body.action,
               args: body.args,
               ip: clientIp,
+              adminUsername: actor || undefined,
+              outcome: "attempted",
             });
           } catch (auditErr) {
             console.error("[tapone] audit log write failed:", auditErr);
+            return Response.json(
+              {
+                error: {
+                  message:
+                    "The audit log could not be written, so this change was not made. Please try again.",
+                },
+              },
+              { status: 500 },
+            );
+          }
+        }
+      }
+      try {
+        const data = await dispatch(body.action, body.args, clientIp);
+        if (body.action === "adminLogin") {
+          // Recorded after the outcome (fresh audit #33).
+          // Security-question step 1 (fix #45) returns the question
+          // with no token — password was right, nobody signed in
+          // yet; record exactly that, not a sign-in or a failure.
+          // Fail-closed like every other audited change: if the
+          // row cannot be written, a just-issued token is revoked
+          // and the sign-in is refused rather than unrecorded.
+          const token = (data as { token?: unknown } | null)?.token;
+          try {
+            recordAdminLoginAudit(sqlite, {
+              args: body.args,
+              ip: clientIp,
+              outcome: token ? "succeeded" : "question",
+            });
+          } catch (auditErr) {
+            console.error("[tapone] audit log write failed:", auditErr);
+            if (typeof token === "string" && token) {
+              try {
+                sqlite
+                  .query("DELETE FROM sessions WHERE token = ? AND user_id = -1")
+                  .run(token);
+              } catch { /* refusal below still stands */ }
+            }
+            return Response.json(
+              {
+                error: {
+                  message:
+                    "The audit log could not be written, so this change was not made. Please try again.",
+                },
+              },
+              { status: 500 },
+            );
+          }
+        } else if (auditRowId !== null) {
+          try {
+            markAdminAuditOutcome(sqlite, auditRowId, "succeeded");
+          } catch (auditErr) {
+            console.error("[tapone] audit outcome write failed:", auditErr);
           }
         }
         return Response.json({ data: data ?? null });
       } catch (err) {
+        if (body.action === "adminLogin") {
+          // Coalesced failure row (fresh audit #33); best-effort —
+          // no change happened, so the login error itself is the
+          // answer either way.
+          try {
+            recordAdminLoginAudit(sqlite, {
+              args: body.args,
+              ip: clientIp,
+              outcome: "failed",
+            });
+          } catch (auditErr) {
+            console.error("[tapone] audit log write failed:", auditErr);
+          }
+        } else if (auditRowId !== null) {
+          try {
+            markAdminAuditOutcome(sqlite, auditRowId, "failed");
+          } catch (auditErr) {
+            console.error("[tapone] audit outcome write failed:", auditErr);
+          }
+        }
         return errorResponse(err);
       }
+    }
+    if (url.pathname === "/partner-open") {
+      // Fresh audit #53: signed short-lived card link. The real
+      // partner URL (with its api_key) exists only in this 302 -
+      // never in an API payload. No-store + no-referrer so the
+      // signed link itself is not cached or leaked onward.
+      if (req.method !== "GET")
+        return new Response("Method not allowed", { status: 405 });
+      if (httpRateLimited(`partner-open:${requestClientIp(req, srv) ?? "unknown"}`, 600))
+        return rateLimitedResponse();
+      const target = await resolvePartnerOpenUrl(
+        makeCtx().db<typeof schema>(),
+        url.searchParams.get("t") ?? "",
+      );
+      if (!target)
+        return new Response(
+          "This link has expired. Go back to TapOne and tap the card again.",
+          {
+            status: 410,
+            headers: {
+              "content-type": "text/plain; charset=utf-8",
+              "cache-control": "no-store",
+              "referrer-policy": "no-referrer",
+            },
+          },
+        );
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target,
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+        },
+      });
     }
     if (url.pathname === "/click-ads-frame") {
       if (req.method !== "GET")
@@ -783,6 +1673,12 @@ async function handleRequest(
       return serveClickAdsFrame(req);
     }
     if (url.pathname === "/theoremreach-callback") {
+      // Flood brake (fresh audit #31): per-partner-IP + global cap.
+      if (
+        httpRateLimited(`callback:${requestClientIp(req, srv) ?? "unknown"}`, 3000) ||
+        httpRateLimited("callback:all", 12000)
+      )
+        return rateLimitedResponse();
       // TheoremReach server-to-server reward callback (GET, query
       // params, &hash= signature appended last by TheoremReach). The
       // action verifies the HMAC-SHA1 signature over the exact URL
@@ -826,6 +1722,12 @@ async function handleRequest(
       }
     }
     if (url.pathname === "/pubscale-callback") {
+      // Flood brake (fresh audit #31): per-partner-IP + global cap.
+      if (
+        httpRateLimited(`callback:${requestClientIp(req, srv) ?? "unknown"}`, 3000) ||
+        httpRateLimited("callback:all", 12000)
+      )
+        return rateLimitedResponse();
       // PubScale server-to-server reward callback (GET, query params
       // user_id/value/token/signature). PubScale signs with MD5, which
       // the generic /partner-callback/ handler cannot verify (HMAC
@@ -851,6 +1753,12 @@ async function handleRequest(
       }
     }
     if (url.pathname === "/pubscale-chargeback") {
+      // Flood brake (fresh audit #31): per-partner-IP + global cap.
+      if (
+        httpRateLimited(`callback:${requestClientIp(req, srv) ?? "unknown"}`, 3000) ||
+        httpRateLimited("callback:all", 12000)
+      )
+        return rateLimitedResponse();
       // PubScale chargeback/reversal callback (GET, query params
       // user_id/value/token/signature) — the SAME four parameters and
       // the SAME MD5 signature as the reward callback (PubScale docs:
@@ -877,6 +1785,12 @@ async function handleRequest(
       }
     }
     if (url.pathname === "/partner-callback/gemiad") {
+      // Flood brake (fresh audit #31): per-partner-IP + global cap.
+      if (
+        httpRateLimited(`callback:${requestClientIp(req, srv) ?? "unknown"}`, 3000) ||
+        httpRateLimited("callback:all", 12000)
+      )
+        return rateLimitedResponse();
       // GemiAd (GemiWall) server-to-server reward + reversal callback
       // (GET, query params userId/offerId/offerName/eventId/eventName/
       // payout/reward/txid/status/ip/sub1/sub2/hash). GemiAd signs
@@ -910,13 +1824,22 @@ async function handleRequest(
           sub1: q.get("sub1") ?? undefined,
           sub2: q.get("sub2") ?? undefined,
           hash: q.get("hash") ?? undefined,
-        });
+          // Fresh audit #52: the handler checks the callback really
+          // came from GemiAd's server IP (status/payout/eventId are
+          // unsigned) — pass the server-observed IP, never q.ip.
+        }, requestClientIp(req, srv));
         return Response.json(data ?? { status: "ok" });
       } catch (err) {
         return errorResponse(err);
       }
     }
     if (url.pathname.startsWith("/partner-callback/")) {
+      // Flood brake (fresh audit #31): per-partner-IP + global cap.
+      if (
+        httpRateLimited(`callback:${requestClientIp(req, srv) ?? "unknown"}`, 3000) ||
+        httpRateLimited("callback:all", 12000)
+      )
+        return rateLimitedResponse();
       // Owner-configured partner reward callback (Admin → Partner
       // Callbacks). The key is the last path segment; every query
       // parameter is passed through verbatim — the partner's saved
@@ -938,10 +1861,20 @@ async function handleRequest(
       const key = decodeURIComponent(
         url.pathname.slice("/partner-callback/".length).split("/")[0] ?? "",
       );
-      const params: Record<string, string> = {};
+      const params: Record<string, string> = Object.create(null);
+      // Fresh audit #50: a duplicated parameter name must never
+      // silently overwrite the signed value (appending
+      // &payout=999 to a captured callback URL). Refuse the call.
+      let duplicateParam = false;
       url.searchParams.forEach((value, name) => {
+        if (name in params) duplicateParam = true;
         params[name] = value;
       });
+      if (duplicateParam)
+        return Response.json(
+          { error: { message: "Duplicate callback parameter." } },
+          { status: 400 },
+        );
       try {
         const data = await dispatch("partnerCallback", { key, params });
         return Response.json(data ?? { status: "ok" });
@@ -985,6 +1918,87 @@ async function handleRequest(
         }),
       });
     }
+    if (url.pathname === "/admin-csv") {
+      // Admin CSV download (owner order 2026-12-17): Users /
+      // Withdrawals as an Excel-openable .csv that follows the
+      // list on screen (search + withdrawal status filter), all
+      // matching rows, not just the 50-row page. Admin session
+      // only (user_id -1, 24h window), token ONLY in the
+      // Authorization header like the backup — the file carries
+      // emails, IPs and payout details. Anyone else gets a plain
+      // 404. The download is audit-logged before the file is
+      // handed over (fail-closed, fix #31 pattern).
+      if (req.method !== "GET")
+        return Response.json({ error: { message: "CSV is downloaded with GET." } }, { status: 405 });
+      const auth = req.headers.get("authorization") ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const row = token
+        ? (sqlite
+            .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
+            .get(token) as { user_id: number; created_at: number } | null)
+        : null;
+      if (
+        !row ||
+        row.user_id !== -1 ||
+        Date.now() - row.created_at > 24 * 60 * 60 * 1000
+      ) {
+        return new Response("Not found", { status: 404 });
+      }
+      const kind = url.searchParams.get("kind") ?? "";
+      const search = (url.searchParams.get("search") ?? "").slice(0, 200);
+      const status = url.searchParams.get("status") ?? "all";
+      if (
+        (kind !== "users" && kind !== "withdrawals") ||
+        (kind === "withdrawals" &&
+          !(CSV_WITHDRAWAL_STATUSES as readonly string[]).includes(status))
+      ) {
+        return Response.json(
+          { error: { message: "Unknown CSV download." } },
+          { status: 400 },
+        );
+      }
+      let csvAuditId: number;
+      try {
+        csvAuditId = recordAdminAudit(sqlite, {
+          action: "adminCsvDownload",
+          args: kind === "users" ? { kind, search } : { kind, status, search },
+          ip: requestClientIp(req, srv),
+          outcome: "attempted",
+        });
+      } catch (auditErr) {
+        console.error("[tapone] audit log write failed:", auditErr);
+        return Response.json(
+          { error: { message: "The audit log could not be written, so the CSV was not downloaded." } },
+          { status: 500 },
+        );
+      }
+      try {
+        // #22: streamed row-by-row — a lakhs-row export never sits
+        // whole in memory.
+        const csv =
+          kind === "users"
+            ? streamUsersCsv(sqlite, search)
+            : streamWithdrawalsCsv(sqlite, status, search);
+        const stamp = new Date().toISOString().slice(0, 10);
+        return new Response(auditOutcomeStream(csv, sqlite, csvAuditId), {
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": `attachment; filename="tapone-${kind}-${stamp}.csv"`,
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      } catch (err) {
+        try {
+          markAdminAuditOutcome(sqlite, csvAuditId, "failed");
+        } catch { /* attempt row already stored */ }
+        console.error("[tapone] csv download error:", err);
+        return Response.json(
+          { error: { message: "CSV download failed. Please try again." } },
+          { status: 500 },
+        );
+      }
+    }
     if (url.pathname === "/admin-backup" || url.pathname === "/admin-restore") {
       // Admin full backup/restore (owner order 2026-12-14, photos
       // added fix #12 2026-12-16): download = one ZIP with the whole
@@ -993,11 +2007,12 @@ async function handleRequest(
       // Restore upload is validated and STAGED only; it applies on
       // the next restart, before the DB opens, keeping the current
       // data as a safety copy. Admin session only (user_id -1, same
-      // 24h window as private blobs); token in ?t= or Bearer header.
+      // 24h window as private blobs). Audit fix #11: the token rides
+      // ONLY in the Authorization header — a ?t= token would land in
+      // browser history, server/proxy logs and referrers, and this
+      // endpoint hands over the whole database.
       const auth = req.headers.get("authorization") ?? "";
-      const token =
-        url.searchParams.get("t") ??
-        (auth.startsWith("Bearer ") ? auth.slice(7) : "");
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       const row = token
         ? (sqlite
             .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
@@ -1013,30 +2028,44 @@ async function handleRequest(
       if (url.pathname === "/admin-restore") {
         if (req.method !== "POST")
           return Response.json({ error: { message: "Restore is uploaded with POST." } }, { status: 405 });
+        let restoreAuditId: number;
+        try {
+          restoreAuditId = recordAdminAudit(sqlite, {
+            action: "adminRestoreStage",
+            args: {},
+            ip: requestClientIp(req, srv),
+            outcome: "attempted",
+          });
+        } catch (auditErr) {
+          console.error("[tapone] audit log write failed:", auditErr);
+          return Response.json(
+            { error: { message: "The audit log could not be written, so the restore was not staged." } },
+            { status: 500 },
+          );
+        }
         try {
           const bytes = await readBodyCapped(req, RESTORE_BODY_MAX);
-          if (bytes === null) return bodyTooLarge();
+          if (bytes === null) {
+            markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
+            return bodyTooLarge();
+          }
           const { photos } = stageRestore(bytes, DB_PATH);
+          void photos;
           try {
-            recordAdminAudit(sqlite, {
-              action: "adminRestoreStage",
-              args: { photos },
-              ip:
-                req.headers.get("cf-connecting-ip")?.trim() ||
-                req.headers.get("x-real-ip")?.trim() ||
-                req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-                null,
-            });
+            markAdminAuditOutcome(sqlite, restoreAuditId, "succeeded");
           } catch (auditErr) {
-            console.error("[tapone] audit log write failed:", auditErr);
+            console.error("[tapone] audit outcome write failed:", auditErr);
           }
           return Response.json({
             ok: true,
             photos,
             message:
-              "Backup checked and ready. Restart/redeploy the site once to apply it; the current data is kept as a safety copy.",
+              "Backup checked and ready. Restart/redeploy the site once within 24 hours to apply it; the current data is kept as a safety copy.",
           });
         } catch (err) {
+          try {
+            markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
+          } catch { /* attempt row already stored */ }
           if (!isUserFacingMessage(err))
             console.error("[tapone] restore error:", err);
           return Response.json(
@@ -1053,23 +2082,30 @@ async function handleRequest(
       }
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       const tmp = join(dirname(DB_PATH), `.tapone-backup-${Date.now()}.db`);
+      let backupAuditId: number;
+      try {
+        backupAuditId = recordAdminAudit(sqlite, {
+          action: "adminBackupDownload",
+          args: { file: `tapone-backup-${stamp}.zip` },
+          ip: requestClientIp(req, srv),
+          outcome: "attempted",
+        });
+      } catch (auditErr) {
+        console.error("[tapone] audit log write failed:", auditErr);
+        return Response.json(
+          { error: { message: "The audit log could not be written, so the backup was not downloaded." } },
+          { status: 500 },
+        );
+      }
       try {
         sqlite.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-        const zip = buildBackupZip(tmp, BLOBS_DIR);
-        try {
-          recordAdminAudit(sqlite, {
-            action: "adminBackupDownload",
-            args: { file: `tapone-backup-${stamp}.zip` },
-            ip:
-              req.headers.get("cf-connecting-ip")?.trim() ||
-              req.headers.get("x-real-ip")?.trim() ||
-              req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-              null,
-          });
-        } catch (auditErr) {
-          console.error("[tapone] audit log write failed:", auditErr);
-        }
-        return new Response(zip, {
+        // #22: streamed in 64 KB chunks (bounded memory at any site
+        // size); the temp database copy is deleted when the stream
+        // ends/cancels, not before it is read.
+        const zip = streamBackupZip(tmp, BLOBS_DIR, () => {
+          void unlink(tmp).catch(() => {});
+        });
+        return new Response(auditOutcomeStream(zip, sqlite, backupAuditId), {
           headers: {
             "content-type": "application/zip",
             "content-disposition": `attachment; filename="tapone-backup-${stamp}.zip"`,
@@ -1077,8 +2113,9 @@ async function handleRequest(
             "x-content-type-options": "nosniff",
           },
         });
-      } finally {
+      } catch (err) {
         await unlink(tmp).catch(() => {});
+        throw err;
       }
     }
     if (url.pathname.startsWith("/blobs/")) {
@@ -1195,7 +2232,7 @@ async function handleRequest(
 //   preload onerror fallback; style 'unsafe-inline' is for React
 //   style attributes and the Google button.
 // - img-src https: covers game/offerwall art, flags and Google
-//   profile pictures; connect-src lists ipwho.is (network check).
+//   profile pictures; network/country detection is server-side (fix #3).
 // - HSTS + upgrade-insecure-requests only on HTTPS requests (the
 //   proxy's x-forwarded-proto), no includeSubDomains/preload, so
 //   the http root behaviour the owner left alone (#14) is
@@ -1206,7 +2243,7 @@ const PAGE_CSP = [
   "style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net https://storage.googleapis.com https://ipwho.is https://cloudflareinsights.com",
+  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net https://storage.googleapis.com https://cloudflareinsights.com",
   "frame-src 'self' https://accounts.google.com",
   "media-src 'self' blob:",
   "worker-src 'self' blob: https://cdn.jsdelivr.net",
@@ -1260,6 +2297,7 @@ function applySecurityHeaders(req: Request, response: Response): void {
     pathname === "/actions" ||
     pathname.startsWith("/admin-") ||
     pathname.startsWith("/partner-callback/") ||
+    pathname === "/partner-open" ||
     pathname === "/theoremreach-callback" ||
     pathname === "/pubscale-callback" ||
     pathname === "/pubscale-chargeback" ||
@@ -1270,6 +2308,10 @@ function applySecurityHeaders(req: Request, response: Response): void {
     setIfAbsent("cross-origin-resource-policy", "same-origin");
 }
 
+if (!CLOUDFLARE_ORIGIN_SECRET && !TRUST_CLOUDFLARE_HEADERS)
+  console.warn(
+    "[tapone] CLOUDFLARE_ORIGIN_SECRET is not set: cf-* headers are trusted from Cloudflare-range/private sockets only. Set it (plus a Cloudflare Transform Rule adding x-tapone-origin-secret) to fully stop direct-origin country forgery.",
+  );
 const server = Bun.serve({
   port: PORT,
   hostname: HOST,
