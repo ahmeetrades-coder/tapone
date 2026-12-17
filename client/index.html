@@ -46,24 +46,62 @@
     <meta property="og:title" content="TapOne - Earn Money by Surveys, Offers & Games" />
     <meta property="og:description" content="TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5." />
     <meta property="og:url" content="https://www.tapone.store/" />
-    <meta property="og:image" content="https://www.tapone.store/og-image.png" />
+    <meta property="og:image" content="https://www.tapone.store/og-image.png?v=2" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="TapOne — earn money by surveys, offers and games" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="TapOne - Earn Money by Surveys, Offers & Games" />
     <meta name="twitter:description" content="TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5." />
-    <meta name="twitter:image" content="https://www.tapone.store/og-image.png" />
+    <meta name="twitter:image" content="https://www.tapone.store/og-image.png?v=2" />
     <title>TapOne - Tap One Earn Money by Surveys, Offers & Games | tapone.store</title>
-    <!-- Google sign-in script preloads from the very start (owner order
-         2026-12-13: button must feel instant, no waiting), in parallel
-         with the app bundle, so it is ready when the sign-in card
-         renders. loadGoogleIdentity in lib.tsx adopts this tag. -->
-    <link rel="preconnect" href="https://accounts.google.com" crossorigin />
-    <script src="https://accounts.google.com/gsi/client" async defer onerror="this.dataset.failed='1'"></script>
+    <!-- Installable web app manifest (retest #18): served by server.ts
+         from client/manifest.webmanifest like the other root files. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- Google sign-in script is NOT loaded here any more (retest #17):
+         it used to preload on every route, including Admin and the
+         signed-in dashboard where it is never used. loadGoogleIdentity
+         in lib.tsx now injects the preconnect + script only when the
+         sign-in card mounts, which still starts the load immediately
+         on the homepage (owner order 2026-12-13: button feels instant). -->
+    <!-- Fonts (retest #16): preconnect + stylesheet link loads in
+         parallel with the bundle instead of the old render-blocking
+         CSS @import in theme.css. Same Manrope/Sora weights. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" />
+    <!-- Flag images (retest #15): warm the flagcdn connection early so
+         the many small flag PNGs don't each pay DNS+TLS setup. -->
+    <link rel="preconnect" href="https://flagcdn.com" crossorigin />
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <div data-generated-space-root="" data-generated-space-slug="tapone-3"></div>
+    <!-- Loading shell (retest #18): painted instantly from this HTML so
+         a slow connection shows TapOne + spinner instead of a blank
+         cream screen while the bundle downloads. React replaces this
+         content on first render; colours match the app background in
+         both themes (html[data-theme] is set by the head script). -->
+    <div data-generated-space-root="" data-generated-space-slug="tapone-3">
+      <style>
+        .tapone-shell{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#fffbf8;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+        html[data-theme="dark"] .tapone-shell{background:#171310}
+        .tapone-shell-name{font-size:30px;font-weight:800;letter-spacing:-0.02em;color:#2b1a08}
+        html[data-theme="dark"] .tapone-shell-name{color:#f5ead9}
+        .tapone-shell-name span{color:#f77419}
+        .tapone-shell-spin{width:40px;height:40px;border-radius:50%;border:4px solid #f3e2cd;border-top-color:#f77419;animation:tapone-shell-rot 0.8s linear infinite}
+        html[data-theme="dark"] .tapone-shell-spin{border-color:#3a2c1e;border-top-color:#f77419}
+        @keyframes tapone-shell-rot{to{transform:rotate(360deg)}}
+        @media (prefers-reduced-motion:reduce){.tapone-shell-spin{animation:none}}
+      </style>
+      <div class="tapone-shell" role="status" aria-label="Loading">
+        <div class="tapone-shell-name">Tap<span>One</span></div>
+        <div class="tapone-shell-spin" aria-hidden="true"></div>
+      </div>
+    </div>
+    <noscript>
+      <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#2b1a08">
+        <p><strong>TapOne needs JavaScript.</strong><br />Please enable JavaScript in your browser to sign in and start earning.</p>
+      </div>
+    </noscript>
   </body>
 </html>
