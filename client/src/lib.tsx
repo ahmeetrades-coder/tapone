@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
 import easypaisaLogo from "./assets/logo-easypaisa.webp";
 import jazzcashLogo from "./assets/logo-jazzcash.webp";
 import paypalLogo from "./assets/logo-paypal.webp";
@@ -123,7 +123,7 @@ export function moneyFitClass(text: string, size: MoneySize): string {
       // strings (5 chars) keep today's exact classes, so USD is
       // byte-identical.
       const longest = Math.max(...text.split(" ").map((w) => w.length), 0);
-      if (longest <= 5) return "text-[11px] sm:text-[13px]";
+      if (longest <= 5) return "text-[12px] sm:text-[13px]";
       if (longest === 6) return "text-[9px] sm:text-[12px]";
       if (longest === 7) return "text-[8px] sm:text-[11px]";
       return "text-[8px] sm:text-[10px]";
@@ -519,69 +519,6 @@ export function clearReferralCode() {
   }
 }
 
-// ------------------------------------------------------- network detection
-
-export interface NetworkInfo {
-  ip: string | null;
-  countryCode: string | null;
-  countryName: string | null;
-  flagEmoji: string | null;
-  vpnSuspected: boolean;
-}
-
-const VPN_KEYWORDS = [
-  "vpn",
-  "proxy",
-  "nordvpn",
-  "expressvpn",
-  "surfshark",
-  "mullvad",
-  "proton",
-  "cyberghost",
-  "private internet",
-  "tunnelbear",
-  "windscribe",
-  "m247",
-  "datacamp",
-  "choopa",
-];
-
-/** Browser-side lookup so the IP/country are the visitor's own, not the server's. */
-export async function detectNetworkClient(): Promise<NetworkInfo> {
-  try {
-    const res = await fetch("https://ipwho.is/", {
-      signal: AbortSignal.timeout(5000),
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) throw new Error("geo lookup failed");
-    const data = (await res.json()) as {
-      success?: boolean;
-      ip?: string;
-      country_code?: string;
-      country?: string;
-      flag?: { emoji?: string };
-      connection?: { org?: string; isp?: string };
-    };
-    if (data.success === false) throw new Error("geo lookup failed");
-    const org = `${data.connection?.org ?? ""} ${data.connection?.isp ?? ""}`.toLowerCase();
-    return {
-      ip: data.ip ?? null,
-      countryCode: data.country_code ?? null,
-      countryName: data.country ?? null,
-      flagEmoji: data.flag?.emoji ?? null,
-      vpnSuspected: VPN_KEYWORDS.some((k) => org.includes(k)),
-    };
-  } catch {
-    return {
-      ip: null,
-      countryCode: null,
-      countryName: null,
-      flagEmoji: null,
-      vpnSuspected: false,
-    };
-  }
-}
-
 // ------------------------------------------------------------ Google GIS
 
 interface GoogleIdApi {
@@ -690,6 +627,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     // Refused — fall through to the legacy path below.
   }
+  const prevFocus = document.activeElement as HTMLElement | null;
   try {
     const area = document.createElement("textarea");
     area.value = text;
@@ -701,8 +639,10 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     area.setSelectionRange(0, text.length);
     const ok = document.execCommand("copy");
     area.remove();
+    prevFocus?.focus?.({ preventScroll: true });
     return ok;
   } catch {
+    prevFocus?.focus?.({ preventScroll: true });
     return false;
   }
 }
@@ -725,6 +665,270 @@ export function useCopyFeedback(): {
     });
   }, []);
   return { copyState, copy };
+}
+
+// ------------------------------------------------------------- popup Escape
+//
+// Owner order 2026-12-17: every popup/menu closes with the Escape key —
+// EXCEPT the welcome bonus popup, which only its Continue button may
+// dismiss. Active popups register here in open order; one Escape press
+// closes only the most recently opened (topmost) one. While the
+// welcome bonus dialog is on screen Escape closes nothing at all, so a
+// popup sitting underneath it can never be dismissed unseen.
+const escapeCloseStack: symbol[] = [];
+
+export function useEscapeClose(active: boolean, onClose: () => void): void {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!active) return;
+    const id = Symbol("escape-close");
+    escapeCloseStack.push(id);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[aria-label="Welcome bonus"]')) return;
+      if (escapeCloseStack[escapeCloseStack.length - 1] !== id) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const i = escapeCloseStack.indexOf(id);
+      if (i >= 0) escapeCloseStack.splice(i, 1);
+    };
+  }, [active]);
+}
+
+
+// ------------------------------------------------- menus/dialogs keyboard
+//
+// Fresh audit #13: menus had no arrow-key navigation, dialogs had no
+// focus trap (Tab wandered into the page behind), and the invisible
+// full-screen backdrop was a tabbable button. Backdrops are plain
+// aria-hidden divs now; these two hooks give every menu/listbox arrow
+// keys and every modal dialog a real focus trap. Interface unchanged.
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+  'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusableWithin(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) =>
+      el.getClientRects().length > 0 &&
+      getComputedStyle(el).visibility !== "hidden" &&
+      el.getAttribute("aria-hidden") !== "true",
+  );
+}
+
+/** True when no OTHER modal dialog sits after this one in the DOM —
+ *  only the topmost dialog traps Tab (e.g. welcome over the page). */
+function isTopmostModal(container: HTMLElement): boolean {
+  const modals = Array.from(
+    document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
+  );
+  return modals.every(
+    (m) =>
+      m === container ||
+      container.contains(m) ||
+      !(container.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING),
+  );
+}
+
+/**
+ * Modal focus trap: on open, focus moves inside; Tab/Shift+Tab cycle
+ * within the dialog and can never reach the page behind; if the
+ * focused control unmounts (face-scan "sent" state) focus is pulled
+ * back inside; on close, focus returns to whatever opened it.
+ * The container should carry tabIndex={-1} as the no-controls fallback.
+ */
+export function useFocusTrap(
+  active: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+): void {
+  useEffect(() => {
+    if (!active) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusInside = (last = false) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const items = focusableWithin(container);
+      (last ? items[items.length - 1] : items[0])?.focus({ preventScroll: true });
+      if (items.length === 0) container.focus({ preventScroll: true });
+    };
+    const raf = requestAnimationFrame(() => {
+      const container = containerRef.current;
+      if (container && !container.contains(document.activeElement)) focusInside();
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const container = containerRef.current;
+      if (!container || !isTopmostModal(container)) return;
+      const items = focusableWithin(container);
+      if (items.length === 0) {
+        e.preventDefault();
+        container.focus({ preventScroll: true });
+        return;
+      }
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      if (index === -1) {
+        e.preventDefault();
+        focusInside(e.shiftKey);
+      } else if (e.shiftKey && index === 0) {
+        e.preventDefault();
+        items[items.length - 1]?.focus({ preventScroll: true });
+      } else if (!e.shiftKey && index === items.length - 1) {
+        e.preventDefault();
+        items[0]?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    // Focused control removed while the dialog stays open (e.g. the
+    // face-scan Start button replaced by Done): focus falls to <body>,
+    // pull it back to the first control instead of losing the user.
+    const observer = new MutationObserver(() => {
+      const container = containerRef.current;
+      if (
+        container &&
+        isTopmostModal(container) &&
+        (document.activeElement === document.body || document.activeElement === null)
+      ) {
+        focusInside();
+      }
+    });
+    if (containerRef.current) {
+      observer.observe(containerRef.current, { childList: true, subtree: true });
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKey, true);
+      observer.disconnect();
+      const container = containerRef.current;
+      const activeEl = document.activeElement;
+      if (
+        previouslyFocused &&
+        previouslyFocused.isConnected &&
+        (!container || container.contains(activeEl) || activeEl === document.body)
+      ) {
+        previouslyFocused.focus({ preventScroll: true });
+      }
+    };
+  }, [active, containerRef]);
+}
+
+/**
+ * Menu/listbox keyboard: ArrowDown/ArrowUp on the closed trigger opens
+ * the menu focused on the first/last item; inside, arrows cycle,
+ * Home/End jump, typing a letter jumps to the next item starting with
+ * it (country list), and Tab closes the menu and moves on past the
+ * trigger instead of wandering through every item. Opening with the
+ * mouse never steals focus. `wrapperRef` is the always-rendered
+ * relative wrapper holding both the [aria-expanded] trigger and the
+ * menu, so the trigger is findable while the menu is still closed.
+ */
+export function useMenuKeyboard(
+  open: boolean,
+  wrapperRef: RefObject<HTMLElement | null>,
+  setOpen: (open: boolean) => void,
+): void {
+  const pendingFocus = useRef<"first" | "last" | null>(null);
+  const setOpenRef = useRef(setOpen);
+  setOpenRef.current = setOpen;
+
+  const triggerOf = (): HTMLElement | null =>
+    wrapperRef.current?.querySelector<HTMLElement>(':scope > [aria-expanded]') ?? null;
+  const itemsOf = (): HTMLElement[] => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return [];
+    const trigger = triggerOf();
+    return focusableWithin(wrapper).filter((el) => el !== trigger);
+  };
+
+  // Arrow keys on the closed trigger open the menu.
+  useEffect(() => {
+    if (open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (document.activeElement !== triggerOf()) return;
+      e.preventDefault();
+      pendingFocus.current = e.key === "ArrowDown" ? "first" : "last";
+      setOpenRef.current(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // triggerOf/itemsOf read only the ref — stable for this hook.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, wrapperRef]);
+
+  useEffect(() => {
+    if (!open) return;
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    if (pendingFocus.current) {
+      const items = itemsOf();
+      const selected = items.find((el) => el.getAttribute("aria-selected") === "true");
+      const target =
+        pendingFocus.current === "last" ? items[items.length - 1] : (selected ?? items[0]);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest" });
+      pendingFocus.current = null;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const items = itemsOf();
+      if (items.length === 0) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const inside = !!activeEl && items.includes(activeEl);
+      const onTrigger = activeEl !== null && activeEl === triggerOf();
+      if (!inside && !onTrigger) return;
+      const index = activeEl ? items.indexOf(activeEl) : -1;
+      const move = (next: HTMLElement | undefined) => {
+        if (!next) return;
+        e.preventDefault();
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+      };
+      if (e.key === "ArrowDown") {
+        move(items[(index + 1) % items.length]);
+      } else if (e.key === "ArrowUp") {
+        move(items[(index - 1 + items.length) % items.length]);
+      } else if (e.key === "Home") {
+        move(items[0]);
+      } else if (e.key === "End") {
+        move(items[items.length - 1]);
+      } else if (e.key === "Tab" && inside) {
+        // Close and continue past the trigger (Shift+Tab: before it),
+        // like a native menu — never tab through every item.
+        e.preventDefault();
+        const trig = triggerOf();
+        setOpenRef.current(false);
+        if (trig) {
+          const pageItems = focusableWithin(document.body).filter(
+            (el) => el === trig || !wrapper.contains(el),
+          );
+          const at = pageItems.indexOf(trig);
+          const next = e.shiftKey ? pageItems[at - 1] : pageItems[at + 1];
+          requestAnimationFrame(() => (next ?? trig).focus({ preventScroll: true }));
+        }
+      } else if (
+        inside &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !(activeEl instanceof HTMLInputElement) &&
+        !(activeEl instanceof HTMLTextAreaElement)
+      ) {
+        const letter = e.key.toLowerCase();
+        const ordered = [...items.slice(index + 1), ...items.slice(0, index + 1)];
+        move(ordered.find((el) => el.textContent?.trim().toLowerCase().startsWith(letter)));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, wrapperRef]);
 }
 
 /** The redirect URI the full-page Google sign-in returns to: this page's
@@ -876,8 +1080,25 @@ export function getThemeMode(): ThemeMode {
   }
 }
 
-export function applyThemeMode(mode: ThemeMode) {
+// Keep the pre-paint surfaces in sync with the theme (fresh audit
+// #16): the inline script in index.html sets data-theme + the
+// theme-color metas before first paint; toggling must update the
+// same places or the browser chrome keeps the old colour until
+// reload.
+function syncThemeSurfaces(mode: ThemeMode) {
   document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode;
+  const color = mode === "dark" ? "#1c1410" : "#fff8f1";
+  document
+    .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+    .forEach((m) => {
+      m.removeAttribute("media");
+      m.content = color;
+    });
+}
+
+export function applyThemeMode(mode: ThemeMode) {
+  syncThemeSurfaces(mode);
   try {
     window.localStorage.setItem("tapone3.theme", mode);
   } catch {
@@ -886,7 +1107,7 @@ export function applyThemeMode(mode: ThemeMode) {
 }
 
 export function initTheme() {
-  document.documentElement.dataset.theme = getThemeMode();
+  syncThemeSurfaces(getThemeMode());
 }
 
 export const Icons = {
@@ -1149,6 +1370,51 @@ export const METHOD_LOGOS: Record<string, string> = {
   bank_ach: bankLogo,
 };
 
+/**
+ * Image with a clean fallback (fresh audit #11): a dead partner,
+ * game, avatar or logo URL used to show the browser broken-image
+ * icon. On error (or an empty src) this renders a warm placeholder
+ * in the SAME box (same className, so size/shape/layout are
+ * unchanged) with the first letter of the alt/fallback text.
+ * Changing src retries automatically.
+ */
+export function SafeImage({
+  src,
+  alt = "",
+  className,
+  fallbackText,
+  onError,
+  ...rest
+}: ImgHTMLAttributes<HTMLImageElement> & { fallbackText?: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const srcText = typeof src === "string" ? src : "";
+  if (!srcText || failedSrc === srcText) {
+    const label = (fallbackText ?? alt).trim();
+    return (
+      <span
+        role={alt ? "img" : undefined}
+        aria-label={alt || undefined}
+        aria-hidden={alt ? undefined : true}
+        className={`safe-image-fallback ${className ?? ""}`}
+      >
+        {label.charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={srcText}
+      alt={alt}
+      className={className}
+      {...rest}
+      onError={(e) => {
+        setFailedSrc(srcText);
+        onError?.(e);
+      }}
+    />
+  );
+}
+
 export function MethodLogo({
   methodId,
   imageUrl,
@@ -1162,7 +1428,7 @@ export function MethodLogo({
   const src = METHOD_LOGOS[methodId] ?? imageUrl ?? null;
   if (!src || failed) return null;
   return (
-    <span className="flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white px-1.5 ring-1 ring-[var(--border)]">
+    <span className="method-logo flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white px-1.5 ring-1 ring-[var(--border)]">
       <img
         src={src}
         alt={`${label} logo`}

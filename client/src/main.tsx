@@ -1,12 +1,50 @@
 import { spaceQueryClient } from "@hatch/space-sdk/client";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { initTheme } from "./lib";
 import "./theme.css";
 
 initTheme();
+
+// #27: after a redeploy, an old open tab can ask for an Admin/Promoter
+// chunk that no longer exists (404) and React would leave a white
+// screen. Catch it: chunk-load failures reload once (fresh index =
+// fresh chunk names; a 60s guard stops any reload loop), anything
+// else shows a plain reload card instead of a blank page.
+const CHUNK_RELOAD_KEY = "tapone-chunk-reload-at";
+
+function isChunkLoadError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /chunk|dynamically imported module|importing a module script failed|failed to fetch/i.test(msg);
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override componentDidCatch(error: unknown) {
+    if (!isChunkLoadError(error)) return;
+    try {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
+      if (Date.now() - last < 60_000) return;
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    } catch { return; }
+    window.location.reload();
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: "var(--bg, #fff8f1)", fontFamily: "system-ui, sans-serif" }}>
+        <div style={{ textAlign: "center", maxWidth: 360 }}>
+          <p style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #333)" }}>TapOne updated</p>
+          <p style={{ marginTop: 8, fontSize: 14, color: "var(--dim, #666)" }}>This page is from an older version. Reload to get the latest one — your account and balance are safe.</p>
+          <button type="button" onClick={() => window.location.reload()} style={{ marginTop: 16, padding: "12px 28px", borderRadius: 999, border: "none", background: "#f77419", color: "#fff", fontSize: 15, fontWeight: 700, cursor: "pointer" }}>Reload</button>
+        </div>
+      </div>
+    );
+  }
+}
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {
@@ -24,7 +62,9 @@ createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={spaceQueryClient}>
       <div className="hatch-space-root" data-hatch-space-root>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </div>
     </QueryClientProvider>
   </StrictMode>,
