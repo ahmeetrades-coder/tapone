@@ -25,11 +25,11 @@ export interface AdminSearchEntry {
 // the Money fields.
 export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   // ---- tabs ----
-  { label: "Overview", keywords: "home dashboard totals stats users earnings", tab: "overview" },
-  { label: "Users", keywords: "accounts list users block message adjust balance", tab: "users" },
+  { label: "Overview", keywords: "home dashboard totals stats users earnings backup restore database zip", tab: "overview" },
+  { label: "Users", keywords: "accounts list users block message adjust balance csv excel download export", tab: "users" },
   { label: "Promoter Panels", keywords: "promoter panel invite commission statistics create panel password suspend on off emergency", tab: "promoter-panels" },
   { label: "Click Ads", keywords: "click ads popunder smartlink adsterra per user clicks earnings", tab: "click-ads" },
-  { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout", tab: "withdrawals" },
+  { label: "Withdrawals", keywords: "withdraw payout approve reject pending requests cashout csv excel download export", tab: "withdrawals" },
   { label: "Withdraw Methods", keywords: "withdraw payment easypaisa jazzcash paypal binance methods logo", tab: "methods" },
   { label: "Offerwalls / Surveys / Games", keywords: "offerwall survey game partner add wall feed content", tab: "content" },
   { label: "Surveys Inventory", keywords: "surveys per country theoremreach inventory counts", tab: "inventory-surveys" },
@@ -49,6 +49,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Audit Log", keywords: "audit log record history changes who changed admin activity", tab: "audit-log" },
 
   // ---- Overview ----
+  { label: "Database backup", keywords: "overview backup download zip database photos safety copy save data", tab: "overview", anchor: "ov-backup" },
+  { label: "Restore backup", keywords: "overview restore backup zip database upload recover safety copy", tab: "overview", anchor: "ov-backup" },
   { label: "Daily Contest", keywords: "overview daily contest standings pool", tab: "overview", anchor: "ov-daily-contest" },
   { label: "Affiliate Contest", keywords: "overview affiliate contest standings pool", tab: "overview", anchor: "ov-affiliate-contest" },
 
@@ -112,12 +114,6 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Create a code", keywords: "redeem create code", tab: "redeem", anchor: "redeem-create" },
   { label: "All codes", keywords: "redeem codes list", tab: "redeem", anchor: "redeem-codes" },
   { label: "Redemptions", keywords: "redeem redemptions used", tab: "redeem", anchor: "redeem-redemptions" },
-
-  // ---- Deploy ----
-  { label: "Files to push", keywords: "deploy github files push", tab: "deploy", anchor: "deploy-files" },
-  { label: "Deploy commands", keywords: "deploy github commands host", tab: "deploy", anchor: "deploy-commands" },
-  { label: "Custom domain", keywords: "deploy custom domain tapone.store dns", tab: "deploy", anchor: "deploy-domain" },
-  { label: "After deploy", keywords: "deploy after redeploy steps", tab: "deploy", anchor: "deploy-after" },
 ];
 
 /**

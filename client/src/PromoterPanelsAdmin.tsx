@@ -23,11 +23,72 @@ type SearchUser = ApiResponse<
   "adminSearchPromoterUsers"
 >["users"][number];
 
+const PANEL_PAGE_SIZE = 50;
+
+function PanelPager({
+  page,
+  total,
+  shown,
+  onPage,
+}: {
+  page: number;
+  total: number;
+  shown: number;
+  onPage: (page: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / PANEL_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), pages - 1);
+  useEffect(() => {
+    if (page !== safePage) onPage(safePage);
+  }, [page, safePage, onPage]);
+  const from = total === 0 || shown === 0 ? 0 : safePage * PANEL_PAGE_SIZE + 1;
+  const to =
+    total === 0 || shown === 0
+      ? 0
+      : Math.min(total, safePage * PANEL_PAGE_SIZE + shown);
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-[var(--dim)]">
+        Showing {from}–{to} of {total}
+      </p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={safePage <= 0}
+          onClick={() => onPage(safePage - 1)}
+          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+        >
+          Previous
+        </button>
+        <span className="text-sm font-semibold">
+          Page {safePage + 1} of {pages}
+        </span>
+        <button
+          type="button"
+          disabled={safePage + 1 >= pages}
+          onClick={() => onPage(safePage + 1)}
+          className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function PromoterPanelsTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
+  const [panelPage, setPanelPage] = useState(0);
+  const [panelSearch, setPanelSearch] = useState("");
   const panels = useQuery({
-    queryKey: ["admin-promoter-panels", token],
-    queryFn: () => api.adminListPromoterPanels({ adminToken: token }),
+    queryKey: ["admin-promoter-panels", token, panelPage, panelSearch],
+    queryFn: () =>
+      api.adminListPromoterPanels({
+        adminToken: token,
+        limit: PANEL_PAGE_SIZE,
+        offset: panelPage * PANEL_PAGE_SIZE,
+        search: panelSearch,
+      }),
   });
   const routeWords = useQuery({
     queryKey: ["admin-route-words", token],
@@ -258,8 +319,19 @@ export function PromoterPanelsTab({ token }: { token: string }) {
 
       <section className="mt-4 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">
-          All panels{panels.data ? ` (${panels.data.panels.length})` : ""}
+          All panels{panels.data ? ` (${panels.data.total})` : ""}
         </h2>
+        <input
+          type="search"
+          aria-label="Search promoter panels"
+          value={panelSearch}
+          onChange={(e) => {
+            setPanelSearch(e.target.value);
+            setPanelPage(0);
+          }}
+          placeholder="Search panel ID, name, email or user code…"
+          className="mt-3 w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+        />
         {panels.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : panels.error ? (
@@ -268,7 +340,9 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           </p>
         ) : panels.data && panels.data.panels.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
-            No promoter panels yet. Create the first one above.
+            {panelSearch
+              ? "No promoter panels match this search."
+              : "No promoter panels yet. Create the first one above."}
           </p>
         ) : (
           <ul className="mt-4 space-y-3">
@@ -276,6 +350,14 @@ export function PromoterPanelsTab({ token }: { token: string }) {
               <PanelAdminRow key={p.id} token={token} panel={p} />
             ))}
           </ul>
+        )}
+        {(panels.data?.total ?? 0) > 0 && (
+          <PanelPager
+            page={panelPage}
+            total={panels.data?.total ?? 0}
+            shown={panels.data?.panels.length ?? 0}
+            onPage={setPanelPage}
+          />
         )}
       </section>
     </div>
@@ -372,19 +454,19 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
             <p className="font-display text-lg font-bold text-[var(--brand)]">
               {panel.totalInvites}
             </p>
-            <p className="text-[11px] text-[var(--dim)]">Invites</p>
+            <p className="text-xs text-[var(--dim)]">Invites</p>
           </div>
           <div>
             <p className="font-display text-lg font-bold text-[var(--brand)]">
               {panel.validInvites}
             </p>
-            <p className="text-[11px] text-[var(--dim)]">Valid</p>
+            <p className="text-xs text-[var(--dim)]">Valid</p>
           </div>
           <div>
             <p className="font-display text-lg font-bold text-[var(--brand)]">
               {fmt(panel.totalCommissionCents)}
             </p>
-            <p className="text-[11px] text-[var(--dim)]">Commission</p>
+            <p className="text-xs text-[var(--dim)]">Commission</p>
           </div>
         </div>
       </div>
@@ -582,6 +664,13 @@ export function RouteWordsCard({ token }: { token: string }) {
           </span>
         </label>
       </div>
+      {(routeWords.data?.adminRouteWord === "ahmee" ||
+        routeWords.data?.panelRouteWord === "panel") && (
+        <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-100">
+          Your link word is still the starting word, which anyone can
+          guess. Change it to your own secret word below and save.
+        </p>
+      )}
       <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
         Warning: note the new words before saving. As soon as you save, the old
         links stop working. If you forget the new Admin word, you will not be
@@ -611,7 +700,8 @@ export function RouteWordsCard({ token }: { token: string }) {
 }
 
 // Admin → Settings → Health link (fix #58, owner order 2026-12-16):
-// the real health page answers at /<word> (default /health) — 200
+// the real health page answers at /<word> (generated secret word,
+// fresh audit #25 — never a guessable default) — 200
 // only when the database and website files are truly working. The
 // owner can change the end word here whenever he wants; the old
 // link stops answering the moment the new word is saved.
@@ -635,9 +725,7 @@ export function HealthLinkCard({ token }: { token: string }) {
   }, [health.data, hydrated]);
 
   const origin = getSiteOrigin();
-  const currentLink = health.data
-    ? `${origin}/${health.data.healthWord}`
-    : `${origin}/health`;
+  const currentLink = health.data ? `${origin}/${health.data.healthWord}` : null;
   const save = useMutation({
     mutationFn: () =>
       api.adminUpdateHealthWord({
@@ -666,14 +754,20 @@ export function HealthLinkCard({ token }: { token: string }) {
       <h2 className="font-display text-lg font-semibold">Health link</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Open this link any time to check the website is really running:{" "}
-        <code className="font-semibold text-[var(--text)]">{currentLink}</code>.
+        {currentLink ? (
+          <code className="font-semibold text-[var(--text)]">{currentLink}</code>
+        ) : (
+          <span className="font-semibold text-[var(--text)]">
+            {health.isError ? "could not load — try again below" : "loading…"}
+          </span>
+        )}.
         It says <code className="font-semibold text-[var(--text)]">"status":"ok"</code>{" "}
         only when the database and website are working. You can change the
         end word here whenever you want.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         <a
-          href={currentLink}
+          href={currentLink ?? "#"} aria-disabled={!currentLink} onClick={(e) => { if (!currentLink) e.preventDefault(); }}
           target="_blank"
           rel="noreferrer"
           className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
@@ -682,7 +776,7 @@ export function HealthLinkCard({ token }: { token: string }) {
         </a>
         <button
           type="button"
-          onClick={() => copy(currentLink)}
+          disabled={!currentLink} onClick={() => currentLink && copy(currentLink)}
           className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]"
         >
           {copyState === "copied"
@@ -699,7 +793,7 @@ export function HealthLinkCard({ token }: { token: string }) {
             id="set-health-word"
             value={word}
             onChange={(e) => setWord(e.target.value)}
-            placeholder="health"
+            placeholder="your secret word"
             autoComplete="off"
             className={fieldCls}
           />
@@ -708,6 +802,12 @@ export function HealthLinkCard({ token }: { token: string }) {
           </span>
         </label>
       </div>
+      {health.data?.healthWord === "health" && (
+        <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-100">
+          Your health link word is still the starting word, which anyone
+          can guess. Change it to your own secret word below and save.
+        </p>
+      )}
       <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
         Warning: note the new word before saving. As soon as you save, the
         old health link stops answering. Words must be 3-30 characters:
