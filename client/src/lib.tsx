@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ImgHTMLAttributes, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import easypaisaLogo from "./assets/logo-easypaisa.webp";
 import jazzcashLogo from "./assets/logo-jazzcash.webp";
 import paypalLogo from "./assets/logo-paypal.webp";
@@ -7,6 +7,17 @@ import wiseLogo from "./assets/logo-wise.webp";
 import payoneerLogo from "./assets/logo-payoneer.webp";
 import upiLogo from "./assets/logo-upi.webp";
 import bankLogo from "./assets/logo-bank.webp";
+
+// Reduced motion (retest #7): one check every JS-driven movement
+// uses, so smooth scrolling stops too — CSS alone cannot override
+// an explicit behavior:"smooth". The carousel already checks this
+// itself; theme.css stops CSS animations/transitions.
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+export function scrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() ? "auto" : "smooth";
+}
 
 // ------------------------------------------------------------------ money
 
@@ -27,6 +38,27 @@ import bankLogo from "./assets/logo-bank.webp";
 let displayCurrency = "USD";
 let displayRate = 1;
 
+// Display locale (retest #11): dates/numbers/money follow the
+// selected app language, set by Dashboard/PromoterPanel alongside
+// display currency. Roman Urdu keeps Latin digits (ur-Latn).
+let displayLocale = "en-US";
+const LOCALE_FOR_LANG: Record<string, string> = {
+  en: "en-US",
+  "ur-Latn": "en-PK", // Latin month names — never Urdu script
+  hi: "hi-IN",
+  ne: "ne-NP",
+  bn: "bn-BD",
+};
+export function setDisplayLocale(lang: string): void {
+  displayLocale = LOCALE_FOR_LANG[lang] ?? "en-US";
+}
+export function getDisplayLocale(): string {
+  return displayLocale;
+}
+export function fmtNumber(n: number): string {
+  return n.toLocaleString(displayLocale);
+}
+
 /** Called by the signed-in Dashboard from the user's saved choice. */
 export function setDisplayMoney(currency: string, rate: number): void {
   const code = /^[A-Z]{3}$/.test((currency ?? "").toUpperCase())
@@ -40,6 +72,7 @@ export function setDisplayMoney(currency: string, rate: number): void {
 export function resetDisplayMoney(): void {
   displayCurrency = "USD";
   displayRate = 1;
+  displayLocale = "en-US";
 }
 
 export function getDisplayMoney(): { currency: string; rate: number } {
@@ -55,7 +88,7 @@ export function fmtIn(cents: number, currency: string, rate: number): string {
   const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
   const value = (cents / 100) * r;
   try {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(displayLocale, {
       style: "currency",
       currency: code,
     })
@@ -192,7 +225,7 @@ export function Money({
 
 export function fmtDate(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(displayLocale, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -201,7 +234,7 @@ export function fmtDate(iso: string): string {
 
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(displayLocale, {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -215,7 +248,7 @@ export function fmtDateTime(iso: string): string {
 // (withdraw requests/history, chat, Admin).
 export function fmtTime(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleTimeString(undefined, {
+  return d.toLocaleTimeString(displayLocale, {
     hour: "numeric",
     minute: "2-digit",
   });
@@ -337,9 +370,12 @@ export function FlagBadge({
     >
       <img
         src={`https://flagcdn.com/w40/${code}.png`}
+        srcSet={`https://flagcdn.com/w40/${code}.png 40w, https://flagcdn.com/w80/${code}.png 80w`}
+        sizes="14px"
         alt=""
         aria-hidden="true"
         loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className={`block rounded-[1px] object-cover ${dims}`}
       />
@@ -372,9 +408,12 @@ export function FlagImg({
   return (
     <img
       src={`https://flagcdn.com/w40/${code}.png`}
+      srcSet={`https://flagcdn.com/w40/${code}.png 40w, https://flagcdn.com/w80/${code}.png 80w`}
+      sizes="19px"
       alt=""
       aria-hidden="true"
       loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       className={
         className ??
@@ -558,14 +597,24 @@ export function loadGoogleIdentity(forceRetry = false): Promise<boolean> {
     gisPromise = null;
   }
   gisPromise = new Promise<boolean>((resolve) => {
-    // Adopt the preload tag from index.html when it is already on its
-    // way, instead of fetching the same script a second time.
+    // Retest #17: index.html no longer preloads Google on every route
+    // (Admin/dashboard never use it). The sign-in card is the only
+    // caller, so warm the connection here, right before the script.
+    if (!document.querySelector('link[rel="preconnect"][href="https://accounts.google.com"]')) {
+      const preconnect = document.createElement("link");
+      preconnect.rel = "preconnect";
+      preconnect.href = "https://accounts.google.com";
+      preconnect.crossOrigin = "anonymous";
+      document.head.appendChild(preconnect);
+    }
+    // Adopt an already-started tag (the card warms the load on mount,
+    // then the render effect asks again) instead of fetching twice.
     let existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://accounts.google.com/gsi/client"]',
     );
     if (existing?.dataset.failed) {
-      // The preload already failed before we got here; a dead tag
-      // never fires load/error again, so start fresh immediately.
+      // A previous load already failed; a dead tag never fires
+      // load/error again, so start fresh immediately.
       existing.remove();
       existing = null;
     }
@@ -1371,6 +1420,61 @@ export const METHOD_LOGOS: Record<string, string> = {
 };
 
 /**
+ * Responsive srcset for remote images whose CDN can resize (retest
+ * #14): list cards used to download the supplier's original file
+ * (e.g. a 512px game icon shown at 144px). Only URL shapes with a
+ * known resize parameter are rewritten — Google image CDN
+ * (=w512-h512 / =s96), flagcdn (/w40/) and ?w= query CDNs; anything
+ * else returns undefined and the original src loads as before.
+ */
+export function responsiveSrcSet(
+  src: string,
+  widths: number[] = [96, 192, 384, 512],
+): string | undefined {
+  const google = src.match(
+    /^(https:\/\/[^/]*googleusercontent\.com\/[^=]+)=(.+)$/,
+  );
+  if (google) {
+    const base = google[1] ?? "";
+    const params = google[2] ?? "";
+    const wh = params.match(/^w(\d+)-h(\d+)(.*)$/);
+    if (wh) {
+      const ratio = Number(wh[2]) / Number(wh[1]);
+      return widths
+        .map((w) => `${base}=w${w}-h${Math.round(w * ratio)}${wh[3]} ${w}w`)
+        .join(", ");
+    }
+    const s = params.match(/^s(\d+)(.*)$/);
+    if (s) {
+      return widths.map((w) => `${base}=s${w}${s[2]} ${w}w`).join(", ");
+    }
+    return undefined;
+  }
+  if (/^https:\/\/flagcdn\.com\/w\d+\//.test(src)) {
+    return [40, 80, 160]
+      .map((w) => `${src.replace(/\/w\d+\//, `/w${w}/`)} ${w}w`)
+      .join(", ");
+  }
+  if (/[?&]w=\d+/.test(src)) {
+    return widths
+      .map((w) => `${src.replace(/([?&]w=)\d+/, `$1${w}`)} ${w}w`)
+      .join(", ");
+  }
+  return undefined;
+}
+
+// Auto-srcset only when the original is clearly oversized for a list
+// box, so small avatars (=s96) never get upsized by a default sizes.
+function autoSrcSet(src: string): string | undefined {
+  const big =
+    /googleusercontent\.com\/[^=]+=w(\d+)-h\d+/.exec(src)?.[1] ??
+    /[?&]w=(\d+)/.exec(src)?.[1];
+  if (big && Number(big) >= 384) return responsiveSrcSet(src);
+  if (/^https:\/\/flagcdn\.com\//.test(src)) return responsiveSrcSet(src);
+  return undefined;
+}
+
+/**
  * Image with a clean fallback (fresh audit #11): a dead partner,
  * game, avatar or logo URL used to show the browser broken-image
  * icon. On error (or an empty src) this renders a warm placeholder
@@ -1401,12 +1505,17 @@ export function SafeImage({
       </span>
     );
   }
+  const derivedSrcSet = rest.srcSet ?? autoSrcSet(srcText);
   return (
     <img
       src={srcText}
       alt={alt}
       className={className}
+      loading="lazy"
+      decoding="async"
       {...rest}
+      srcSet={derivedSrcSet}
+      sizes={derivedSrcSet ? (rest.sizes ?? "320px") : rest.sizes}
       onError={(e) => {
         setFailedSrc(srcText);
         onError?.(e);
@@ -1434,8 +1543,53 @@ export function MethodLogo({
         alt={`${label} logo`}
         className="max-h-7 w-auto max-w-full object-contain"
         loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
       />
+    </span>
+  );
+}
+
+// Skip-link (retest #4): first Tab stop on public/dashboard pages,
+// visible only on keyboard focus, jumps focus to <main
+// id="main-content">. Hash routing owns location.hash, so the click
+// is intercepted — the hash (and route) never changes.
+export function SkipLink({ label }: { label: string }) {
+  return (
+    <a
+      href="#main-content"
+      onClick={(e) => {
+        e.preventDefault();
+        document.getElementById("main-content")?.focus();
+      }}
+      className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-[var(--brand)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+    >
+      {label}
+    </a>
+  );
+}
+
+// Password show/hide eye (retest #6): same input look, eye button
+// inside the right edge; aria-pressed + label announce the state.
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [show, setShow] = useState(false);
+  const { className = "", ...rest } = props;
+  return (
+    <span className="relative block">
+      <input {...rest} type={show ? "text" : "password"} className={`${className} pr-11`} />
+      <button
+        type="button"
+        aria-pressed={show}
+        aria-label={show ? "Hide password" : "Show password"}
+        onClick={() => setShow((v) => !v)}
+        className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[var(--dim)] transition hover:text-[var(--text)]"
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+          {!show && <path d="M4 4l16 16" />}
+        </svg>
+      </button>
     </span>
   );
 }

@@ -1,4 +1,5 @@
 import { safeFetch } from "./safeFetch";
+import { PROXYCHECK_API_BASE } from "./siteConfig";
 
 // VPN / proxy suspicion signals (owner order 2026-12-13).
 //
@@ -201,26 +202,81 @@ export function parseProxycheck(data: unknown, ip: string): boolean {
 
 type FetchFn = typeof fetch;
 
+// Retest #23: free quotas used to degrade silently — every lookup
+// burned quota and, once exhausted, "No VPN" was answered with no
+// signal anywhere. Now: successful answers cache per IP for 24h
+// (an IP's VPN nature does not flip hourly), quota exhaustion
+// opens a circuit breaker until UTC midnight so we stop hammering
+// a dead quota, and the caller gets `degraded` so Admin is alerted
+// once a day instead of never knowing.
+export interface ProxycheckResult {
+  suspected: boolean;
+  degraded: boolean;
+}
+const pcCache = new Map<string, { at: number; suspected: boolean }>();
+const PC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const PC_CACHE_MAX = 5000;
+let pcBreakerUntil = 0;
+
+export function __resetProxycheckStateForTests(): void {
+  pcCache.clear();
+  pcBreakerUntil = 0;
+}
+
+export async function checkProxycheckDetailed(
+  ip: string,
+  fetchFn?: FetchFn,
+  resolveFn?: (hostname: string) => Promise<string[]>,
+): Promise<ProxycheckResult> {
+  const hit = pcCache.get(ip);
+  if (hit && Date.now() - hit.at < PC_CACHE_TTL_MS)
+    return { suspected: hit.suspected, degraded: false };
+  if (Date.now() < pcBreakerUntil)
+    return { suspected: false, degraded: true };
+  try {
+    const key = process.env.PROXYCHECK_API_KEY?.trim();
+    const url =
+      `${PROXYCHECK_API_BASE}/${encodeURIComponent(ip)}?vpn=1` +
+      (key ? `&key=${encodeURIComponent(key)}` : "");
+    const res = await safeFetch(
+      url,
+      { headers: { accept: "application/json" } },
+      { timeoutMs: 3500, maxBytes: 64 * 1024, fetchFn, resolveFn },
+    );
+    const data = res.ok ? (res.json() as Record<string, unknown>) : null;
+    const status = typeof data?.status === "string" ? data.status : "";
+    const message = typeof data?.message === "string" ? data.message : "";
+    const quota =
+      res.status === 429 ||
+      status === "denied" ||
+      /quota|limit|exceeded/i.test(message);
+    if (!res.ok || (status !== "ok" && status !== "warning")) {
+      // Quota: breaker until UTC midnight (free quota resets daily).
+      // Other failure: short 15-minute breaker, then retry.
+      const now = new Date();
+      pcBreakerUntil = quota
+        ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+        : Date.now() + 15 * 60 * 1000;
+      return { suspected: false, degraded: true };
+    }
+    const suspected = parseProxycheck(data, ip);
+    pcCache.delete(ip);
+    pcCache.set(ip, { at: Date.now(), suspected });
+    while (pcCache.size > PC_CACHE_MAX) {
+      const oldest = pcCache.keys().next().value;
+      if (oldest === undefined) break;
+      pcCache.delete(oldest);
+    }
+    return { suspected, degraded: false };
+  } catch {
+    pcBreakerUntil = Date.now() + 15 * 60 * 1000;
+    return { suspected: false, degraded: true };
+  }
+}
+
 export async function checkProxycheck(
   ip: string,
   fetchFn?: FetchFn,
 ): Promise<boolean> {
-  try {
-    const key = process.env.PROXYCHECK_API_KEY?.trim();
-    const url =
-      `https://proxycheck.io/v2/${encodeURIComponent(ip)}?vpn=1` +
-      (key ? `&key=${encodeURIComponent(key)}` : "");
-    // Audit #30: capped body + total deadline via safeFetch; a
-    // test may still inject a raw fetch, which safeFetch wraps.
-    const res = await safeFetch(
-      url,
-      { headers: { accept: "application/json" } },
-      { timeoutMs: 3500, maxBytes: 64 * 1024, fetchFn },
-    );
-    if (!res.ok) return false;
-    return parseProxycheck(res.json(), ip);
-  } catch {
-    // Down / slow / quota exhausted: never block anything.
-    return false;
-  }
+  return (await checkProxycheckDetailed(ip, fetchFn)).suspected;
 }

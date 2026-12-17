@@ -280,7 +280,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type="text"
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
               autoComplete="off"
               className={fieldCls}
             />
@@ -304,7 +304,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
 
         <button
           type="button"
-          disabled={!picked || !loginId.trim() || password.length < 6 || create.isPending}
+          disabled={!picked || !loginId.trim() || password.length < 8 || create.isPending}
           onClick={() => create.mutate()}
           className="mt-4 flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
@@ -478,14 +478,14 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             type="text"
-            placeholder="At least 6 characters"
+            placeholder="At least 8 characters"
             autoComplete="off"
             className={fieldCls}
           />
         </label>
         <button
           type="button"
-          disabled={newPassword.length < 6 || changePassword.isPending}
+          disabled={newPassword.length < 8 || changePassword.isPending}
           onClick={() => changePassword.mutate()}
           className="flex items-center justify-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
@@ -738,7 +738,9 @@ export function HealthLinkCard({ token }: { token: string }) {
       setOkMsg(
         `Saved. Your health link is now ${origin}/${data.healthWord}. The old link no longer answers.`,
       );
-      queryClient.setQueryData(["admin-health-word", token], data);
+      queryClient.setQueryData(["admin-health-word", token], (prev: typeof health.data) =>
+        prev ? { ...prev, healthWord: data.healthWord } : prev,
+      );
     },
     onError: (e) => {
       setOkMsg(null);
@@ -808,6 +810,19 @@ export function HealthLinkCard({ token }: { token: string }) {
           can guess. Change it to your own secret word below and save.
         </p>
       )}
+      {health.data?.healthGraceUntil ? (
+        <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+          Your old plain /health link still answers until{" "}
+          {new Date(health.data.healthGraceUntil).toLocaleDateString("en-GB", {
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })}{" "}
+          so your keep-alive / monitor does not break. Point it to the
+          secret health link above before that date — after it, /health
+          stops answering.
+        </p>
+      ) : null}
       <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
         Warning: note the new word before saving. As soon as you save, the
         old health link stops answering. Words must be 3-30 characters:
@@ -832,6 +847,58 @@ export function HealthLinkCard({ token }: { token: string }) {
       >
         {save.isPending ? "Saving…" : "Save health link word"}
       </button>
+      <div className="mt-6 border-t border-[var(--border)] pt-5">
+        <h3 className="font-display text-base font-semibold">
+          Country protection (Cloudflare origin secret)
+        </h3>
+        {health.data?.originSecretConfigured ? (
+          <p className="mt-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+            Done — the origin secret is set on the server. A visitor who
+            reaches the origin directly can no longer fake their country
+            or hide the VPN flag.
+          </p>
+        ) : (
+          <>
+            <p className="mt-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+              Not set yet. Until this is done, someone who reaches the
+              origin address directly could fake their country and hide
+              the VPN flag. Do these steps once:
+            </p>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[var(--dim)]">
+              <li>
+                Make one long random secret (at least 32 characters) and
+                keep it private — never share it or put it on the site.
+              </li>
+              <li>
+                Cloudflare → tapone.store → Rules → Transform Rules →
+                Modify Request Header → Create rule. When incoming
+                requests match: Hostname equals{" "}
+                <code className="font-semibold text-[var(--text)]">
+                  www.tapone.store
+                </code>{" "}
+                (add the same rule for tapone.store too). Then: Set static
+                header{" "}
+                <code className="font-semibold text-[var(--text)]">
+                  x-tapone-origin-secret
+                </code>{" "}
+                to your secret. Deploy the rule.
+              </li>
+              <li>
+                FadeHost → your TapOne app → Environment variables: add{" "}
+                <code className="font-semibold text-[var(--text)]">
+                  CLOUDFLARE_ORIGIN_SECRET
+                </code>{" "}
+                with exactly the same secret value, then redeploy once.
+              </li>
+              <li>
+                Come back here — this box turns green when the server sees
+                the secret. Order matters: Cloudflare rule first, FadeHost
+                second, so real visitors are never treated as direct.
+              </li>
+            </ol>
+          </>
+        )}
+      </div>
     </section>
   );
 }

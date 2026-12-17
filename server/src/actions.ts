@@ -29,12 +29,74 @@ import {
   normalizeCurrency,
   rateForCurrency,
 } from "./currencies";
-import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { checkProxycheck, isVpnOrg } from "./vpnDetect";
+import { checkProxycheckDetailed, isVpnOrg } from "./vpnDetect";
 import { assertPublicUrl, safeFetch } from "./safeFetch";
+import {
+  decryptSecretOrEmpty,
+  decryptSecretValue,
+  encryptSecretValue,
+} from "./secretCrypto";
+import {
+  allowedSiteHosts,
+  CPX_OFFERS_URL,
+  EMAIL_LOGO_URL,
+  FX_RATES_URL as CONFIG_FX_RATES_URL,
+  GEMIAD_OFFERS_URL,
+  GEO_IP_URL_BASE,
+  HELP_EMAIL,
+  MAIL_FROM,
+  PUBSCALE_OFFERS_URL as CONFIG_PUBSCALE_OFFERS_URL,
+  RESEND_API_URL,
+  retentionDays,
+  SITE_URL,
+  SOCIAL_ICON_CDN_BASE,
+  THEOREMREACH_API_BASE,
+} from "./siteConfig";
 
 const scryptAsync = promisify(scrypt);
+
+// Retest #30: scrypt is deliberately CPU/memory heavy (~16 MB and
+// tens of ms per hash). Unbounded parallel sign-ins could queue
+// hundreds of hashes in the libuv threadpool, starving every other
+// request and exhausting memory. Cap how many run at once and how
+// many may wait; beyond that, refuse fast with a retry message
+// instead of letting the whole site grind to a halt. 4 concurrent
+// hashes still allow dozens of sign-ins per second.
+const SCRYPT_MAX_CONCURRENT = 4;
+const SCRYPT_MAX_QUEUED = 64;
+let scryptActive = 0;
+const scryptWaiters: Array<() => void> = [];
+
+// Plain Error (not a subclass) so server.ts error masking treats
+// it as a user-facing refusal; the name marks it for verifyPassword.
+function scryptBusyError(): Error {
+  const err = new Error("Too many attempts — please try again later.");
+  err.name = "ScryptBusyError";
+  return err;
+}
+
+async function runScrypt(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+): Promise<Buffer> {
+  if (scryptActive >= SCRYPT_MAX_CONCURRENT) {
+    if (scryptWaiters.length >= SCRYPT_MAX_QUEUED)
+      throw scryptBusyError();
+    await new Promise<void>((resolve) => scryptWaiters.push(resolve));
+  } else {
+    scryptActive++;
+  }
+  try {
+    return (await scryptAsync(password, salt, keylen)) as Buffer;
+  } finally {
+    const next = scryptWaiters.shift();
+    if (next) next();
+    else scryptActive--;
+  }
+}
 
 type DB = ReturnType<Ctx["db"]>;
 
@@ -378,27 +440,266 @@ async function loginAttemptGate(identity: string): Promise<void> {
 // Email-account check (sign-in card first step, owner order
 // 2026-12-13): the card asks whether an email already has an account
 // so it can route to log-in vs sign-up. That necessarily reveals
-// existence (sign-up already did: email_in_use), so it is rate
-// limited per connection: 30 checks per rolling hour, persisted
-// like the login lockout above (fix #32).
-const EMAIL_CHECK_MAX_PER_HOUR = 30;
+// existence — that is the owner-chosen email-first routing, so
+// the answer carries ONLY the next screen (no method/verified
+// fields) and is rate limited hard per connection: 10 checks per
+// rolling hour, persisted like the login lockout above (fix #32).
+// Every other auth endpoint answers generically (retest #31), so
+// this throttled routing signal is the only existence oracle.
+const EMAIL_CHECK_MAX_PER_HOUR = 10;
 // Public Support form (owner order 2026-12-13): anyone can send, so
 // cap submissions per connection + sender email: 10 per rolling hour.
+// Retest #24: rotating IPs AND emails dodged both caps, and every
+// message also emails the owner inbox — a distributed spam run could
+// fill the inbox and the table without bound. A global ceiling now
+// bounds the whole form (100/hour, 1000/rolling day across every
+// sender — far above real support volume, hard stop for a flood),
+// persisted like the per-key caps so a restart does not reset it.
 const SUPPORT_MAX_PER_HOUR = 10;
+const SUPPORT_GLOBAL_MAX_PER_HOUR = 100;
+const SUPPORT_GLOBAL_MAX_PER_DAY = 1000;
 const supportSends = new Map<string, number[]>();
-function checkSupportRate(key: string): void {
+function supportRecent(key: string, windowMs: number): number[] {
   const now = Date.now();
-  const recent = (supportSends.get(key) ?? []).filter(
-    (t) => now - t < 60 * 60 * 1000,
-  );
-  if (recent.length >= SUPPORT_MAX_PER_HOUR)
-    throw new Error("Too many messages — please try again later.");
+  return (supportSends.get(key) ?? []).filter((t) => now - t < windowMs);
+}
+function recordSupportSend(key: string, windowMs: number): void {
+  const now = Date.now();
+  const recent = supportRecent(key, windowMs);
   recent.push(now);
   setLimitEntry(supportSends, key, recent);
   persistAbuseLimit(`support:${key}`, recent);
   trimLimitMap(supportSends, (_k, times) =>
-    times.every((t) => now - t >= 60 * 60 * 1000),
+    times.every((t) => now - t >= 24 * 60 * 60 * 1000),
   );
+}
+// Peek every cap first, record only when all pass — a blocked send
+// must not burn quota on the other keys.
+function checkSupportRates(keys: string[]): void {
+  const hourMs = 60 * 60 * 1000;
+  if (
+    supportRecent("global", hourMs).length >= SUPPORT_GLOBAL_MAX_PER_HOUR ||
+    supportRecent("global-day", 24 * hourMs).length >=
+      SUPPORT_GLOBAL_MAX_PER_DAY ||
+    keys.some((k) => supportRecent(k, hourMs).length >= SUPPORT_MAX_PER_HOUR)
+  )
+    throw new Error("Too many messages — please try again later.");
+  recordSupportSend("global", hourMs);
+  recordSupportSend("global-day", 24 * hourMs);
+  for (const k of keys) recordSupportSend(k, hourMs);
+}
+// Retest #24 retention: read Public Support messages are pruned
+// after 90 days (the owner has seen and handled them; the email copy
+// already reached the inbox), so the table cannot grow forever.
+// Unread messages are never auto-deleted. Runs at most hourly,
+// piggybacked on a send, best-effort.
+const SUPPORT_READ_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+let lastSupportPruneAt = 0;
+async function pruneReadSupportMessages(db: DB): Promise<void> {
+  const now = Date.now();
+  if (now - lastSupportPruneAt < 60 * 60 * 1000) return;
+  lastSupportPruneAt = now;
+  try {
+    await db
+      .delete(schema.supportMessages)
+      .where(
+        and(
+          eq(schema.supportMessages.readByAdmin, 1),
+          lt(
+            schema.supportMessages.createdAt,
+            new Date(now - SUPPORT_READ_RETENTION_MS),
+          ),
+        ),
+      );
+  } catch {
+    // Retention is housekeeping; never fail a send over it.
+  }
+}
+// Retest #54 retention: held/unknown postbacks used to sit forever
+// with their raw partner JSON (user tokens, IPs, full payloads).
+// Pakka scene, money-safe:
+//  - raw JSON is scrubbed after 90 days on EVERY row (manual credit
+//    and chargeback read the payout/credited columns, never raw);
+//  - held/unknown rows expire after 180 days unreviewed (status
+//    "expired", raw scrubbed) — six months is far beyond any real
+//    partner retry window, and the Admin badge stops counting them;
+//  - expired rows are deleted after 365 days. They never credited
+//    anyone, so deleting cannot double-pay: a partner retry that
+//    late simply lands as a fresh row and credits once, honestly.
+//  - credited/reversed rows are NEVER deleted (idempotency +
+//    chargeback record), only their raw JSON is scrubbed.
+// Runs at most hourly, piggybacked on Admin postback/overview
+// reads, best-effort.
+const POSTBACK_RAW_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const POSTBACK_HELD_EXPIRE_MS = 180 * 24 * 60 * 60 * 1000;
+const POSTBACK_EXPIRED_DELETE_MS = 365 * 24 * 60 * 60 * 1000;
+let lastPostbackPruneAt = 0;
+async function prunePostbacks(db: DB): Promise<void> {
+  const now = Date.now();
+  if (now - lastPostbackPruneAt < 60 * 60 * 1000) return;
+  lastPostbackPruneAt = now;
+  try {
+    // Expire stale held/unknown first (scrubs raw in the same write).
+    await db
+      .update(schema.postbacks)
+      .set({ status: "expired", rawJson: "{}" })
+      .where(
+        and(
+          inArray(schema.postbacks.status, ["held", "unknown_user"]),
+          lt(
+            schema.postbacks.createdAt,
+            new Date(now - POSTBACK_HELD_EXPIRE_MS),
+          ),
+        ),
+      );
+    // Delete year-old expired rows (never credited — see above).
+    await db
+      .delete(schema.postbacks)
+      .where(
+        and(
+          eq(schema.postbacks.status, "expired"),
+          lt(
+            schema.postbacks.createdAt,
+            new Date(now - POSTBACK_EXPIRED_DELETE_MS),
+          ),
+        ),
+      );
+    // Scrub raw partner JSON on every remaining old row.
+    await db
+      .update(schema.postbacks)
+      .set({ rawJson: "{}" })
+      .where(
+        and(
+          ne(schema.postbacks.rawJson, "{}"),
+          lt(
+            schema.postbacks.createdAt,
+            new Date(now - POSTBACK_RAW_RETENTION_MS),
+          ),
+        ),
+      );
+  } catch {
+    // Retention is housekeeping; never fail a read over it.
+  }
+}
+// Retest #71 retention: tables that only ever grew now prune on a
+// schedule (hourly gate, piggybacked on getMe — every dashboard
+// load passes it, so housekeeping runs even if the owner never
+// opens Admin). Windows are env-tunable with floors
+// (siteConfig.retentionDays). Money/accountability records are
+// NEVER pruned here: transactions, withdrawals, credited/reversed
+// postbacks, checkins (streak history), redeem records, contest
+// settlements, the Admin audit log, face/proof rows (duplicate
+// detection + once-only proof), and sessions (owner decision:
+// login stays). Only ephemeral/expired/read-and-handled rows go:
+//  - email codes 7 days after expiry (hashes + pending password
+//    hash must not sit around forever);
+//  - live-chat messages after 180 days (ephemeral room; Admin
+//    search covers recent months, not years);
+//  - expired chat blocks after 30 days;
+//  - read Admin notifications after 180 days (unread never);
+//  - expired broadcasts 90 days after expiry + orphaned read rows;
+//  - per-user bell notices the user has read, after 365 days;
+//  - Click Ads pending/rejected rows after 90 days (credited rows
+//    stay — the all-time Click Ads total sums them);
+//  - resolved (approved + read) help appeals after 365 days
+//    (pending appeals never auto-delete).
+const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
+let lastRetentionPruneAt = 0;
+async function pruneRetention(db: DB): Promise<void> {
+  const now = Date.now();
+  if (now - lastRetentionPruneAt < 60 * 60 * 1000) return;
+  lastRetentionPruneAt = now;
+  const before = (days: number) => new Date(now - days * RETENTION_DAY_MS);
+  try {
+    await db
+      .delete(schema.emailVerifications)
+      .where(
+        lt(
+          schema.emailVerifications.expiresAt,
+          before(retentionDays("TAPONE_EMAIL_CODE_RETENTION_DAYS", 7, 1)),
+        ),
+      );
+    await db
+      .delete(schema.chatMessages)
+      .where(
+        lt(
+          schema.chatMessages.createdAt,
+          before(retentionDays("TAPONE_CHAT_RETENTION_DAYS", 180, 30)),
+        ),
+      );
+    await db
+      .delete(schema.chatBlocks)
+      .where(
+        and(
+          isNotNull(schema.chatBlocks.expiresAt),
+          lt(schema.chatBlocks.expiresAt, before(30)),
+        ),
+      );
+    await db
+      .delete(schema.adminNotifications)
+      .where(
+        and(
+          eq(schema.adminNotifications.read, 1),
+          lt(
+            schema.adminNotifications.createdAt,
+            before(
+              retentionDays("TAPONE_ADMIN_NOTICE_RETENTION_DAYS", 180, 30),
+            ),
+          ),
+        ),
+      );
+    // Expired broadcasts, then any read rows left orphaned (also
+    // covers announcements the owner deleted by hand).
+    await db
+      .delete(schema.announcements)
+      .where(
+        and(
+          isNull(schema.announcements.userId),
+          isNotNull(schema.announcements.expiresAt),
+          lt(schema.announcements.expiresAt, before(90)),
+        ),
+      );
+    await db
+      .delete(schema.announcementReads)
+      .where(
+        sql`not exists (select 1 from ${schema.announcements} where ${schema.announcements.id} = ${schema.announcementReads.announcementId})`,
+      );
+    // Per-user bell notices already read, older than a year.
+    await db
+      .delete(schema.announcements)
+      .where(
+        and(
+          isNotNull(schema.announcements.userId),
+          lt(
+            schema.announcements.createdAt,
+            before(retentionDays("TAPONE_BELL_RETENTION_DAYS", 365, 90)),
+          ),
+          sql`exists (select 1 from ${schema.announcementReads} where ${schema.announcementReads.announcementId} = ${schema.announcements.id} and ${schema.announcementReads.userId} = ${schema.announcements.userId})`,
+        ),
+      );
+    await db
+      .delete(schema.clickAdClicks)
+      .where(
+        and(
+          ne(schema.clickAdClicks.status, "credited"),
+          lt(schema.clickAdClicks.createdAt, before(90)),
+        ),
+      );
+    await db
+      .delete(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.status, "approved"),
+          eq(schema.messages.readByAdmin, 1),
+          lt(
+            schema.messages.createdAt,
+            before(retentionDays("TAPONE_HELP_RETENTION_DAYS", 365, 90)),
+          ),
+        ),
+      );
+  } catch {
+    // Retention is housekeeping; never fail a dashboard load over it.
+  }
 }
 const emailChecks = new Map<string, number[]>();
 function checkEmailCheckRate(key: string): void {
@@ -887,10 +1188,91 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   face_verification_enabled: "1",
 };
 
+// Retest #48: partner secret settings are encrypted at rest
+// (secretCrypto.ts). getSettings decrypts them for in-process
+// use; every settings write below encrypts them. Unreadable
+// (env key missing/changed) reads as unset, so callbacks refuse
+// instead of crediting unverified.
+const ENCRYPTED_SETTING_KEYS = new Set([
+  "theoremreach_secret",
+  "pubscale_secret_key",
+  "pubscale_pub_key",
+  "gemiad_secret_key",
+  "partner_open_secret",
+  "admin_totp_secret",
+  "admin_totp_pending_secret",
+]);
+function storedSettingValue(key: string, value: string): string {
+  return ENCRYPTED_SETTING_KEYS.has(key)
+    ? encryptSecretValue(value)
+    : value;
+}
+
+// Retest #59: settings were loaded wholesale (every row, incl. the
+// big catalog JSON values, plus secret decryption) on EVERY action
+// — 80+ call sites, several per dashboard load. Single-process
+// cache: concurrent loads share one query, repeats inside the TTL
+// are copies of the cached map, and EVERY in-process settings write
+// invalidates (saveSetting / saveSettingsAtomic / the direct-write
+// sites below), so an Admin save still takes effect immediately
+// for everyone. The short TTL only bounds staleness from writes
+// outside this process (direct DB edit); a backup restore restarts
+// the process, so it can never serve pre-restore settings. The
+// generation counter stops a load that started before a write from
+// caching its stale result after the write invalidated.
+const SETTINGS_CACHE_TTL_MS = 2_000;
+let settingsCache: { at: number; value: Record<string, string> } | null = null;
+let settingsCacheInFlight: Promise<Record<string, string>> | null = null;
+let settingsCacheGeneration = 0;
+// Retest #60: the public home payload is identical for every
+// visitor, yet every landing hit re-ran the whole catalog/settings
+// assembly. Cache it single-flight for a short TTL; any settings
+// write (Admin save, catalog refresh) or content edit invalidates
+// at once, so an Admin change still shows immediately. The TTL
+// only bounds how stale the two live counters (recent payouts,
+// 24h signups) can be: at most 30 seconds.
+const PUBLIC_HOME_CACHE_TTL_MS = 30_000;
+let publicHomeCache: { at: number; value: unknown } | null = null;
+let publicHomeInFlight: Promise<unknown> | null = null;
+let publicHomeGeneration = 0;
+function invalidatePublicHomeCache(): void {
+  publicHomeCache = null;
+  publicHomeInFlight = null;
+  publicHomeGeneration++;
+}
+function invalidateSettingsCache(): void {
+  settingsCache = null;
+  settingsCacheInFlight = null;
+  settingsCacheGeneration++;
+  invalidatePublicHomeCache();
+}
 async function getSettings(db: DB): Promise<Record<string, string>> {
+  void flushAdminAlerts(db); // Missing H: deliver queued feed alerts + hourly held-postback check
+  if (settingsCache && Date.now() - settingsCache.at < SETTINGS_CACHE_TTL_MS)
+    return { ...settingsCache.value };
+  if (settingsCacheInFlight) return { ...(await settingsCacheInFlight) };
+  const generation = settingsCacheGeneration;
+  const load = loadSettings(db);
+  settingsCacheInFlight = load;
+  try {
+    const value = await load;
+    if (generation === settingsCacheGeneration) {
+      settingsCache = { at: Date.now(), value };
+      if (settingsCacheInFlight === load) settingsCacheInFlight = null;
+    }
+    return { ...value };
+  } catch (e) {
+    if (settingsCacheInFlight === load) settingsCacheInFlight = null;
+    throw e;
+  }
+}
+async function loadSettings(db: DB): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.settings);
   const out: Record<string, string> = { ...DEFAULT_SETTINGS };
-  for (const row of rows) out[row.key] = row.value;
+  for (const row of rows)
+    out[row.key] = ENCRYPTED_SETTING_KEYS.has(row.key)
+      ? decryptSecretOrEmpty(row.value)
+      : row.value;
   // Owner switch 2026-12-14: Monetag removed for the Adsterra
   // Smartlink. A previously saved copy of the old Monetag default
   // tag reads as the new default, so the switch applies even if
@@ -930,14 +1312,19 @@ function clickAdsCodeUsable(code: string): boolean {
 // 2026-12-02 00:02 UTC from that same endpoint) is used instead —
 // rates are NEVER invented, and a failed refresh never breaks the
 // page: the last good rates (or the snapshot) keep serving.
-const FX_RATES_URL = "https://open.er-api.com/v6/latest/USD";
+const FX_RATES_URL = CONFIG_FX_RATES_URL; // env: FX_RATES_URL (#70)
 const FX_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
 async function saveSetting(db: DB, key: string, value: string): Promise<void> {
+  const stored = storedSettingValue(key, value);
   await db
     .insert(schema.settings)
-    .values({ key, value })
-    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+    .values({ key, value: stored })
+    .onConflictDoUpdate({
+      target: schema.settings.key,
+      set: { value: stored },
+    });
+  invalidateSettingsCache();
 }
 
 // Fresh audit #43/#44: multi-row credential changes commit in ONE
@@ -950,10 +1337,14 @@ async function saveSetting(db: DB, key: string, value: string): Promise<void> {
 // it. Before, each step was a separate await, so that exact race
 // left a working session behind.
 function settingStatement(db: DB, key: string, value: string) {
+  const stored = storedSettingValue(key, value);
   return db
     .insert(schema.settings)
-    .values({ key, value })
-    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+    .values({ key, value: stored })
+    .onConflictDoUpdate({
+      target: schema.settings.key,
+      set: { value: stored },
+    });
 }
 
 async function saveSettingsAtomic(
@@ -967,6 +1358,7 @@ async function saveSettingsAtomic(
   ];
   const [first, ...rest] = statements;
   if (first) await db.batch([first, ...rest] as never);
+  invalidateSettingsCache();
 }
 
 /** Insert a user session only while the account is still unblocked
@@ -1019,6 +1411,8 @@ type AdminCredentialSnapshot = {
   question: string;
   answerHash: string;
   recoveryHash: string;
+  totpSecretHash: string;
+  totpRecovery: string;
 };
 
 function adminSnapshotFrom(
@@ -1030,6 +1424,8 @@ function adminSnapshotFrom(
     question: (settings["admin_security_question"] ?? "").trim(),
     answerHash: settings["admin_security_answer"] ?? "",
     recoveryHash: settings["admin_security_recovery"] ?? "",
+    totpSecretHash: settings["admin_totp_secret_hash"] ?? "",
+    totpRecovery: settings["admin_totp_recovery"] ?? "",
   };
 }
 
@@ -1042,7 +1438,9 @@ function adminSnapshotGuard(snap: AdminCredentialSnapshot) {
     AND COALESCE((SELECT value FROM settings WHERE key = 'admin_password'), '') = ${snap.passwordStored}
     AND trim(COALESCE((SELECT value FROM settings WHERE key = 'admin_security_question'), '')) = ${snap.question}
     AND COALESCE((SELECT value FROM settings WHERE key = 'admin_security_answer'), '') = ${snap.answerHash}
-    AND COALESCE((SELECT value FROM settings WHERE key = 'admin_security_recovery'), '') = ${snap.recoveryHash}`;
+    AND COALESCE((SELECT value FROM settings WHERE key = 'admin_security_recovery'), '') = ${snap.recoveryHash}
+    AND COALESCE((SELECT value FROM settings WHERE key = 'admin_totp_secret_hash'), '') = ${snap.totpSecretHash}
+    AND COALESCE((SELECT value FROM settings WHERE key = 'admin_totp_recovery'), '') = ${snap.totpRecovery}`;
 }
 
 async function insertAdminSessionIfCurrent(
@@ -1151,7 +1549,7 @@ export type SocialLink = {
 };
 
 function defaultSocialImage(id: string): string {
-  return `https://cdn.simpleicons.org/${SOCIAL_ICON_SLUGS[id] ?? id}`;
+  return `${SOCIAL_ICON_CDN_BASE}/${SOCIAL_ICON_SLUGS[id] ?? id}`;
 }
 
 function normalizeSocialLink(raw: unknown): SocialLink | null {
@@ -1330,6 +1728,53 @@ const siteControlsShape = z.object({
 function settingInt(settings: Record<string, string>, key: string): number {
   const n = Number.parseInt(settings[key] ?? "0", 10);
   return Number.isFinite(n) ? n : 0;
+}
+
+// Retest #45: 0 is a real owner choice (users get no share), not a
+// missing value. Only a missing/malformed/out-of-range stored value
+// falls back to the built-in 70% default; every valid 0..100 value,
+// including 0, is honoured exactly.
+function userSharePctFrom(settings: Record<string, string>): number {
+  const raw = (settings["user_share_pct"] ?? "").trim();
+  if (!/^\d+$/.test(raw)) return 70;
+  const n = Number.parseInt(raw, 10);
+  return n >= 0 && n <= 100 ? n : 70;
+}
+
+// Exact decimal money rounding. Partner payouts arrive as JS numbers,
+// but String(number) gives the shortest decimal the partner sent
+// (for example "1.005"), so parse that decimal with BigInt instead
+// of multiplying binary floats. The result is whole cents, rounded
+// half-up. A 0% share therefore stays exactly 0 cents.
+function payoutShareCents(payoutUsd: number, sharePct: number): number {
+  if (!Number.isFinite(payoutUsd) || payoutUsd <= 0) return 0;
+  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0;
+  const pct = Math.min(100, Math.trunc(sharePct));
+  const text = String(payoutUsd).toLowerCase();
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
+  if (!match) return 0;
+  const digits = BigInt(`${match[1]}${match[2] ?? ""}`);
+  const exponent = Number.parseInt(match[3] ?? "0", 10) - (match[2]?.length ?? 0);
+  // cents = dollars * 100 * pct / 100 = dollars * pct.
+  let numerator = digits * BigInt(pct);
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator = 10n ** BigInt(-exponent);
+  const rounded = (numerator * 2n + denominator) / (denominator * 2n);
+  return rounded > BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number.MAX_SAFE_INTEGER
+    : Number(rounded);
+}
+
+function grossCentsFromUsd(payoutUsd: number): number {
+  return payoutShareCents(payoutUsd, 100);
+}
+
+function shareOfGrossCents(grossCents: number, sharePct: number): number {
+  if (!Number.isFinite(grossCents) || grossCents <= 0) return 0;
+  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0;
+  const pct = Math.min(100, Math.trunc(sharePct));
+  return Math.floor((Math.trunc(grossCents) * pct + 50) / 100);
 }
 
 // Welcome bonus amount in force (owner order 2026-12-02): the Admin
@@ -1566,7 +2011,34 @@ type FacePhotoEntry = {
   duplicateOfUsername: string | null;
   duplicateOfEmail: string | null;
   duplicateOfImageUrl: string | null;
+  // Retest #37 (owner order 2026-12-17: "ye chehra pehle bhi aaya"
+  // scene): 64-bit perceptual dHash of the photo's centre crop,
+  // computed by the capture screen (NOT a biometric/face template —
+  // just a coarse brightness-gradient fingerprint of the picture).
+  // When it is close (small Hamming distance) to a photo from
+  // ANOTHER account, similarOf* names that account so Admin sees
+  // "ye chehra pehle bhi aaya lagta hai" with both pictures.
+  perceptualHash: string | null;
+  similarOfUserId: number | null;
+  similarOfUsername: string | null;
+  similarOfEmail: string | null;
+  similarOfImageUrl: string | null;
+  similarDistance: number | null;
 };
+
+// Hamming distance between two 16-hex-char (64-bit) dHashes, or
+// null when either is missing/malformed.
+function perceptualHashDistance(a: string | null, b: string | null): number | null {
+  if (!a || !b || !/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return null;
+  let x = BigInt("0x" + a) ^ BigInt("0x" + b);
+  let d = 0;
+  while (x) { d += Number(x & 1n); x >>= 1n; }
+  return d;
+}
+// Same picture re-encoded/resized lands near 0-5; the same person
+// in a fresh photo from the same guided framing usually lands
+// under ~12. Above that it is noise — no flag.
+const FACE_SIMILAR_MAX_DISTANCE = 12;
 
 // Canonical direction order for a submission: left, right, up, down.
 // The "bring face closer" step takes no photo.
@@ -1590,6 +2062,12 @@ function parseFacePhotosJson(raw: string | null | undefined): FacePhotoEntry[] {
         duplicateOfUsername: typeof p.duplicateOfUsername === "string" ? p.duplicateOfUsername : null,
         duplicateOfEmail: typeof p.duplicateOfEmail === "string" ? p.duplicateOfEmail : null,
         duplicateOfImageUrl: typeof p.duplicateOfImageUrl === "string" ? p.duplicateOfImageUrl : null,
+        perceptualHash: typeof p.perceptualHash === "string" ? p.perceptualHash : null,
+        similarOfUserId: typeof p.similarOfUserId === "number" ? p.similarOfUserId : null,
+        similarOfUsername: typeof p.similarOfUsername === "string" ? p.similarOfUsername : null,
+        similarOfEmail: typeof p.similarOfEmail === "string" ? p.similarOfEmail : null,
+        similarOfImageUrl: typeof p.similarOfImageUrl === "string" ? p.similarOfImageUrl : null,
+        similarDistance: typeof p.similarDistance === "number" ? p.similarDistance : null,
       }))
       .filter((p) => p.imageUrl !== "");
   } catch {
@@ -1774,8 +2252,7 @@ async function resolveManualCreditUser(
 // email step is skipped and a warning is logged, never a user-facing
 // failure. The owner creates the key at resend.com (free tier) and sets
 // RESEND_API_KEY; HELP_EMAIL overrides the destination if ever needed.
-const HELP_EMAIL_TO =
-  process.env.HELP_EMAIL?.trim() || "info@tapone.store";
+const HELP_EMAIL_TO = HELP_EMAIL; // env: HELP_EMAIL (#70)
 
 async function notifyHelpByEmail(args: {
   userName: string;
@@ -1828,14 +2305,14 @@ async function notifyHelpByEmail(args: {
       : "") +
     "Status: Pending — approve it in Admin → Inbox after solving it.";
   try {
-    const res = await safeFetch("https://api.resend.com/emails", {
+    const res = await safeFetch(RESEND_API_URL, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: "TapOne <info@tapone.store>",
+        from: MAIL_FROM,
         to: [HELP_EMAIL_TO],
         reply_to: args.userEmail,
         subject: subjectLine,
@@ -1926,14 +2403,14 @@ async function notifyHelpReplyByEmail(args: {
       "<p><small>You sent a Help message on TapOne; this is our reply.</small></p>",
   });
   try {
-    const res = await safeFetch("https://api.resend.com/emails", {
+    const res = await safeFetch(RESEND_API_URL, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: "TapOne <info@tapone.store>",
+        from: MAIL_FROM,
         to: [args.userEmail],
         subject: subjectLine,
         text: branded.text,
@@ -1983,9 +2460,40 @@ function normalizeEmail(raw: string): string | null {
   return email;
 }
 
+// Retest #29 (owner order 2026-12-17): every NEW password — user,
+// Admin, promoter — is at least 8 characters and not a common one.
+// Existing shorter passwords still sign in; this guards only
+// creation/change/reset paths.
+const COMMON_PASSWORDS = new Set([
+  "password","password1","password123","passw0rd","p@ssw0rd","12345678",
+  "123456789","1234567890","87654321","qwerty123","qwertyuiop","letmein1",
+  "admin123","administrator","welcome1","welcome123","iloveyou","football",
+  "baseball","monkey123","dragon123","sunshine","princess","superman",
+  "batman123","login123","abc12345","abcd1234","11111111","00000000",
+  "12341234","pakistan","pakistan123","karachi123","tapone123","changeme",
+  "secret123","computer","internet","samsung1","mobile123","freefire",
+  "pubg1234","cricket1","allah123","muhammad","ahmed123","qwerty12",
+]);
+function assertStrongPassword(password: string, identifiers: string[] = []): void {
+  if (password.length < 8)
+    throw new Error("Password must be at least 8 characters.");
+  const lower = password.toLowerCase();
+  const stripped = lower.replace(/[^a-z0-9]/g, "");
+  const common =
+    COMMON_PASSWORDS.has(lower) ||
+    COMMON_PASSWORDS.has(stripped) ||
+    /^(.)\1+$/.test(lower) ||
+    "0123456789".includes(lower) ||
+    "9876543210".includes(lower) ||
+    "abcdefghijklmnopqrstuvwxyz".includes(lower) ||
+    identifiers.some((id) => id.trim().length >= 3 && lower === id.trim().toLowerCase());
+  if (common)
+    throw new Error("This password is too common. Choose a different password.");
+}
+
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = (await scryptAsync(password, salt, 64)) as Buffer;
+  const hash = await runScrypt(password, salt, 64);
   return `scrypt$v1$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
 
@@ -2001,10 +2509,13 @@ async function verifyPassword(
     const salt = Buffer.from(parts[2] ?? "", "hex");
     const expected = Buffer.from(parts[3] ?? "", "hex");
     if (salt.length === 0 || expected.length === 0) return false;
-    const hash = (await scryptAsync(password, salt, expected.length)) as Buffer;
+    const hash = await runScrypt(password, salt, expected.length);
     if (hash.length !== expected.length) return false;
     return timingSafeEqual(hash, expected);
-  } catch {
+  } catch (err) {
+    // Overload must surface as "try again later", not as a wrong
+    // password (retest #30).
+    if (err instanceof Error && err.name === "ScryptBusyError") throw err;
     return false;
   }
 }
@@ -2119,6 +2630,113 @@ async function clearAdminSecurityQuestion(
   );
 }
 
+// ------------------------------------------------- admin TOTP 2FA (#78)
+// Optional authenticator-app second factor. Secret encrypted at
+// rest via ENCRYPTED_SETTING_KEYS (env key when set). Recovery
+// codes: 8 one-time codes, scrypt hashes only, shown once.
+// Step-up: a fresh TOTP/recovery verification (login counts)
+// unlocks sensitive actions for 10 minutes, keyed by token hash.
+const ADMIN_STEP_UP_MS = 10 * 60 * 1000;
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32Encode(buf: Buffer): string {
+  let bits = 0, value = 0, out = "";
+  for (const b of buf) { value = (value << 8) | b; bits += 8;
+    while (bits >= 5) { out += BASE32[(value >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+  return out;
+}
+function base32Decode(text: string): Buffer {
+  let bits = 0, value = 0; const out: number[] = [];
+  for (const ch of text.toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+    value = (value << 5) | BASE32.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; } }
+  return Buffer.from(out);
+}
+function totpCodeAt(secretB32: string, step: number): string {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", base32Decode(secretB32)).update(msg).digest();
+  const off = (digest[19] ?? 0) & 15;
+  const code = (((digest[off] ?? 0) & 127) << 24) | ((digest[off+1] ?? 0) << 16) |
+    ((digest[off+2] ?? 0) << 8) | (digest[off+3] ?? 0);
+  return String(code % 1_000_000).padStart(6, "0");
+}
+/** Returns matched step or -1. Window +-1 step for clock drift. */
+function verifyTotp(secretB32: string, rawCode: string): number {
+  const code = rawCode.replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code) || !secretB32) return -1;
+  const now = Math.floor(Date.now() / 30_000);
+  for (const step of [now - 1, now, now + 1])
+    if (timingSafeStringEqual(totpCodeAt(secretB32, step), code)) return step;
+  return -1;
+}
+function adminTotpSecret(settings: Record<string, string>): string {
+  const secret = (settings["admin_totp_secret"] ?? "").trim();
+  return /^[A-Z2-7]{16,}$/.test(secret) ? secret : "";
+}
+function totpRecoveryHashes(settings: Record<string, string>): string[] {
+  try { const v = JSON.parse(settings["admin_totp_recovery"] ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch { return []; }
+}
+async function makeTotpRecoveryCodes(): Promise<{ codes: string[]; hashes: string[] }> {
+  const codes: string[] = [], hashes: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const code = `${randomCode(4)}-${randomCode(4)}`;
+    codes.push(code);
+    hashes.push(await hashPassword(normalizeRecoveryCode(code)));
+  }
+  return { codes, hashes };
+}
+/** Index of matching recovery hash, or -1. */
+async function matchTotpRecovery(settings: Record<string, string>, raw: string): Promise<number> {
+  const code = normalizeRecoveryCode(raw);
+  if (code.length < 8) return -1;
+  const hashes = totpRecoveryHashes(settings);
+  for (let i = 0; i < hashes.length; i++)
+    if (await verifyPassword(code, hashes[i] ?? "")) return i;
+  return -1;
+}
+function stepUpKey(token: string): string {
+  return "admin_stepup_" + createHash("sha256").update(token).digest("hex").slice(0, 24);
+}
+async function markAdminStepUp(db: DB, token: string): Promise<void> {
+  await saveSetting(db, stepUpKey(token), String(Date.now()));
+}
+async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const settings = await getSettings(db);
+  if (!adminTotpSecret(settings)) return; // 2FA off: optional
+  const at = Number.parseInt(settings[stepUpKey(token)] ?? "0", 10);
+  if (!Number.isFinite(at) || Date.now() - at > ADMIN_STEP_UP_MS)
+    throw new Error("Step-up verification required: enter your authenticator code in Admin → Settings → Two-factor authentication, then try again.");
+}
+
+/** Replay guard: each TOTP step accepted once, claimed atomically. */
+async function claimTotpStep(db: DB, settings: Record<string, string>, step: number): Promise<boolean> {
+  const last = Number.parseInt(settings["admin_totp_last_step"] ?? "0", 10) || 0;
+  if (step <= last) return false;
+  const rows = (await db.all(sql`
+    INSERT INTO settings (key, value) SELECT 'admin_totp_last_step', ${String(step)}
+    WHERE COALESCE((SELECT value FROM settings WHERE key='admin_totp_last_step'),'0') = ${settings["admin_totp_last_step"] ?? "0"}
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      WHERE settings.value = ${settings["admin_totp_last_step"] ?? "0"}
+    RETURNING key`)) as unknown[];
+  invalidateSettingsCache();
+  return rows.length === 1;
+}
+/** Consume one recovery code atomically (guarded on current JSON). */
+async function claimTotpRecovery(db: DB, settings: Record<string, string>, idx: number): Promise<boolean> {
+  const hashes = totpRecoveryHashes(settings);
+  if (idx < 0 || idx >= hashes.length) return false;
+  const next = JSON.stringify(hashes.filter((_, i) => i !== idx));
+  const rows = (await db.all(sql`
+    UPDATE settings SET value = ${next}
+    WHERE key = 'admin_totp_recovery' AND value = ${settings["admin_totp_recovery"] ?? ""}
+    RETURNING key`)) as unknown[];
+  invalidateSettingsCache();
+  return rows.length === 1;
+}
+
 /** Plain Resend send, shared by the code mails below. Best effort:
  *  returns false (and logs) when the key is missing or the send
  *  fails — the caller turns that into a user-facing message. */
@@ -2138,14 +2756,14 @@ async function sendResendEmail(args: {
     return false;
   }
   try {
-    const res = await safeFetch("https://api.resend.com/emails", {
+    const res = await safeFetch(RESEND_API_URL, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: "TapOne <info@tapone.store>",
+        from: MAIL_FROM,
         to: [args.to],
         subject: args.subject,
         text: args.text,
@@ -2182,9 +2800,8 @@ async function sendResendEmail(args: {
 // mail cannot show images or buttons). The internal admin alert
 // (notifyHelpByEmail, to info@tapone.store) is NOT wrapped: it is an
 // alert to the owner, not a message to a user.
-const TAPONE_LOGO_URL =
-  "https://raw.githubusercontent.com/ahmeetrades-coder/tapone/main/client/src/assets/squirrel-logo-small.webp";
-const TAPONE_SITE_URL = "https://www.tapone.store";
+const TAPONE_LOGO_URL = EMAIL_LOGO_URL; // env: TAPONE_EMAIL_LOGO_URL (#70)
+const TAPONE_SITE_URL = SITE_URL; // env: TAPONE_SITE_URL (#70)
 
 /** First word of a stored name ("Mohammed Ahmed" -> "Mohammed"). */
 export function firstNameOf(name: string): string {
@@ -2812,6 +3429,10 @@ interface GeoResult {
   flagEmoji: string | null;
   isp: string | null;
   vpnSuspected: boolean;
+  // Retest #23: set when a free geo/VPN quota is exhausted or the
+  // provider is down, so Admin gets one alert a day (below)
+  // instead of detection silently degrading.
+  degraded?: "ipwho" | "proxycheck";
 }
 
 // SPEED (owner order 2026-12-09): geo lookups hit ipwho.is (external,
@@ -2820,17 +3441,64 @@ interface GeoResult {
 // every tab switch. Cache each IP's result in-process for 5 minutes
 // (a country never changes within minutes); the fallback is cached
 // too, so a down/slow ipwho.is cannot stall every request.
-const geoCache = new Map<string, { at: number; result: GeoResult }>();
-const GEO_CACHE_TTL_MS = 5 * 60 * 1000;
+const geoCache = new Map<string, { at: number; result: GeoResult; ttl: number }>();
+// Retest #23: a successful answer caches 24h (country-only) / 6h
+// (VPN-checked) instead of 5 minutes — the old TTL burned the free
+// ipwho.is/proxycheck quotas on repeat visitors. Failures cache
+// only 2 minutes so recovery is quick.
+const GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const GEO_VPN_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const GEO_FAIL_CACHE_TTL_MS = 2 * 60 * 1000;
 // Hard bound (fresh audit #32): the cache key is the visitor IP, so
 // rotating IPs grew this map without limit. 5,000 entries is far
 // above real concurrent visitors; beyond it the least recently
 // used entry goes (hits refresh recency below).
 const GEO_CACHE_MAX_ENTRIES = 5000;
 
-async function lookupGeo(
+// Retest #22: the provider's country code is never trusted blind.
+// ipwho.is can answer success with an empty / "XX" / non-ISO code,
+// and that value used to lock onto the account forever (country
+// never re-detects after sign-up). Only a real ISO 3166-1 alpha-2
+// code counts as a confirmed country ("UK" normalises to "GB";
+// "XK" is the user-assigned Kosovo code providers really return).
+// Anything else reads as country-unknown, so the lock waits and a
+// later sign-in checks again (maybeLockMissingCountry below).
+export function validCountryCode(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let code = raw.trim().toUpperCase();
+  if (code === "UK") code = "GB";
+  if (!/^[A-Z]{2}$/.test(code)) return null;
+  if (code !== "XK" && !(code in COUNTRY_MAIN_CURRENCY)) return null;
+  return code;
+}
+
+function countryNameFor(code: string, raw: unknown): string | null {
+  if (typeof raw === "string") {
+    const name = raw.trim().slice(0, 80);
+    if (name) return name;
+  }
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function flagForCountryCode(code: string): string {
+  return String.fromCodePoint(
+    ...[...code].map((c) => 127397 + c.charCodeAt(0)),
+  );
+}
+
+export async function lookupGeo(
   ip: string | null,
-  opts?: { vpnCheck?: boolean },
+  opts?: {
+    vpnCheck?: boolean;
+    // Injectable for tests (mocked provider); production callers
+    // never pass these.
+    fetchFn?: typeof fetch;
+    resolveFn?: (hostname: string) => Promise<string[]>;
+  },
 ): Promise<GeoResult> {
   const fallback: GeoResult = {
     ip,
@@ -2846,15 +3514,23 @@ async function lookupGeo(
   // reused as a "No VPN" answer at sign-up.
   const cacheKey = `${ip ?? "self"}:${vpnCheck ? "vpn" : "geo"}`;
   const cached = geoCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < GEO_CACHE_TTL_MS) {
+  if (cached && Date.now() - cached.at < cached.ttl) {
     // Refresh recency so the hard cap evicts cold IPs, not hot ones.
     geoCache.delete(cacheKey);
     geoCache.set(cacheKey, cached);
     return cached.result;
   }
-  const done = (result: GeoResult): GeoResult => {
+  const done = (result: GeoResult, ok = true): GeoResult => {
     geoCache.delete(cacheKey);
-    geoCache.set(cacheKey, { at: Date.now(), result });
+    geoCache.set(cacheKey, {
+      at: Date.now(),
+      result,
+      ttl: ok
+        ? vpnCheck
+          ? GEO_VPN_CACHE_TTL_MS
+          : GEO_CACHE_TTL_MS
+        : GEO_FAIL_CACHE_TTL_MS,
+    });
     while (geoCache.size > GEO_CACHE_MAX_ENTRIES) {
       const oldest = geoCache.keys().next().value;
       if (oldest === undefined) break;
@@ -2862,43 +3538,99 @@ async function lookupGeo(
     }
     return result;
   };
-  try {
-    const url = ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : "https://ipwho.is/";
-    const res = await safeFetch(
-      url,
-      { headers: { accept: "application/json" } },
-      { timeoutMs: 5000, maxBytes: 64 * 1024 },
-    );
-    if (!res.ok) return done(fallback);
-    const data = res.json() as {
-      success?: boolean;
-      ip?: string;
-      country_code?: string;
-      country?: string;
-      flag?: { emoji?: string };
-      connection?: { asn?: number; org?: string; isp?: string };
-    };
-    if (data.success === false) return done(fallback);
-    const org = `${data.connection?.org ?? ""} ${data.connection?.isp ?? ""}`;
-    const resolvedIp = data.ip ?? ip;
-    let vpnSuspected = isVpnOrg(org, data.connection?.asn ?? null);
-    // Premium VPNs exit through hosting orgs with no VPN word in
-    // the name, so when keywords/ASN say clean, ask proxycheck.io
-    // (free, no key needed) before answering "No VPN". Skipped
-    // for country-only lookups to save the free daily quota.
-    if (!vpnSuspected && vpnCheck && resolvedIp)
-      vpnSuspected = await checkProxycheck(resolvedIp);
-    return done({
-      ip: resolvedIp,
-      countryCode: data.country_code ?? null,
-      countryName: data.country ?? null,
-      flagEmoji: data.flag?.emoji ?? null,
-      isp: org.trim() || null,
-      vpnSuspected,
-    });
-  } catch {
-    return done(fallback);
+  // One provider attempt. A confirmed country needs a VALID code
+  // (validCountryCode); a bad/empty code, success=false, a non-OK
+  // response or a throw all read as country-unknown + degraded, so
+  // they cache only briefly (#23 fail TTL) and never lock.
+  let providerAnswered = false;
+  const attempt = async (): Promise<GeoResult> => {
+    try {
+      const url = ip ? `${GEO_IP_URL_BASE}/${encodeURIComponent(ip)}` : `${GEO_IP_URL_BASE}/`;
+      const res = await safeFetch(
+        url,
+        { headers: { accept: "application/json" } },
+        {
+          timeoutMs: 5000,
+          maxBytes: 64 * 1024,
+          fetchFn: opts?.fetchFn,
+          resolveFn: opts?.resolveFn,
+        },
+      );
+      if (!res.ok) return { ...fallback, degraded: "ipwho" };
+      const data = res.json() as {
+        success?: unknown;
+        ip?: unknown;
+        country_code?: unknown;
+        country?: unknown;
+        flag?: { emoji?: unknown };
+        connection?: { asn?: unknown; org?: unknown; isp?: unknown };
+      };
+      if (data.success === false) return { ...fallback, degraded: "ipwho" };
+      providerAnswered = true;
+      const org = [data.connection?.org, data.connection?.isp]
+        .filter((v): v is string => typeof v === "string")
+        .join(" ")
+        .trim()
+        .slice(0, 200);
+      const asn =
+        typeof data.connection?.asn === "number" &&
+        Number.isInteger(data.connection.asn)
+          ? data.connection.asn
+          : null;
+      // The server-observed IP wins; a provider-echoed IP is only
+      // used when we had none, and only in IP shape.
+      const providerIp =
+        typeof data.ip === "string" &&
+        data.ip.length <= 45 &&
+        /^[0-9a-fA-F:.]+$/.test(data.ip)
+          ? data.ip
+          : null;
+      const code = validCountryCode(data.country_code);
+      return {
+        ip: ip ?? providerIp,
+        countryCode: code,
+        countryName: code ? countryNameFor(code, data.country) : null,
+        // Flag is derived from the validated code, never copied
+        // from the provider (a wrong flag beside a right code, or
+        // any flag beside a bad code, cannot lock in).
+        flagEmoji: code ? flagForCountryCode(code) : null,
+        isp: org || null,
+        vpnSuspected: isVpnOrg(org, asn),
+        ...(code ? {} : { degraded: "ipwho" as const }),
+      };
+    } catch {
+      return { ...fallback, degraded: "ipwho" };
+    }
+  };
+  let result = await attempt();
+  // Retest #22 dobara check: on the locking path (sign-up/login,
+  // vpnCheck on) an unknown country gets ONE immediate retry
+  // before the account is created with no country. Country-only
+  // lookups (games carousel) do not retry — latency there buys
+  // nothing and the short fail cache re-checks soon anyway.
+  if (!result.countryCode && vpnCheck) {
+    const again = await attempt();
+    if (again.countryCode || !result.isp) result = again;
   }
+  // Premium VPNs exit through hosting orgs with no VPN word in
+  // the name, so when keywords/ASN say clean, ask proxycheck.io
+  // (free, no key needed) before answering "No VPN". Skipped
+  // for country-only lookups to save the free daily quota, and
+  // run once after any retry so the quota is not burned twice.
+  if (!result.vpnSuspected && vpnCheck && providerAnswered && result.ip) {
+    const pc = await checkProxycheckDetailed(result.ip);
+    result = {
+      ...result,
+      vpnSuspected: pc.suspected,
+      ...(pc.degraded && !result.degraded
+        ? { degraded: "proxycheck" as const }
+        : {}),
+    };
+  }
+  // Unknown country caches as a failure (short TTL) even when the
+  // provider answered — the next sign-in must re-check soon, not
+  // reuse an empty country for hours.
+  return done(result, result.countryCode != null);
 }
 
 // Audit fix #3 (2026-12-17): country/VPN are decided ONLY from the
@@ -2924,7 +3656,177 @@ async function lookupGeoForRequest(
       isp: null,
       vpnSuspected: false,
     };
-  return lookupGeo(ip, opts);
+  const geo = await lookupGeo(ip, opts);
+  if (geo.degraded) void alertGeoDegraded(ctx, geo.degraded);
+  return geo;
+}
+
+// Retest #22: an account whose sign-up geo failed (or locked a
+// pre-fix garbage code) has NO confirmed country — the lock simply
+// has not happened yet. On a later sign-in / getMe this checks
+// again and locks the first CONFIRMED country it sees. A valid
+// locked country is NEVER overwritten here (owner country-lock
+// rule); only Admin → Users can correct one. The write is guarded
+// on the old stored value, so an Admin correction landing at the
+// same moment wins and is not clobbered.
+export async function maybeLockMissingCountry(
+  db: DB,
+  ctx: Ctx,
+  user: UserRow,
+  knownGeo?: GeoResult,
+  opts?: { vpnCheck?: boolean },
+): Promise<UserRow> {
+  if (validCountryCode(user.countryCode)) return user;
+  const geo =
+    knownGeo ??
+    (await lookupGeoForRequest(ctx, { vpnCheck: opts?.vpnCheck }));
+  const code = validCountryCode(geo.countryCode);
+  if (!code) {
+    // Still unknown: a pre-fix garbage code is cleared to empty
+    // (honest "not locked yet") instead of posing as a country.
+    if (user.countryCode == null) return user;
+    await db
+      .update(schema.users)
+      .set({ countryCode: null, countryName: null, flagEmoji: null })
+      .where(
+        and(
+          eq(schema.users.id, user.id),
+          eq(schema.users.countryCode, user.countryCode),
+        ),
+      );
+    const cleared = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, user.id))
+      .limit(1);
+    return cleared[0] ?? { ...user, countryCode: null, countryName: null, flagEmoji: null };
+  }
+  await db
+    .update(schema.users)
+    .set({
+      countryCode: code,
+      countryName: geo.countryName ?? countryNameFor(code, null),
+      flagEmoji: geo.flagEmoji ?? flagForCountryCode(code),
+      ...(geo.isp ? { isp: geo.isp } : {}),
+      ...(user.ip ? {} : geo.ip ? { ip: geo.ip } : {}),
+      // A country-only check (getMe) must not clear a VPN flag it
+      // never tested; the sign-in path refreshes it for real.
+      ...(opts?.vpnCheck === false
+        ? {}
+        : { vpnSuspected: geo.vpnSuspected ? 1 : 0, vpnChecked: 2 }),
+    })
+    .where(
+      and(
+        eq(schema.users.id, user.id),
+        user.countryCode == null
+          ? isNull(schema.users.countryCode)
+          : eq(schema.users.countryCode, user.countryCode),
+      ),
+    );
+  const refreshed = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, user.id))
+    .limit(1);
+  return refreshed[0] ?? user;
+}
+
+// Missing H (alerting): ONE Admin alert path for partner / geo /
+// feed / health trouble — bell row (Admin notifications, unread
+// badge) + email to the business inbox, at most once per key per
+// UTC day so a dead partner cannot flood either. Before this only
+// geo degradation alerted (bell only); held postbacks, dead feeds
+// and boot/health failure were silent outside server logs.
+type AdminAlertType = "geo_alert" | "partner_alert" | "feed_alert" | "health_alert";
+const adminAlertDay = new Map<string, string>();
+const pendingAdminAlerts: Array<{ key: string; type: AdminAlertType; message: string }> = [];
+let adminAlertFlushAt = 0;
+let adminAlertFlushing = false;
+
+async function alertAdmin(
+  db: DB,
+  key: string,
+  type: AdminAlertType,
+  message: string,
+): Promise<void> {
+  const day = new Date().toISOString().slice(0, 10);
+  if (adminAlertDay.get(key) === day) return;
+  adminAlertDay.set(key, day);
+  try {
+    await db.insert(schema.adminNotifications).values({
+      type,
+      userName: message.slice(0, 500),
+      read: 0,
+    });
+  } catch {
+    adminAlertDay.delete(key);
+    return;
+  }
+  // Email is best-effort: no Resend key -> bell still landed.
+  void sendResendEmail({
+    to: HELP_EMAIL_TO,
+    subject: "TapOne alert — " + message.slice(0, 80),
+    text: message + "\n\nOpen Admin to check. This alert repeats at most once a day.",
+    html: "<p>" + escapeHtml(message) + "</p><p>Open Admin to check. This alert repeats at most once a day.</p>",
+  });
+}
+
+/** Feed fetches have no db handle; they queue here and the next
+ *  settings load (every action) flushes. Bounded + deduped by key. */
+function queueAdminAlert(key: string, type: AdminAlertType, message: string): void {
+  if (pendingAdminAlerts.some((a) => a.key === key)) return;
+  if (pendingAdminAlerts.length >= 50) pendingAdminAlerts.shift();
+  pendingAdminAlerts.push({ key, type, message });
+}
+
+async function flushAdminAlerts(db: DB): Promise<void> {
+  if (adminAlertFlushing) return;
+  const now = Date.now();
+  const duePartnerCheck = now - adminAlertFlushAt > 60 * 60 * 1000;
+  if (pendingAdminAlerts.length === 0 && !duePartnerCheck) return;
+  adminAlertFlushing = true;
+  try {
+    while (pendingAdminAlerts.length > 0) {
+      const a = pendingAdminAlerts.shift()!;
+      await alertAdmin(db, a.key, a.type, a.message);
+    }
+    if (duePartnerCheck) {
+      adminAlertFlushAt = now;
+      // Partner trouble: held/unknown postbacks waiting on Admin.
+      const rows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.postbacks)
+        .where(inArray(schema.postbacks.status, ["held", "unknown_user"]));
+      const n = Number(rows[0]?.n ?? 0);
+      if (n > 0)
+        await alertAdmin(
+          db,
+          "partner:held-postbacks",
+          "partner_alert",
+          `Partner paisa ruka hai: ${n} held postback(s) Admin review ke liye wait kar rahe hain (Admin → Postbacks).`,
+        );
+    }
+  } catch {
+    // Alerting must never break the action that triggered it.
+  } finally {
+    adminAlertFlushing = false;
+  }
+}
+
+// Retest #23: one Admin alert per provider per UTC day when a free
+// geo/VPN quota is exhausted or the provider is down.
+async function alertGeoDegraded(
+  ctx: Ctx,
+  provider: "ipwho" | "proxycheck",
+): Promise<void> {
+  await alertAdmin(
+    ctx.db<typeof schema>(),
+    "geo:" + provider,
+    "geo_alert",
+    provider === "proxycheck"
+      ? "VPN check quota finished (proxycheck.io) — VPN flags may miss today. A free PROXYCHECK_API_KEY raises the limit."
+      : "Country check failing (ipwho.is) — new signups may lock country late today.",
+  );
 }
 
 // ------------------------------------------------------- withdraw methods
@@ -3442,12 +4344,21 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
           eq(schema.transactions.kind, "level_reward"),
         ),
       );
-    for (const row of ledger) {
-      for (const title of levelCfg.titles) {
-        if (row.note.startsWith(`Level Reward — ${title.name} `)) {
-          paid.add(title.name);
-        }
+    // Retest #44: net per title — a chargeback clawback row
+    // ("Level Reward chargeback clawback — <title> …", negative) cancels the
+    // original payment, so the title can be earned again honestly
+    // instead of the ledger guard treating it as paid forever.
+    for (const title of levelCfg.titles) {
+      let net = 0;
+      for (const row of ledger) {
+        if (
+          row.note.startsWith(`Level Reward — ${title.name} `) ||
+          row.note.startsWith(`Level Reward chargeback clawback — ${title.name} `)
+        )
+          net += row.amountCents;
       }
+      if (net > 0) paid.add(title.name);
+      else paid.delete(title.name);
     }
     let totalEarned = user.totalEarnedCents;
     let balance = user.balanceCents;
@@ -3644,6 +4555,34 @@ function checkinGoalFrom(settings: Record<string, string>): number {
 // day already in progress. The first recorded entry is the rule
 // already in force (effective from the epoch), seeded on the first
 // change, so history before this fix keeps the then-current rule.
+// Retest #59: the effective-dated histories stored in settings
+// (contest pools, check-in rules) appended one entry per Admin
+// change forever, and every getSettings load carried the whole
+// JSON. Prune on append: entries older than the horizon collapse
+// to the single latest entry at/before it (the rule/pool still in
+// force for any period after it), and a hard entry cap bounds a
+// burst of changes inside the horizon. 800 days covers the
+// check-in 400-day streak lookback and any realistic contest
+// settlement backlog twice over.
+const SETTINGS_HISTORY_HORIZON_MS = 800 * 24 * 60 * 60 * 1000;
+const SETTINGS_HISTORY_MAX_ENTRIES = 500;
+function pruneSettingsHistory<T extends { effectiveAt: number }>(
+  entries: T[],
+  nowMs = Date.now(),
+): T[] {
+  const sorted = [...entries].sort((a, b) => a.effectiveAt - b.effectiveAt);
+  const cutoff = nowMs - SETTINGS_HISTORY_HORIZON_MS;
+  let anchor: T | undefined;
+  const kept: T[] = [];
+  for (const e of sorted) {
+    if (e.effectiveAt <= cutoff) anchor = e;
+    else kept.push(e);
+  }
+  const out = anchor ? [anchor, ...kept] : kept;
+  return out.length > SETTINGS_HISTORY_MAX_ENTRIES
+    ? out.slice(out.length - SETTINGS_HISTORY_MAX_ENTRIES)
+    : out;
+}
 interface CheckinRuleEntry {
   effectiveAt: number;
   goalCents: number;
@@ -3655,7 +4594,7 @@ function checkinRulesHistoryFrom(
   try {
     const v: unknown = JSON.parse(settings["checkin_rules_history_json"] ?? "[]");
     if (!Array.isArray(v)) return [];
-    return v
+    const parsed = v
       .filter(
         (e): e is CheckinRuleEntry =>
           !!e &&
@@ -3674,6 +4613,9 @@ function checkinRulesHistoryFrom(
         rewardsCents: e.rewardsCents.map((n) => Math.round(n)),
       }))
       .sort((a, b) => a.effectiveAt - b.effectiveAt);
+    // #59: bound a pre-prune stored history in memory too; storage
+    // itself is rewritten pruned on the next Admin change.
+    return pruneSettingsHistory(parsed);
   } catch {
     return [];
   }
@@ -4727,11 +5669,48 @@ async function ensureContestUnlocked(
  * settles from this same function, so the filter covers prizes too).
  * A manual boost on a locked user stays hidden until they unlock.
  */
+// Retest #62: standings aggregate EVERY earner of the period into
+// memory before the top-30 cut. That is correct (a manual boost can
+// lift rank 31+ into the prizes) but every viewer polling the tab
+// re-ran the whole aggregation. Display reads now share one
+// computation per period+limit for a few seconds (in-flight calls
+// dedupe too); settlement always passes fresh=true so prizes are
+// never paid from a cached board.
+const CONTEST_STANDINGS_TTL_MS = 5000;
+const contestStandingsCache = new Map<
+  string,
+  { at: number; promise: Promise<unknown> }
+>();
+function cachedStandings<T>(
+  key: string,
+  fresh: boolean,
+  compute: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  const hit = contestStandingsCache.get(key);
+  if (!fresh && hit && now - hit.at < CONTEST_STANDINGS_TTL_MS)
+    return hit.promise as Promise<T>;
+  const promise = compute();
+  contestStandingsCache.set(key, { at: now, promise });
+  promise.catch(() => {
+    if (contestStandingsCache.get(key)?.promise === promise)
+      contestStandingsCache.delete(key);
+  });
+  if (contestStandingsCache.size > 8) {
+    for (const [k, v] of contestStandingsCache)
+      if (now - v.at >= CONTEST_STANDINGS_TTL_MS)
+        contestStandingsCache.delete(k);
+  }
+  return promise;
+}
+
 async function dailyContestStandings(
   db: DB,
   dayKey: string,
   limit: number = DAILY_CONTEST_MAX_RANK,
+  fresh = false,
 ): Promise<{ userId: number; earnedCents: number; reachedAtMs: number }[]> {
+  return cachedStandings(`daily:${dayKey}:${limit}`, fresh, async () => {
   const totals = await dailyContestTotals(db, dayKey);
   const unlockCents = contestUnlockAmountFrom(await getSettings(db));
   const unlocked = await unlockedUserIds(db, [...totals.keys()], unlockCents);
@@ -4754,6 +5733,7 @@ async function dailyContestStandings(
         a.userId - b.userId,
     )
     .slice(0, limit);
+  });
 }
 
 /**
@@ -4898,6 +5878,7 @@ async function settleDailyContestDayInner(
     db,
     dayKey,
     DAILY_CONTEST_MAX_RANK + 50,
+    true,
   );
   const ladder = dailyContestLadder(totalCents);
   const users =
@@ -5017,11 +5998,36 @@ interface ContestSettleGateState<R> {
 function newSettleGateState<R>(): ContestSettleGateState<R> {
   return { inFlight: null, caughtUpPeriod: "", lastRunPeriod: "", lastRunStartedAt: 0, lastRunProcessed: 0 };
 }
+// Retest #65 (single-instance settle lock): the gate above is
+// per-process. If a second instance ever shares this database
+// (redeploy overlap, a stray restart), both could scan and settle
+// at once — the UNIQUE marker still prevents double payment, but
+// the loser burned a full standings scan and its batch died on
+// SQLITE_BUSY/UNIQUE. A lease row in settings (expiry:token,
+// atomically claimed only when expired, renewed while running,
+// released after) makes exactly one instance settle; the other
+// returns at once and its next read/timer retries. A crashed
+// holder's lease simply expires (2 minutes).
+const SETTLE_LEASE_MS = 120_000;
+async function acquireSettleLease(
+  db: DB,
+  leaseKey: string,
+): Promise<string | null> {
+  const token = randomBytes(12).toString("hex");
+  const value = `${Date.now() + SETTLE_LEASE_MS}:${token}`;
+  const rows = (await db.all(sql`
+    INSERT INTO settings (key, value) VALUES (${leaseKey}, ${value})
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    WHERE CAST(substr(settings.value, 1, instr(settings.value, ':') - 1) AS INTEGER) < ${Date.now()}
+    RETURNING value`)) as { value: string }[];
+  return rows[0]?.value === value ? token : null;
+}
 async function runSettleGated<R extends { caughtUp: boolean; processed: number }>(
   state: ContestSettleGateState<R>,
   periodKey: string,
   empty: () => R,
   run: () => Promise<R>,
+  lease?: { db: DB; key: string },
 ): Promise<R> {
   if (state.caughtUpPeriod === periodKey) return empty();
   if (state.inFlight) return state.inFlight;
@@ -5036,10 +6042,44 @@ async function runSettleGated<R extends { caughtUp: boolean; processed: number }
   state.lastRunStartedAt = now;
   state.lastRunProcessed = 0;
   const p = (async () => {
-    const r = await run();
-    state.lastRunProcessed = r.processed;
-    if (r.caughtUp) state.caughtUpPeriod = periodKey;
-    return r;
+    let leaseToken: string | null = null;
+    let renew: ReturnType<typeof setInterval> | null = null;
+    if (lease) {
+      leaseToken = await acquireSettleLease(lease.db, lease.key);
+      if (!leaseToken) {
+        // Another instance is settling. Not caught up — this
+        // instance must retry on its next read/timer in case the
+        // holder dies mid-run (its lease then expires).
+        return { ...empty(), caughtUp: false };
+      }
+      renew = setInterval(() => {
+        try {
+          lease.db.run(
+            sql`UPDATE settings SET value = ${`${Date.now() + SETTLE_LEASE_MS}:${leaseToken}`} WHERE key = ${lease.key} AND value LIKE ${`%:${leaseToken}`}`,
+          );
+        } catch {
+          // Renewal is best-effort; the UNIQUE marker still guards.
+        }
+      }, SETTLE_LEASE_MS / 4);
+    }
+    try {
+      const r = await run();
+      state.lastRunProcessed = r.processed;
+      if (r.caughtUp) state.caughtUpPeriod = periodKey;
+      return r;
+    } finally {
+      if (renew) clearInterval(renew);
+      if (lease && leaseToken) {
+        try {
+          lease.db.run(
+            sql`DELETE FROM settings WHERE key = ${lease.key} AND value LIKE ${`%:${leaseToken}`}`,
+          );
+        } catch {
+          // Release is best-effort; the lease expires on its own.
+        }
+        invalidateSettingsCache();
+      }
+    }
   })();
   state.inFlight = p;
   try {
@@ -5080,6 +6120,7 @@ async function settleDueDailyContestsRun(
       .insert(schema.settings)
       .values({ key: "daily_contest_start_day", value: startKey })
       .onConflictDoNothing();
+    invalidateSettingsCache();
   }
   const settledDays: string[] = [];
   // Forever rolling (#38) with no skipped gap (#29): scan from the
@@ -5122,6 +6163,7 @@ async function settleDueDailyContests(
     utcDayKeyOf(new Date()),
     () => ({ settledDays: [], caughtUp: true, processed: 0 }),
     () => settleDueDailyContestsRun(db),
+    { db, key: "contest_settle_lease_daily" },
   );
 }
 
@@ -5230,12 +6272,13 @@ function contestPoolHistoryFrom(settings: Record<string, string>, key: string): 
   try {
     const v: unknown = JSON.parse(settings[key] ?? "[]");
     if (!Array.isArray(v)) return [];
-    return v
+    const parsedPool = v
       .filter((e): e is ContestPoolEntry => !!e && typeof e === "object"
         && Number.isFinite((e as ContestPoolEntry).effectiveAt)
         && Number.isFinite((e as ContestPoolEntry).totalCents))
       .map((e) => ({ effectiveAt: e.effectiveAt, totalCents: Math.max(0, Math.round(e.totalCents)) }))
       .sort((a, b) => a.effectiveAt - b.effectiveAt);
+    return pruneSettingsHistory(parsedPool);
   } catch { return []; }
 }
 function contestPoolForPeriodEnd(history: ContestPoolEntry[], periodEndMs: number, fallbackCents: number): number {
@@ -5252,10 +6295,22 @@ async function ensureContestPoolHistory(db: DB, settings: Record<string, string>
     ["daily_contest_pool_history_json", dailyContestTotalFrom(settings)],
     ["affiliate_contest_pool_history_json", affiliateContestTotalFrom(settings)],
   ] as const) {
-    if (contestPoolHistoryFrom(settings, historyKey).length === 0) {
+    const history = contestPoolHistoryFrom(settings, historyKey);
+    if (history.length === 0) {
       const seeded = JSON.stringify([{ effectiveAt: 0, totalCents: current }]);
       await saveSetting(db, historyKey, seeded);
       out[historyKey] = seeded;
+    } else {
+      // #59: a pre-prune stored history is rewritten bounded once,
+      // on this gated settle read — not on every action.
+      try {
+        const raw: unknown = JSON.parse(settings[historyKey] ?? "[]");
+        if (Array.isArray(raw) && raw.length > history.length) {
+          const pruned = JSON.stringify(history);
+          await saveSetting(db, historyKey, pruned);
+          out[historyKey] = pruned;
+        }
+      } catch { /* parser already handled it; leave storage alone */ }
     }
   }
   return out;
@@ -5379,7 +6434,9 @@ async function affiliateContestStandings(
   db: DB,
   weekKey: string,
   limit: number = AFFILIATE_CONTEST_MAX_RANK,
+  fresh = false,
 ): Promise<{ userId: number; validInvites: number; reachedAtMs: number }[]> {
+  return cachedStandings(`affiliate:${weekKey}:${limit}`, fresh, async () => {
   const totals = await affiliateContestTotals(db, weekKey);
   const unlockCents = contestUnlockAmountFrom(await getSettings(db));
   const unlocked = await unlockedUserIds(db, [...totals.keys()], unlockCents);
@@ -5400,6 +6457,7 @@ async function affiliateContestStandings(
         a.userId - b.userId,
     )
     .slice(0, limit);
+  });
 }
 
 /**
@@ -5479,6 +6537,7 @@ async function settleAffiliateContestWeekInner(
     db,
     weekKey,
     AFFILIATE_CONTEST_MAX_RANK + 50,
+    true,
   );
   const ladder = affiliateContestLadder(totalCents);
   const users =
@@ -5587,6 +6646,7 @@ async function settleDueAffiliateContestsRun(
       .insert(schema.settings)
       .values({ key: "affiliate_contest_start_week", value: startKey })
       .onConflictDoNothing();
+    invalidateSettingsCache();
   }
   const settledWeeks: string[] = [];
   // Forever rolling (#38) with no skipped gap (#29): same scene as
@@ -5627,6 +6687,7 @@ async function settleDueAffiliateContests(
     utcWeekKeyOf(new Date()),
     () => ({ settledWeeks: [], caughtUp: true, processed: 0 }),
     () => settleDueAffiliateContestsRun(db),
+    { db, key: "contest_settle_lease_affiliate" },
   );
 }
 
@@ -6253,7 +7314,7 @@ function publicContent(row: typeof schema.contentItems.$inferSelect) {
     provider: row.provider,
     description: row.description,
     rewardCents: row.rewardCents ?? null,
-    url: stripCredentialParams(row.url),
+    url: stripCredentialParams(decryptSecretOrEmpty(row.url)),
     imageUrl: row.imageUrl ?? null,
     badge: row.badge ?? null,
     platform: row.platform ?? "android",
@@ -6271,8 +7332,8 @@ function adminContent(row: typeof schema.contentItems.$inferSelect) {
     ...publicContent(row),
     // Admin edits the REAL stored URL (with its api_key) — saving
     // the stripped public copy would silently delete the key.
-    url: row.url,
-    feedUrl: row.feedUrl ?? null,
+    url: decryptSecretOrEmpty(row.url),
+    feedUrl: row.feedUrl ? decryptSecretOrEmpty(row.feedUrl) : null,
     feedAuthKind: row.feedAuthKind === "bearer" ? ("bearer" as const) : ("none" as const),
     feedCategory: row.feedCategory ?? "",
     feedCategoryMode:
@@ -6332,14 +7393,18 @@ async function partnerOpenSecret(db: DB): Promise<string> {
   // winner) so links survive restarts and redeploys.
   await db
     .insert(schema.settings)
-    .values({ key: "partner_open_secret", value: newToken("pos") })
+    .values({
+      key: "partner_open_secret",
+      value: encryptSecretValue(newToken("pos")),
+    })
     .onConflictDoNothing();
+  invalidateSettingsCache();
   const rows = await db
     .select()
     .from(schema.settings)
     .where(eq(schema.settings.key, "partner_open_secret"))
     .limit(1);
-  return rows[0]?.value ?? "";
+  return decryptSecretOrEmpty(rows[0]?.value ?? "");
 }
 
 async function mintPartnerOpenUrl(
@@ -6406,23 +7471,27 @@ export async function resolvePartnerOpenUrl(
     .where(eq(schema.contentItems.id, itemId))
     .limit(1);
   const item = items[0];
-  if (!item || item.active !== 1 || !item.url) return null;
+  const storedItemUrl = item ? decryptSecretOrEmpty(item.url) : "";
+  if (!item || item.active !== 1 || !storedItemUrl) return null;
   if (!visibleInCountry(item.countries, user.countryCode)) return null;
-  if (!/^https?:\/\//i.test(item.url)) return null;
-  let url = personalizeContentUrl(item.url, user);
+  if (!/^https?:\/\//i.test(storedItemUrl)) return null;
+  let url = personalizeContentUrl(storedItemUrl, user);
   const signingRows = await db
     .select()
     .from(schema.partnerCallbacks)
     .where(eq(schema.partnerCallbacks.active, 1));
   const signing = signingRows.find(
     (cb) =>
-      cb.linkHashSalt &&
+      decryptSecretOrEmpty(cb.linkHashSalt) &&
       partnerKeyOf(cb.name, cb.key) ===
         partnerKeyOf(item.provider, item.title),
   );
-  if (signing?.linkHashSalt) {
+  const signingSalt = signing
+    ? decryptSecretOrEmpty(signing.linkHashSalt)
+    : "";
+  if (signing && signingSalt) {
     const hash = await partnerHmacHexRaw(
-      signing.linkHashSalt,
+      signingSalt,
       user.offerToken ?? user.userCode,
       "SHA-256",
     );
@@ -6570,7 +7639,7 @@ function mapFeedGoals(
       "usd",
     ]);
     if (payoutUsd == null || payoutUsd <= 0) continue;
-    const amountCents = Math.round(payoutUsd * sharePct);
+    const amountCents = payoutShareCents(payoutUsd, sharePct);
     if (amountCents <= 0) continue;
     // A goal with no id can never tick (the popup only ticks a goal
     // whose id matches a credited postback), so drop it instead of
@@ -6635,11 +7704,15 @@ function mapFeedSurvey(
   ]);
   const grossCents =
     centsDirect != null
-      ? Math.round(centsDirect)
+      ? payoutShareCents(centsDirect, 1)
       : dollars != null
-        ? Math.round(dollars * 100)
+        ? grossCentsFromUsd(dollars)
         : null;
   if (grossCents == null || grossCents <= 0) return null;
+  const payoutCents = shareOfGrossCents(grossCents, sharePct);
+  // Retest #45: a 0% share (or a share rounding to 0) must not
+  // list a survey promising $0.00 / a fake minimum 1 cent.
+  if (payoutCents <= 0) return null;
   const mins = feedNum(rec, [
     "loi",
     "length",
@@ -6673,7 +7746,7 @@ function mapFeedSurvey(
       "icon",
     ]),
     title: feedStr(rec, ["name", "title"]),
-    payoutCents: Math.max(1, Math.round((grossCents * sharePct) / 100)),
+    payoutCents,
     minutes: mins != null && mins > 0 && mins <= 600 ? Math.round(mins) : null,
     url,
     goals: mapFeedGoals(rec, sharePct),
@@ -6697,28 +7770,56 @@ function mapFeedSurvey(
 // refresh cadence (GemiAd/PubScale lists are cached 5 minutes).
 const FEED_CACHE_TTL_MS = 45 * 1000;
 const FEED_CACHE_FAILURE_TTL_MS = 15 * 1000;
+// Retest #64 (stampede): a good answer stays servable as STALE for
+// 10 minutes past its TTL. When it expires under load, one caller
+// refreshes while everyone else gets the stale copy at once, and a
+// failed/queued-out refresh never overwrites the good copy with a
+// cached failure — before, expiry + a slow partner turned every
+// waiting user into a queued fetch and then cached null over the
+// last good feed. TTLs also jitter ±20% so entries created in one
+// burst do not all expire in the same second.
+const FEED_CACHE_STALE_MS = 10 * 60 * 1000;
 const FEED_CACHE_MAX_ENTRIES = 2000;
 const feedJsonCache = new Map<
   string,
-  { at: number; ttlMs: number; value: unknown | null }
+  { at: number; ttlMs: number; value: unknown | null; retryAt?: number }
 >();
 const feedJsonInFlight = new Map<string, Promise<unknown | null>>();
 const FEED_FETCH_MAX_CONCURRENT = 8;
+// Retest #64: per-host cap too — per-user feed URLs make every
+// cache key unique, so one partner's fan-out could otherwise take
+// all 8 slots and starve every other wall. 4 per host keeps one
+// slow partner from blocking the rest.
+const FEED_FETCH_MAX_PER_HOST = 4;
 const FEED_FETCH_MAX_WAITING = 64;
 let feedFetchActive = 0;
-const feedFetchWaiters: Array<() => void> = [];
+const feedFetchActiveByHost = new Map<string, number>();
+const feedFetchWaiters: Array<{ host: string; grant: () => void }> = [];
 
-function acquireFeedSlot(): Promise<boolean> {
-  if (feedFetchActive < FEED_FETCH_MAX_CONCURRENT) {
-    feedFetchActive += 1;
+function feedSlotFree(host: string): boolean {
+  return (
+    feedFetchActive < FEED_FETCH_MAX_CONCURRENT &&
+    (feedFetchActiveByHost.get(host) ?? 0) < FEED_FETCH_MAX_PER_HOST
+  );
+}
+function takeFeedSlot(host: string): void {
+  feedFetchActive += 1;
+  feedFetchActiveByHost.set(host, (feedFetchActiveByHost.get(host) ?? 0) + 1);
+}
+function acquireFeedSlot(host: string): Promise<boolean> {
+  if (feedSlotFree(host)) {
+    takeFeedSlot(host);
     return Promise.resolve(true);
   }
   if (feedFetchWaiters.length >= FEED_FETCH_MAX_WAITING)
     return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
-    const waiter = () => {
-      clearTimeout(timer);
-      resolve(true);
+    const waiter = {
+      host,
+      grant: () => {
+        clearTimeout(timer);
+        resolve(true);
+      },
     };
     const timer = setTimeout(() => {
       const at = feedFetchWaiters.indexOf(waiter);
@@ -6728,10 +7829,22 @@ function acquireFeedSlot(): Promise<boolean> {
     feedFetchWaiters.push(waiter);
   });
 }
-function releaseFeedSlot(): void {
-  const next = feedFetchWaiters.shift();
-  if (next) next();
-  else feedFetchActive = Math.max(0, feedFetchActive - 1);
+function releaseFeedSlot(host: string): void {
+  feedFetchActive = Math.max(0, feedFetchActive - 1);
+  const hostActive = (feedFetchActiveByHost.get(host) ?? 1) - 1;
+  if (hostActive <= 0) feedFetchActiveByHost.delete(host);
+  else feedFetchActiveByHost.set(host, hostActive);
+  // Hand freed capacity to the first waiter whose host has room;
+  // a waiter for a saturated host must not block other hosts.
+  for (let i = 0; i < feedFetchWaiters.length; i++) {
+    const waiter = feedFetchWaiters[i];
+    if (waiter && feedSlotFree(waiter.host)) {
+      feedFetchWaiters.splice(i, 1);
+      takeFeedSlot(waiter.host);
+      waiter.grant();
+      break;
+    }
+  }
 }
 
 async function fetchFeedJson(
@@ -6747,19 +7860,40 @@ async function fetchFeedJson(
     .update(JSON.stringify(opts ?? {}))
     .digest("hex");
   const cached = feedJsonCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < cached.ttlMs) {
+  const cachedAge = cached ? Date.now() - cached.at : Infinity;
+  if (cached && cachedAge < cached.ttlMs) {
     feedJsonCache.delete(cacheKey);
     feedJsonCache.set(cacheKey, cached);
     return cached.value;
   }
+  const stale =
+    cached && cached.value !== null && cachedAge < FEED_CACHE_STALE_MS
+      ? cached
+      : null;
+  if (stale && stale.retryAt && Date.now() < stale.retryAt)
+    return stale.value;
   const inFlight = feedJsonInFlight.get(cacheKey);
-  if (inFlight) return inFlight;
+  if (inFlight) return stale ? stale.value : inFlight;
   const run = (async (): Promise<unknown | null> => {
     const value = await fetchFeedJsonUncached(url, extraHeaders, opts);
+    if (value === null && stale) {
+      // Refresh failed (partner down / queue full): keep serving
+      // the last good feed and only push its clock forward by the
+      // failure TTL, so the partner is retried at most every 15s
+      // per key instead of by every waiting user.
+      feedJsonCache.delete(cacheKey);
+      feedJsonCache.set(cacheKey, {
+        ...stale,
+        retryAt: Date.now() + FEED_CACHE_FAILURE_TTL_MS,
+      });
+      return stale.value;
+    }
     feedJsonCache.delete(cacheKey);
     feedJsonCache.set(cacheKey, {
       at: Date.now(),
-      ttlMs: value === null ? FEED_CACHE_FAILURE_TTL_MS : FEED_CACHE_TTL_MS,
+      ttlMs:
+        (value === null ? FEED_CACHE_FAILURE_TTL_MS : FEED_CACHE_TTL_MS) *
+        (0.8 + Math.random() * 0.4),
       value,
     });
     while (feedJsonCache.size > FEED_CACHE_MAX_ENTRIES) {
@@ -6798,7 +7932,7 @@ async function fetchFeedJsonUncached(
   } catch {
     // keep the fallback
   }
-  if (!(await acquireFeedSlot())) {
+  if (!(await acquireFeedSlot(host))) {
     console.warn(`[feed] ${host} skipped: too many partner fetches queued`);
     return null;
   }
@@ -6816,6 +7950,7 @@ async function fetchFeedJsonUncached(
       console.warn(
         `[feed] ${host} HTTP ${res.status}${res.text ? `: ${res.text.slice(0, 200)}` : ""}`,
       );
+      queueAdminAlert("feed:" + host, "feed_alert", `Partner feed band hai: ${host} ne HTTP ${res.status} diya — surveys/games list purani ya khaali ho sakti hai.`);
       return null;
     }
     return res.json();
@@ -6823,9 +7958,10 @@ async function fetchFeedJsonUncached(
     console.warn(
       `[feed] ${host} request failed: ${err instanceof Error ? err.message : "unknown error"}`,
     );
+    queueAdminAlert("feed:" + host, "feed_alert", `Partner feed band hai: ${host} jawab nahi de raha — surveys/games list purani ya khaali ho sakti hai.`);
     return null;
   } finally {
-    releaseFeedSlot();
+    releaseFeedSlot(host);
   }
 }
 
@@ -6960,7 +8096,7 @@ async function fetchGemiadOffers(
   const run = (async (): Promise<GemiadOffersCacheEntry | null> => {
     if (!apiKey || !placementId) return null;
     const json = await fetchFeedJson(
-      `https://api.gemiwall.com/api/offers/static?${new URLSearchParams({
+      `${GEMIAD_OFFERS_URL}?${new URLSearchParams({
         placementId,
         apiKey,
       }).toString()}`,
@@ -7000,11 +8136,12 @@ async function fetchGemiadOffers(
  * the amount cannot be verified, so only a sanity ceiling applies;
  * above it the postback is held for Admin manual credit instead of
  * auto-crediting an unverifiable sum. Fresh audit #52 lowered that
- * ceiling $500 -> $50: the held row is retryable, so a legitimate
- * big conversion credits on GemiAd's retry once the API list is
- * back, or by Admin manual credit — it is delayed, never lost —
- * while a captured hash can no longer auto-credit $350 of user
- * money for an offer nobody can verify.
+ * ceiling $500 -> $50 and retest #50 lowered it again to $10: the
+ * held row is retryable, so a legitimate big conversion credits on
+ * GemiAd's retry once the API list is back, or by Admin manual
+ * credit — it is delayed, never lost — while a captured hash can
+ * no longer auto-credit more than $7 of user money (70% share) for
+ * an offer nobody can verify.
  *
  * Returns: the listed payout cap, null when unverifiable, or -1
  * when the offer IS listed but the claimed eventId is not one of
@@ -7012,7 +8149,7 @@ async function fetchGemiadOffers(
  * event, or inventing one, must not fall back to the offer total;
  * the handler holds those for Admin).
  */
-const GEMIAD_UNVERIFIED_CEILING_USD = 50;
+const GEMIAD_UNVERIFIED_CEILING_USD = 10;
 
 async function gemiadListedPayout(
   db: DB,
@@ -7034,7 +8171,7 @@ async function gemiadListedPayout(
       partnerKeyOf(r.provider, r.title).includes("gemiad"),
     );
     const placementId =
-      wall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
+      decryptSecretOrEmpty(wall?.url ?? "").match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
     if (!placementId) return null;
     const entry = await fetchGemiadOffers(secret, placementId);
     if (!entry || entry.offers.length === 0) return null;
@@ -7124,7 +8261,7 @@ function mapGemiadOffer(
   url = url.split("{user_id}").join(userId);
   const payoutUsd = feedNum(raw, ["payout"]);
   if (payoutUsd == null || payoutUsd <= 0) return null;
-  const userCents = Math.round(payoutUsd * sharePct);
+  const userCents = payoutShareCents(payoutUsd, sharePct);
   // Owner rule 2026-11-25: no game under $1.00 lists.
   if (userCents < 100) return null;
   const offerId = feedStr(raw, ["id", "offer_id", "offerId"]);
@@ -7208,7 +8345,7 @@ async function gemiadGames(
  * once in Admin → Games Inventory); a too-loose one shows tasks and
  * surveys the owner explicitly refused.
  */
-const PUBSCALE_OFFERS_URL = "https://api-ow.pubscale.com/v1/offer/api";
+const PUBSCALE_OFFERS_URL = CONFIG_PUBSCALE_OFFERS_URL; // env: PUBSCALE_OFFERS_URL (#70)
 const PUBSCALE_OFFERS_PAGE_SIZE = 1000;
 const PUBSCALE_OFFERS_MAX_PAGES = 5;
 
@@ -7370,7 +8507,7 @@ function mapPubscaleGoals(
     const pyt = feedRecord(g["pyt"]);
     const payoutUsd = pyt ? feedNum(pyt, ["amt", "amount"]) : null;
     if (payoutUsd == null || payoutUsd <= 0) continue;
-    const amountCents = Math.round(payoutUsd * sharePct);
+    const amountCents = payoutShareCents(payoutUsd, sharePct);
     if (amountCents <= 0) continue;
     goals.push({
       goalId: goalId.trim(),
@@ -7470,7 +8607,7 @@ function mapPubscaleOffer(
   const pyt = feedRecord(raw["pyt"]);
   const payoutUsd = pyt ? feedNum(pyt, ["amt", "amount"]) : null;
   if (payoutUsd == null || payoutUsd <= 0) return null;
-  const userCents = Math.round(payoutUsd * sharePct);
+  const userCents = payoutShareCents(payoutUsd, sharePct);
   // Owner rule 2026-11-25: no game under $1.00 lists.
   if (userCents < 100) return null;
   const idVal = raw["id"];
@@ -7556,7 +8693,9 @@ async function theoremReachSurveys(
   if (!secret) return [];
   let apiKey = "";
   try {
-    apiKey = new URL(item.url).searchParams.get("api_key") ?? "";
+    apiKey =
+      new URL(decryptSecretOrEmpty(item.url)).searchParams.get("api_key") ??
+      "";
   } catch {
     apiKey = "";
   }
@@ -7582,7 +8721,7 @@ async function theoremReachSurveys(
   ];
   for (const params of attempts) {
     const base =
-      `https://api.theoremreach.com/api/publishers/v1/surveys?${params.join("&")}`;
+      `${THEOREMREACH_API_BASE}/surveys?${params.join("&")}`;
     const hash = await theoremReachSignature(secret, base);
     const json = await fetchFeedJson(`${base}&hash=${hash}`);
     const list = json == null ? null : feedList(json);
@@ -7615,7 +8754,9 @@ async function cpxSurveys(
 ): Promise<SurveyFeedItem[]> {
   let appId = "";
   try {
-    appId = new URL(item.url).searchParams.get("app_id") ?? "";
+    appId =
+      new URL(decryptSecretOrEmpty(item.url)).searchParams.get("app_id") ??
+      "";
   } catch {
     appId = "";
   }
@@ -7625,13 +8766,47 @@ async function cpxSurveys(
     imageUrl: item.imageUrl ?? null,
   };
   const json = await fetchFeedJson(
-    `https://offers.cpx-research.com/index.php?app_id=${encodeURIComponent(appId)}&ext_user_id=${encodeURIComponent(user.offerToken ?? user.userCode)}&output_method=api`,
+    `${CPX_OFFERS_URL}?app_id=${encodeURIComponent(appId)}&ext_user_id=${encodeURIComponent(user.offerToken ?? user.userCode)}&output_method=api`,
   );
   const list = json == null ? null : feedList(json);
   if (!list) return [];
   return list
     .map((raw, i) => mapFeedSurvey(raw, i, partner, ctx.sharePct))
     .filter((s): s is SurveyFeedItem => s !== null);
+}
+
+// Retest #55: a stored feed secret is BOUND to the feed host it was
+// saved for. Before this, editing only the Items feed URL host
+// (Admin → Content) silently sent the saved Bearer secret to the
+// new host on the next feed fetch — one edited field exfiltrated
+// the partner key. Stored plaintext format (inside the #48
+// encryption): "feed-secret-host:<host>\n<secret>". Legacy rows
+// without the prefix have no bound host and the secret is NOT sent
+// until the owner re-saves it once in Admin (which binds it).
+const FEED_SECRET_HOST_PREFIX = "feed-secret-host:";
+function feedHostOf(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url.trim()).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+function bindFeedSecret(secret: string, feedUrl: string | null): string {
+  if (!secret) return "";
+  const host = feedHostOf(feedUrl);
+  return host ? `${FEED_SECRET_HOST_PREFIX}${host}\n${secret}` : secret;
+}
+function parseFeedSecret(stored: string): { host: string; secret: string } {
+  if (stored.startsWith(FEED_SECRET_HOST_PREFIX)) {
+    const nl = stored.indexOf("\n");
+    if (nl > 0)
+      return {
+        host: stored.slice(FEED_SECRET_HOST_PREFIX.length, nl).toLowerCase(),
+        secret: stored.slice(nl + 1),
+      };
+  }
+  return { host: "", secret: stored };
 }
 
 /**
@@ -7652,7 +8827,9 @@ async function genericFeedItems(
   user: UserRow,
   sharePct: number,
 ): Promise<SurveyFeedItem[]> {
-  const feedUrl = item.feedUrl?.trim();
+  const feedUrl = item.feedUrl
+    ? decryptSecretOrEmpty(item.feedUrl).trim()
+    : undefined;
   if (!feedUrl) return [];
   const partner = {
     name: item.provider || item.title,
@@ -7661,10 +8838,23 @@ async function genericFeedItems(
   // Bearer auth for feeds that need it (Admin → Content → Feed
   // auth on this row): the secret is server-only and never reaches
   // a browser — it travels only in this server-to-partner request.
-  const headers =
-    item.feedAuthKind === "bearer" && item.feedSecret
-      ? { Authorization: `Bearer ${item.feedSecret}` }
-      : undefined;
+  // Retest #55: send the secret ONLY to the host it was saved for.
+  // A feed URL edited to another host (or a legacy unbound secret)
+  // fetches WITHOUT the Authorization header — never exfiltrate.
+  const bound = parseFeedSecret(decryptSecretOrEmpty(item.feedSecret));
+  const feedHost = feedHostOf(feedUrl);
+  const secretAllowed =
+    item.feedAuthKind === "bearer" &&
+    bound.secret !== "" &&
+    bound.host !== "" &&
+    bound.host === feedHost;
+  if (item.feedAuthKind === "bearer" && bound.secret && !secretAllowed)
+    console.warn(
+      `[feed] ${feedHost || "feed"} secret withheld: saved for a different host — re-save the feed secret in Admin to bind it`,
+    );
+  const headers = secretAllowed
+    ? { Authorization: `Bearer ${bound.secret}` }
+    : undefined;
   const json = await fetchFeedJson(
     personalizeContentUrl(feedUrl, user),
     headers,
@@ -8027,8 +9217,8 @@ async function applyRewardCredit(
     rawJson: string;
   },
 ): Promise<number> {
-  const sharePct = settingInt(settings, "user_share_pct") || 70;
-  const creditedCents = Math.round(opts.payout * 100 * (sharePct / 100));
+  const sharePct = userSharePctFrom(settings);
+  const creditedCents = payoutShareCents(opts.payout, sharePct);
   if (creditedCents <= 0) return 0;
   const offerInfo = offerInfoFromRaw(opts.rawJson);
   const kind = isSurveyNetwork(opts.network) ? "survey" : "offer";
@@ -8274,6 +9464,247 @@ async function recordPostbackAttempt(
   }
 }
 
+
+/**
+ * Retest #44: ancillary clawback after a chargeback. The credited
+ * amount itself is deducted in full by reversePostbackCredit
+ * (balance may go negative = shortfall debt the user earns back;
+ * withdrawals stay blocked until it is covered). This claws back
+ * what the reversed credit additionally generated:
+ *  - referral commission paid on withdrawals of that money
+ *    (proportional per commission row, capped at commission paid
+ *    minus commission already clawed, deducted from the inviter
+ *    in full — their balance may also go negative);
+ *  - level-title rewards the user no longer qualifies for
+ *    (paid set cleared so re-earning pays honestly once);
+ *  - a check-in bonus whose 24h goal only this credit crossed;
+ *  - a settled contest prize for the credit's day/week.
+ * Every claw row's note carries the postback id, so a retry or a
+ * second reversal path can never claw the same item twice.
+ * Best-effort per item: a failure is logged, never reopens the
+ * reversal (the partner would only hear "duplicate").
+ */
+async function clawbackAncillary(
+  db: DB,
+  row: PostbackRow,
+  user: UserRow,
+): Promise<void> {
+  const marker = `(postback ${row.id})`;
+  const already = async (userId: number, note: string) => {
+    const r = await db
+      .select({ id: schema.transactions.id })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, userId),
+          eq(schema.transactions.note, note),
+        ),
+      )
+      .limit(1);
+    return r.length > 0;
+  };
+  const deduct = async (
+    userId: number,
+    cents: number,
+    kind: "admin_adjust" | "affiliate_earning" | "level_reward",
+    note: string,
+    refId: number | null,
+  ) => {
+    if (cents <= 0 || (await already(userId, note))) return;
+    await db.batch([
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} - ${cents}`,
+          totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${cents})`,
+        })
+        .where(eq(schema.users.id, userId)),
+      db.insert(schema.transactions).values({
+        userId,
+        kind,
+        amountCents: -cents,
+        note,
+        refId,
+      }),
+    ]);
+  };
+  try {
+    // --- referral commission on withdrawals of the reversed money
+    if (user.referredById != null) {
+      const comms = await db
+        .select({
+          commissionCents: schema.affiliateWithdrawalCommissions.commissionCents,
+          withdrawalCents: schema.withdrawals.amountCents,
+        })
+        .from(schema.affiliateWithdrawalCommissions)
+        .innerJoin(
+          schema.withdrawals,
+          eq(
+            schema.withdrawals.id,
+            schema.affiliateWithdrawalCommissions.withdrawalId,
+          ),
+        )
+        .where(
+          and(
+            eq(schema.affiliateWithdrawalCommissions.inviteeId, user.id),
+            eq(
+              schema.affiliateWithdrawalCommissions.referrerId,
+              user.referredById,
+            ),
+            gte(
+              schema.affiliateWithdrawalCommissions.createdAt,
+              row.createdAt,
+            ),
+          ),
+        );
+      let target = 0;
+      let paidTotal = 0;
+      for (const c of comms) {
+        paidTotal += c.commissionCents;
+        if (c.withdrawalCents > 0)
+          target += Math.round(
+            (c.commissionCents *
+              Math.min(row.creditedCents, c.withdrawalCents)) /
+              c.withdrawalCents,
+          );
+      }
+      if (target > 0) {
+        const priorClaws = await db
+          .select({ amountCents: schema.transactions.amountCents })
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.userId, user.referredById),
+              eq(schema.transactions.kind, "affiliate_earning"),
+              sql`${schema.transactions.note} LIKE 'Referral commission chargeback clawback%'`,
+            ),
+          );
+        const clawed = priorClaws.reduce(
+          (a, r) => a + Math.max(0, -r.amountCents),
+          0,
+        );
+        const claw = Math.min(target, Math.max(0, paidTotal - clawed));
+        await deduct(
+          user.referredById,
+          claw,
+          "affiliate_earning",
+          `Referral commission chargeback clawback ${marker}`,
+          user.id,
+        );
+      }
+    }
+    // --- level-title rewards no longer qualified for
+    const settings = await getSettings(db);
+    const levelCfg = levelConfigFrom(settings);
+    const freshRows = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, user.id))
+      .limit(1);
+    const fresh = freshRows[0];
+    if (fresh) {
+      const levelNow = levelForEarned(
+        fresh.totalEarnedCents,
+        levelCfg.centsPerLevel,
+      );
+      const paid = paidTitleRewards(fresh);
+      let changed = false;
+      for (const title of levelCfg.titles) {
+        if (title.rewardCents <= 0 || levelNow >= title.level) continue;
+        if (!paid.has(title.name)) continue;
+        const note = `Level Reward chargeback clawback — ${title.name} ${marker}`;
+        if (await already(user.id, note)) continue;
+        paid.delete(title.name);
+        changed = true;
+        await deduct(user.id, title.rewardCents, "level_reward", note, row.id);
+      }
+      if (changed || levelNow < fresh.level) {
+        await db
+          .update(schema.users)
+          .set({
+            level: levelNow,
+            titleRewardsPaidJson: JSON.stringify([...paid]),
+          })
+          .where(eq(schema.users.id, user.id));
+      }
+    }
+    // --- check-in bonus whose goal only this credit crossed
+    const goalCents = checkinGoalFrom(settings);
+    if (goalCents > 0) {
+      const bonuses = await db
+        .select()
+        .from(schema.transactions)
+        .where(
+          and(
+            eq(schema.transactions.userId, user.id),
+            eq(schema.transactions.kind, "checkin_bonus"),
+            gte(schema.transactions.createdAt, row.createdAt),
+          ),
+        );
+      for (const b of bonuses) {
+        const note = `Check-in bonus chargeback clawback (bonus ${b.id}) ${marker}`;
+        if (await already(user.id, note)) continue;
+        const from = new Date(b.createdAt.getTime() - CHECKIN_WINDOW_MS);
+        const earns = await db
+          .select({ amountCents: schema.transactions.amountCents })
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.userId, user.id),
+              gte(schema.transactions.createdAt, from),
+              sql`${schema.transactions.createdAt} <= ${b.createdAt.getTime()}`,
+              sql`${schema.transactions.kind} IN (${sql.join(
+                CHECKIN_EARNING_KINDS.map((k) => sql`${k}`),
+                sql`, `,
+              )})`,
+            ),
+          );
+        const total = earns.reduce((a, r) => a + Math.max(0, r.amountCents), 0);
+        if (total >= goalCents && total - row.creditedCents < goalCents) {
+          await deduct(user.id, b.amountCents, "admin_adjust", note, row.id);
+          await db
+            .delete(schema.checkins)
+            .where(
+              and(
+                eq(schema.checkins.userId, user.id),
+                eq(schema.checkins.dayKey, dayKeyOf(b.createdAt)),
+                eq(schema.checkins.amountCents, b.amountCents),
+              ),
+            );
+        }
+      }
+    }
+    // --- settled contest prize for the credit's day / week
+    const prizes = await db
+      .select()
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, user.id),
+          sql`${schema.transactions.kind} IN ('contest_prize', 'affiliate_contest_prize')`,
+          gte(schema.transactions.createdAt, row.createdAt),
+        ),
+      );
+    const creditDay = dayKeyOf(row.createdAt);
+    for (const pz of prizes) {
+      const samePeriod =
+        pz.kind === "contest_prize"
+          ? pz.note.includes(creditDay)
+          : true; // weekly prize after the credit: standings counted it
+      if (!samePeriod) continue;
+      await deduct(
+        user.id,
+        pz.amountCents,
+        "admin_adjust",
+        `Contest prize chargeback clawback (prize ${pz.id}) ${marker}`,
+        row.id,
+      );
+    }
+  } catch (err) {
+    console.error("[chargeback] ancillary clawback failed", err);
+  }
+}
+
 /**
  * The one chargeback deduction, shared by PubScale, GemiAd,
  * TheoremReach and the generic partner callback.
@@ -8290,9 +9721,10 @@ async function recordPostbackAttempt(
  * second time. Now either everything lands or nothing does, and
  * nothing after the batch can reopen the row.
  *
- * The deducted amount is computed inside SQL from the live
- * balance — min(credited, balance) — so the History row always
- * matches what actually left the balance, never a stale read.
+ * Retest #44: the FULL credited amount is deducted even when the
+ * user already withdrew it — the balance goes negative, which is
+ * the shortfall debt they earn back before any withdrawal. The
+ * old min(credited, balance) cap forgave the shortfall.
  * A chargeback recorded before this helper existed (row still
  * credited, deduction already in History under the same note)
  * closes the row without deducting twice and reports duplicate.
@@ -8330,7 +9762,33 @@ async function reversePostbackCredit(
       )
       .returning({ id: schema.postbacks.id });
     if (flipped.length === 0) return null;
-    return { deductedCents: -prior[0].amountCents, duplicate: true };
+    // Retest #44: a legacy capped deduction may have forgiven a
+    // shortfall — take the remainder now as debt, then claw back
+    // ancillary gains. Both are marker-guarded/idempotent.
+    const shortfall = row.creditedCents + prior[0].amountCents;
+    if (shortfall > 0) {
+      await db.batch([
+        db
+          .update(schema.users)
+          .set({
+            balanceCents: sql`${schema.users.balanceCents} - ${shortfall}`,
+            totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${shortfall})`,
+          })
+          .where(eq(schema.users.id, user.id)),
+        db.insert(schema.transactions).values({
+          userId: user.id,
+          kind: "admin_adjust",
+          amountCents: -shortfall,
+          note: `${note} — shortfall debt (postback ${row.id})`,
+          refId: row.id,
+        }),
+      ]);
+    }
+    await clawbackAncillary(db, row, user);
+    return {
+      deductedCents: -prior[0].amountCents + Math.max(0, shortfall),
+      duplicate: true,
+    };
   }
   const nowMs = Date.now();
   const results = await db.batch([
@@ -8347,15 +9805,15 @@ async function reversePostbackCredit(
         ),
       )
       .returning({ id: schema.postbacks.id }),
-    // History first, chained on the flip: amount is the live
-    // min(credited, balance), read before the deduction below.
+    // History first, chained on the flip: the full credited
+    // amount (#44 shortfall becomes negative-balance debt).
     db.insert(schema.transactions).select(
       db
         .select({
           id: sql<number>`NULL`.as("id"),
           userId: sql<number>`${user.id}`.as("user_id"),
           kind: sql<"admin_adjust">`'admin_adjust'`.as("kind"),
-          amountCents: sql<number>`-min(${row.creditedCents}, (SELECT balance_cents FROM users WHERE id = ${user.id}))`.as("amount_cents"),
+          amountCents: sql<number>`-${row.creditedCents}`.as("amount_cents"),
           note: sql<string>`${note}`.as("note"),
           refId: sql<number | null>`${row.id}`.as("ref_id"),
           createdAt: sql<Date>`${nowMs}`.as("created_at"),
@@ -8363,14 +9821,12 @@ async function reversePostbackCredit(
         .from(schema.users)
         .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
     ),
-    // Deduction chained on the History insert. Column references
-    // on the right-hand side read pre-update values, so lifetime
-    // falls by the same capped amount that left the balance.
+    // Deduction chained on the History insert.
     db
       .update(schema.users)
       .set({
-        balanceCents: sql`max(0, ${schema.users.balanceCents} - ${row.creditedCents})`,
-        totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - min(${row.creditedCents}, ${schema.users.balanceCents}))`,
+        balanceCents: sql`${schema.users.balanceCents} - ${row.creditedCents}`,
+        totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${row.creditedCents})`,
       })
       .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
   ]);
@@ -8391,6 +9847,7 @@ async function reversePostbackCredit(
   // its failure must never reopen the row or fail the chargeback
   // (the partner would retry and hear "duplicate" while the
   // deduction stands — correct, but a needless error).
+  await clawbackAncillary(db, row, user);
   try {
     await checkLevelUps(db, user.id);
   } catch (err) {
@@ -8421,6 +9878,7 @@ const withdrawalShape = z.object({
   details: z.record(z.string(), z.string()),
   status: z.enum(["pending", "approved", "rejected", "awaiting_verification"]),
   adminNote: z.string(),
+  paymentReference: z.string(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
 });
@@ -8453,6 +9911,7 @@ function publicWithdrawal(
     details,
     status: row.status,
     adminNote: row.adminNote,
+    paymentReference: row.paymentReference ?? "",
     createdAt: row.createdAt.toISOString(),
     decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
   };
@@ -8580,10 +10039,23 @@ async function loadChatMessages(db: DB, limit = 100) {
         .where(inArray(schema.users.id, senderIds))
     : [];
   const byId = new Map(users.map((u) => [u.id, u]));
-  const blocks = await db.select().from(schema.chatBlocks);
+  // Retest #63: only ACTIVE blocks, filtered in SQL (indexed by
+  // chat_blocks_expires_idx) — expired rows accumulate forever and
+  // were loaded + filtered in memory on every chat poll.
   const now = Date.now();
+  const blocks = await db
+    .select({
+      userId: schema.chatBlocks.userId,
+      expiresAt: schema.chatBlocks.expiresAt,
+    })
+    .from(schema.chatBlocks)
+    .where(
+      or(
+        isNull(schema.chatBlocks.expiresAt),
+        gt(schema.chatBlocks.expiresAt, new Date(now)),
+      ),
+    );
   const blocked = blocks
-    .filter((b) => !b.expiresAt || b.expiresAt.getTime() > now)
     .map((b) => ({
       userId: b.userId,
       expiresAt: b.expiresAt ? b.expiresAt.toISOString() : null,
@@ -8877,7 +10349,7 @@ async function manyWaysFeedForCountry(
   countryCode: string | null,
   device: "android" | "iphone",
 ): Promise<SurveyFeedItem[]> {
-  const sharePct = settingInt(settings, "user_share_pct") || 70;
+  const sharePct = userSharePctFrom(settings);
   // GemiAd's placement id is the path segment of its wall URL in
   // Admin → Content (gemiwall.com/<placementId>/{user_id}). It is
   // public, never a secret.
@@ -8894,7 +10366,7 @@ async function manyWaysFeedForCountry(
     partnerKeyOf(r.provider, r.title).includes("gemiad"),
   );
   const gemiadPlacementId =
-    gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
+    decryptSecretOrEmpty(gemiadWall?.url ?? "").match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
   // PubScale's App ID is the app_id query param of its wall URL in
   // Admin → Content (wow.pubscale.com?app_id=…). It is public,
   // never a secret.
@@ -8902,7 +10374,7 @@ async function manyWaysFeedForCountry(
     partnerKeyOf(r.provider, r.title).includes("pubscale"),
   );
   const pubscaleAppId =
-    pubscaleWall?.url.match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
+    decryptSecretOrEmpty(pubscaleWall?.url ?? "").match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
   const feedCtx: PartnerFeedCtx = {
     sharePct,
     theoremReachSecret: settings["theoremreach_secret"] ?? "",
@@ -9194,7 +10666,7 @@ function surveySourceKind(row: typeof schema.contentItems.$inferSelect): {
 async function manyWaysRefreshSurveyCatalog(db: DB): Promise<void> {
   try {
     const settings = await getSettings(db);
-    const sharePct = settingInt(settings, "user_share_pct") || 70;
+    const sharePct = userSharePctFrom(settings);
     const rows = await db
       .select()
       .from(schema.contentItems)
@@ -9415,7 +10887,7 @@ async function theoremReachFetchCountries(
   apiKey: string,
 ): Promise<TheoremReachInventoryCountry[] | null> {
   const base =
-    `https://api.theoremreach.com/api/publishers/v1/countries` +
+    `${THEOREMREACH_API_BASE}/countries` +
     `?api_key=${encodeURIComponent(apiKey)}`;
   const hash = await theoremReachSignature(secret, base);
   const json = await theoremReachFetchJson(`${base}&hash=${hash}`);
@@ -9442,8 +10914,8 @@ async function theoremReachFetchCountries(
 
 // One country's aggregate: count + user-share total, with the same
 // per-survey rounding as mapFeedSurvey (gross cents from cpi, then
-// the user's share, minimum 1 cent). Only surveys with a positive
-// payout count — a zero-payout project is not an available survey.
+// the user's exact share). Only surveys whose user share is a
+// positive cent amount count — at a 0% share none are available.
 // Returns null when the call fails, so the caller keeps the old
 // aggregate for that country.
 async function theoremReachFetchCountryAggregate(
@@ -9453,7 +10925,7 @@ async function theoremReachFetchCountryAggregate(
   sharePct: number,
 ): Promise<{ count: number; totalCents: number } | null> {
   const base =
-    `https://api.theoremreach.com/api/publishers/v1/all_surveys` +
+    `${THEOREMREACH_API_BASE}/all_surveys` +
     `?api_key=${encodeURIComponent(apiKey)}&country_id=${countryId}&all_surveys=true`;
   const hash = await theoremReachSignature(secret, base);
   const json = await theoremReachFetchJson(`${base}&hash=${hash}`);
@@ -9467,10 +10939,12 @@ async function theoremReachFetchCountryAggregate(
     if (!rec) continue;
     const dollars = feedNum(rec, ["cpi", "payout", "reward", "amount", "price"]);
     if (dollars == null) continue;
-    const grossCents = Math.round(dollars * 100);
+    const grossCents = grossCentsFromUsd(dollars);
     if (grossCents <= 0) continue;
+    const userCents = shareOfGrossCents(grossCents, sharePct);
+    if (userCents <= 0) continue;
     count += 1;
-    totalCents += Math.max(1, Math.round((grossCents * sharePct) / 100));
+    totalCents += userCents;
   }
   return { count, totalCents };
 }
@@ -9498,12 +10972,14 @@ async function manyWaysRefreshTheoremReachInventory(db: DB): Promise<void> {
     if (!row) return;
     let apiKey = "";
     try {
-      apiKey = new URL(row.url).searchParams.get("api_key") ?? "";
+      apiKey =
+        new URL(decryptSecretOrEmpty(row.url)).searchParams.get("api_key") ??
+        "";
     } catch {
       apiKey = "";
     }
     if (!apiKey) return;
-    const sharePct = settingInt(settings, "user_share_pct") || 70;
+    const sharePct = userSharePctFrom(settings);
     let countries = parseTheoremReachInventoryCountries(
       settings["theoremreach_inventory_countries_json"],
     );
@@ -9706,6 +11182,26 @@ const CLICK_ADS_WINDOW_MS = 24 * 3_600_000;
 // 10 (owner rule). No device ID exists to cap on; the recorded
 // mint IP is the connection identity available.
 const CLICK_ADS_PER_IP_PER_DAY = 100;
+// Retest #56 residual: stayedAwayMs is client-claimed and the
+// smartlink gives no network postback, so no server check can
+// prove the ad was really seen. What CAN be bound pakka:
+//  - the away claim must cover (almost) the whole session age,
+//    not 10s claimed after minutes sitting on TapOne;
+//  - completion must come from the same connection IP that
+//    minted (mid-click IP rotation ends the click);
+//  - credited clicks for one account are spaced, so a script
+//    cannot compress a day's clicks into seconds;
+//  - a global daily ceiling bounds total Click Ads payout even
+//    across many accounts/IPs (Admin-raisable, see below).
+const CLICK_ADS_AWAY_SLACK_MS = 60_000;
+const CLICK_ADS_MIN_GAP_MS = 12_000;
+const CLICK_ADS_GLOBAL_DAILY_DEFAULT = 20_000;
+function clickAdsGlobalDailyCap(settings: Record<string, string>): number {
+  const raw = (settings["click_ads_global_daily_cap"] ?? "").trim();
+  if (raw === "") return CLICK_ADS_GLOBAL_DAILY_DEFAULT;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : CLICK_ADS_GLOBAL_DAILY_DEFAULT;
+}
 
 function clickAdsGrossMillicentsFrom(settings: Record<string, string>): number {
   const n = settingInt(settings, "click_ads_gross_millicents");
@@ -9964,24 +11460,59 @@ function healthWordFrom(settings: Record<string, string>): string {
 // is kept as-is; the Admin card warns while it stays guessable.
 // An invalid hand-edited value falls back to "health" exactly
 // like the server, so Admin and server never disagree.
+// Retest #77: plain /health keeps answering for 30 days after
+// the secret word first exists (health_link_generated_at stamp)
+// so the owner's keep-alive/monitor does not break on redeploy;
+// Admin shows the stop date. Server enforces the same window.
+const HEALTH_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+async function stampHealthGeneratedAt(
+  db: DB,
+  settings: Record<string, string>,
+): Promise<void> {
+  const existing = Number(settings["health_link_generated_at"] ?? "");
+  if (Number.isFinite(existing) && existing > 0) return;
+  try {
+    await db
+      .insert(schema.settings)
+      .values({ key: "health_link_generated_at", value: String(Date.now()) })
+      .onConflictDoNothing();
+    invalidateSettingsCache();
+  } catch { /* server stamps on first /health hit instead */ }
+}
+function healthGraceUntilFrom(
+  settings: Record<string, string>,
+  word: string,
+): number | null {
+  if (word === "health") return null;
+  const stamp = Number(settings["health_link_generated_at"] ?? "");
+  if (!Number.isFinite(stamp) || stamp <= 0) return null;
+  const until = stamp + HEALTH_GRACE_MS;
+  return until > Date.now() ? until : null;
+}
 async function ensureHealthWord(
   db: DB,
   settings: Record<string, string>,
 ): Promise<string> {
-  if (settings["health_link_word"] !== undefined)
-    return healthWordFrom(settings);
+  if (settings["health_link_word"] !== undefined) {
+    const word = healthWordFrom(settings);
+    if (word !== "health") await stampHealthGeneratedAt(db, settings);
+    return word;
+  }
   const generated = `health-${randomBytes(6).toString("hex")}`;
   try {
     await db
       .insert(schema.settings)
       .values({ key: "health_link_word", value: generated })
       .onConflictDoNothing();
+    invalidateSettingsCache();
     const rows = await db
       .select()
       .from(schema.settings)
       .where(eq(schema.settings.key, "health_link_word"))
       .limit(1);
-    return validHealthWord(rows[0]?.value ?? "") ?? generated;
+    const word = validHealthWord(rows[0]?.value ?? "") ?? generated;
+    await stampHealthGeneratedAt(db, settings);
+    return word;
   } catch {
     return "health";
   }
@@ -10035,6 +11566,14 @@ const promoterDashboardShape = z.object({
     inviteesWithdrawalCount: z.number(),
     inviteesWithdrawalCents: z.number(),
   }),
+  // Retest #61: invitees arrive one bounded page at a time (the
+  // client fetches the next page on Show more); stats above are
+  // always the FULL totals, computed in SQL. Before, a promoter
+  // with lakhs of invitees got one unbounded payload and the
+  // level-2 / withdrawal lookups put every id into a single
+  // IN (...) — past SQLite's variable limit the panel crashed.
+  inviteesOffset: z.number(),
+  inviteesHasMore: z.boolean(),
   invitees: z.array(
     promoterInviteeBaseShape.extend({
       commissionCents: z.number(),
@@ -10043,6 +11582,7 @@ const promoterDashboardShape = z.object({
       invitesCount: z.number(),
       // The direct invitee's OWN invitees: shown for information
       // only — never counted in stats, never any commission.
+      // Capped per invitee (newest first); invitesCount stays exact.
       invites: z.array(promoterLevel2Shape),
     }),
   ),
@@ -10056,23 +11596,26 @@ async function approvedWithdrawalTotals(
   userIds: number[],
 ): Promise<Map<number, { count: number; cents: number }>> {
   const out = new Map<number, { count: number; cents: number }>();
-  if (userIds.length === 0) return out;
-  const rows = await db
-    .select({
-      userId: schema.withdrawals.userId,
-      count: sql<number>`count(*)`,
-      cents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
-    })
-    .from(schema.withdrawals)
-    .where(
-      and(
-        eq(schema.withdrawals.status, "approved"),
-        inArray(schema.withdrawals.userId, userIds),
-      ),
-    )
-    .groupBy(schema.withdrawals.userId);
-  for (const r of rows)
-    out.set(r.userId, { count: Number(r.count), cents: Number(r.cents) });
+  // Retest #61: chunk the IN list — one placeholder per id hits
+  // SQLite's variable limit on a big promoter's panel.
+  for (let i = 0; i < userIds.length; i += 500) {
+    const rows = await db
+      .select({
+        userId: schema.withdrawals.userId,
+        count: sql<number>`count(*)`,
+        cents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
+      })
+      .from(schema.withdrawals)
+      .where(
+        and(
+          eq(schema.withdrawals.status, "approved"),
+          inArray(schema.withdrawals.userId, userIds.slice(i, i + 500)),
+        ),
+      )
+      .groupBy(schema.withdrawals.userId);
+    for (const r of rows)
+      out.set(r.userId, { count: Number(r.count), cents: Number(r.cents) });
+  }
   return out;
 }
 
@@ -10102,43 +11645,119 @@ function promoterInviteeView(
  * invitees' own invitees) are included for display but excluded
  * from every statistic.
  */
+const PROMOTER_PAGE_SIZE = 50;
+const PROMOTER_LEVEL2_CAP = 50;
+
 async function promoterPanelDashboard(
   db: DB,
   panel: PromoterPanelRow,
   owner: UserRow,
+  offset = 0,
+  limit = PROMOTER_PAGE_SIZE,
 ): Promise<PromoterDashboard> {
-  // #28: needed columns only — a promoter with lakhs of invitees
-  // must not drag every user column (hashes, tokens) into memory.
+  const pageLimit = Math.min(Math.max(limit, 1), 100);
+  const pageOffset = Math.max(offset, 0);
+  const now = new Date();
+  const todayStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+  const monthStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+  );
+
+  // Retest #61: stats are SQL aggregates over ALL direct invitees —
+  // exact at any scale, nothing dragged into memory. Only the one
+  // requested page of invitee rows is read and returned.
+  const [agg] = await db
+    .select({
+      total: sql<number>`count(*)`,
+      earned: sql<number>`coalesce(sum(${schema.users.totalEarnedCents}), 0)`,
+      today: sql<number>`coalesce(sum(case when ${schema.users.createdAt} >= ${todayStart.getTime()} then 1 else 0 end), 0)`,
+      month: sql<number>`coalesce(sum(case when ${schema.users.createdAt} >= ${monthStart.getTime()} then 1 else 0 end), 0)`,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.referredById, owner.id));
+  const [wdAgg] = await db
+    .select({
+      valid: sql<number>`count(distinct ${schema.withdrawals.userId})`,
+      count: sql<number>`count(*)`,
+      cents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
+    })
+    .from(schema.withdrawals)
+    .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+    .where(
+      and(
+        eq(schema.withdrawals.status, "approved"),
+        eq(schema.users.referredById, owner.id),
+      ),
+    );
+
+  // Needed columns only — a promoter with lakhs of invitees must
+  // not drag every user column (hashes, tokens) into memory.
   const direct = await db
     .select({
-        id: schema.users.id,
-        name: schema.users.name,
-        countryName: schema.users.countryName,
-        flagEmoji: schema.users.flagEmoji,
-        createdAt: schema.users.createdAt,
-        totalEarnedCents: schema.users.totalEarnedCents,
-        referredById: schema.users.referredById,
-      })
+      id: schema.users.id,
+      name: schema.users.name,
+      countryName: schema.users.countryName,
+      flagEmoji: schema.users.flagEmoji,
+      createdAt: schema.users.createdAt,
+      totalEarnedCents: schema.users.totalEarnedCents,
+      referredById: schema.users.referredById,
+    })
     .from(schema.users)
     .where(eq(schema.users.referredById, owner.id))
-    .orderBy(desc(schema.users.id));
+    .orderBy(desc(schema.users.id))
+    .limit(pageLimit)
+    .offset(pageOffset);
   const directIds = direct.map((u) => u.id);
-  const level2 =
+
+  // Level-2 rows only for THIS page's invitees, newest first,
+  // capped per invitee by a window function so one invitee with
+  // lakhs of invites cannot blow up the payload either. The exact
+  // per-invitee count comes from the grouped count below.
+  type Level2Row = {
+    id: number;
+    name: string;
+    countryName: string | null;
+    flagEmoji: string | null;
+    created_at: number;
+    totalEarnedCents: number;
+    referredById: number;
+  };
+  const level2: Level2Row[] =
     directIds.length > 0
-      ? await db
-          .select({
-        id: schema.users.id,
-        name: schema.users.name,
-        countryName: schema.users.countryName,
-        flagEmoji: schema.users.flagEmoji,
-        createdAt: schema.users.createdAt,
-        totalEarnedCents: schema.users.totalEarnedCents,
-        referredById: schema.users.referredById,
-      })
-          .from(schema.users)
-          .where(inArray(schema.users.referredById, directIds))
-          .orderBy(desc(schema.users.id))
+      ? ((await db.all(sql`
+          SELECT id, name, country_name AS countryName,
+                 flag_emoji AS flagEmoji, created_at,
+                 total_earned_cents AS totalEarnedCents,
+                 referred_by_id AS referredById
+          FROM (
+            SELECT *, ROW_NUMBER() OVER (
+              PARTITION BY referred_by_id ORDER BY id DESC
+            ) AS rn
+            FROM users
+            WHERE referred_by_id IN (${sql.join(
+              directIds.map((id) => sql`${id}`),
+              sql`, `,
+            )})
+          )
+          WHERE rn <= ${PROMOTER_LEVEL2_CAP}
+          ORDER BY id DESC`)) as Level2Row[])
       : [];
+  const level2Counts = new Map<number, number>();
+  if (directIds.length > 0) {
+    const countRows = await db
+      .select({
+        referredById: schema.users.referredById,
+        count: sql<number>`count(*)`,
+      })
+      .from(schema.users)
+      .where(inArray(schema.users.referredById, directIds))
+      .groupBy(schema.users.referredById);
+    for (const r of countRows)
+      if (r.referredById != null)
+        level2Counts.set(r.referredById, Number(r.count));
+  }
   const withdrawals = await approvedWithdrawalTotals(db, [
     ...directIds,
     ...level2.map((u) => u.id),
@@ -10147,13 +11766,6 @@ async function promoterPanelDashboard(
   // Commission: real affiliate_earning transactions + manual
   // "affiliate_cents" adjustments (the same total Invite Friends
   // shows). Today/month are UTC buckets.
-  const now = new Date();
-  const todayStart = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-  const monthStart = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-  );
   const commissionSince = async (since: Date): Promise<number> => {
     const tx = await db
       .select({
@@ -10181,39 +11793,46 @@ async function promoterPanelDashboard(
       );
     return Number(tx[0]?.total ?? 0) + Number(adj[0]?.total ?? 0);
   };
+  // Per-invitee commission only for this page's invitees.
   const perInvitee = new Map<number, number>();
-  const commissionRows = await db
-    .select({
-      refId: schema.transactions.refId,
-      total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
-    })
-    .from(schema.transactions)
-    .where(
-      and(
-        eq(schema.transactions.userId, owner.id),
-        eq(schema.transactions.kind, "affiliate_earning"),
-      ),
-    )
-    .groupBy(schema.transactions.refId);
-  for (const r of commissionRows)
-    if (r.refId != null) perInvitee.set(r.refId, Number(r.total));
+  if (directIds.length > 0) {
+    const commissionRows = await db
+      .select({
+        refId: schema.transactions.refId,
+        total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+      })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, owner.id),
+          eq(schema.transactions.kind, "affiliate_earning"),
+          inArray(schema.transactions.refId, directIds),
+        ),
+      )
+      .groupBy(schema.transactions.refId);
+    for (const r of commissionRows)
+      if (r.refId != null) perInvitee.set(r.refId, Number(r.total));
+  }
 
-  const level2ByParent = new Map<number, typeof level2>();
+  const level2ByParent = new Map<number, Level2Row[]>();
   for (const u of level2) {
-    if (u.referredById == null) continue;
     const list = level2ByParent.get(u.referredById) ?? [];
     list.push(u);
     level2ByParent.set(u.referredById, list);
   }
 
+  const totalInvites = Number(agg?.total ?? 0);
   const invitees = direct.map((u) => {
     const theirInvites = level2ByParent.get(u.id) ?? [];
     return {
       ...promoterInviteeView(u, withdrawals),
       commissionCents: perInvitee.get(u.id) ?? 0,
-      invitesCount: theirInvites.length,
+      invitesCount: level2Counts.get(u.id) ?? 0,
       invites: theirInvites.map((v) => ({
-        ...promoterInviteeView(v, withdrawals),
+        ...promoterInviteeView(
+          { ...v, createdAt: new Date(v.created_at) },
+          withdrawals,
+        ),
         invitedByName: u.name,
       })),
     };
@@ -10226,24 +11845,16 @@ async function promoterPanelDashboard(
       totalCommissionCents: await affiliateEarnedTotalCents(db, owner.id),
       monthCommissionCents: await commissionSince(monthStart),
       todayCommissionCents: await commissionSince(todayStart),
-      totalInvites: direct.length,
-      validInvites: invitees.filter((i) => i.valid).length,
-      joinedToday: direct.filter((u) => u.createdAt >= todayStart).length,
-      joinedThisMonth: direct.filter((u) => u.createdAt >= monthStart)
-        .length,
-      inviteesTotalEarnedCents: direct.reduce(
-        (sum, u) => sum + u.totalEarnedCents,
-        0,
-      ),
-      inviteesWithdrawalCount: invitees.reduce(
-        (sum, i) => sum + i.withdrawalCount,
-        0,
-      ),
-      inviteesWithdrawalCents: invitees.reduce(
-        (sum, i) => sum + i.withdrawalCents,
-        0,
-      ),
+      totalInvites,
+      validInvites: Number(wdAgg?.valid ?? 0),
+      joinedToday: Number(agg?.today ?? 0),
+      joinedThisMonth: Number(agg?.month ?? 0),
+      inviteesTotalEarnedCents: Number(agg?.earned ?? 0),
+      inviteesWithdrawalCount: Number(wdAgg?.count ?? 0),
+      inviteesWithdrawalCents: Number(wdAgg?.cents ?? 0),
     },
+    inviteesOffset: pageOffset,
+    inviteesHasMore: pageOffset + direct.length < totalInvites,
     invitees,
   };
 }
@@ -10283,6 +11894,186 @@ async function requirePromoterPanel(
   const owner = owners[0];
   if (!owner) throw new Error("Please sign in to your panel again.");
   return { panel, owner };
+}
+
+/**
+ * Public landing payload (retest #60): capped queries + SQL
+ * counts, served through the single-flight cache in the
+ * getPublicHome handler below.
+ */
+async function loadPublicHome(db: DB) {
+const settings = await getSettings(db);
+// Retest #60: capped queries only — the landing page shows at
+// most 6 cards per section and 7 featured games, so it must
+// never load the whole content catalog. Counts are SQL
+// aggregates over distinct partners, not row loads.
+const sectionRows = (kind: string, limit: number) =>
+  db
+    .select()
+    .from(schema.contentItems)
+    .where(
+      and(
+        eq(schema.contentItems.active, 1),
+        eq(schema.contentItems.kind, kind as never),
+      ),
+    )
+    .orderBy(asc(schema.contentItems.sortOrder), desc(schema.contentItems.id))
+    .limit(limit);
+const [offerwallRows, surveyRows, gameItemRows, featuredItemRows] =
+  await Promise.all([
+    sectionRows("offerwall", 6),
+    sectionRows("survey", 6),
+    sectionRows("game", 6),
+    db
+      .select()
+      .from(schema.contentItems)
+      .where(
+        and(
+          eq(schema.contentItems.active, 1),
+          eq(schema.contentItems.kind, "game"),
+          eq(schema.contentItems.featured, 1),
+        ),
+      )
+      .orderBy(asc(schema.contentItems.sortOrder), desc(schema.contentItems.id))
+      .limit(7),
+  ]);
+const partnerKeySql = sql`coalesce(nullif(trim(lower(${schema.contentItems.provider})), ''), trim(lower(${schema.contentItems.title})))`;
+const [partnerCount] = await db
+  .select({ n: sql<number>`count(distinct ${partnerKeySql})` })
+  .from(schema.contentItems)
+  .where(
+    and(eq(schema.contentItems.active, 1), sql`${partnerKeySql} <> ''`),
+  );
+const [surveyPartnerCount] = await db
+  .select({ n: sql<number>`count(distinct ${partnerKeySql})` })
+  .from(schema.contentItems)
+  .where(
+    and(
+      eq(schema.contentItems.active, 1),
+      eq(schema.contentItems.kind, "survey"),
+      sql`${partnerKeySql} <> ''`,
+    ),
+  );
+const [gameRowCount] = await db
+  .select({ n: sql<number>`count(*)` })
+  .from(schema.contentItems)
+  .where(
+    and(
+      eq(schema.contentItems.active, 1),
+      eq(schema.contentItems.kind, "game"),
+    ),
+  );
+const payouts = await db
+  .select({
+    amountCents: schema.withdrawals.amountCents,
+    name: schema.users.name,
+    pictureUrl: schema.users.pictureUrl,
+    flagEmoji: schema.users.flagEmoji,
+    countryCode: schema.users.countryCode,
+    // Server-side only, for the letter avatar (never returned raw).
+    loginMethod: schema.users.loginMethod,
+    email: schema.users.email,
+  })
+  .from(schema.withdrawals)
+  .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+  .where(eq(schema.withdrawals.status, "approved"))
+  .orderBy(desc(schema.withdrawals.id))
+  .limit(4);
+// "Sign ups in the past 24 hours" (owner order 2026-12-02):
+// counted live from the DB on every page load — only VERIFIED
+// signups (emailVerified = 1) created in the last 24 hours.
+// Google accounts are verified by default; an email signup that
+// never entered its code is NOT a user and never counts. When
+// the Admin toggle is OFF the count is null and the client
+// shows nothing at all.
+const signupCount24h = showSignupCount24hFrom(settings)
+  ? Number(
+      (
+        await db
+          .select({ n: sql<number>`count(*)` })
+          .from(schema.users)
+          .where(
+            and(
+              eq(schema.users.emailVerified, 1),
+              gte(schema.users.createdAt, new Date(Date.now() - 24 * 60 * 60 * 1000)),
+            ),
+          )
+      )[0]?.n ?? 0,
+    )
+  : null;
+// Public counts + featured games (#69): content rows are
+// PARTNER rows, not inventory — counting rows by kind said
+// "2 offerwalls / 1 survey / 1 game" while three walls are
+// live and the saved games catalogue holds real games, and
+// featured was empty whenever no row carried the flag. Counts
+// now say what is really there, never invented: offerwalls =
+// distinct active partners, surveys = the largest real
+// per-country TheoremReach survey count on record (falling
+// back to distinct survey partners before any inventory
+// sweep), games = unique saved games (permanent catalogue +
+// feed catalogue + the owner's picks, deduped).
+
+const inventory = parseTheoremReachInventory(settings["theoremreach_inventory_json"]);
+const inventorySurveys = inventory.reduce((m, a) => Math.max(m, a.count), 0);
+const savedGames = dedupeManyWaysGames(
+  [
+    ...topSignInGamesFrom(settings),
+    ...manyWaysGamesFrom(settings),
+    ...PERMANENT_GAMES,
+    ...manyWaysCatalogFrom(settings),
+  ],
+  [],
+  500,
+);
+const savedGameContent = savedGames.map((g, idx) => ({
+  id: -(idx + 1),
+  kind: "game" as const,
+  showIn: "games" as const,
+  title: g.title,
+  provider: g.provider,
+  description: "",
+  rewardCents: g.payoutCents,
+  url: "",
+  imageUrl: g.imageUrl,
+  badge: null,
+  platform: "android",
+  milestones: [],
+  countries: "",
+  featured: true,
+  active: true,
+  sortOrder: idx,
+  createdAt: new Date(0).toISOString(),
+}));
+const featuredRows = featuredItemRows.map(publicContent);
+const gameRows = gameItemRows.map(publicContent);
+const gameRowTitles = new Set(gameRows.map((g) => g.title.trim().toLowerCase()));
+return {
+  googleClientId: settings["google_client_id"] ?? "",
+  featuredGames: (featuredRows.length > 0 ? featuredRows : savedGameContent).slice(0, 7),
+  offerwalls: offerwallRows.map(publicContent),
+  surveys: surveyRows.map(publicContent),
+  games: [
+    ...gameRows,
+    ...savedGameContent.filter((g) => !gameRowTitles.has(g.title.trim().toLowerCase())),
+  ].slice(0, 6),
+  counts: {
+    offerwalls: Number(partnerCount?.n ?? 0),
+    surveys: Math.max(inventorySurveys, Number(surveyPartnerCount?.n ?? 0)),
+    games: Math.max(savedGames.length, Number(gameRowCount?.n ?? 0)),
+  },
+  minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+  signupCount24h,
+  signupsEnabled: signupsEnabledFrom(settings),
+  socialLinks: socialLinksFrom(settings),
+  siteControls: parseSiteControls(settings),
+  recentPayouts: payouts.map((p) => ({
+    name: maskPayoutName(p.name.split(" ")[0] ?? p.name),
+    amountCents: p.amountCents,
+    pictureUrl: p.pictureUrl ?? null,
+    flagEmoji: p.flagEmoji ?? flagFromCountryCode(p.countryCode),
+    letterAvatar: letterAvatarFor({ email: p.email, loginMethod: p.loginMethod, pictureUrl: p.pictureUrl }),
+  })),
+};
 }
 
 export const Actions = {
@@ -10347,137 +12138,31 @@ export const Actions = {
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
-      const settings = await getSettings(db);
-      const items = await db
-        .select()
-        .from(schema.contentItems)
-        .where(eq(schema.contentItems.active, 1));
-      const payouts = await db
-        .select({
-          amountCents: schema.withdrawals.amountCents,
-          name: schema.users.name,
-          pictureUrl: schema.users.pictureUrl,
-          flagEmoji: schema.users.flagEmoji,
-          countryCode: schema.users.countryCode,
-          // Server-side only, for the letter avatar (never returned raw).
-          loginMethod: schema.users.loginMethod,
-          email: schema.users.email,
-        })
-        .from(schema.withdrawals)
-        .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
-        .where(eq(schema.withdrawals.status, "approved"))
-        .orderBy(desc(schema.withdrawals.id))
-        .limit(4);
-      // "Sign ups in the past 24 hours" (owner order 2026-12-02):
-      // counted live from the DB on every page load — only VERIFIED
-      // signups (emailVerified = 1) created in the last 24 hours.
-      // Google accounts are verified by default; an email signup that
-      // never entered its code is NOT a user and never counts. When
-      // the Admin toggle is OFF the count is null and the client
-      // shows nothing at all.
-      const signupCount24h = showSignupCount24hFrom(settings)
-        ? (
-          await db
-            .select({ id: schema.users.id })
-            .from(schema.users)
-            .where(
-              and(
-                eq(schema.users.emailVerified, 1),
-                gte(schema.users.createdAt, new Date(Date.now() - 24 * 60 * 60 * 1000)),
-              ),
-            )
-        ).length
-        : null;
-      // Public counts + featured games (#69): content rows are
-      // PARTNER rows, not inventory — counting rows by kind said
-      // "2 offerwalls / 1 survey / 1 game" while three walls are
-      // live and the saved games catalogue holds real games, and
-      // featured was empty whenever no row carried the flag. Counts
-      // now say what is really there, never invented: offerwalls =
-      // distinct active partners, surveys = the largest real
-      // per-country TheoremReach survey count on record (falling
-      // back to distinct survey partners before any inventory
-      // sweep), games = unique saved games (permanent catalogue +
-      // feed catalogue + the owner's picks, deduped).
-      const partnerKeys = new Set(items.map((i) => partnerKeyOf(i.provider, i.title)).filter(Boolean));
-      const surveyPartnerKeys = new Set(
-        items.filter((i) => i.kind === "survey").map((i) => partnerKeyOf(i.provider, i.title)).filter(Boolean),
-      );
-      const inventory = parseTheoremReachInventory(settings["theoremreach_inventory_json"]);
-      const inventorySurveys = inventory.reduce((m, a) => Math.max(m, a.count), 0);
-      const savedGames = dedupeManyWaysGames(
-        [
-          ...topSignInGamesFrom(settings),
-          ...manyWaysGamesFrom(settings),
-          ...PERMANENT_GAMES,
-          ...manyWaysCatalogFrom(settings),
-        ],
-        [],
-        500,
-      );
-      const savedGameContent = savedGames.map((g, idx) => ({
-        id: -(idx + 1),
-        kind: "game" as const,
-        showIn: "games" as const,
-        title: g.title,
-        provider: g.provider,
-        description: "",
-        rewardCents: g.payoutCents,
-        url: "",
-        imageUrl: g.imageUrl,
-        badge: null,
-        platform: "android",
-        milestones: [],
-        countries: "",
-        featured: true,
-        active: true,
-        sortOrder: idx,
-        createdAt: new Date(0).toISOString(),
-      }));
-      const featuredRows = items
-        .filter((i) => i.kind === "game" && i.featured === 1)
-        .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-        .map(publicContent);
-      const gameRows = items
-        .filter((i) => i.kind === "game")
-        .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-        .map(publicContent);
-      const gameRowTitles = new Set(gameRows.map((g) => g.title.trim().toLowerCase()));
-      return {
-        googleClientId: settings["google_client_id"] ?? "",
-        featuredGames: (featuredRows.length > 0 ? featuredRows : savedGameContent).slice(0, 7),
-        offerwalls: items
-          .filter((i) => i.kind === "offerwall")
-          .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-          .slice(0, 6)
-          .map(publicContent),
-        surveys: items
-          .filter((i) => i.kind === "survey")
-          .sort((a, b) => a.sortOrder - b.sortOrder || b.id - a.id)
-          .slice(0, 6)
-          .map(publicContent),
-        games: [
-          ...gameRows,
-          ...savedGameContent.filter((g) => !gameRowTitles.has(g.title.trim().toLowerCase())),
-        ].slice(0, 6),
-        counts: {
-          offerwalls: partnerKeys.size,
-          surveys: Math.max(inventorySurveys, surveyPartnerKeys.size),
-          games: Math.max(savedGames.length, gameRows.length),
-        },
-        minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
-        signupCount24h,
-        signupsEnabled: signupsEnabledFrom(settings),
-        socialLinks: socialLinksFrom(settings),
-        siteControls: parseSiteControls(settings),
-        recentPayouts: payouts.map((p) => ({
-          name: maskPayoutName(p.name.split(" ")[0] ?? p.name),
-          amountCents: p.amountCents,
-          pictureUrl: p.pictureUrl ?? null,
-          flagEmoji: p.flagEmoji ?? flagFromCountryCode(p.countryCode),
-          letterAvatar: letterAvatarFor({ email: p.email, loginMethod: p.loginMethod, pictureUrl: p.pictureUrl }),
-        })),
-      };
+      if (
+        publicHomeCache &&
+        Date.now() - publicHomeCache.at < PUBLIC_HOME_CACHE_TTL_MS
+      )
+        return publicHomeCache.value as Awaited<
+          ReturnType<typeof loadPublicHome>
+        >;
+      if (publicHomeInFlight)
+        return publicHomeInFlight as Promise<
+          Awaited<ReturnType<typeof loadPublicHome>>
+        >;
+      const generation = publicHomeGeneration;
+      const load = loadPublicHome(db);
+      publicHomeInFlight = load;
+      try {
+        const value = await load;
+        if (generation === publicHomeGeneration) {
+          publicHomeCache = { at: Date.now(), value };
+          if (publicHomeInFlight === load) publicHomeInFlight = null;
+        }
+        return value;
+      } catch (e) {
+        if (publicHomeInFlight === load) publicHomeInFlight = null;
+        throw e;
+      }
     },
   }),
 
@@ -10580,6 +12265,7 @@ export const Actions = {
       const settings = await getSettings(db);
 
       let email: string | undefined;
+      let googleSub: string | undefined;
       let name: string | undefined;
       let pictureUrl: string | undefined;
 
@@ -10602,6 +12288,7 @@ export const Actions = {
           aud?: string;
           iss?: string;
           email_verified?: string | boolean;
+          sub?: string;
         };
         // Fail closed (new audit #4): the token must be issued by
         // Google FOR THIS site (aud exactly the Admin-set client ID)
@@ -10623,6 +12310,11 @@ export const Actions = {
           );
         if (!info.email)
           throw new Error("Google did not return an email address.");
+        // Retest #32: sub is Google's stable account id. Require it
+        // so identity is never email-only again.
+        if (!info.sub || info.sub.length > 255)
+          throw new Error("Google sign-in could not be verified. Try again.");
+        googleSub = info.sub;
         email = info.email.toLowerCase();
         name = info.name ?? name;
         pictureUrl = info.picture ?? pictureUrl;
@@ -10640,12 +12332,27 @@ export const Actions = {
       // must create the account, and a VPN login signs in normally.
       // The offerwalls reject such users' offers themselves.
 
-      const existing = await db
+      // Retest #32: match the stable Google sub FIRST — if the
+      // Google email changed, this still finds the same account.
+      // Only then fall back to email (legacy rows bind their sub on
+      // this sign-in; an email row bound to a DIFFERENT sub is a
+      // different Google account and is refused, never merged).
+      const bySub = await db
         .select()
         .from(schema.users)
-        .where(eq(schema.users.email, email))
+        .where(eq(schema.users.googleSub, googleSub!))
         .limit(1);
-      let user = existing[0];
+      let user = bySub[0];
+      if (!user) {
+        const existing = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.email, email))
+          .limit(1);
+        user = existing[0];
+        if (user?.googleSub && user.googleSub !== googleSub)
+          throw new Error("Google sign-in could not be verified. Try again.");
+      }
 
       if (user && user.blocked === 1) {
         return { status: "blocked", token: null, user: null };
@@ -10709,6 +12416,7 @@ export const Actions = {
             email,
             pictureUrl: pictureUrl ?? null,
             loginMethod: "google",
+            googleSub,
             // Welcome bonus popup (owner order 2026-12-02, OFF rule
             // 2026-12-02): a NEW account starts with its one-time
             // bonus waiting ONLY while the Admin toggle is ON. If the
@@ -10736,7 +12444,8 @@ export const Actions = {
           break;
         } catch (err) {
           if (!isUniqueViolation(err)) throw err;
-          const raced = await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
+          const racedBySub = await db.select().from(schema.users).where(eq(schema.users.googleSub, googleSub!)).limit(1);
+          const raced = racedBySub[0] ? racedBySub : await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
           if (raced[0]) {
             if (raced[0].blocked === 1) return { status: "blocked", token: null, user: null };
             inserted = raced;
@@ -10801,9 +12510,14 @@ export const Actions = {
             .set({
               emailVerified: 1,
               loginMethod: "google",
+              googleSub,
               passwordHash: null,
               pictureUrl: user.pictureUrl ?? pictureUrl,
               ...(geo.ip ? { ip: geo.ip } : {}),
+              // Retest #22: geo failed = no lock yet. The
+              // unverified row's country (possibly a stranger's
+              // pre-registration) is cleared, not kept; the next
+              // sign-in locks the confirmed country.
               ...(geo.countryCode
                 ? {
                     countryCode: geo.countryCode,
@@ -10811,7 +12525,7 @@ export const Actions = {
                     flagEmoji: geo.flagEmoji,
                     isp: geo.isp,
                   }
-                : {}),
+                : { countryCode: null, countryName: null, flagEmoji: null }),
               vpnSuspected: geo.vpnSuspected ? 1 : 0,
               vpnChecked: 2,
               referredById,
@@ -10844,9 +12558,25 @@ export const Actions = {
           .limit(1);
         user = refreshed[0] ?? user;
       } else {
+        // Retest #32: bind sub on legacy rows, and follow a Google
+        // email change when the new address is not another
+        // account's. If it is taken, keep the stored email and
+        // still sign into THIS account (never merge/steal).
+        let emailToStore = user.email;
+        if (user.email !== email) {
+          const clash = await db
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(eq(schema.users.email, email))
+            .limit(1);
+          if (!clash[0]) emailToStore = email;
+        }
         await db
           .update(schema.users)
           .set({
+            googleSub,
+            email: emailToStore,
+            emailVerified: 1,
             // NOTE: the stored display name is deliberately NOT
             // overwritten with the Google account name here — a name
             // the user picked in Profile (they get 3 lifetime changes)
@@ -10862,6 +12592,10 @@ export const Actions = {
             // Only the owner can correct a locked country, from
             // Admin → Users (adminSetUserCountry). The fresh geo is
             // still used above for the ban check on THIS login.
+            // Retest #22 exception: an account whose sign-up geo
+            // failed has no locked country yet — this sign-in's
+            // confirmed country locks it now (never overwrites a
+            // valid one).
             lastSeenAt: new Date(),
           })
           .where(eq(schema.users.id, user.id));
@@ -10870,14 +12604,19 @@ export const Actions = {
           .from(schema.users)
           .where(eq(schema.users.id, user.id))
           .limit(1);
-        user = refreshed[0] ?? user;
+        user = await maybeLockMissingCountry(
+          db,
+          ctx,
+          refreshed[0] ?? user,
+          geo,
+        );
       }
 
       const token = newToken("sess");
       // Guarded insert (#43): a block / login reset that landed
       // while Google was verifying must not leave a live session.
       if (
-        !(await insertUserSessionIfCurrent(db, token, user.id, { email }))
+        !(await insertUserSessionIfCurrent(db, token, user.id, { email: user.email }))
       )
         return { status: "blocked", token: null, user: null };
       // One-time proof-rewards invite (owner order 2026-11-28) — same
@@ -10906,12 +12645,10 @@ export const Actions = {
 
   checkEmailAccount: defineAction({
     description:
-      "First step of the sign-in card (owner order 2026-12-13): given an email address, says whether an account already exists for it and how it signs in, so the card can route to the log-in form (existing email account), the sign-up form (no account, or an email account that was never verified — signing up again sends a fresh code), or point at the Google button (Google account). Reveals existence only, never name or any other account data; rate limited per connection.",
+      "First step of the sign-in card (owner order 2026-12-13): given an email address, says only which screen comes next — log-in (existing verified email account), sign-up (no account, or an email account that was never verified — signing up again sends a fresh code), or the Google button (Google account). No name or other account data; hard rate limited per connection (retest #31).",
     request: z.object({ email: z.string().trim().min(3).max(254) }),
     response: z.object({
-      exists: z.boolean(),
-      loginMethod: z.enum(["email", "google"]).nullable(),
-      emailVerified: z.boolean(),
+      next: z.enum(["login", "signup", "google"]),
     }),
     async handler(ctx, args) {
       const email = normalizeEmail(args.email);
@@ -10930,19 +12667,17 @@ export const Actions = {
         .where(eq(schema.users.email, email))
         .limit(1);
       const user = rows[0];
-      if (!user)
-        return { exists: false, loginMethod: null, emailVerified: false };
+      if (!user) return { next: "signup" as const };
+      if (user.loginMethod === "google") return { next: "google" as const };
       return {
-        exists: true,
-        loginMethod: user.loginMethod === "google" ? ("google" as const) : ("email" as const),
-        emailVerified: user.emailVerified === 1,
+        next: user.emailVerified === 1 ? ("login" as const) : ("signup" as const),
       };
     },
   }),
 
   signUpWithEmail: defineAction({
     description:
-      "Starts an email + password sign-up: creates the account UNVERIFIED and emails a 6-digit code to that address. The account activates only when verifyEmailCode succeeds — no session is issued here, and the admin registration alert is sent at activation, not at this step. One account per email (owner order 2026-11-27): an address that already has an activated account — email or Google — returns email_in_use and creates nothing. A username is REQUIRED (owner order 2026-11-27): an empty username is refused with an error and creates nothing, and the old email-prefix default is no longer used. Usernames are unique, case-insensitively (owner order 2026-11-27): a typed username that is already taken is refused with an error and creates nothing. Signing up again with an unverified address just sends a fresh code; the typed password/username apply only after that code is verified. VPN connections are allowed (owner order 2026-11-27).",
+      "Starts an email + password sign-up: creates the account UNVERIFIED and emails a 6-digit code to that address. The account activates only when verifyEmailCode succeeds — no session is issued here, and the admin registration alert is sent at activation, not at this step. One account per email (owner order 2026-11-27): an address that already has an activated account — email or Google — creates nothing and answers code_sent exactly like a fresh sign-up, so the endpoint reveals nothing (retest #31). A username is REQUIRED (owner order 2026-11-27): an empty username is refused with an error and creates nothing, and the old email-prefix default is no longer used. Usernames are unique, case-insensitively (owner order 2026-11-27): a typed username that is already taken is refused with an error and creates nothing. Signing up again with an unverified address just sends a fresh code; the typed password/username apply only after that code is verified. VPN connections are allowed (owner order 2026-11-27).",
     request: z.object({
       email: z.string().trim().min(3).max(254),
       // No zod minimum here on purpose: the handler below throws the
@@ -10956,7 +12691,6 @@ export const Actions = {
     response: z.object({
       status: z.enum([
         "code_sent",
-        "email_in_use",
         "email_unavailable",
         "country_banned",
         "signups_closed",
@@ -10968,7 +12702,6 @@ export const Actions = {
     ): Promise<{
       status:
         | "code_sent"
-        | "email_in_use"
         | "email_unavailable"
         | "country_banned"
         | "signups_closed";
@@ -10982,8 +12715,7 @@ export const Actions = {
       // email here must not burn the victim's mail quota; the
       // spend is recorded when a code is actually issued below.
       checkCodeMailQuota(ctx, email);
-      if (args.password.length < 8)
-        throw new Error("Password must be at least 8 characters.");
+      assertStrongPassword(args.password, [email.split("@")[0] ?? "", args.name ?? ""]);
       // A username is REQUIRED (owner order 2026-11-27): an empty
       // username is refused before anything is created or any code is
       // sent. This sits before the account lookup, so it covers both
@@ -11039,9 +12771,15 @@ export const Actions = {
           if (issued === "unavailable") return { status: "email_unavailable" };
           return { status: "code_sent" };
         }
-        return { status: "email_in_use" }; // Activated account of
-        // either kind — one account per email (owner order
-        // 2026-11-27); no duplicate is created.
+        // Activated account of either kind — one account per email
+        // (owner order 2026-11-27); no duplicate is created and no
+        // mail is sent. Retest #31: answer exactly like a fresh
+        // sign-up (code_sent) so this endpoint cannot be used to
+        // probe which emails have accounts; the email-first check
+        // already routed a real owner to log-in/Google. A dummy
+        // hash keeps the timing close to the new-account path.
+        await hashPassword(args.password);
+        return { status: "code_sent" };
       }
 
       // Usernames are unique (owner order 2026-11-27): a typed username
@@ -11090,7 +12828,7 @@ export const Actions = {
       // Signup race (owner fix #53): a simultaneous signup with the
       // same email wins the UNIQUE email index; only one account
       // (and one pending welcome bonus) exists. The loser gets the
-      // plain email_in_use answer, never a raw database error.
+      // plain generic code_sent answer, never a raw database error.
       let inserted;
       try {
         inserted = await db
@@ -11136,7 +12874,7 @@ export const Actions = {
             .from(schema.users)
             .where(eq(schema.users.email, email))
             .limit(1);
-          if (raced[0]) return { status: "email_in_use" };
+          if (raced[0]) return { status: "code_sent" }; // retest #31 generic
           throw new Error(
             "This username is already taken — please choose another.",
           );
@@ -11203,16 +12941,13 @@ export const Actions = {
       checkCodeGuessRate(ctx, email, "signup");
       const checkResult = await checkEmailCode(db, email, "signup", args.code);
       const check = checkResult.status;
-      if (check === "not_found")
-        throw new Error("No code was sent to this email — request a new one.");
-      if (check === "expired")
-        throw new Error("That code has expired — request a new one.");
-      if (check === "wrong")
+      // Retest #31: one message for every bad code — distinct
+      // not-found/expired/wrong answers revealed whether a code
+      // (and so a pending account) existed for the email.
+      if (check !== "ok")
         throw new Error(
-          "Wrong code — check the code in your email and try again.",
+          "Wrong or expired code — check the code in your email, or request a new one.",
         );
-      if (check === "too_many")
-        throw new Error("Too many wrong attempts — request a new code.");
       const rows = await db
         .select()
         .from(schema.users)
@@ -11267,8 +13002,10 @@ export const Actions = {
           ...(checkResult.pendingPasswordHash
             ? { passwordHash: checkResult.pendingPasswordHash }
             : {}),
-          // Geo lookup failure (country unknown) must not erase
-          // the locked country to null - keep the old values then.
+          // Retest #22: geo lookup failure = no lock yet. The
+          // unverified sign-up's country is cleared rather than
+          // kept (it may be a pre-registration stranger's), and
+          // the next sign-in locks the confirmed country.
           ...(geo.ip ? { ip: geo.ip } : {}),
           ...(geo.countryCode
             ? {
@@ -11277,7 +13014,7 @@ export const Actions = {
                 flagEmoji: geo.flagEmoji,
                 isp: geo.isp,
               }
-            : {}),
+            : { countryCode: null, countryName: null, flagEmoji: null }),
           referredById,
           // VPN flag (owner order 2026-12-11): refreshed from the
           // activation connection, same check as at sign-up.
@@ -11360,10 +13097,13 @@ export const Actions = {
         recordLoginFailure(`email:${email}`, loginIp);
         throw new Error("Wrong email or password.");
       }
-      if (user.loginMethod === "google")
-        throw new Error(
-          "This email uses Google sign-in — use the Google button instead.",
-        );
+      if (user.loginMethod === "google") {
+        // Retest #31: same generic message as a wrong password —
+        // the email-first check already points a Google owner at
+        // the Google button before this form is reached.
+        recordLoginFailure(`email:${email}`, loginIp);
+        throw new Error("Wrong email or password.");
+      }
       if (!(await verifyPassword(args.password, user.passwordHash))) {
         recordLoginFailure(`email:${email}`, loginIp);
         throw new Error("Wrong email or password.");
@@ -11388,7 +13128,16 @@ export const Actions = {
         .from(schema.users)
         .where(eq(schema.users.id, user.id))
         .limit(1);
-      return issueSession(db, ctx, refreshed[0] ?? user, settings, {
+      // Retest #22: country never confirmed at sign-up (geo
+      // failed) locks from this sign-in instead of staying empty
+      // forever. A valid locked country is untouched and costs
+      // no lookup.
+      const current = await maybeLockMissingCountry(
+        db,
+        ctx,
+        refreshed[0] ?? user,
+      );
+      return issueSession(db, ctx, current, settings, {
         email,
         passwordHash: user.passwordHash ?? null,
         onStale: "wrong-password",
@@ -11398,16 +13147,16 @@ export const Actions = {
 
   requestPasswordReset: defineAction({
     description:
-      "Sends a 6-digit password-reset code to an email account. Returns code_sent when a code was actually issued (or the email is unknown, so nothing about the account is revealed); returns google_account — and sends no code — when the email belongs to a Google-only account, so the sign-in screen can point the user at Google instead of a code that will never arrive.",
+      "Sends a 6-digit password-reset code to a verified email account. Always returns code_sent — unknown, unverified and Google-only addresses send nothing but answer identically, so nothing about the account is revealed (retest #31).",
     request: z.object({ email: z.string().trim().min(3).max(254) }),
     response: z.object({
       ok: z.literal(true),
-      status: z.enum(["code_sent", "google_account"]),
+      status: z.enum(["code_sent"]),
     }),
     async handler(
       ctx,
       args,
-    ): Promise<{ ok: true; status: "code_sent" | "google_account" }> {
+    ): Promise<{ ok: true; status: "code_sent" }> {
       const email = normalizeEmail(args.email);
       const db = ctx.db<typeof schema>();
       if (email) {
@@ -11428,20 +13177,13 @@ export const Actions = {
           .where(eq(schema.users.email, email))
           .limit(1);
         const user = rows[0];
-        if (user && user.loginMethod !== "email") {
-          // A Google-only account has no password to reset, so no code
-          // is issued. The caller is told (rather than the generic
-          // code screen) so the user is not left waiting for a code
-          // that will never arrive. Signup already reveals that an
-          // email has an account, so this is consistent with the
-          // site's existing posture.
-          return { ok: true, status: "google_account" };
-        }
         // Only a verified email account can reset (fix #12): an
         // unverified row was never activated, and a reset code must
-        // not become a side door into it. Unknown/unverified both
-        // answer code_sent and send nothing.
-        if (user && user.emailVerified === 1) {
+        // not become a side door into it. Unknown, unverified and
+        // Google-only (retest #31) all answer code_sent and send
+        // nothing — the email-first check already points a Google
+        // owner at the Google button.
+        if (user && user.loginMethod === "email" && user.emailVerified === 1) {
           try {
             await issueEmailCodeRateLimited(db, ctx, email, "reset");
           } catch {
@@ -11469,21 +13211,14 @@ export const Actions = {
     async handler(ctx, args): Promise<{ ok: true }> {
       const email = normalizeEmail(args.email);
       if (!email) throw new Error("Enter a valid email address.");
-      if (args.newPassword.length < 8)
-        throw new Error("New password must be at least 8 characters.");
+      assertStrongPassword(args.newPassword, [email.split("@")[0] ?? ""]);
       const db = ctx.db<typeof schema>();
       checkCodeGuessRate(ctx, email, "reset");
       const check = (await checkEmailCode(db, email, "reset", args.code)).status;
-      if (check === "not_found")
-        throw new Error("No reset code was sent to this email — request a new one.");
-      if (check === "expired")
-        throw new Error("That code has expired — request a new one.");
-      if (check === "wrong")
+      if (check !== "ok")
         throw new Error(
-          "Wrong code — check the code in your email and try again.",
+          "Wrong or expired code — check the code in your email, or request a new one.",
         );
-      if (check === "too_many")
-        throw new Error("Too many wrong attempts — request a new code.");
       const rows = await db
         .select()
         .from(schema.users)
@@ -11519,7 +13254,6 @@ export const Actions = {
     response: z.object({
       status: z.enum([
         "code_sent",
-        "not_pending",
         "email_unavailable",
         "signups_closed",
       ]),
@@ -11528,7 +13262,7 @@ export const Actions = {
       ctx,
       args,
     ): Promise<{
-      status: "code_sent" | "not_pending" | "email_unavailable" | "signups_closed";
+      status: "code_sent" | "email_unavailable" | "signups_closed";
     }> {
       const email = normalizeEmail(args.email);
       if (!email) throw new Error("Enter a valid email address.");
@@ -11545,8 +13279,10 @@ export const Actions = {
         .where(eq(schema.users.email, email))
         .limit(1);
       const user = rows[0];
+      // Retest #31: unknown / Google / already-verified answer
+      // exactly like a resent code and send nothing.
       if (!user || user.loginMethod !== "email" || user.emailVerified === 1)
-        return { status: "not_pending" };
+        return { status: "code_sent" };
       // Emergency signup switch (owner fix #41): no fresh signup
       // code while signups are OFF.
       if (!signupsEnabledFrom(await getSettings(db)))
@@ -11573,7 +13309,21 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const user = await requireUser(ctx, args.token);
+      // Retest #71: hourly retention housekeeping rides the
+      // dashboard load (best-effort, never blocks the response
+      // beyond its own gate check).
+      await pruneRetention(db);
+      // Retest #22: sessions can live indefinitely, so a missing
+      // country also re-checks here (country-only, cached) instead
+      // of waiting for a sign-in that may never come. Valid locked
+      // countries cost no lookup and never change.
+      const user = await maybeLockMissingCountry(
+        db,
+        ctx,
+        await requireUser(ctx, args.token),
+        undefined,
+        { vpnCheck: false },
+      );
       const unread = await db
         .select()
         .from(schema.messages)
@@ -11731,6 +13481,25 @@ export const Actions = {
         if (Number(ipRows[0]?.n ?? 0) >= CLICK_ADS_PER_IP_PER_DAY)
           return unavailable;
       }
+      // Global daily ceiling (#56): total credited Click Ads
+      // across every account/IP in the rolling 24h. 0 in Admin
+      // turns the ceiling off explicitly.
+      const globalCap = clickAdsGlobalDailyCap(settings);
+      if (globalCap > 0) {
+        const gRows = await db
+          .select({ n: sql<number>`count(*)` })
+          .from(schema.clickAdClicks)
+          .where(
+            and(
+              eq(schema.clickAdClicks.status, "credited"),
+              gte(
+                schema.clickAdClicks.creditedAt,
+                new Date(Date.now() - CLICK_ADS_WINDOW_MS),
+              ),
+            ),
+          );
+        if (Number(gRows[0]?.n ?? 0) >= globalCap) return unavailable;
+      }
       // One pending session per user (#41, includes the #30
       // expiry sweep): minting a fresh session ends every older
       // pending one. Before, a script could mint many sessions,
@@ -11859,10 +13628,19 @@ export const Actions = {
         args.stayedAwayMs ?? 0,
         sessionAgeMs + 5000,
       );
+      const completeIp = clickAdsIpFromCtx(ctx, user.id);
+      const ipMismatch =
+        !session.ip.startsWith("user:") &&
+        !completeIp.startsWith("user:") &&
+        session.ip !== completeIp;
       if (
         sessionAgeMs > CLICK_ADS_SESSION_TTL_MS ||
         sessionAgeMs < CLICK_ADS_MIN_SECONDS * 1000 ||
-        stayedAwayMs < CLICK_ADS_MIN_SECONDS * 1000
+        stayedAwayMs < CLICK_ADS_MIN_SECONDS * 1000 ||
+        // #56: away claim must cover the session age (60s slack
+        // for tap-to-pop and return-to-complete delays).
+        stayedAwayMs < sessionAgeMs - CLICK_ADS_AWAY_SLACK_MS ||
+        ipMismatch
       ) {
         await db
           .update(schema.clickAdClicks)
@@ -11893,6 +13671,7 @@ export const Actions = {
       // usage check let every concurrent completion see the
       // same free slot and all credit.)
       const windowStartMs = Date.now() - CLICK_ADS_WINDOW_MS;
+      const globalCap = clickAdsGlobalDailyCap(await getSettings(db));
       const flipped = await db
         .update(schema.clickAdClicks)
         .set({ status: "credited", creditedAt: new Date() })
@@ -11908,6 +13687,12 @@ export const Actions = {
             // per-account fallback bucket (no real IP) is exempt
             // — it is already bounded by the account cap.
             sql`(${session.ip} like 'user:%' or (select count(*) from ${schema.clickAdClicks} where ${schema.clickAdClicks.ip} = ${session.ip} and ${schema.clickAdClicks.status} = 'credited' and ${schema.clickAdClicks.creditedAt} >= ${windowStartMs}) < ${CLICK_ADS_PER_IP_PER_DAY})`,
+            // #56 spacing: no credited click for this account in
+            // the last 12 seconds (a real cycle is tap + 10s on
+            // the ad + return, so this never bites a real user).
+            sql`(select count(*) from ${schema.clickAdClicks} where ${schema.clickAdClicks.userId} = ${user.id} and ${schema.clickAdClicks.status} = 'credited' and ${schema.clickAdClicks.creditedAt} >= ${Date.now() - CLICK_ADS_MIN_GAP_MS}) = 0`,
+            // #56 global ceiling inside the flip (race-safe).
+            sql`(${globalCap} = 0 or (select count(*) from ${schema.clickAdClicks} where ${schema.clickAdClicks.status} = 'credited' and ${schema.clickAdClicks.creditedAt} >= ${windowStartMs}) < ${globalCap})`,
           ),
         )
         .returning({ id: schema.clickAdClicks.id });
@@ -12114,7 +13899,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       const settings = await getSettings(db);
-      const sharePct = settingInt(settings, "user_share_pct") || 70;
+      const sharePct = userSharePctFrom(settings);
       const device: "android" | "iphone" =
         args.device === "iphone" ? "iphone" : "android";
       const rows = await db
@@ -12190,7 +13975,7 @@ export const Actions = {
         partnerKeyOf(r.provider, r.title).includes("gemiad"),
       );
       const gemiadPlacementId =
-        gemiadWall?.url.match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
+        decryptSecretOrEmpty(gemiadWall?.url ?? "").match(/gemiwall\.com\/([A-Za-z0-9]+)/)?.[1] ?? "";
       // PubScale's App ID is the app_id query param of its wall URL in
       // Admin → Content (wow.pubscale.com?app_id=…). It is public,
       // never a secret.
@@ -12198,9 +13983,9 @@ export const Actions = {
         partnerKeyOf(r.provider, r.title).includes("pubscale"),
       );
       const pubscaleAppId =
-        pubscaleWall?.url.match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
+        decryptSecretOrEmpty(pubscaleWall?.url ?? "").match(/[?&]app_id=([0-9]+)/)?.[1] ?? "";
       const feedCtx: PartnerFeedCtx = {
-        sharePct: settingInt(settings, "user_share_pct") || 70,
+        sharePct: userSharePctFrom(settings),
         theoremReachSecret: settings["theoremreach_secret"] ?? "",
         gemiadApiKey: settings["gemiad_secret_key"] ?? "",
         gemiadPlacementId,
@@ -12792,6 +14577,12 @@ export const Actions = {
       // cap on the total reachable through paging. Old entries are
       // never deleted — this is display-only.
       offset: z.number().int().nonnegative().default(0),
+      // Retest #62: keyset cursor — OFFSET re-scans every skipped
+      // row, so page 1000 of a lifetime history walked 100k rows.
+      // The client now sends the last entry it saw; offset stays
+      // accepted for older clients.
+      cursorCreatedAt: z.string().max(40).optional(),
+      cursorId: z.number().int().positive().optional(),
     }),
     response: z.object({
       entries: z.array(
@@ -12839,6 +14630,11 @@ export const Actions = {
             sql`(${schema.transactions.kind} <> 'admin_adjust' OR lower(${schema.transactions.note}) LIKE '%chargeback%')`,
             // #35: internal Click Ads cent rows never show in History.
             ne(schema.transactions.kind, "click_ads"),
+            ...(args.cursorCreatedAt && args.cursorId
+              ? [
+                  sql`(${schema.transactions.createdAt} < ${Date.parse(args.cursorCreatedAt)} OR (${schema.transactions.createdAt} = ${Date.parse(args.cursorCreatedAt)} AND ${schema.transactions.id} < ${args.cursorId}))`,
+                ]
+              : []),
           ),
         )
         // Order by time, not by id: rows can be backdated (seeded,
@@ -12849,7 +14645,7 @@ export const Actions = {
         // twice (fixed 2026-12-08). id is only the tiebreak.
         .orderBy(desc(schema.transactions.createdAt), desc(schema.transactions.id))
         .limit(args.limit)
-        .offset(args.offset);
+        .offset(args.cursorCreatedAt && args.cursorId ? 0 : args.offset);
       return {
         entries: rows.map((t) => ({
           id: t.id,
@@ -12865,13 +14661,21 @@ export const Actions = {
 
   getAffiliate: defineAction({
     description:
-      "The user's referral code, the withdrawal commission rates (first withdrawal % / lifetime withdrawal %), and the COMPLETE referral table: every user who signed up with this user's invite link (no limit, nothing hidden — old and new signups), each with their name, signup date, whether they have taken their first withdrawal yet, their own total earnings, and the total commission this user earned from that referral. Each referral also carries their live profile picture (pictureUrl, read from the users table so a changed photo shows) and a letterAvatar for email-signup users with no photo.",
-    request: z.object({ token: z.string().min(1).max(200) }),
+      "The user's referral code, the withdrawal commission rates (first withdrawal % / lifetime withdrawal %), and the referral table one bounded page at a time (newest first; totalReferrals is the full count and every referral is reachable by paging — nothing hidden), each with their name, signup date, whether they have taken their first withdrawal yet, their own total earnings, and the total commission this user earned from that referral. Each referral also carries their live profile picture (pictureUrl, read from the users table so a changed photo shows) and a letterAvatar for email-signup users with no photo.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      // Retest #61: bounded page; the client fetches more on
+      // Show more. Before, one unbounded payload (and one giant
+      // IN list) broke for the biggest inviters.
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().min(0).max(10_000_000).optional(),
+    }),
     response: z.object({
       referralCode: z.string(),
       firstWithdrawalPct: z.number(),
       lifetimePct: z.number(),
       totalCommissionCents: z.number(),
+      totalReferrals: z.number(),
       referrals: z.array(
         z.object({
           name: z.string(),
@@ -12888,8 +14692,15 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       const user = await requireUser(ctx, args.token);
-      // EVERY signup made with this user's invite link — no limit and
-      // no filtering: the inviter sees all of them.
+      // Every signup made with this user's invite link is
+      // reachable by paging (retest #61) — one bounded page per
+      // call, newest first, with the exact full count alongside.
+      const pageLimit = args.limit ?? 50;
+      const pageOffset = args.offset ?? 0;
+      const [refCount] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.users)
+        .where(eq(schema.users.referredById, user.id));
       const refs = await db
         .select({
           id: schema.users.id,
@@ -12902,15 +14713,16 @@ export const Actions = {
         })
         .from(schema.users)
         .where(eq(schema.users.referredById, user.id))
-        .orderBy(desc(schema.users.id));
+        .orderBy(desc(schema.users.id))
+        .limit(pageLimit)
+        .offset(pageOffset);
       // All withdrawal commission this user has ever received,
       // attributed per referral via refId (kind affiliate_earning —
       // the withdrawal-based commission rows).
       // #28: commission aggregated in SQL per referral — no
       // 10,000-transaction cap that dropped older commissions.
-      const commissionRows = await db
+      const [commissionAgg] = await db
         .select({
-          refId: schema.transactions.refId,
           total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
         })
         .from(schema.transactions)
@@ -12919,13 +14731,27 @@ export const Actions = {
             eq(schema.transactions.userId, user.id),
             eq(schema.transactions.kind, "affiliate_earning"),
           ),
-        )
-        .groupBy(schema.transactions.refId);
+        );
+      const commissionTotal = Number(commissionAgg?.total ?? 0);
       const perRef = new Map<number, number>();
-      let commissionTotal = 0;
-      for (const t of commissionRows) {
-        commissionTotal += Number(t.total);
-        if (t.refId != null) perRef.set(t.refId, Number(t.total));
+      const pageRefIds = refs.map((r) => r.id);
+      if (pageRefIds.length > 0) {
+        const commissionRows = await db
+          .select({
+            refId: schema.transactions.refId,
+            total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+          })
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.userId, user.id),
+              eq(schema.transactions.kind, "affiliate_earning"),
+              inArray(schema.transactions.refId, pageRefIds),
+            ),
+          )
+          .groupBy(schema.transactions.refId);
+        for (const t of commissionRows)
+          if (t.refId != null) perRef.set(t.refId, Number(t.total));
       }
       // First-withdrawal status per referral: has this invitee had ANY
       // approved withdrawal yet? (Old and new invitees alike.)
@@ -12955,6 +14781,7 @@ export const Actions = {
         firstWithdrawalPct: settingInt(settings, "affiliate_earning_pct"),
         lifetimePct: settingInt(settings, "affiliate_spending_pct"),
         totalCommissionCents: commissionTotal + manualAffiliate,
+        totalReferrals: Number(refCount?.n ?? 0),
         referrals: refs.map((r) => ({
           name: r.name,
           joinedAt: r.createdAt.toISOString(),
@@ -13075,8 +14902,10 @@ export const Actions = {
       // with one email — or emails on one IP — dodged the cap and
       // every message also emailed the owner inbox.
       const ip = clientIpFromCtx(ctx);
-      if (ip) checkSupportRate(`ip:${ip}`);
-      checkSupportRate(`email:${email}`);
+      checkSupportRates([
+        ...(ip ? [`ip:${ip}`] : []),
+        `email:${email}`,
+      ]);
       const db = ctx.db<typeof schema>();
       let userId: number | null = null;
       if (args.token) {
@@ -13098,6 +14927,7 @@ export const Actions = {
           readByAdmin: 0,
         })
         .returning({ id: schema.supportMessages.id });
+      await pruneReadSupportMessages(db);
       await notifyHelpByEmail({
         userName: args.countryName.trim(),
         userEmail: email,
@@ -14337,6 +16167,25 @@ export const Actions = {
       }
       if (signed.pathname !== "/theoremreach-callback")
         throw new Error("Invalid signed callback URL.");
+      // Retest #51 host check: the signed URL must be OUR callback
+      // host, not merely the right path on some other host. The HMAC
+      // covers the host, so this only matters if TheoremReach ever
+      // signs a callback-path URL for another publisher/site with a
+      // shared secret — that URL must not credit here. http is
+      // allowed only for the TLS-terminating-proxy variant below;
+      // credentials, fragments, a stray hash parameter, or a
+      // non-standard port are never part of a real callback.
+      const signedHost = signed.hostname.toLowerCase();
+      if (
+        !allowedSiteHosts().has(signedHost) ||
+        (signed.protocol !== "https:" && signed.protocol !== "http:") ||
+        signed.username ||
+        signed.password ||
+        signed.hash ||
+        signed.searchParams.has("hash") ||
+        (signed.port !== "" && signed.port !== "443" && signed.port !== "80")
+      )
+        throw new Error("Invalid signed callback URL.");
       const q = signed.searchParams;
       const signedParam = (name: string): string | undefined => {
         const all = q.getAll(name);
@@ -14373,7 +16222,13 @@ export const Actions = {
         const expectedHttps = httpsVariant
           ? await theoremReachSignature(secret, httpsVariant)
           : null;
-        if (args.hash !== expected && args.hash !== expectedHttps)
+        // Retest #51: timing-safe comparison, both variants always
+        // evaluated so response time does not reveal which matched.
+        const hashOk = timingSafeStringEqual(args.hash, expected);
+        const hashHttpsOk = expectedHttps
+          ? timingSafeStringEqual(args.hash, expectedHttps)
+          : false;
+        if (!hashOk && !hashHttpsOk)
           throw new Error("Invalid callback signature.");
       }
 
@@ -14515,6 +16370,19 @@ export const Actions = {
       // unknown_user/held row is claimed and credited now (#49).
       const existing = await existingPostback(db, txnKey);
       if (existing?.status === "credited" || existing?.status === "reversed") {
+        // Retest #51 replay guard: TheoremReach's protocol has no
+        // nonce/timestamp, so tx_id idempotency is the replay
+        // defence — an exact replay is a harmless duplicate. But a
+        // replay of the same tx_id carrying a DIFFERENT user or
+        // amount than the recorded credit is not a retry; refuse it
+        // instead of echoing the original credit.
+        const replayUser = await findUser();
+        if (
+          existing.status === "credited" &&
+          ((existing.userId != null && replayUser?.id !== existing.userId) ||
+            Math.abs(existing.payout - payout) > 0.005)
+        )
+          return { status: "mismatched_user" as const, creditedCents: 0, deductedCents: 0 };
         return {
           status: "duplicate" as const,
           creditedCents: existing.status === "credited" ? existing.creditedCents : 0,
@@ -14568,7 +16436,7 @@ export const Actions = {
       c1: z.string().trim().max(200).optional(),
     }),
     response: z.object({
-      status: z.enum(["credited", "duplicate", "unknown_user", "rejected"]),
+      status: z.enum(["credited", "duplicate", "unknown_user", "rejected", "held"]),
       creditedCents: z.number(),
     }),
     async handler(ctx, args) {
@@ -14582,11 +16450,17 @@ export const Actions = {
       // Enforced whenever a secret is set in Admin → Settings; with
       // no secret stored, callbacks are refused, never waved through.
       const secret = settings["pubscale_secret_key"] ?? "";
+      // Retest #52: strict plain-decimal value (parseFloat would
+      // accept "1000abc"/"1e6" shapes PubScale never sends).
+      if (!/^-?\d+(\.\d{1,4})?$/.test(args.value))
+        throw new Error("Invalid reward amount.");
       const payoutNumber = Number.parseFloat(args.value);
       if (!Number.isFinite(payoutNumber))
         throw new Error("Invalid reward amount.");
       if (!secret) throw new Error("PubScale callback secret is not set in Admin → Settings.");
       if (!args.signature) throw new Error("Missing callback signature.");
+      if (!/^[0-9a-f]{32}$/i.test(args.signature))
+        throw new Error("Invalid callback signature.");
       const expected = createHash("md5")
         .update(
           `${secret}.${args.user_id}.${Math.trunc(payoutNumber)}.${args.token}`,
@@ -14601,11 +16475,30 @@ export const Actions = {
       // test proves the unit: if PubScale ever sent dollars, this
       // divisor would under-credit 1000x. Do not call PubScale
       // earnings live until that test passes.
-      const payout = payoutNumber / 1000;
+      const payout = Math.trunc(payoutNumber) / 1000; // #52: only the SIGNED integer Coin credits; the unsigned fraction never does
       if (payout <= 0) {
         return { status: "rejected" as const, creditedCents: 0 };
       }
       const txnKey = `pubscale:${args.token}`;
+      // Retest #52 ceiling: no single PubScale payout auto-credits
+      // above $500 (500,000 Coin) — held for Admin manual credit,
+      // same ceiling as TheoremReach/GemiAd. Money is never lost.
+      if (payout > 500) {
+        let ceilRows = await db.select().from(schema.users)
+          .where(eq(schema.users.offerToken, args.user_id)).limit(1);
+        if (!ceilRows[0])
+          ceilRows = await db.select().from(schema.users)
+            .where(eq(schema.users.userCode, args.user_id)).limit(1);
+        const ceilRow = await recordPostbackAttempt(db, {
+          txnKey, network: "PubScale", userId: ceilRows[0]?.id ?? null,
+          payout, status: "held",
+          rawJson: JSON.stringify({ network: "PubScale", user_id: args.user_id, value: args.value, token: args.token, held_ceiling: true }),
+        });
+        ctx.invalidateQueries();
+        if (ceilRow?.status === "credited" || ceilRow?.status === "reversed")
+          return { status: "duplicate" as const, creditedCents: ceilRow.status === "credited" ? ceilRow.creditedCents : 0 };
+        return { status: "held" as const, creditedCents: 0 };
+      }
       // Emergency switch OFF: hold, never credit. The held row is
       // retryable (#49): wall back ON + PubScale retry = credit.
       if (await offerwallSwitchedOff(db, ["pubscale"])) {
@@ -14690,7 +16583,7 @@ export const Actions = {
 
   pubscaleChargeback: defineAction({
     description:
-      "PubScale chargeback/reversal callback: verifies the same MD5 signature as the reward callback with the S2S secret key (Admin → Settings), then deducts ONLY what the matching reward callback previously credited for that PubScale token — the credited user-share cents, never the full payout, never more than the user's current balance, never below $0.00. Idempotent per token; unknown tokens, unknown users and bad signatures deduct nothing. The reversal is a negative admin_adjust transaction whose note contains 'chargeback', so it shows in the user's History and counts in the existing chargeback rate. This is the ONLY place a PubScale callback ever deducts — /pubscale-callback credits and never debits.",
+      "PubScale chargeback/reversal callback: verifies the same MD5 signature as the reward callback with the S2S secret key (Admin → Settings), then deducts ONLY what the matching reward callback previously credited for that PubScale token — the credited user-share cents, never the full payout, in full even if already withdrawn (balance goes negative as shortfall debt), plus ancillary commission/reward clawback. Idempotent per token; unknown tokens, unknown users and bad signatures deduct nothing. The reversal is a negative admin_adjust transaction whose note contains 'chargeback', so it shows in the user's History and counts in the existing chargeback rate. This is the ONLY place a PubScale callback ever deducts — /pubscale-callback credits and never debits.",
     request: z.object({
       // Same four parameters as the reward callback, same signed
       // string: the chargeback doc sends user_id/value/token/
@@ -14722,11 +16615,15 @@ export const Actions = {
       // missing — a chargeback that cannot be verified deducts
       // nothing, exactly like an unverified reward never credits.
       const secret = settings["pubscale_secret_key"] ?? "";
+      if (!/^-?\d+(\.\d{1,4})?$/.test(args.value))
+        throw new Error("Invalid chargeback amount.");
       const payoutNumber = Number.parseFloat(args.value);
       if (!Number.isFinite(payoutNumber))
         throw new Error("Invalid chargeback amount.");
       if (!secret) throw new Error("PubScale callback secret is not set in Admin → Settings.");
       if (!args.signature) throw new Error("Missing callback signature.");
+      if (!/^[0-9a-f]{32}$/i.test(args.signature))
+        throw new Error("Invalid callback signature.");
       const expected = createHash("md5")
         .update(
           `${secret}.${args.user_id}.${Math.trunc(payoutNumber)}.${args.token}`,
@@ -14740,7 +16637,7 @@ export const Actions = {
       // does NOT come from this value: it comes from the original
       // credit stored for this token, so a chargeback can never take
       // more than the user was actually credited.
-      const payout = payoutNumber / 1000;
+      const payout = Math.trunc(payoutNumber) / 1000; // #52: only the SIGNED integer Coin credits; the unsigned fraction never does
       if (payout <= 0) {
         return { status: "rejected" as const, deductedCents: 0 };
       }
@@ -14869,12 +16766,21 @@ export const Actions = {
           "GemiAd callback secret is not set in Admin → Settings.",
         );
       if (!args.hash) throw new Error("Missing callback signature.");
+      // Retest #50: a real GemiAd hash is exactly 64 hex chars;
+      // anything else is not their signature format at all.
+      if (!/^[0-9a-f]{64}$/i.test(args.hash))
+        throw new Error("Invalid callback signature.");
       const expected = createHash("sha256")
         .update(`${args.userId}${args.offerId}${args.txid}${secret}`)
         .digest("hex");
       if (!secretsEqual(args.hash.toLowerCase(), expected))
         throw new Error("Invalid callback signature.");
 
+      // Retest #50: payout is unsigned, so parse it strictly —
+      // parseFloat would accept "10abc" and "1e3" (=1000) shapes
+      // GemiAd never sends. Plain decimal only.
+      if (!/^-?\d+(\.\d{1,4})?$/.test(args.payout))
+        throw new Error("Invalid payout amount.");
       const payoutNumber = Number.parseFloat(args.payout);
       if (!Number.isFinite(payoutNumber))
         throw new Error("Invalid payout amount.");
@@ -15004,7 +16910,7 @@ export const Actions = {
         } catch { /* fall back to the stored payout */ }
         if (
           Math.abs(Math.abs(payoutNumber) - claimedOriginal) >
-          Math.max(0.02, claimedOriginal * 0.01)
+          Math.max(0.01, claimedOriginal * 0.001)
         ) {
           await flagGemiadOriginal("reversal_refused_amount_mismatch");
           return {
@@ -15074,15 +16980,14 @@ export const Actions = {
       }
 
       // Only a credit status credits (#52): GemiAd documents
-      // "completed" (empty = bare test send); common synonyms are
-      // accepted so a wording change at GemiAd cannot silently
-      // stop crediting. Status is unsigned, so any OTHER value —
-      // pending, cancelled, invented — is held for Admin instead
-      // of crediting on an altered field. Held is retryable.
-      if (
-        !["", "completed", "complete", "approved", "success",
-          "successful", "credited", "1", "true"].includes(gemiadStatus)
-      ) {
+      // exactly "completed" / "rejected". Retest #50 removed the
+      // empty/synonym allowances — status is unsigned, so any
+      // other value (empty, pending, cancelled, invented) is held
+      // for Admin instead of crediting on an altered field. Held
+      // is retryable: a real "completed" retry credits, and a
+      // wording change at GemiAd delays money to manual credit,
+      // never loses it.
+      if (gemiadStatus !== "completed") {
         let heldRows = await db.select().from(schema.users)
           .where(eq(schema.users.offerToken, args.userId)).limit(1);
         if (!heldRows[0])
@@ -15229,13 +17134,24 @@ export const Actions = {
         args.eventId,
       );
       const eventMismatch = listedPayout === -1;
+      // Retest #50 strict listed cap: credit basis never exceeds
+      // GemiAd's own listed payout — the old +5% + 1c headroom is
+      // gone. A claim above listed + 5% + 1c (tampered payout, or
+      // a rate jump the 5-minute list cache has not caught) is
+      // HELD retryable instead of capped-credited: GemiAd's retry
+      // after the list refresh credits the real amount, or Admin
+      // credits manually. Within tolerance the basis is the
+      // listed amount exactly.
       const ceiling =
         listedPayout != null && listedPayout > 0
-          ? listedPayout * 1.05 + 0.01
+          ? listedPayout
           : GEMIAD_UNVERIFIED_CEILING_USD;
       const heldForAdmin =
         eventMismatch ||
-        (listedPayout == null && payoutNumber > ceiling);
+        (listedPayout == null && payoutNumber > ceiling) ||
+        (listedPayout != null &&
+          listedPayout > 0 &&
+          payoutNumber > listedPayout * 1.05 + 0.01);
       const effectivePayout = heldForAdmin
         ? payoutNumber
         : Math.min(payoutNumber, ceiling);
@@ -15360,9 +17276,17 @@ export const Actions = {
         .from(schema.partnerCallbacks)
         .where(eq(schema.partnerCallbacks.key, key))
         .limit(1);
-      const config = rows[0];
-      if (!config || config.active !== 1)
+      const storedConfig = rows[0];
+      if (!storedConfig || storedConfig.active !== 1)
         throw new Error("Unknown partner callback.");
+      // Retest #48: secret/salt encrypted at rest; a decrypt
+      // failure (env key missing/changed) refuses the callback
+      // with a clear error instead of crediting unverified.
+      const config = {
+        ...storedConfig,
+        secret: decryptSecretValue(storedConfig.secret),
+        linkHashSalt: decryptSecretValue(storedConfig.linkHashSalt),
+      };
 
       // Fresh audit #50: bound the raw parameter set before any of
       // it is signed over, stored, or logged. A real partner sends
@@ -15413,9 +17337,9 @@ export const Actions = {
           throw new Error(
             "This partner's plain secret is too short — set a secret of at least 16 characters (or an HMAC signature) in Admin → Partner Callbacks.",
           );
-        if (config.authMethod !== "secret" && config.secret.length < 8)
+        if (config.authMethod !== "secret" && config.secret.length < 16)
           throw new Error(
-            "This partner's callback secret is too short — check Admin → Partner Callbacks.",
+            "This partner's callback secret is too short (16+ characters) — check Admin → Partner Callbacks.",
           );
         const given = (params[config.secretParam] ?? "").trim();
         if (!given) throw new Error("Missing callback signature.");
@@ -15672,8 +17596,24 @@ export const Actions = {
         config.name,
         config.key,
       ]);
-      const secretCeilingHeld =
-        config.authMethod === "secret" && payout > 500;
+      // Retest #53 ceilings: plain secret is replayable if captured,
+      // so auto-credit caps at $50/tx and $100/rolling-day per
+      // partner; HMAC (secret never travels) caps at $500/tx.
+      // Above any cap: held for Admin, never lost, never auto-paid.
+      let secretCeilingHeld =
+        config.authMethod === "secret" ? payout > 50 : payout > 500;
+      if (!secretCeilingHeld && config.authMethod === "secret") {
+        const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const sums = await db
+          .select({ total: sql<number>`COALESCE(SUM(${schema.postbacks.payout}), 0)` })
+          .from(schema.postbacks)
+          .where(and(
+            eq(schema.postbacks.network, config.name),
+            eq(schema.postbacks.status, "credited"),
+            gte(schema.postbacks.createdAt, dayAgo),
+          ));
+        if ((sums[0]?.total ?? 0) + payout > 100) secretCeilingHeld = true;
+      }
       if (switchedOff || secretCeilingHeld) {
         await recordPostbackAttempt(db, {
           txnKey, network: config.name, userId: user?.id ?? null,
@@ -15732,10 +17672,13 @@ export const Actions = {
       password: z.string().min(1).max(200),
       securityAnswer: z.string().max(200).optional(),
       recoveryCode: z.string().max(60).optional(),
+      totpCode: z.string().max(20).optional(),
+      totpRecoveryCode: z.string().max(60).optional(),
     }),
     response: z.object({
       token: z.string().nullable(),
       securityQuestion: z.string().nullable(),
+      totpRequired: z.boolean(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -15775,6 +17718,7 @@ export const Actions = {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value
             WHERE settings.value = ${snap.passwordStored}
           RETURNING key`)) as unknown[];
+        invalidateSettingsCache();
         if (migrated.length !== 1)
           throw new Error("Wrong username or password.");
         snap.passwordStored = migratedHash;
@@ -15786,7 +17730,7 @@ export const Actions = {
         const answer = normalizeSecurityAnswer(args.securityAnswer ?? "");
         const recovery = normalizeRecoveryCode(args.recoveryCode ?? "");
         if (!answer && !recovery)
-          return { token: null, securityQuestion: question };
+          return { token: null, securityQuestion: question, totpRequired: false };
         if (recovery) {
           const recoveryOk = await verifyPassword(
             recovery,
@@ -15795,6 +17739,28 @@ export const Actions = {
           if (!recoveryOk) {
             recordLoginFailure(lockKey, loginIp);
             throw new Error("Wrong recovery code.");
+          }
+          const totpSecretQ = adminTotpSecret(settings);
+          if (totpSecretQ) {
+            const stepQ = verifyTotp(totpSecretQ, args.totpCode ?? "");
+            const recIdxQ = stepQ < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
+            if (stepQ < 0 && recIdxQ < 0) {
+              if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
+                return { token: null, securityQuestion: null, totpRequired: true };
+              recordLoginFailure(lockKey, loginIp);
+              throw new Error("Wrong authenticator code.");
+            }
+            if (stepQ >= 0 && !(await claimTotpStep(db, settings, stepQ))) {
+              recordLoginFailure(lockKey, loginIp);
+              throw new Error("Wrong authenticator code.");
+            }
+            if (recIdxQ >= 0 && !(await claimTotpRecovery(db, settings, recIdxQ))) {
+              recordLoginFailure(lockKey, loginIp);
+              throw new Error("Wrong authenticator code.");
+            }
+            // Recovery claim changed the snapshot guard value.
+            const freshQ = await getSettings(db);
+            snap.totpRecovery = freshQ["admin_totp_recovery"] ?? "";
           }
           // One-time code, claimed atomically (#44): clearing the
           // question/answer/recovery AND issuing the session is one
@@ -15823,6 +17789,7 @@ export const Actions = {
           ] as never);
           // The token is fresh and unique, so its row existing is
           // exactly "this claim won".
+          invalidateSettingsCache();
           const issued = await db
             .select({ token: schema.sessions.token })
             .from(schema.sessions)
@@ -15834,7 +17801,8 @@ export const Actions = {
             // it does not count toward the lockout.
             throw new Error("Wrong recovery code.");
           clearLoginFailures(lockKey, loginIp);
-          return { token, securityQuestion: null };
+          await markAdminStepUp(db, token);
+          return { token, securityQuestion: null, totpRequired: false };
         }
         const answerOk = await verifyPassword(
           answer,
@@ -15845,6 +17813,27 @@ export const Actions = {
           throw new Error("Wrong answer to the security question.");
         }
       }
+      const totpSecret = adminTotpSecret(settings);
+      if (totpSecret) {
+        const step = verifyTotp(totpSecret, args.totpCode ?? "");
+        const recIdx = step < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
+        if (step < 0 && recIdx < 0) {
+          if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
+            return { token: null, securityQuestion: null, totpRequired: true };
+          recordLoginFailure(lockKey, loginIp);
+          throw new Error("Wrong authenticator code.");
+        }
+        if (step >= 0 && !(await claimTotpStep(db, settings, step))) {
+          recordLoginFailure(lockKey, loginIp);
+          throw new Error("Wrong authenticator code.");
+        }
+        if (recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) {
+          recordLoginFailure(lockKey, loginIp);
+          throw new Error("Wrong authenticator code.");
+        }
+        const freshT = await getSettings(db);
+        snap.totpRecovery = freshT["admin_totp_recovery"] ?? "";
+      }
       const token = newToken("adm");
       if (!(await insertAdminSessionIfCurrent(db, token, snap))) {
         // Credentials changed while verifying. If a security
@@ -15853,7 +17842,7 @@ export const Actions = {
         const fresh = await getSettings(db);
         const freshQuestion = adminSecurityQuestionFrom(fresh);
         if (!question && freshQuestion)
-          return { token: null, securityQuestion: freshQuestion };
+          return { token: null, securityQuestion: freshQuestion, totpRequired: false };
         throw new Error(
           question
             ? "Wrong answer to the security question."
@@ -15861,7 +17850,8 @@ export const Actions = {
         );
       }
       clearLoginFailures(lockKey, loginIp);
-      return { token, securityQuestion: null };
+      await markAdminStepUp(db, token);
+      return { token, securityQuestion: null, totpRequired: false };
     },
   }),
 
@@ -15877,6 +17867,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), recoveryCode: z.string() }),
     async handler(ctx, args): Promise<{ ok: true; recoveryCode: string }> {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       const { ok } = await verifyAdminCredentials(
@@ -15931,6 +17922,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       const { ok } = await verifyAdminCredentials(
@@ -15952,6 +17944,117 @@ export const Actions = {
       ]);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+
+  adminBeginTotpSetup: defineAction({
+    description: "Starts optional Admin TOTP 2FA setup (#78): re-asks current password, returns a fresh secret + otpauth URI to add to an authenticator app. Not active until adminConfirmTotpSetup.",
+    request: z.object({ adminToken: z.string().min(1).max(200), currentPassword: z.string().min(1).max(200) }),
+    response: z.object({ secret: z.string(), otpauthUri: z.string() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const { ok } = await verifyAdminCredentials(settings, settings["admin_username"] ?? "", args.currentPassword);
+      if (!ok) throw new Error("Current admin password is wrong.");
+      if (adminTotpSecret(settings)) throw new Error("Two-factor authentication is already on. Turn it off first to set up a new app.");
+      const secret = base32Encode(randomBytes(20));
+      await saveSetting(db, "admin_totp_pending_secret", secret);
+      const label = encodeURIComponent(`TapOne:${settings["admin_username"] ?? "admin"}`);
+      return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=TapOne&digits=6&period=30` };
+    },
+  }),
+
+  adminConfirmTotpSetup: defineAction({
+    description: "Confirms Admin TOTP setup with a code from the app, enables 2FA, returns 8 one-time recovery codes shown once, signs out other Admin sessions.",
+    request: z.object({ adminToken: z.string().min(1).max(200), code: z.string().min(6).max(20) }),
+    response: z.object({ ok: z.literal(true), recoveryCodes: z.array(z.string()) }),
+    async handler(ctx, args): Promise<{ ok: true; recoveryCodes: string[] }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const pending = (settings["admin_totp_pending_secret"] ?? "").trim();
+      if (!pending) throw new Error("Start the setup first, then enter the code from your app.");
+      const step = verifyTotp(pending, args.code);
+      if (step < 0) throw new Error("Wrong authenticator code. Check the app and try again.");
+      const { codes, hashes } = await makeTotpRecoveryCodes();
+      await saveSettingsAtomic(db, [
+        ["admin_totp_secret", pending],
+        ["admin_totp_secret_hash", createHash("sha256").update(pending).digest("hex")],
+        ["admin_totp_pending_secret", ""],
+        ["admin_totp_recovery", JSON.stringify(hashes)],
+        ["admin_totp_last_step", String(step)],
+      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), ne(schema.sessions.token, args.adminToken)))]);
+      await markAdminStepUp(db, args.adminToken);
+      ctx.invalidateQueries();
+      return { ok: true, recoveryCodes: codes };
+    },
+  }),
+
+  adminDisableTotp: defineAction({
+    description: "Turns Admin TOTP 2FA off: current password plus a current authenticator or recovery code required. Other Admin sessions signed out.",
+    request: z.object({ adminToken: z.string().min(1).max(200), currentPassword: z.string().min(1).max(200), code: z.string().min(6).max(60) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const { ok } = await verifyAdminCredentials(settings, settings["admin_username"] ?? "", args.currentPassword);
+      if (!ok) throw new Error("Current admin password is wrong.");
+      const secret = adminTotpSecret(settings);
+      if (!secret) throw new Error("Two-factor authentication is already off.");
+      const step = verifyTotp(secret, args.code);
+      const recIdx = step < 0 ? await matchTotpRecovery(settings, args.code) : -1;
+      if (step < 0 && recIdx < 0) throw new Error("Wrong authenticator code.");
+      await saveSettingsAtomic(db, [
+        ["admin_totp_secret", ""], ["admin_totp_secret_hash", ""],
+        ["admin_totp_pending_secret", ""], ["admin_totp_recovery", ""],
+        ["admin_totp_last_step", "0"],
+      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), ne(schema.sessions.token, args.adminToken)))]);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminRegenerateTotpRecovery: defineAction({
+    description: "Replaces Admin 2FA recovery codes (password + authenticator code required); old codes stop working, new 8 shown once.",
+    request: z.object({ adminToken: z.string().min(1).max(200), currentPassword: z.string().min(1).max(200), code: z.string().min(6).max(20) }),
+    response: z.object({ ok: z.literal(true), recoveryCodes: z.array(z.string()) }),
+    async handler(ctx, args): Promise<{ ok: true; recoveryCodes: string[] }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const { ok } = await verifyAdminCredentials(settings, settings["admin_username"] ?? "", args.currentPassword);
+      if (!ok) throw new Error("Current admin password is wrong.");
+      const secret = adminTotpSecret(settings);
+      if (!secret) throw new Error("Two-factor authentication is off.");
+      const step = verifyTotp(secret, args.code);
+      if (step < 0 || !(await claimTotpStep(db, settings, step))) throw new Error("Wrong authenticator code.");
+      const { codes, hashes } = await makeTotpRecoveryCodes();
+      await saveSetting(db, "admin_totp_recovery", JSON.stringify(hashes));
+      await markAdminStepUp(db, args.adminToken);
+      return { ok: true, recoveryCodes: codes };
+    },
+  }),
+
+  adminStepUpVerify: defineAction({
+    description: "Step-up (#78): fresh authenticator/recovery code unlocks sensitive Admin actions for 10 minutes.",
+    request: z.object({ adminToken: z.string().min(1).max(200), code: z.string().min(6).max(60) }),
+    response: z.object({ ok: z.literal(true), unlockMinutes: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; unlockMinutes: number }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
+      const secret = adminTotpSecret(settings);
+      if (!secret) throw new Error("Two-factor authentication is off.");
+      const step = verifyTotp(secret, args.code);
+      const recIdx = step < 0 ? await matchTotpRecovery(settings, args.code) : -1;
+      if (step < 0 && recIdx < 0) throw new Error("Wrong authenticator code.");
+      if (step >= 0 && !(await claimTotpStep(db, settings, step))) throw new Error("Wrong authenticator code.");
+      if (recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) throw new Error("Wrong authenticator code.");
+      await markAdminStepUp(db, args.adminToken);
+      return { ok: true, unlockMinutes: ADMIN_STEP_UP_MS / 60000 };
     },
   }),
 
@@ -15988,6 +18091,8 @@ export const Actions = {
         // only to a signed-in Admin — "" means the second step is
         // off. The answer hash never leaves the server.
         adminSecurityQuestion: z.string(),
+        adminTotpEnabled: z.boolean(),
+        adminTotpRecoveryLeft: z.number(),
         minWithdrawCents: z.number(),
         userSharePct: z.number(),
         // Click Ads (owner order 2026-12-12): gross value of one
@@ -16162,8 +18267,10 @@ export const Actions = {
           googleClientId: settings["google_client_id"] ?? "",
           adminUsername: settings["admin_username"] ?? "",
           adminSecurityQuestion: adminSecurityQuestionFrom(settings),
+          adminTotpEnabled: adminTotpSecret(settings) !== "",
+          adminTotpRecoveryLeft: totpRecoveryHashes(settings).length,
           minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
-          userSharePct: settingInt(settings, "user_share_pct"),
+          userSharePct: userSharePctFrom(settings),
           clickAdsGrossMillicents: clickAdsGrossMillicentsFrom(settings),
           affiliateEarningPct: settingInt(settings, "affiliate_earning_pct"),
           affiliateSpendingPct: settingInt(settings, "affiliate_spending_pct"),
@@ -16225,6 +18332,14 @@ export const Actions = {
         clicksCompleted: z.number(),
         earnedMillicents: z.number(),
         paidCents: z.number(),
+        grossMillicents: z.number(),
+      }),
+      reconcile: z.object({
+        perClickGrossMillicents: z.number(),
+        globalDailyCap: z.number(),
+        networkRevenueMillicents: z.number(),
+        networkClicks: z.number(),
+        reconciledAtMs: z.number(),
       }),
       rows: z.array(
         z.object({
@@ -16250,6 +18365,7 @@ export const Actions = {
           users: sql<number>`count(distinct ${schema.clickAdClicks.userId})`,
           clicksCompleted: sql<number>`count(*)`,
           earnedMillicents: sql<number>`coalesce(sum(${schema.clickAdClicks.userMillicents}), 0)`,
+          grossMillicents: sql<number>`coalesce(sum(${schema.clickAdClicks.grossMillicents}), 0)`,
         })
         .from(schema.clickAdClicks)
         .where(eq(schema.clickAdClicks.status, "credited"));
@@ -16292,7 +18408,18 @@ export const Actions = {
           clicksCompleted: Number(totAgg?.clicksCompleted ?? 0),
           earnedMillicents: Number(totAgg?.earnedMillicents ?? 0),
           paidCents: Number(paidAgg?.paidCents ?? 0),
+          grossMillicents: Number(totAgg?.grossMillicents ?? 0),
         },
+        reconcile: await (async () => {
+          const st = await getSettings(db);
+          return {
+            perClickGrossMillicents: clickAdsGrossMillicentsFrom(st),
+            globalDailyCap: clickAdsGlobalDailyCap(st),
+            networkRevenueMillicents: settingInt(st, "click_ads_network_revenue_millicents"),
+            networkClicks: settingInt(st, "click_ads_network_clicks"),
+            reconciledAtMs: settingInt(st, "click_ads_reconciled_at_ms"),
+          };
+        })(),
         rows,
         verifyCode: (await getSettings(db))["click_ads_verify_code"] ?? "",
         adCode: (await getSettings(db))["click_ads_ad_code"] ?? "",
@@ -16313,6 +18440,26 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await saveSetting(db, "click_ads_verify_code", args.verifyCode.trim());
       await saveSetting(db, "click_ads_ad_code", args.adCode.trim());
+      return { ok: true };
+    },
+  }),
+
+  adminSaveClickAdsReconcile: defineAction({
+    description: "Admin Click Ads reconcile (#57): record the ad network panel's actual revenue + clicks and the global daily Click Ads ceiling, so assumed gross vs real network money can be compared in Admin. Gross per click itself stays in Settings -> Money.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      networkRevenueMillicents: z.number().int().min(0).max(100_000_000_000),
+      networkClicks: z.number().int().min(0).max(1_000_000_000),
+      globalDailyCap: z.number().int().min(0).max(10_000_000),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await saveSetting(db, "click_ads_network_revenue_millicents", String(args.networkRevenueMillicents));
+      await saveSetting(db, "click_ads_network_clicks", String(args.networkClicks));
+      await saveSetting(db, "click_ads_global_daily_cap", String(args.globalDailyCap));
+      await saveSetting(db, "click_ads_reconciled_at_ms", String(Date.now()));
       return { ok: true };
     },
   }),
@@ -16930,12 +19077,17 @@ export const Actions = {
         .where(eq(schema.users.id, args.userId))
         .limit(1);
       if (!rows[0]) throw new Error("User not found.");
+      // Retest #22: only a real country code can lock — "XX" and
+      // friends are refused instead of stored as the account's
+      // country forever.
+      const validCode = validCountryCode(code);
+      if (!validCode) throw new Error("Enter a real country code.");
       await db
         .update(schema.users)
         .set({
-          countryCode: code,
+          countryCode: validCode,
           countryName: args.countryName,
-          flagEmoji: flagFromCountryCode(code),
+          flagEmoji: flagFromCountryCode(validCode),
         })
         .where(eq(schema.users.id, args.userId));
       ctx.invalidateQueries();
@@ -16978,8 +19130,7 @@ export const Actions = {
       await requireAdmin(ctx, args.adminToken);
       const email = normalizeEmail(args.newEmail);
       if (!email) throw new Error("Enter a valid email address.");
-      if (args.newPassword.length < 8)
-        throw new Error("New password must be at least 8 characters.");
+      assertStrongPassword(args.newPassword, [email.split("@")[0] ?? ""]);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -17014,6 +19165,9 @@ export const Actions = {
               email,
               passwordHash,
               loginMethod: "email",
+              // Retest #32: unbind the old Google account so it
+              // cannot sign back into the reset account by sub.
+              googleSub: null,
               emailVerified: 1,
             })
             .where(eq(schema.users.id, user.id)),
@@ -17118,6 +19272,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       if (args.amountCents === 0)
         throw new Error("Amount must not be $0.00.");
       const db = ctx.db<typeof schema>();
@@ -18048,6 +20203,8 @@ export const Actions = {
                    WHERE user_id IN (SELECT rowid FROM users_fts WHERE users_fts MATCH ${phrase})
                   UNION
                   SELECT rowid FROM withdrawals_fts WHERE withdrawals_fts MATCH ${phrase}
+                  UNION
+                  SELECT id FROM withdrawals WHERE payment_reference LIKE ${pattern} ESCAPE '\\'
                 )`
               : undefined,
             or(
@@ -18056,6 +20213,7 @@ export const Actions = {
               likeEscaped(schema.users.userCode, pattern),
               likeEscaped(schema.withdrawals.method, pattern),
               likeEscaped(schema.withdrawals.detailsJson, pattern),
+              likeEscaped(schema.withdrawals.paymentReference, pattern),
               likeEscaped(schema.withdrawals.status, pattern),
             ),
           )
@@ -18099,16 +20257,18 @@ export const Actions = {
 
   adminDecideWithdrawal: defineAction({
     description:
-      "Approves a withdrawal (user sees Approved) or rejects it (amount refunded to the user's balance, user sees Rejected).",
+      "Approves a withdrawal (user sees Approved) or rejects it (amount refunded to the user's balance, user sees Rejected). Approval is two-step proof (missing D / #46): the external payment reference (transaction/receipt number) is required, stored on the withdrawal, and can never settle a second withdrawal.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       withdrawalId: z.number().int().positive(),
       decision: z.enum(["approved", "rejected"]),
       note: z.string().trim().max(300).default(""),
+      paymentReference: z.string().trim().max(100).default(""),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -18117,6 +20277,26 @@ export const Actions = {
         .limit(1);
       const w = rows[0];
       if (!w) throw new Error("Withdrawal not found.");
+      // Missing D / #46: approval without the external payment
+      // reference is refused — pay first, write the transaction /
+      // receipt number, then approve. The reference is the proof
+      // and the double-pay guard (unique index in migration 0065).
+      const paymentReference = args.paymentReference.trim();
+      if (args.decision === "approved" && !paymentReference)
+        throw new Error(
+          "Write the payment reference first (transaction or receipt number), then approve.",
+        );
+      if (args.decision === "approved") {
+        const clash = await db
+          .select({ id: schema.withdrawals.id })
+          .from(schema.withdrawals)
+          .where(eq(schema.withdrawals.paymentReference, paymentReference))
+          .limit(1);
+        if (clash[0] && clash[0].id !== w.id)
+          throw new Error(
+            "That payment reference already settled another withdrawal — check the number.",
+          );
+      }
       // Audit #9: a held (awaiting_verification) withdrawal can be
       // REJECTED directly by Admin (refund lands); approving it
       // still needs face verification first.
@@ -18127,6 +20307,14 @@ export const Actions = {
         // decision and the commission pays the commission exactly
         // once (idempotent marker); reject-after-approve refused.
         if (w.status === "approved" && args.decision === "approved") {
+          if (w.paymentReference && w.paymentReference !== paymentReference)
+            throw new Error(
+              "This withdrawal was already approved with a different payment reference.",
+            );
+          if (!w.paymentReference)
+            await db.run(
+              sql`UPDATE withdrawals SET payment_reference = ${paymentReference} WHERE id = ${w.id} AND payment_reference = ''`,
+            );
           await creditReferralWithdrawalCommission(db, w);
           ctx.invalidateQueries();
           return { ok: true as const };
@@ -18151,10 +20339,10 @@ export const Actions = {
       // so the loser inserts/refunds nothing.
       const statements = [
         db.run(
-          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${args.note}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending')`,
+          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${args.note}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending')`,
         ),
         db.run(
-          sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? "Withdrawal approved" : "Withdrawal rejected"}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
+          sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? "Withdrawal approved" : "Withdrawal rejected"}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
         ),
       ] as BatchItem<"sqlite">[];
       if (args.decision === "rejected") {
@@ -18172,7 +20360,7 @@ export const Actions = {
       } else {
         statements.push(
           db.run(
-            sql`INSERT INTO transactions (user_id, kind, amount_cents, note, created_at) SELECT ${w.userId}, 'withdrawal_approved', 0, ${`Withdrawal approved via ${methodLabel}`}, ${nowMs} WHERE changes() > 0`,
+            sql`INSERT INTO transactions (user_id, kind, amount_cents, note, created_at) SELECT ${w.userId}, 'withdrawal_approved', 0, ${`Withdrawal approved via ${methodLabel} · ref ${paymentReference}`}, ${nowMs} WHERE changes() > 0`,
           ) as BatchItem<"sqlite">,
         );
       }
@@ -18369,6 +20557,7 @@ export const Actions = {
           target: schema.settings.key,
           set: { value: JSON.stringify(override) },
         });
+      invalidateSettingsCache();
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -18671,6 +20860,8 @@ export const Actions = {
       // and the category filter for this row's items.
       feedAuthKind: z.enum(["none", "bearer"]).default("none"),
       feedSecret: z.string().trim().max(300).optional(),
+      // Retest #21: explicit clear (blank = keep stored, never silent)
+      clearFeedSecret: z.boolean().optional(),
       feedCategory: z.string().trim().max(60).default(""),
       feedCategoryMode: z.enum(["include", "exclude"]).default("include"),
       imageUrl: z.string().trim().max(1000).nullable().default(null),
@@ -18711,14 +20902,55 @@ export const Actions = {
       // Blank feed secret while editing keeps the stored one (same
       // rule as partner-callback secrets); a new row starts empty.
       let storedFeedSecret = "";
+      let storedFeedHost = "";
       if (args.id) {
         const existing = await db
           .select()
           .from(schema.contentItems)
           .where(eq(schema.contentItems.id, args.id))
           .limit(1);
-        storedFeedSecret = existing[0]?.feedSecret ?? "";
+        const parsed = parseFeedSecret(
+          decryptSecretOrEmpty(existing[0]?.feedSecret ?? ""),
+        );
+        storedFeedSecret = parsed.secret;
+        storedFeedHost =
+          parsed.host ||
+          feedHostOf(
+            existing[0]?.feedUrl
+              ? decryptSecretOrEmpty(existing[0].feedUrl)
+              : null,
+          );
       }
+      if (args.clearFeedSecret && args.feedSecret)
+        throw new Error("Type a new feed secret or tick clear — not both.");
+      if (args.feedSecret && args.feedSecret.length < 8)
+        throw new Error("The feed secret must be at least 8 characters.");
+      const keepingStoredSecret =
+        !args.clearFeedSecret &&
+        (args.feedSecret === undefined || args.feedSecret === "") &&
+        storedFeedSecret !== "";
+      // Retest #55: changing the feed host while keeping the saved
+      // secret would send that secret to the new host. Refuse —
+      // type the secret again for the new host, or clear it.
+      const nextFeedHost = feedHostOf(args.feedUrl);
+      if (
+        keepingStoredSecret &&
+        storedFeedHost &&
+        nextFeedHost &&
+        nextFeedHost !== storedFeedHost
+      )
+        throw new Error(
+          "The feed host changed — type the feed secret again for the new host, or clear the saved secret. The saved secret is never sent to a different host.",
+        );
+      const nextFeedSecret = args.clearFeedSecret
+        ? ""
+        : args.feedSecret !== undefined && args.feedSecret !== ""
+          ? args.feedSecret
+          : storedFeedSecret;
+      if (args.feedAuthKind === "bearer" && !nextFeedSecret)
+        throw new Error("Bearer feed auth needs a feed secret of at least 8 characters — or set feed auth to None.");
+      if (nextFeedSecret && nextFeedSecret.length < 8 && !args.clearFeedSecret)
+        throw new Error("Type a new feed secret of at least 8 characters — the saved one is too short.");
       const values = {
         kind: args.kind,
         showIn:
@@ -18729,13 +20961,22 @@ export const Actions = {
         provider: args.provider,
         description: args.description,
         rewardCents: args.rewardCents,
-        url: args.url,
-        feedUrl: args.feedUrl,
+        // Retest #48: URLs can carry partner api_keys and the feed
+        // secret is a credential — encrypted at rest, decrypted
+        // on every read above; Admin still edits the real values.
+        url: encryptSecretValue(args.url),
+        feedUrl: args.feedUrl ? encryptSecretValue(args.feedUrl) : null,
         feedAuthKind: args.feedAuthKind,
-        feedSecret:
-          args.feedSecret !== undefined && args.feedSecret !== ""
-            ? args.feedSecret
-            : storedFeedSecret,
+        // Retest #55: bind the secret to this feed host at save.
+        feedSecret: encryptSecretValue(
+          bindFeedSecret(
+            nextFeedSecret,
+            args.feedUrl ||
+              (keepingStoredSecret && storedFeedHost
+                ? `https://${storedFeedHost}`
+                : null),
+          ),
+        ),
         feedCategory: args.feedCategory,
         feedCategoryMode: args.feedCategoryMode,
         imageUrl: args.imageUrl,
@@ -18754,6 +20995,7 @@ export const Actions = {
           .where(eq(schema.contentItems.id, args.id))
           .returning({ id: schema.contentItems.id });
         if (!updated[0]) throw new Error("That item no longer exists — refresh and try again.");
+        invalidatePublicHomeCache(); // retest #60
         ctx.invalidateQueries();
         return { id: args.id };
       }
@@ -18763,6 +21005,7 @@ export const Actions = {
         .returning({ id: schema.contentItems.id });
       const row = inserted[0];
       if (!row) throw new Error("Could not save the item.");
+      invalidatePublicHomeCache(); // retest #60
       ctx.invalidateQueries();
       return { id: row.id };
     },
@@ -18786,6 +21029,7 @@ export const Actions = {
         .where(eq(schema.contentItems.id, args.id))
         .returning({ id: schema.contentItems.id });
       if (!switched[0]) throw new Error("That item no longer exists — refresh and try again.");
+      invalidatePublicHomeCache(); // retest #60
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -18806,6 +21050,7 @@ export const Actions = {
         .where(eq(schema.contentItems.id, args.id))
         .returning({ id: schema.contentItems.id });
       if (!deleted[0]) throw new Error("That item no longer exists — refresh and try again.");
+      invalidatePublicHomeCache(); // retest #60
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -19340,6 +21585,7 @@ export const Actions = {
           target: schema.settings.key,
           set: { value: String(lastReadId) },
         });
+      invalidateSettingsCache();
       ctx.invalidateQueries();
       return { ok: true as const, lastReadId };
     },
@@ -19449,7 +21695,7 @@ export const Actions = {
   }),
 
   adminListPostbacks: defineAction({
-    description: "Recent offerwall postback log: network, user, payout, credited amount and status.",
+    description: "Recent offerwall postback log: network, user, payout, credited amount and status. Held/unknown rows expire after 180 days unreviewed and raw partner JSON is scrubbed after 90 days (retest #54).",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(200).default(50),
@@ -19478,6 +21724,8 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      // Retest #54: expire/scrub stale postbacks before listing.
+      await prunePostbacks(db);
       const pattern = adminSearchPattern(args.search);
       const where = pattern
         ? or(
@@ -19507,7 +21755,7 @@ export const Actions = {
         .limit(args.limit)
         .offset(clampedAdminOffset(args.offset, args.limit, Number(totalRows?.n ?? 0)));
       const settings = await getSettings(db);
-      const sharePct = settingInt(settings, "user_share_pct") || 70;
+      const sharePct = userSharePctFrom(settings);
       return {
         total: Number(totalRows?.n ?? 0),
         postbacks: rows.map((r) => ({
@@ -19520,7 +21768,7 @@ export const Actions = {
           creditedCents: r.p.creditedCents,
           suggestedCents: Math.max(
             0,
-            Math.round(r.p.payout * 100 * (sharePct / 100)),
+            payoutShareCents(r.p.payout, sharePct),
           ),
           status: r.p.status,
           createdAt: r.p.createdAt.toISOString(),
@@ -19550,6 +21798,7 @@ export const Actions = {
           target: schema.settings.key,
           set: { value: String(lastReviewedId) },
         });
+      invalidateSettingsCache();
       ctx.invalidateQueries();
       return { ok: true as const, lastReviewedId };
     },
@@ -19606,6 +21855,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -19647,7 +21897,7 @@ export const Actions = {
       // the action maximum. If the owner deliberately wants to give
       // money unrelated to this postback, Admin → Users balance
       // adjustment is the tool for that, not manual credit.
-      const payoutCents = Math.round(postback.payout * 100);
+      const payoutCents = grossCentsFromUsd(postback.payout);
       if (payoutCents <= 0)
         throw new Error(
           "This postback paid $0.00, so it cannot be manually credited. Nothing was credited.",
@@ -19726,7 +21976,7 @@ export const Actions = {
 
   adminReversePostback: defineAction({
     description:
-      "Admin manually reverses a credited postback (Admin → Postbacks, confirm first): the credited amount is taken back from the user's balance and lifetime earnings, capped at what the user still holds — the balance never goes below $0.00 and any shortfall (already withdrawn) is reported back, not chased. The row flips credited → reversed with a guarded update, so a double click can never deduct twice; a negative ledger row records it for the user, and the Admin Audit Log records who did it. A reversed postback cannot be credited again.",
+      "Admin manually reverses a credited postback (Admin → Postbacks, confirm first): the full credited amount is taken back from the user's balance and lifetime earnings — if they already withdrew it the balance goes negative (shortfall debt they earn back before withdrawing again), the shortfall portion is reported back, and ancillary gains (referral commission, level/check-in/contest rewards the credit generated) are clawed back too. The row flips credited → reversed with a guarded update, so a double click can never deduct twice; a negative ledger row records it for the user, and the Admin Audit Log records who did it. A reversed postback cannot be credited again.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       postbackId: z.number().int().positive(),
@@ -19742,6 +21992,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -19764,7 +22015,12 @@ export const Actions = {
       const user = userRows[0];
       if (!user) throw new Error("That user no longer exists.");
 
-      const deductCents = Math.min(postback.creditedCents, user.balanceCents);
+      // Retest #44: full deduction; shortfall = debt portion.
+      const deductCents = postback.creditedCents;
+      const shortfallCents = Math.max(
+        0,
+        postback.creditedCents - Math.max(0, user.balanceCents),
+      );
       const note =
         `Manual reversal by Admin (${postback.network || "Partner"} ${postback.txnId})` +
         (args.reason ? ` — ${args.reason}` : "");
@@ -19787,7 +22043,7 @@ export const Actions = {
         db
           .update(schema.users)
           .set({
-            balanceCents: sql`max(0, ${schema.users.balanceCents} - ${deductCents})`,
+            balanceCents: sql`${schema.users.balanceCents} - ${deductCents}`,
             totalEarnedCents: sql`max(0, ${schema.users.totalEarnedCents} - ${deductCents})`,
           })
           .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
@@ -19808,6 +22064,7 @@ export const Actions = {
       ]);
       if (!(results[0] as { id: number }[] | undefined)?.[0])
         throw new Error("This postback was already reversed.");
+      await clawbackAncillary(db, postback, user);
       await checkLevelUps(db, user.id);
       const fresh = await db
         .select({ balanceCents: schema.users.balanceCents })
@@ -19819,9 +22076,9 @@ export const Actions = {
         ok: true as const,
         deductedCents: deductCents,
         creditedCents: postback.creditedCents,
-        shortfallCents: postback.creditedCents - deductCents,
+        shortfallCents,
         userCode: user.userCode,
-        balanceCents: fresh[0]?.balanceCents ?? Math.max(0, user.balanceCents - deductCents),
+        balanceCents: fresh[0]?.balanceCents ?? user.balanceCents - deductCents,
       };
     },
   }),
@@ -19947,7 +22204,7 @@ export const Actions = {
       // Fresh audit #50: a plain secret travels in every callback
       // URL and is replayable if captured, so it must be long.
       // An HMAC secret never travels; 8+ stays the floor there.
-      const minSecretLength = args.authMethod === "secret" ? 16 : 8;
+      const minSecretLength = 16; // retest #53: HMAC floor raised 8 -> 16, same as plain secret
       if (
         args.secret !== undefined &&
         args.secret !== "" &&
@@ -19956,6 +22213,12 @@ export const Actions = {
         throw new Error(
           `The partner's secret must be at least ${minSecretLength} characters${args.authMethod === "secret" ? " for the plain-secret method (it travels in the callback address — HMAC is stronger)" : ""}.`,
         );
+      if (
+        args.linkHashSalt !== undefined &&
+        args.linkHashSalt !== "" &&
+        args.linkHashSalt.length < 8
+      )
+        throw new Error("The wall-link salt must be at least 8 characters.");
       // A "custom" format needs a usable template, and the status
       // parameter — when one is named — must be its own parameter
       // name, like the secret parameter above.
@@ -20030,11 +22293,11 @@ export const Actions = {
         const secret =
           args.secret !== undefined && args.secret !== ""
             ? args.secret
-            : row.secret;
+            : decryptSecretOrEmpty(row.secret);
         const linkHashSalt =
           args.linkHashSalt !== undefined && args.linkHashSalt !== ""
             ? args.linkHashSalt
-            : row.linkHashSalt;
+            : decryptSecretOrEmpty(row.linkHashSalt);
         if (!secret)
           throw new Error(
             "Type the partner's secret — this authentication method needs one.",
@@ -20043,12 +22306,16 @@ export const Actions = {
           throw new Error(
             `Type a new secret of at least ${minSecretLength} characters — the saved one is too short.`,
           );
+        if (linkHashSalt && linkHashSalt.length < 8)
+          throw new Error(
+            "Type a new wall-link salt of at least 8 characters — the saved one is too short.",
+          );
         await db
           .update(schema.partnerCallbacks)
           .set({
             ...base,
-            secret,
-            linkHashSalt,
+            secret: encryptSecretValue(secret),
+            linkHashSalt: encryptSecretValue(linkHashSalt),
           })
           .where(eq(schema.partnerCallbacks.id, args.id));
         ctx.invalidateQueries();
@@ -20062,7 +22329,11 @@ export const Actions = {
         );
       const inserted = await db
         .insert(schema.partnerCallbacks)
-        .values({ ...base, secret, linkHashSalt: args.linkHashSalt ?? "" })
+        .values({
+          ...base,
+          secret: encryptSecretValue(secret),
+          linkHashSalt: encryptSecretValue(args.linkHashSalt ?? ""),
+        })
         .returning({ id: schema.partnerCallbacks.id });
       const row = inserted[0];
       if (!row) throw new Error("The partner could not be saved.");
@@ -20856,16 +23127,16 @@ export const Actions = {
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
-      minWithdrawCents: z.number().int().min(1).max(100_000_000).optional(),
-      dailyContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
-      affiliateContestTotalCents: z.number().int().min(0).max(100_000_000).optional(),
+      minWithdrawCents: z.number().int().min(1).max(100_000).optional(),
+      dailyContestTotalCents: z.number().int().min(0).max(1_000_000).optional(),
+      affiliateContestTotalCents: z.number().int().min(0).max(1_000_000).optional(),
       // Contest unlock gate (owner order 2026-12-04): the lifetime
       // earnings that unlock the Daily + Affiliate contests. Must be
       // above $0 — the owner ordered no zero/disable for this gate
       // ("zero wala nahi karna scene"). One setting for both contests.
-      contestUnlockCents: z.number().int().min(1).max(100_000_000).optional(),
-      facebookProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
-      trustpilotProofAmountCents: z.number().int().min(0).max(100_000_000).optional(),
+      contestUnlockCents: z.number().int().min(1).max(100_000).optional(),
+      facebookProofAmountCents: z.number().int().min(0).max(10_000).optional(),
+      trustpilotProofAmountCents: z.number().int().min(0).max(10_000).optional(),
       // Welcome bonus popup (owner order 2026-12-02, corrected
       // 2026-12-02: default $0.50 + separate Admin section with an
       // ON/OFF toggle): the one-time amount a NEW user gets for
@@ -20875,7 +23146,7 @@ export const Actions = {
       // welcomeBonusEnabled is the toggle in the same Admin section:
       // ON (default) the popup works; OFF no new user sees the popup
       // at all and claimWelcomeBonus refuses.
-      welcomeBonusAmountCents: z.number().int().min(1).max(100_000_000).optional(),
+      welcomeBonusAmountCents: z.number().int().min(1).max(10_000).optional(),
       welcomeBonusEnabled: z.boolean().optional(),
       // "Sign ups in the past 24 hours" line on the sign-in card
       // (owner order 2026-12-02): the Admin toggle — OFF (default)
@@ -20902,20 +23173,27 @@ export const Actions = {
       // task left get the new text once; saving the same text does
       // not bump it, so nobody gets a repeat.
       proofNotificationMessage: z.string().trim().max(2000).optional(),
-      userSharePct: z.number().int().min(1).max(100).optional(),
+      userSharePct: z.number().int().min(0).max(100).optional(),
       // Click Ads (owner order 2026-12-12): gross value of ONE
       // completed click, in millicents (thousandths of a cent).
       // Default 200 = $0.002 gross; the user keeps 50% ($0.001).
       // 0 = Click Ads rewards off (the section still opens, but
-      // no click earns anything). Max 100,000 = $1.00 gross per
+      // no click earns anything). Max 2,000 = $0.02 gross per
+      // click (#57: a typo cannot 100x the payout; default $0.002)
       // click.
-      clickAdsGrossMillicents: z.number().int().min(0).max(100_000).optional(),
+      clickAdsGrossMillicents: z.number().int().min(0).max(2_000).optional(),
       affiliateEarningPct: z.number().int().min(0).max(100).optional(),
       affiliateSpendingPct: z.number().int().min(0).max(100).optional(),
       theoremReachSecret: z.string().max(200).optional(),
       pubscaleSecretKey: z.string().max(200).optional(),
       pubscalePubKey: z.string().max(200).optional(),
       gemiadSecretKey: z.string().max(200).optional(),
+      // Retest #21: clearing a partner key is explicit only; a blank
+      // value sent to the server is refused, never silently stored.
+      clearTheoremReachSecret: z.boolean().optional(),
+      clearPubscaleSecretKey: z.boolean().optional(),
+      clearPubscalePubKey: z.boolean().optional(),
+      clearGemiadSecretKey: z.boolean().optional(),
       checkinGoalCents: z.number().int().min(1).max(1_000_000).optional(),
       checkinRewardsCents: z
         .array(z.number().int().min(0).max(100_000))
@@ -20932,7 +23210,7 @@ export const Actions = {
             // One-time Level Reward for reaching this title, in cents.
             // Optional so older admin clients keep saving; a missing
             // value is filled from the built-in table by name.
-            rewardCents: z.number().int().min(0).max(100_000_000).optional(),
+            rewardCents: z.number().int().min(0).max(1_000_000).optional(),
           }),
         )
         .min(1)
@@ -20956,16 +23234,21 @@ export const Actions = {
       // resets everything to the built-in layout.
       siteControlsJson: z.string().max(20000).optional(),
       adminUsername: z.string().trim().min(3).max(80).optional(),
-      adminPassword: z.string().min(6).max(200).optional(),
+      adminPassword: z.string().min(1).max(200).optional(),
       // Audit #15: changing the Admin username/password re-asks the
       // CURRENT password, so an open Admin session alone cannot lock
       // the owner out. Never stored; audit log redacts it.
       currentAdminPassword: z.string().min(1).max(200).optional(),
       faceVerificationEnabled: z.boolean().optional(),
+      // Retest #47: any money-setting CHANGE needs explicit
+      // confirmation (Admin confirm dialog listing old -> new).
+      // Unchanged values sent by the form need no confirmation.
+      confirmMoneyChanges: z.boolean().optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       // Audit #15: an open session is not enough to change the Admin
       // login — the current password must be re-entered. Checked
@@ -20978,6 +23261,10 @@ export const Actions = {
         args.adminPassword !== undefined ||
         (args.adminUsername !== undefined &&
           args.adminUsername !== (currentSettings["admin_username"] ?? ""));
+      if (args.adminPassword !== undefined)
+        assertStrongPassword(args.adminPassword, [
+          args.adminUsername ?? currentSettings["admin_username"] ?? "",
+        ]);
       if (loginChange) {
         if (!args.currentAdminPassword)
           throw new Error(
@@ -20989,6 +23276,45 @@ export const Actions = {
           args.currentAdminPassword,
         );
         if (!ok) throw new Error("Current admin password is wrong.");
+      }
+      // Retest #47: money settings cannot change silently. The
+      // Admin form sends every money field on each save, so only
+      // values that DIFFER from those in force count as changes;
+      // those need confirmMoneyChanges (the confirm dialog).
+      {
+        const moneyChanges: string[] = [];
+        const cents = (label: string, next: number | undefined, cur: number) => {
+          if (next !== undefined && next !== cur)
+            moneyChanges.push(`${label} $${(cur / 100).toFixed(2)} -> $${(next / 100).toFixed(2)}`);
+        };
+        const pct = (label: string, next: number | undefined, cur: number) => {
+          if (next !== undefined && next !== cur)
+            moneyChanges.push(`${label} ${cur}% -> ${next}%`);
+        };
+        cents("Minimum withdrawal", args.minWithdrawCents, settingInt(currentSettings, "min_withdraw_cents") || 500);
+        cents("Daily Contest pool", args.dailyContestTotalCents, dailyContestTotalFrom(currentSettings));
+        cents("Affiliate Contest pool", args.affiliateContestTotalCents, affiliateContestTotalFrom(currentSettings));
+        cents("Contest unlock", args.contestUnlockCents, contestUnlockAmountFrom(currentSettings));
+        cents("Facebook proof reward", args.facebookProofAmountCents, settingInt(currentSettings, "facebook_proof_amount_cents"));
+        cents("Trustpilot proof reward", args.trustpilotProofAmountCents, settingInt(currentSettings, "trustpilot_proof_amount_cents"));
+        cents("Welcome bonus", args.welcomeBonusAmountCents, welcomeBonusAmountFrom(currentSettings));
+        pct("User share", args.userSharePct, userSharePctFrom(currentSettings));
+        pct("First withdrawal commission", args.affiliateEarningPct, settingInt(currentSettings, "affiliate_earning_pct"));
+        pct("Lifetime commission", args.affiliateSpendingPct, settingInt(currentSettings, "affiliate_spending_pct"));
+        if (args.clickAdsGrossMillicents !== undefined && args.clickAdsGrossMillicents !== clickAdsGrossMillicentsFrom(currentSettings))
+          moneyChanges.push(`Click Ads gross $${(clickAdsGrossMillicentsFrom(currentSettings) / 100000).toFixed(4)} -> $${(args.clickAdsGrossMillicents / 100000).toFixed(4)}`);
+        cents("Check-in daily goal", args.checkinGoalCents, checkinGoalFrom(currentSettings));
+        if (args.checkinRewardsCents !== undefined && args.checkinRewardsCents.join(",") !== checkinRewardsFrom(currentSettings).join(","))
+          moneyChanges.push("Check-in day rewards changed");
+        cents("Earnings per level", args.levelCentsPerLevel, levelConfigFrom(currentSettings).centsPerLevel);
+        if (args.levelTitles !== undefined) {
+          const cur = levelConfigFrom(currentSettings).titles;
+          const norm = (rows: { name: string; level: number; standardPct: number; enhancedPct: number; rewardCents?: number }[]) =>
+            JSON.stringify(rows.map((r) => [r.name, r.level, r.standardPct, r.enhancedPct, r.rewardCents ?? defaultRewardForTitle(r.name)]));
+          if (norm(args.levelTitles) !== norm(cur)) moneyChanges.push("Level titles/rewards changed");
+        }
+        if (moneyChanges.length > 0 && args.confirmMoneyChanges !== true)
+          throw new Error(`Confirm money setting changes first: ${moneyChanges.join("; ")}.`);
       }
       const updates: [string, string][] = [];
       if (args.proofNotificationMessage !== undefined) {
@@ -21043,7 +23369,7 @@ export const Actions = {
           if (args.dailyContestTotalCents !== dailyContestTotalFrom(current)) {
             const history = contestPoolHistoryFrom(current, "daily_contest_pool_history_json");
             history.push({ effectiveAt: nowMs, totalCents: args.dailyContestTotalCents });
-            updates.push(["daily_contest_pool_history_json", JSON.stringify(history)]);
+            updates.push(["daily_contest_pool_history_json", JSON.stringify(pruneSettingsHistory(history, nowMs))]);
           }
         }
         if (args.affiliateContestTotalCents !== undefined) {
@@ -21051,7 +23377,7 @@ export const Actions = {
           if (args.affiliateContestTotalCents !== affiliateContestTotalFrom(current)) {
             const history = contestPoolHistoryFrom(current, "affiliate_contest_pool_history_json");
             history.push({ effectiveAt: nowMs, totalCents: args.affiliateContestTotalCents });
-            updates.push(["affiliate_contest_pool_history_json", JSON.stringify(history)]);
+            updates.push(["affiliate_contest_pool_history_json", JSON.stringify(pruneSettingsHistory(history, nowMs))]);
           }
         }
       }
@@ -21081,14 +23407,27 @@ export const Actions = {
         updates.push(["affiliate_earning_pct", String(args.affiliateEarningPct)]);
       if (args.affiliateSpendingPct !== undefined)
         updates.push(["affiliate_spending_pct", String(args.affiliateSpendingPct)]);
-      if (args.theoremReachSecret !== undefined)
-        updates.push(["theoremreach_secret", args.theoremReachSecret]);
-      if (args.pubscaleSecretKey !== undefined)
-        updates.push(["pubscale_secret_key", args.pubscaleSecretKey]);
-      if (args.pubscalePubKey !== undefined)
-        updates.push(["pubscale_pub_key", args.pubscalePubKey]);
-      if (args.gemiadSecretKey !== undefined)
-        updates.push(["gemiad_secret_key", args.gemiadSecretKey]);
+      // Retest #21: partner keys need 8+ characters; blank refuses
+      // (form omits blank = keep), clear flags are the only way to
+      // remove a saved key.
+      for (const [label, value, clear, key] of [
+        ["TheoremReach secret key", args.theoremReachSecret, args.clearTheoremReachSecret, "theoremreach_secret"],
+        ["PubScale S2S secret key", args.pubscaleSecretKey, args.clearPubscaleSecretKey, "pubscale_secret_key"],
+        ["PubScale Pub-Key", args.pubscalePubKey, args.clearPubscalePubKey, "pubscale_pub_key"],
+        ["GemiAd secret key", args.gemiadSecretKey, args.clearGemiadSecretKey, "gemiad_secret_key"],
+      ] as const) {
+        const trimmed = value?.trim();
+        if (clear && trimmed)
+          throw new Error(`Type a new ${label} or tick clear — not both.`);
+        if (value !== undefined && !trimmed)
+          throw new Error(
+            `The ${label} was blank — leave it blank in the form to keep the saved key, or tick clear to remove it.`,
+          );
+        if (trimmed && trimmed.length < 8)
+          throw new Error(`The ${label} must be at least 8 characters.`);
+        if (clear) updates.push([key, ""]);
+        else if (trimmed) updates.push([key, trimmed]);
+      }
       if (args.checkinGoalCents !== undefined || args.checkinRewardsCents !== undefined) {
         // #38: record the rule change with its effective moment;
         // windows already open keep the old goal/ladder, only
@@ -21110,7 +23449,7 @@ export const Actions = {
             goalCents: newGoal,
             rewardsCents: [...newRewards],
           });
-          updates.push(["checkin_rules_history_json", JSON.stringify(history)]);
+          updates.push(["checkin_rules_history_json", JSON.stringify(pruneSettingsHistory(history))]);
         }
       }
       if (args.levelCentsPerLevel !== undefined)
@@ -21208,15 +23547,16 @@ export const Actions = {
       // release below commit together or not at all. Before, settings
       // saved one by one, so a crash mid-save left half the form
       // applied (e.g. new password saved, username not).
-      const statements: any[] = updates.map(([key, value]) =>
-        db
+      const statements: any[] = updates.map(([key, value]) => {
+        const stored = storedSettingValue(key, value);
+        return db
           .insert(schema.settings)
-          .values({ key, value })
+          .values({ key, value: stored })
           .onConflictDoUpdate({
             target: schema.settings.key,
-            set: { value },
-          }),
-      );
+            set: { value: stored },
+          });
+      });
       // Fix #76: changing the Admin password signs out every OTHER
       // Admin session at once, so an old login (e.g. a session opened
       // before the change, or on another device) cannot keep being
@@ -21273,6 +23613,7 @@ export const Actions = {
       }
       const [firstStatement, ...restStatements] = statements;
       if (firstStatement) await db.batch([firstStatement, ...restStatements]);
+      invalidateSettingsCache();
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -22216,6 +24557,7 @@ export const Actions = {
             direction: z.enum(["left", "right", "up", "down"]),
             imageDataBase64: z.string().min(1).max(3_000_000),
             imageMimeType: z.string().min(1).max(60),
+            perceptualHash: z.string().regex(/^[0-9a-f]{16}$/).optional(),
           }),
         )
         .length(4),
@@ -22241,7 +24583,7 @@ export const Actions = {
       );
       // Decode + validate every photo first, so a bad 4th photo fails
       // before anything is stored.
-      const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string }[] = [];
+      const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string; perceptualHash: string | null }[] = [];
       for (const photo of ordered) {
         const { bytes, mimeType } = decodeImageUpload(
           photo.imageDataBase64,
@@ -22254,6 +24596,7 @@ export const Actions = {
           bytes,
           mimeType,
           imageHash: createHash("sha256").update(bytes).digest("hex"),
+          perceptualHash: photo.perceptualHash ?? null,
         });
       }
       // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST,
@@ -22291,6 +24634,23 @@ export const Actions = {
         }
         return null;
       };
+      // Retest #37 similar-picture check: closest perceptual hash
+      // from another account within the threshold (best match wins,
+      // earliest on a tie). Exact duplicates are flagged separately
+      // above and take precedence in Admin.
+      const findSimilar = (phash: string | null) => {
+        if (!phash) return null;
+        let best: { userId: number; userName: string; email: string; imageUrl: string; distance: number } | null = null;
+        for (const row of prior) {
+          for (const p of parseFacePhotosJson(row.photosJson)) {
+            const d = perceptualHashDistance(phash, p.perceptualHash);
+            if (d === null || d > FACE_SIMILAR_MAX_DISTANCE) continue;
+            if (!best || d < best.distance)
+              best = { userId: row.userId, userName: row.userName, email: row.email, imageUrl: p.imageUrl, distance: d };
+          }
+        }
+        return best;
+      };
       const [held] = await db
         .select()
         .from(schema.withdrawals)
@@ -22311,6 +24671,7 @@ export const Actions = {
       try {
       for (const photo of decoded) {
         const dup = findDuplicate(photo.imageHash);
+        const sim = dup ? null : findSimilar(photo.perceptualHash);
         const key = `face-verification/user-${user.id}-${randomBytes(16).toString("hex")}-${photo.direction}`;
         storedKeys.push(key);
         await ctx.blobs.put(key, photo.bytes, { contentType: photo.mimeType });
@@ -22323,6 +24684,12 @@ export const Actions = {
           duplicateOfUsername: dup?.userName ?? null,
           duplicateOfEmail: dup?.email ?? null,
           duplicateOfImageUrl: dup?.imageUrl ?? null,
+          perceptualHash: photo.perceptualHash,
+          similarOfUserId: sim?.userId ?? null,
+          similarOfUsername: sim?.userName ?? null,
+          similarOfEmail: sim?.email ?? null,
+          similarOfImageUrl: sim?.imageUrl ?? null,
+          similarDistance: sim?.distance ?? null,
         });
       }
       // Legacy columns mirror the FIRST photo (left) so old readers
@@ -22390,7 +24757,7 @@ export const Actions = {
         throw err;
       }
       ctx.invalidateQueries();
-      return { ok: true as const, duplicate: stored.some((p) => p.duplicateOfUserId !== null) };
+      return { ok: true as const, duplicate: stored.some((p) => p.duplicateOfUserId !== null || p.similarOfUserId !== null) };
     },
   }),
 
@@ -22434,6 +24801,12 @@ export const Actions = {
               duplicateOfUsername: z.string().nullable(),
               duplicateOfEmail: z.string().nullable(),
               duplicateOfImageUrl: z.string().nullable(),
+              perceptualHash: z.string().nullable(),
+              similarOfUserId: z.number().nullable(),
+              similarOfUsername: z.string().nullable(),
+              similarOfEmail: z.string().nullable(),
+              similarOfImageUrl: z.string().nullable(),
+              similarDistance: z.number().nullable(),
             }),
           ),
           withdrawalAmountCents: z.number().nullable(),
@@ -22514,6 +24887,12 @@ export const Actions = {
                     duplicateOfUsername: r.duplicateOfUsername ?? null,
                     duplicateOfEmail: r.duplicateOfEmail ?? null,
                     duplicateOfImageUrl: r.duplicateOfImageUrl ?? null,
+                    perceptualHash: null,
+                    similarOfUserId: null,
+                    similarOfUsername: null,
+                    similarOfEmail: null,
+                    similarOfImageUrl: null,
+                    similarDistance: null,
                   },
                 ];
           return {
@@ -22943,11 +25322,27 @@ export const Actions = {
     description:
       "Admin-only: returns the current health link word for Admin → Settings → Health link. The health page answers at /<word>; the word is generated once (never a guessable default) and shown only here.",
     request: z.object({ adminToken: z.string().min(1).max(200) }),
-    response: z.object({ healthWord: z.string() }),
+    response: z.object({
+      healthWord: z.string(),
+      // Retest #49: boolean only — the secret itself never leaves
+      // the server. Lets Admin show whether the Cloudflare origin
+      // secret setup is finished.
+      originSecretConfigured: z.boolean(),
+      // Retest #77: epoch ms when plain /health stops answering
+      // (keep-alive transition grace), null when no grace runs.
+      healthGraceUntil: z.number().nullable(),
+    }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      return { healthWord: await ensureHealthWord(db, await getSettings(db)) };
+      const healthWord = await ensureHealthWord(db, await getSettings(db));
+      return {
+        healthWord,
+        healthGraceUntil: healthGraceUntilFrom(await getSettings(db), healthWord),
+        originSecretConfigured: Boolean(
+          process.env.CLOUDFLARE_ORIGIN_SECRET?.trim(),
+        ),
+      };
     },
   }),
 
@@ -23221,11 +25616,12 @@ export const Actions = {
           /^[A-Za-z0-9][A-Za-z0-9._-]{2,39}$/,
           "Panel ID must be 3-40 characters: letters, numbers, dot, underscore or hyphen.",
         ),
-      password: z.string().min(6).max(200),
+      password: z.string().min(1).max(200),
     }),
     response: z.object({ id: z.number(), loginId: z.string() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      assertStrongPassword(args.password, [args.loginId]);
       const db = ctx.db<typeof schema>();
       const users = await db
         .select()
@@ -23278,11 +25674,12 @@ export const Actions = {
     request: z.object({
       adminToken: z.string().min(1).max(200),
       panelId: z.number().int().positive(),
-      password: z.string().min(6).max(200),
+      password: z.string().min(1).max(200),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      assertStrongPassword(args.password);
       const db = ctx.db<typeof schema>();
       const panels = await db
         .select()
@@ -23448,12 +25845,26 @@ export const Actions = {
   promoterPanelDashboard: defineAction({
     description:
       "The signed-in promoter's panel data (statistics + direct invitees with valid scene + their invitees shown but never counted). Names, countries, earnings and withdrawals only — no emails, no Offer Tokens.",
-    request: z.object({ panelToken: z.string().min(1).max(200) }),
+    request: z.object({
+      panelToken: z.string().min(1).max(200),
+      // Retest #61: one bounded page of invitees per call; stats
+      // are always the full totals.
+      offset: z.number().int().min(0).max(10_000_000).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
     response: z.object({ dashboard: promoterDashboardShape }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const { panel, owner } = await requirePromoterPanel(db, args.panelToken);
-      return { dashboard: await promoterPanelDashboard(db, panel, owner) };
+      return {
+        dashboard: await promoterPanelDashboard(
+          db,
+          panel,
+          owner,
+          args.offset ?? 0,
+          args.limit ?? PROMOTER_PAGE_SIZE,
+        ),
+      };
     },
   }),
 

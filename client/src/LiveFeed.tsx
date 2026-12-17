@@ -141,6 +141,7 @@ export function LiveCompletionsFeed() {
     queryKey: ["live-completions"],
     queryFn: () => api.getLiveCompletions({}),
     refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
   const items: LiveItem[] = q.data?.items ?? [];
   return (
@@ -204,6 +205,7 @@ export function TopEarnersList() {
     queryKey: ["top-earners"],
     queryFn: () => api.getTopEarners({}),
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const items: TopItem[] = q.data?.items ?? [];
   return (

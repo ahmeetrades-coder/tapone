@@ -9,8 +9,11 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   existsSync,
+  fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -18,18 +21,41 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statfsSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema";
+import {
+  decryptBackupBytes,
+  encryptBackupStream,
+  isEncryptedBackup,
+  secretEncryptionConfigured,
+} from "./secretCrypto";
 
 export const RESTORE_PENDING_SUFFIX = ".restore-pending";
-const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
-const MAX_FILES = 200_000;
+// Retest #68 restore ceilings: every dimension is finite — total
+// expanded bytes, file count, each file kind, path/central sizes —
+// so a crafted backup cannot exhaust memory/disk before validation
+// finishes. 512 MB is also the upload ceiling in server.ts.
+export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
+export const MAX_BACKUP_FILES = 200_000;
+const MAX_FILES = MAX_BACKUP_FILES;
+const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+const MAX_README_BYTES = 64 * 1024;
+const MAX_PATH_BYTES = 128;
+export const SCHEDULED_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const SCHEDULED_BACKUP_KEEP = 7;
+const SCHEDULED_BACKUP_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
+const SAFETY_KEEP = 3;
+const REJECTED_KEEP = 2;
+const SAFETY_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 // Audit fix #11: a staged restore expires. Without this, a backup
 // staged today could silently overwrite much newer data at some
 // unrelated restart weeks later. 24 hours is far more than the
@@ -284,6 +310,11 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw new Error("This is not a TapOne backup file.");
+  // #68: no trailing junk after the end record (+ its comment).
+  const eocdCommentLen = view.getUint16(eocd + 20, true);
+  if (eocd + 22 + eocdCommentLen !== bytes.length) throw damaged();
+  if (view.getUint16(eocd + 4, true) !== 0 || view.getUint16(eocd + 6, true) !== 0)
+    throw damaged(); // multi-disk backups are not TapOne backups
   let count = view.getUint16(eocd + 10, true);
   let centralSize = view.getUint32(eocd + 12, true);
   let at = view.getUint32(eocd + 16, true);
@@ -301,13 +332,24 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
   }
   if (!Number.isSafeInteger(count) || count > MAX_FILES)
     throw new Error("Backup has too many files.");
+  if (
+    !Number.isSafeInteger(centralSize) ||
+    centralSize > count * (46 + MAX_PATH_BYTES + 64) ||
+    !Number.isSafeInteger(at) ||
+    at + centralSize > eocd
+  )
+    throw damaged();
+  const centralStart = at;
   need(at, centralSize);
   const decoder = new TextDecoder();
   const out = new Map<string, Uint8Array>();
+  const ranges: [number, number][] = [];
   let total = 0;
+  let totalPacked = 0;
   for (let n = 0; n < count; n++) {
     need(at, 46);
     if (view.getUint32(at, true) !== 0x02014b50) throw damaged();
+    const flags = view.getUint16(at + 8, true);
     const method = view.getUint16(at + 10, true);
     const crc = view.getUint32(at + 16, true);
     let packedSize = view.getUint32(at + 20, true);
@@ -316,6 +358,15 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
     const extraLen = view.getUint16(at + 30, true);
     const commentLen = view.getUint16(at + 32, true);
     let localAt = view.getUint32(at + 42, true);
+    if (
+      flags & 0x0009 || // encrypted entry / data descriptor
+      nameLen === 0 ||
+      nameLen > MAX_PATH_BYTES ||
+      extraLen > 64 ||
+      commentLen > 256 ||
+      view.getUint16(at + 34, true) !== 0 // disk number start
+    )
+      throw damaged();
     need(at + 46, nameLen + extraLen + commentLen);
     const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLen));
     if (size === 0xffffffff || packedSize === 0xffffffff || localAt === 0xffffffff) {
@@ -349,14 +400,46 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
       out.has(path)
     )
       throw damaged();
+    // Per-kind ceilings (#68): one photo/meta/manifest can never
+    // claim the whole 512 MB budget.
+    const perFileCap =
+      path === "manifest.json"
+        ? MAX_MANIFEST_BYTES
+        : path === "README.txt"
+          ? MAX_README_BYTES
+          : path.endsWith(".meta.json")
+            ? 4096
+            : path.startsWith("blobs/")
+              ? MAX_BLOB_BYTES
+              : MAX_BACKUP_BYTES;
+    if (size > perFileCap || packedSize > perFileCap)
+      throw new Error("Backup file is too large.");
     total += size;
-    if (total > MAX_BACKUP_BYTES) throw new Error("Backup file is too large.");
+    totalPacked += packedSize;
+    if (total > MAX_BACKUP_BYTES || totalPacked > MAX_BACKUP_BYTES)
+      throw new Error("Backup file is too large.");
     need(localAt, 30);
     if (view.getUint32(localAt, true) !== 0x04034b50) throw damaged();
     const localNameLen = view.getUint16(localAt + 26, true);
     const localExtraLen = view.getUint16(localAt + 28, true);
+    if (localExtraLen > 64) throw damaged();
     const dataAt = localAt + 30 + localNameLen + localExtraLen;
     need(dataAt, packedSize);
+    // Local header must describe the same entry as the central
+    // directory, and entries must not overlap each other or the
+    // central directory (#68).
+    const localPath = decoder.decode(
+      bytes.subarray(localAt + 30, localAt + 30 + localNameLen),
+    );
+    if (
+      localPath !== path ||
+      view.getUint16(localAt + 6, true) !== flags ||
+      view.getUint16(localAt + 8, true) !== method ||
+      view.getUint32(localAt + 14, true) !== crc ||
+      dataAt + packedSize > centralStart
+    )
+      throw damaged();
+    ranges.push([localAt, dataAt + packedSize]);
     const packed = bytes.subarray(dataAt, dataAt + packedSize);
     let data: Uint8Array;
     if (method === 0) {
@@ -378,6 +461,10 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
     out.set(path, data);
     at += 46 + nameLen + extraLen + commentLen;
   }
+  if (at !== centralStart + centralSize) throw damaged();
+  ranges.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ranges.length; i++)
+    if (ranges[i]![0] < ranges[i - 1]![1]) throw damaged();
   return out;
 }
 
@@ -428,10 +515,31 @@ export function validateBackup(files: Map<string, Uint8Array>): BackupManifest {
   } catch {
     throw new Error("Backup file is damaged.");
   }
-  if (manifest.format !== "tapone-backup" || manifest.version !== 1 || !Array.isArray(manifest.files))
+  if (
+    manifest.format !== "tapone-backup" ||
+    manifest.version !== 1 ||
+    !Array.isArray(manifest.files) ||
+    manifest.files.length === 0 ||
+    manifest.files.length > MAX_FILES ||
+    typeof manifest.createdAt !== "string" ||
+    !Number.isFinite(Date.parse(manifest.createdAt))
+  )
     throw new Error("This is not a TapOne backup file.");
   const listed = new Set<string>();
+  let manifestTotal = 0;
   for (const entry of manifest.files) {
+    if (
+      !entry ||
+      typeof entry.path !== "string" ||
+      typeof entry.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(entry.sha256) ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size < 0
+    )
+      throw new Error("Backup file is damaged.");
+    manifestTotal += entry.size;
+    if (manifestTotal > MAX_BACKUP_BYTES)
+      throw new Error("Backup file is too large.");
     const okPath =
       entry.path === "app.db" ||
       /^blobs\/[0-9a-f]{64}(\.meta\.json)?$/.test(entry.path);
@@ -503,6 +611,9 @@ const LEGACY_TABLES = new Set([
   "users_fts_docsize", "users_fts_config",
   "withdrawals_fts_data", "withdrawals_fts_idx", "withdrawals_fts_content",
   "withdrawals_fts_docsize", "withdrawals_fts_config",
+  "admin_audit_log_fts_data", "admin_audit_log_fts_idx",
+  "admin_audit_log_fts_content", "admin_audit_log_fts_docsize",
+  "admin_audit_log_fts_config",
 ]);
 // Columns later migrations dropped; an older backup may carry them.
 const LEGACY_COLUMNS = new Set(["users.twofa_enabled", "users.watch_ads_paid_cents"]);
@@ -522,6 +633,8 @@ const CANONICAL_FTS_TABLES: Record<string, string> = {
     "CREATE VIRTUAL TABLE users_fts USING fts5(name,email,user_code,offer_token,country_name,country_code,content='users',content_rowid='id',tokenize='trigram')",
   withdrawals_fts:
     "CREATE VIRTUAL TABLE withdrawals_fts USING fts5(method,details_json,status,content='withdrawals',content_rowid='id',tokenize='trigram')",
+  admin_audit_log_fts:
+    "CREATE VIRTUAL TABLE admin_audit_log_fts USING fts5(action,summary,detail_json,admin_username,ip,content='admin_audit_log',content_rowid='id',tokenize='trigram')",
 };
 const CANONICAL_TRIGGERS: Record<string, { table: string; sql: string }> = {
   users_fts_ai: { table: "users", sql: "CREATE TRIGGER users_fts_ai AFTER INSERT ON users BEGIN INSERT INTO users_fts(rowid,name,email,user_code,offer_token,country_name,country_code) VALUES(new.id,new.name,new.email,new.user_code,coalesce(new.offer_token,''),coalesce(new.country_name,''),coalesce(new.country_code,''));END" },
@@ -530,6 +643,9 @@ const CANONICAL_TRIGGERS: Record<string, { table: string; sql: string }> = {
   withdrawals_fts_ai: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_ai AFTER INSERT ON withdrawals BEGIN INSERT INTO withdrawals_fts(rowid,method,details_json,status) VALUES(new.id,new.method,new.details_json,new.status);END" },
   withdrawals_fts_ad: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_ad AFTER DELETE ON withdrawals BEGIN INSERT INTO withdrawals_fts(withdrawals_fts,rowid,method,details_json,status) VALUES('delete',old.id,old.method,old.details_json,old.status);END" },
   withdrawals_fts_au: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_au AFTER UPDATE OF method,details_json,status ON withdrawals BEGIN INSERT INTO withdrawals_fts(withdrawals_fts,rowid,method,details_json,status) VALUES('delete',old.id,old.method,old.details_json,old.status);INSERT INTO withdrawals_fts(rowid,method,details_json,status) VALUES(new.id,new.method,new.details_json,new.status);END" },
+  admin_audit_log_fts_ai: { table: "admin_audit_log", sql: "CREATE TRIGGER admin_audit_log_fts_ai AFTER INSERT ON admin_audit_log BEGIN INSERT INTO admin_audit_log_fts(rowid,action,summary,detail_json,admin_username,ip) VALUES(new.id,new.action,new.summary,new.detail_json,new.admin_username,coalesce(new.ip,''));END" },
+  admin_audit_log_fts_ad: { table: "admin_audit_log", sql: "CREATE TRIGGER admin_audit_log_fts_ad AFTER DELETE ON admin_audit_log BEGIN INSERT INTO admin_audit_log_fts(admin_audit_log_fts,rowid,action,summary,detail_json,admin_username,ip) VALUES('delete',old.id,old.action,old.summary,old.detail_json,old.admin_username,coalesce(old.ip,''));END" },
+  admin_audit_log_fts_au: { table: "admin_audit_log", sql: "CREATE TRIGGER admin_audit_log_fts_au AFTER UPDATE OF action,summary,detail_json,admin_username,ip ON admin_audit_log BEGIN INSERT INTO admin_audit_log_fts(admin_audit_log_fts,rowid,action,summary,detail_json,admin_username,ip) VALUES('delete',old.id,old.action,old.summary,old.detail_json,old.admin_username,coalesce(old.ip,''));INSERT INTO admin_audit_log_fts(rowid,action,summary,detail_json,admin_username,ip) VALUES(new.id,new.action,new.summary,new.detail_json,new.admin_username,coalesce(new.ip,''));END" },
 };
 
 type ExpectedColumn = {
@@ -894,23 +1010,315 @@ export function buildBackupZip(dbCopyPath: string, blobsDir: string): Uint8Array
   return out;
 }
 
+
+// ------------------------------------------------- scheduled backups (#68)
+// A backup only exists when the owner remembers to download one is
+// not a backup plan. The server now makes an ENCRYPTED backup
+// (.zip.enc, same format/key as the Admin download — never plain)
+// once a day into TAPONE_BACKUP_DIR when set (point it at a mounted
+// offsite volume for a true offsite copy), otherwise next to the
+// database (<db>.backups/). Retention is capped by count AND total
+// bytes so scheduled copies can never fill the disk. Without
+// TAPONE_SECRET_ENCRYPTION_KEY the run is skipped with a loud log —
+// an unencrypted scheduled backup is never written.
+
+export function scheduledBackupDir(dbPath: string): string {
+  const configured = process.env.TAPONE_BACKUP_DIR?.trim();
+  return configured ? resolve(configured) : `${dbPath}.backups`;
+}
+
+const SCHEDULED_NAME = /^tapone-backup-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.zip\.enc$/;
+
+function listScheduledBackups(dir: string): { path: string; size: number; mtimeMs: number }[] {
+  if (!existsSync(dir)) return [];
+  const out: { path: string; size: number; mtimeMs: number }[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!SCHEDULED_NAME.test(name)) continue;
+    const path = join(dir, name);
+    const st = lstatSync(path);
+    if (!st.isFile() || st.isSymbolicLink()) continue;
+    out.push({ path, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+export function pruneScheduledBackups(
+  dir: string,
+  keep = SCHEDULED_BACKUP_KEEP,
+  maxTotalBytes = SCHEDULED_BACKUP_MAX_TOTAL_BYTES,
+): number {
+  const files = listScheduledBackups(dir);
+  let removed = 0;
+  let total = 0;
+  files.forEach((file, index) => {
+    total += file.size;
+    // Always keep the newest copy, even if it alone is huge.
+    if (index > 0 && (index >= keep || total > maxTotalBytes)) {
+      rmSync(file.path, { force: true });
+      removed++;
+    }
+  });
+  return removed;
+}
+
+export type ScheduledBackupStatus = {
+  configuredOffsiteDir: boolean;
+  encryptionConfigured: boolean;
+  count: number;
+  totalBytes: number;
+  latestAt: string | null;
+  latestBytes: number;
+  keep: number;
+  intervalHours: number;
+  // Missing C: where copies live, whether the newest is overdue
+  // (>2 intervals), and when the next is expected — Admin shows a
+  // warning + the offsite steps instead of a silent line.
+  storage: "configured-folder" | "same-server";
+  stale: boolean;
+  nextExpectedAt: string | null;
+};
+
+export function getScheduledBackupStatus(dbPath: string): ScheduledBackupStatus {
+  const files = listScheduledBackups(scheduledBackupDir(dbPath));
+  const configured = Boolean(process.env.TAPONE_BACKUP_DIR?.trim());
+  const latestMs = files[0]?.mtimeMs ?? null;
+  return {
+    configuredOffsiteDir: configured,
+    encryptionConfigured: secretEncryptionConfigured(),
+    count: files.length,
+    totalBytes: files.reduce((n, f) => n + f.size, 0),
+    latestAt: latestMs ? new Date(latestMs).toISOString() : null,
+    latestBytes: files[0]?.size ?? 0,
+    keep: SCHEDULED_BACKUP_KEEP,
+    intervalHours: SCHEDULED_BACKUP_INTERVAL_MS / 3_600_000,
+    storage: configured ? "configured-folder" : "same-server",
+    stale:
+      latestMs !== null &&
+      Date.now() - latestMs > SCHEDULED_BACKUP_INTERVAL_MS * 2,
+    nextExpectedAt: latestMs
+      ? new Date(latestMs + SCHEDULED_BACKUP_INTERVAL_MS).toISOString()
+      : null,
+  };
+}
+
+function directoryBytes(dir: string, cap = Number.POSITIVE_INFINITY): number {
+  let total = 0;
+  const walk = (at: string) => {
+    for (const name of readdirSync(at)) {
+      const path = join(at, name);
+      const st = lstatSync(path);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(path);
+      else total += st.size;
+      if (total > cap) return;
+    }
+  };
+  if (existsSync(dir)) walk(dir);
+  return total;
+}
+
+export type ScheduledBackupResult =
+  | { status: "created"; path: string; bytes: number; pruned: number }
+  | { status: "skipped-no-key" | "skipped-running" | "skipped-too-large"; bytes?: number };
+
+export async function runScheduledBackup(options: {
+  dbPath: string;
+  blobsDir: string;
+  backupDir?: string;
+  now?: Date;
+}): Promise<ScheduledBackupResult> {
+  if (!secretEncryptionConfigured()) return { status: "skipped-no-key" };
+  const dir = options.backupDir ?? scheduledBackupDir(options.dbPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Ceiling first: a scheduled file bigger than the restore limit
+  // would be false safety, so refuse loudly instead of writing it.
+  const estimated =
+    (existsSync(options.dbPath) ? statSync(options.dbPath).size : 0) +
+    directoryBytes(options.blobsDir, MAX_BACKUP_BYTES);
+  if (estimated > MAX_BACKUP_BYTES)
+    return { status: "skipped-too-large", bytes: estimated };
+
+  const lockPath = join(dir, ".scheduled-backup.lock");
+  try {
+    const fd = openSync(lockPath, "wx", 0o600);
+    writeSync(fd, `${process.pid} ${new Date().toISOString()}\n`);
+    closeSync(fd);
+  } catch {
+    const stale =
+      existsSync(lockPath) &&
+      Date.now() - statSync(lockPath).mtimeMs > 6 * 60 * 60 * 1000;
+    if (!stale) return { status: "skipped-running" };
+    rmSync(lockPath, { force: true });
+    return runScheduledBackup(options);
+  }
+
+  const stamp = (options.now ?? new Date())
+    .toISOString()
+    .slice(0, 19)
+    .replace(/[:T]/g, "-");
+  const finalPath = join(dir, `tapone-backup-${stamp}.zip.enc`);
+  const tmpZip = join(dir, `.tapone-scheduled-${randomBytes(6).toString("hex")}.tmp`);
+  const tmpDb = join(dir, `.tapone-scheduled-${randomBytes(6).toString("hex")}.db`);
+  try {
+    const source = new Database(options.dbPath, { readonly: true });
+    try {
+      source.exec(`VACUUM INTO '${tmpDb.replace(/'/g, "''")}'`);
+    } finally {
+      source.close();
+    }
+    const stream = encryptBackupStream(
+      streamBackupZip(tmpDb, options.blobsDir),
+    );
+    const reader = stream.getReader();
+    const fd = openSync(tmpZip, "wx", 0o600);
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        bytes += value.length;
+        if (bytes > MAX_BACKUP_BYTES + 1024 * 1024)
+          throw new Error("scheduled backup exceeds the restore ceiling");
+        writeSync(fd, value);
+      }
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmpZip, finalPath);
+    try { chmodSync(finalPath, 0o600); } catch { /* mode already 600 */ }
+    const pruned = pruneScheduledBackups(dir);
+    return { status: "created", path: finalPath, bytes, pruned };
+  } finally {
+    rmSync(tmpZip, { force: true });
+    rmSync(tmpDb, { force: true });
+    rmSync(lockPath, { force: true });
+  }
+}
+
+/** Daily scheduled backup timer (#68). Runs soon after boot when
+ *  the newest copy is missing/stale, otherwise at its due time.
+ *  Failures log and retry next interval; the site never crashes. */
+export function startScheduledBackups(options: {
+  dbPath: string;
+  blobsDir: string;
+  intervalMs?: number;
+  initialDelayMs?: number;
+}): () => void {
+  const intervalMs = options.intervalMs ?? SCHEDULED_BACKUP_INTERVAL_MS;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const run = async () => {
+    try {
+      const result = await runScheduledBackup(options);
+      if (result.status === "created")
+        console.log(
+          `[tapone] scheduled encrypted backup created (${Math.round(result.bytes / 1024)} KB, pruned ${result.pruned})`,
+        );
+      else if (result.status === "skipped-no-key")
+        console.warn(
+          "[tapone] scheduled backup SKIPPED: TAPONE_SECRET_ENCRYPTION_KEY is not set, so no backup was written (#68).",
+        );
+      else if (result.status === "skipped-too-large")
+        console.error(
+          `[tapone] scheduled backup SKIPPED: site data (${result.bytes} bytes) exceeds the ${MAX_BACKUP_BYTES}-byte restore ceiling (#68).`,
+        );
+    } catch (err) {
+      console.error("[tapone] scheduled backup failed:", err);
+    }
+    if (!stopped) {
+      timer = setTimeout(() => void run(), intervalMs);
+      timer.unref?.();
+    }
+  };
+  const latest = listScheduledBackups(scheduledBackupDir(options.dbPath))[0];
+  const age = latest ? Date.now() - latest.mtimeMs : Number.POSITIVE_INFINITY;
+  const delay = Math.min(
+    intervalMs,
+    Math.max(options.initialDelayMs ?? 30_000, intervalMs - age),
+  );
+  timer = setTimeout(() => void run(), delay);
+  timer.unref?.();
+  console.log(
+    `[tapone] scheduled encrypted backups: every ${Math.round(intervalMs / 3_600_000)}h, keep ${SCHEDULED_BACKUP_KEEP}, dir ${process.env.TAPONE_BACKUP_DIR?.trim() ? "TAPONE_BACKUP_DIR" : "next to database"}`,
+  );
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+// ------------------------------------------- restore safety folders (#68)
+// Every restore keeps a pre-restore safety folder and every refused
+// restore a rejected folder — without a ceiling those full copies
+// accumulate forever and fill the disk. Keep the newest few (the
+// newest of each kind is never pruned) under a total-byte ceiling.
+export function pruneRestoreSafetyFolders(dbPath: string): number {
+  const parent = dirname(dbPath);
+  const base = basename(dbPath);
+  if (!existsSync(parent)) return 0;
+  let removed = 0;
+  for (const [prefix, keep] of [
+    [`${base}.pre-restore-`, SAFETY_KEEP],
+    [`${base}.restore-rejected-`, REJECTED_KEEP],
+  ] as const) {
+    const folders = readdirSync(parent)
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => {
+        const path = join(parent, name);
+        const st = lstatSync(path);
+        return { path, mtimeMs: st.mtimeMs, isDir: st.isDirectory() && !st.isSymbolicLink() };
+      })
+      .filter((f) => f.isDir)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let total = 0;
+    folders.forEach((folder, index) => {
+      total += directoryBytes(folder.path, SAFETY_MAX_TOTAL_BYTES);
+      if (index > 0 && (index >= keep || total > SAFETY_MAX_TOTAL_BYTES)) {
+        rmSync(folder.path, { recursive: true, force: true });
+        removed++;
+      }
+    });
+  }
+  return removed;
+}
+
 // ------------------------------------------------------------ restore
 
 /** Validate an uploaded backup and stage it for the next boot. */
 export function stageRestore(
-  zipBytes: Uint8Array,
+  uploadedBytes: Uint8Array,
   dbPath: string,
 ): { photos: number; expiresAt: number } {
+  // Retest #67: new downloads are encrypted (.zip.enc); legacy
+  // plain ZIP backups still restore.
+  const zipBytes = isEncryptedBackup(uploadedBytes)
+    ? decryptBackupBytes(uploadedBytes)
+    : uploadedBytes;
   const files = readZip(zipBytes);
   const manifest = validateBackup(files);
   const parent = dirname(dbPath);
+  // #68 disk ceiling: refuse before writing when the staged copy
+  // (+ headroom) cannot fit — a half-staged restore must never be
+  // what fills the disk and takes the live site down.
+  const stagedBytes = manifest.files.reduce((n, f) => n + f.size, 0);
+  try {
+    const fs = statfsSync(parent);
+    const free = Number(fs.bavail) * Number(fs.bsize);
+    if (Number.isFinite(free) && free < stagedBytes + 64 * 1024 * 1024)
+      throw new Error("Not enough free disk space to stage this restore.");
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("free disk")) throw err;
+    /* statfs unavailable: the byte ceilings above still apply */
+  }
   const staging = join(parent, `.tapone-restore-${randomBytes(6).toString("hex")}`);
-  mkdirSync(join(staging, "blobs"), { recursive: true });
+  mkdirSync(join(staging, "blobs"), { recursive: true, mode: 0o700 });
   try {
     for (const entry of manifest.files) {
       const target = join(staging, entry.path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, files.get(entry.path)!);
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      writeFileSync(target, files.get(entry.path)!, { mode: 0o600 });
     }
     checkDatabaseFile(join(staging, "app.db"));
     const stagedAt = Date.now();
@@ -941,6 +1349,8 @@ export function stageRestore(
  */
 export function applyPendingRestore(dbPath: string, blobsDir: string): void {
   const pending = `${dbPath}${RESTORE_PENDING_SUFFIX}`;
+  // #68: safety/rejected folders are capped even on ordinary boots.
+  try { pruneRestoreSafetyFolders(dbPath); } catch { /* never block boot */ }
   if (!existsSync(pending)) return;
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   try {
@@ -961,12 +1371,33 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
     if (Date.now() - stagedAt > RESTORE_EXPIRY_MS)
       throw new Error("staged restore expired");
     const files = new Map<string, Uint8Array>();
+    // #68 staged-folder ceilings: count/bytes/per-file are checked
+    // from stat BEFORE reading, symlinks are refused, and only the
+    // exact staged shape (app.db + blobs/) is accepted.
+    let stagedTotal = 0;
     const walk = (dir: string, prefix: string) => {
       for (const name of readdirSync(dir)) {
         const full = join(dir, name);
+        const st = lstatSync(full);
+        if (st.isSymbolicLink()) throw new Error("symlink in staged restore");
         if (name === STAGED_AT_FILE && prefix === "") continue;
-        if (name === "blobs" && prefix === "") walk(full, "blobs/");
-        else files.set(`${prefix}${name}`, new Uint8Array(readFileSync(full)));
+        if (name === "blobs" && prefix === "") {
+          if (!st.isDirectory()) throw new Error("bad staged blobs");
+          walk(full, "blobs/");
+          continue;
+        }
+        const path = `${prefix}${name}`;
+        if (!st.isFile()) throw new Error("unexpected staged entry");
+        const cap = path.endsWith(".meta.json")
+          ? 4096
+          : path.startsWith("blobs/")
+            ? MAX_BLOB_BYTES
+            : MAX_BACKUP_BYTES;
+        if (st.size > cap) throw new Error("staged file too large");
+        stagedTotal += st.size;
+        if (stagedTotal > MAX_BACKUP_BYTES || files.size >= MAX_FILES)
+          throw new Error("staged restore too large");
+        files.set(path, new Uint8Array(readFileSync(full)));
       }
     };
     walk(pending, "");
@@ -1014,10 +1445,12 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
       throw err;
     }
     rmSync(pending, { recursive: true, force: true });
+    try { pruneRestoreSafetyFolders(dbPath); } catch { /* copy kept */ }
     console.log(`[tapone] backup restored — pre-restore safety copy: ${safety}`);
   } catch (err) {
     const rejected = `${dbPath}.restore-rejected-${stamp}`;
     try { renameSync(pending, rejected); } catch { /* keep pending for inspection */ }
+    try { pruneRestoreSafetyFolders(dbPath); } catch { /* folders kept */ }
     console.error(
       `[tapone] staged restore was NOT applied (${err instanceof Error ? err.message : err}); current data untouched, staged files kept at ${rejected}`,
     );
