@@ -187,7 +187,7 @@
     {
       "idx": 26,
       "version": "6",
-      "when": 1795798053192,
+      "when": 1795093600000,
       "tag": "0027_redeem_codes",
       "breakpoints": true
     },
@@ -201,42 +201,42 @@
     {
       "idx": 28,
       "version": "6",
-      "when": 1795898802572,
+      "when": 1795100800000,
       "tag": "0029_affiliate_contest",
       "breakpoints": true
     },
     {
       "idx": 29,
       "version": "6",
-      "when": 1795959605145,
+      "when": 1795104400000,
       "tag": "0030_proof_submissions",
       "breakpoints": true
     },
     {
       "idx": 30,
       "version": "6",
-      "when": 1796020407718,
+      "when": 1795108000000,
       "tag": "0031_proof_notification_sends",
       "breakpoints": true
     },
     {
       "idx": 31,
       "version": "6",
-      "when": 1796081210291,
+      "when": 1795111600000,
       "tag": "0032_announcement_target",
       "breakpoints": true
     },
     {
       "idx": 32,
       "version": "6",
-      "when": 1796142012864,
+      "when": 1795115200000,
       "tag": "0033_remove_legacy_proof_invite_announcements",
       "breakpoints": true
     },
     {
       "idx": 33,
       "version": "6",
-      "when": 1796202815437,
+      "when": 1795118800000,
       "tag": "0034_admin_adjustments",
       "breakpoints": true
     },
@@ -441,6 +441,27 @@
       "version": "6",
       "when": 1797063664311,
       "tag": "0063_email_code_pending_referral",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797067264311,
+      "tag": "0064_scale_history_chat_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797070864311,
+      "tag": "0065_withdrawal_payment_reference",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797074464311,
+      "tag": "0066_google_sub",
       "breakpoints": true
     }
   ]
