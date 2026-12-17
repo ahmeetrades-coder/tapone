@@ -96,6 +96,9 @@ way; the names map 1:1 to the settings keys.
 | `AFFILIATE_EARNING_PCT` / `AFFILIATE_SPENDING_PCT` | Referral commissions (default 8 / 5). |
 | `CHECKIN_BONUS_CENTS`, `LEVEL_REWARD_CENTS` | Check-in / level reward tuning. |
 | `SOCIAL_*` | Footer + Contact-page social links (Discord, X, Telegram, Facebook, YouTube, TikTok, Instagram). Blank = hidden. |
+| `TAPONE_SITE_URL`, `TAPONE_EMAIL_LOGO_URL`, `TAPONE_MAIL_FROM_NAME/EMAIL`, `HELP_EMAIL` | Site identity used in email links/sender and the TheoremReach signed-host check. Blank = built-in tapone.store defaults; set only if the domain or inbox moves (mail-from must stay a verified Resend domain). |
+| `RESEND_API_URL`, `FX_RATES_URL`, `GEO_IP_URL_BASE`, `SOCIAL_ICON_CDN_BASE`, `GEMIAD_OFFERS_URL`, `PUBSCALE_OFFERS_URL`, `THEOREMREACH_API_BASE`, `CPX_OFFERS_URL`, `PROXYCHECK_API_BASE` | External service endpoints. Blank = current live endpoints; https only, anything else falls back to the default with a boot warning. |
+| `TAPONE_*_RETENTION_DAYS` | Housekeeping prune windows (email codes, live chat, read admin/bell notices, resolved help appeals). Blank = defaults. Money records are never pruned. |
 
 ## Offerwall postback
 
