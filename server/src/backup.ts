@@ -9,20 +9,33 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { getTableColumns, getTableName, is } from "drizzle-orm";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+import * as schema from "./schema";
 
 export const RESTORE_PENDING_SUFFIX = ".restore-pending";
 const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 const MAX_FILES = 200_000;
+// Audit fix #11: a staged restore expires. Without this, a backup
+// staged today could silently overwrite much newer data at some
+// unrelated restart weeks later. 24 hours is far more than the
+// restart/redeploy the Admin is told to do right away.
+export const RESTORE_EXPIRY_MS = 24 * 60 * 60 * 1000;
+const STAGED_AT_FILE = "restore-staged.json";
 
 export type BackupManifest = {
   format: "tapone-backup";
@@ -46,14 +59,30 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
+function crc32Update(crc: number, bytes: Uint8Array): number {
   for (let i = 0; i < bytes.length; i++)
     crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc;
+}
+
+function crc32(bytes: Uint8Array): number {
+  return (crc32Update(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
+}
+
+function zip64Extra(values: number[]): Uint8Array {
+  const extra = new DataView(new ArrayBuffer(4 + values.length * 8));
+  extra.setUint16(0, 0x0001, true);
+  extra.setUint16(2, values.length * 8, true);
+  values.forEach((v, i) => extra.setBigUint64(4 + i * 8, BigInt(v), true));
+  return new Uint8Array(extra.buffer);
 }
 
 export function makeZip(files: { path: string; bytes: Uint8Array }[]): Uint8Array {
+  // ZIP64 (audit fix #11): the plain format caps at 65,535 files and
+  // 4 GB offsets/sizes — with a blob + meta per photo, a busy site
+  // crosses the file count and the old writer silently produced a
+  // corrupt backup. ZIP64 extra fields / end records are written
+  // only where a value no longer fits, so small backups stay plain.
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -61,92 +90,291 @@ export function makeZip(files: { path: string; bytes: Uint8Array }[]): Uint8Arra
   for (const file of files) {
     const name = encoder.encode(file.path);
     const crc = crc32(file.bytes);
+    const size64 = file.bytes.length >= 0xffffffff;
+    const offset64 = offset >= 0xffffffff;
+    const version = size64 || offset64 ? 45 : 20;
+    const localExtra = size64 ? zip64Extra([file.bytes.length, file.bytes.length]) : new Uint8Array(0);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
-    local.setUint16(4, 20, true);
+    local.setUint16(4, version, true);
     local.setUint16(8, 0, true); // store, no compression
     local.setUint32(14, crc, true);
-    local.setUint32(18, file.bytes.length, true);
-    local.setUint32(22, file.bytes.length, true);
+    local.setUint32(18, size64 ? 0xffffffff : file.bytes.length, true);
+    local.setUint32(22, size64 ? 0xffffffff : file.bytes.length, true);
     local.setUint16(26, name.length, true);
-    chunks.push(new Uint8Array(local.buffer), name, file.bytes);
+    local.setUint16(28, localExtra.length, true);
+    chunks.push(new Uint8Array(local.buffer), name, localExtra, file.bytes);
 
+    const centralValues: number[] = [];
+    if (size64) centralValues.push(file.bytes.length, file.bytes.length);
+    if (offset64) centralValues.push(offset);
+    const centralExtra = centralValues.length ? zip64Extra(centralValues) : new Uint8Array(0);
     const dir = new DataView(new ArrayBuffer(46));
     dir.setUint32(0, 0x02014b50, true);
-    dir.setUint16(4, 20, true);
-    dir.setUint16(6, 20, true);
+    dir.setUint16(4, version, true);
+    dir.setUint16(6, version, true);
     dir.setUint32(16, crc, true);
-    dir.setUint32(20, file.bytes.length, true);
-    dir.setUint32(24, file.bytes.length, true);
+    dir.setUint32(20, size64 ? 0xffffffff : file.bytes.length, true);
+    dir.setUint32(24, size64 ? 0xffffffff : file.bytes.length, true);
     dir.setUint16(28, name.length, true);
-    dir.setUint32(42, offset, true);
-    central.push(new Uint8Array(dir.buffer), name);
-    offset += 30 + name.length + file.bytes.length;
+    dir.setUint16(30, centralExtra.length, true);
+    dir.setUint32(42, offset64 ? 0xffffffff : offset, true);
+    central.push(new Uint8Array(dir.buffer), name, centralExtra);
+    offset += 30 + name.length + localExtra.length + file.bytes.length;
   }
   const centralSize = central.reduce((n, c) => n + c.length, 0);
+  const tail: Uint8Array[] = [];
+  if (files.length >= 0xffff || centralSize >= 0xffffffff || offset >= 0xffffffff) {
+    const zip64End = new DataView(new ArrayBuffer(56));
+    zip64End.setUint32(0, 0x06064b50, true);
+    zip64End.setBigUint64(4, 44n, true);
+    zip64End.setUint16(12, 45, true);
+    zip64End.setUint16(14, 45, true);
+    zip64End.setBigUint64(24, BigInt(files.length), true);
+    zip64End.setBigUint64(32, BigInt(files.length), true);
+    zip64End.setBigUint64(40, BigInt(centralSize), true);
+    zip64End.setBigUint64(48, BigInt(offset), true);
+    const locator = new DataView(new ArrayBuffer(20));
+    locator.setUint32(0, 0x07064b50, true);
+    locator.setBigUint64(8, BigInt(offset + centralSize), true);
+    locator.setUint32(16, 1, true);
+    tail.push(new Uint8Array(zip64End.buffer), new Uint8Array(locator.buffer));
+  }
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, files.length, true);
-  end.setUint16(10, files.length, true);
-  end.setUint32(12, centralSize, true);
-  end.setUint32(16, offset, true);
-  const out = new Uint8Array(offset + centralSize + 22);
+  end.setUint16(8, Math.min(files.length, 0xffff), true);
+  end.setUint16(10, Math.min(files.length, 0xffff), true);
+  end.setUint32(12, Math.min(centralSize, 0xffffffff), true);
+  end.setUint32(16, Math.min(offset, 0xffffffff), true);
+  tail.push(new Uint8Array(end.buffer));
+  const all = [...chunks, ...central, ...tail];
+  const out = new Uint8Array(all.reduce((n, c) => n + c.length, 0));
   let at = 0;
-  for (const chunk of [...chunks, ...central, new Uint8Array(end.buffer)]) {
+  for (const chunk of all) {
     out.set(chunk, at);
     at += chunk.length;
   }
   return out;
 }
 
+// Streaming ZIP writer (#22): the backup download used to hold the
+// whole database + every photo + the finished ZIP in memory at
+// once (twice over). Entries here are files on disk (or small
+// in-memory texts); each file is read in 64 KB chunks — once to
+// hash/CRC/size it for the manifest + local header, once to write
+// it — so memory stays bounded however big the site grows.
+type ZipEntry =
+  | { path: string; filePath: string }
+  | { path: string; bytes: Uint8Array };
+
+const ZIP_CHUNK = 64 * 1024;
+
+function* fileChunks(filePath: string): Generator<Uint8Array> {
+  const fd = openSync(filePath, "r");
+  try {
+    for (;;) {
+      const buf = new Uint8Array(ZIP_CHUNK);
+      const read = readSync(fd, buf, 0, ZIP_CHUNK, null);
+      if (read === 0) break;
+      yield read === ZIP_CHUNK ? buf : buf.subarray(0, read);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function entryMeta(entry: ZipEntry): { size: number; crc: number; sha256: string } {
+  const hash = createHash("sha256");
+  let crc = 0xffffffff;
+  let size = 0;
+  const chunks = "bytes" in entry ? [entry.bytes] : fileChunks(entry.filePath);
+  for (const chunk of chunks) {
+    hash.update(chunk);
+    crc = crc32Update(crc, chunk);
+    size += chunk.length;
+  }
+  return { size, crc: (crc ^ 0xffffffff) >>> 0, sha256: hash.digest("hex") };
+}
+
+function* zipChunks(
+  entries: ZipEntry[],
+  metas: { size: number; crc: number }[],
+): Generator<Uint8Array> {
+  const encoder = new TextEncoder();
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const meta = metas[i]!;
+    const name = encoder.encode(entry.path);
+    const size64 = meta.size >= 0xffffffff;
+    const offset64 = offset >= 0xffffffff;
+    const version = size64 || offset64 ? 45 : 20;
+    const localExtra = size64 ? zip64Extra([meta.size, meta.size]) : new Uint8Array(0);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, version, true);
+    local.setUint16(8, 0, true);
+    local.setUint32(14, meta.crc, true);
+    local.setUint32(18, size64 ? 0xffffffff : meta.size, true);
+    local.setUint32(22, size64 ? 0xffffffff : meta.size, true);
+    local.setUint16(26, name.length, true);
+    local.setUint16(28, localExtra.length, true);
+    yield new Uint8Array(local.buffer);
+    yield name;
+    if (localExtra.length) yield localExtra;
+    if ("bytes" in entry) yield entry.bytes;
+    else yield* fileChunks(entry.filePath);
+
+    const centralValues: number[] = [];
+    if (size64) centralValues.push(meta.size, meta.size);
+    if (offset64) centralValues.push(offset);
+    const centralExtra = centralValues.length ? zip64Extra(centralValues) : new Uint8Array(0);
+    const dir = new DataView(new ArrayBuffer(46));
+    dir.setUint32(0, 0x02014b50, true);
+    dir.setUint16(4, version, true);
+    dir.setUint16(6, version, true);
+    dir.setUint32(16, meta.crc, true);
+    dir.setUint32(20, size64 ? 0xffffffff : meta.size, true);
+    dir.setUint32(24, size64 ? 0xffffffff : meta.size, true);
+    dir.setUint16(28, name.length, true);
+    dir.setUint16(30, centralExtra.length, true);
+    dir.setUint32(42, offset64 ? 0xffffffff : offset, true);
+    central.push(new Uint8Array(dir.buffer), name, centralExtra);
+    offset += 30 + name.length + localExtra.length + meta.size;
+  }
+  const centralSize = central.reduce((n, c) => n + c.length, 0);
+  for (const c of central) yield c;
+  if (entries.length >= 0xffff || centralSize >= 0xffffffff || offset >= 0xffffffff) {
+    const zip64End = new DataView(new ArrayBuffer(56));
+    zip64End.setUint32(0, 0x06064b50, true);
+    zip64End.setBigUint64(4, 44n, true);
+    zip64End.setUint16(12, 45, true);
+    zip64End.setUint16(14, 45, true);
+    zip64End.setBigUint64(24, BigInt(entries.length), true);
+    zip64End.setBigUint64(32, BigInt(entries.length), true);
+    zip64End.setBigUint64(40, BigInt(centralSize), true);
+    zip64End.setBigUint64(48, BigInt(offset), true);
+    yield new Uint8Array(zip64End.buffer);
+    const locator = new DataView(new ArrayBuffer(20));
+    locator.setUint32(0, 0x07064b50, true);
+    locator.setBigUint64(8, BigInt(offset + centralSize), true);
+    locator.setUint32(16, 1, true);
+    yield new Uint8Array(locator.buffer);
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, Math.min(entries.length, 0xffff), true);
+  end.setUint16(10, Math.min(entries.length, 0xffff), true);
+  end.setUint32(12, Math.min(centralSize, 0xffffffff), true);
+  end.setUint32(16, Math.min(offset, 0xffffffff), true);
+  yield new Uint8Array(end.buffer);
+}
+
 export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
   if (bytes.length > MAX_BACKUP_BYTES) throw new Error("Backup file is too large.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const damaged = () => new Error("Backup file is damaged.");
+  const need = (at: number, len: number) => {
+    if (!Number.isSafeInteger(at) || at < 0 || at + len > bytes.length) throw damaged();
+  };
   // Find the End Of Central Directory record (scan the tail).
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw new Error("This is not a TapOne backup file.");
-  const count = view.getUint16(eocd + 10, true);
-  if (count > MAX_FILES) throw new Error("Backup has too many files.");
+  let count = view.getUint16(eocd + 10, true);
+  let centralSize = view.getUint32(eocd + 12, true);
   let at = view.getUint32(eocd + 16, true);
+  if (count === 0xffff || centralSize === 0xffffffff || at === 0xffffffff) {
+    // ZIP64 end records sit right before the plain EOCD.
+    const locator = eocd - 20;
+    need(locator, 20);
+    if (view.getUint32(locator, true) !== 0x07064b50) throw damaged();
+    const zip64At = Number(view.getBigUint64(locator + 8, true));
+    need(zip64At, 56);
+    if (view.getUint32(zip64At, true) !== 0x06064b50) throw damaged();
+    count = Number(view.getBigUint64(zip64At + 32, true));
+    centralSize = Number(view.getBigUint64(zip64At + 40, true));
+    at = Number(view.getBigUint64(zip64At + 48, true));
+  }
+  if (!Number.isSafeInteger(count) || count > MAX_FILES)
+    throw new Error("Backup has too many files.");
+  need(at, centralSize);
   const decoder = new TextDecoder();
   const out = new Map<string, Uint8Array>();
   let total = 0;
   for (let n = 0; n < count; n++) {
-    if (view.getUint32(at, true) !== 0x02014b50)
-      throw new Error("Backup file is damaged.");
+    need(at, 46);
+    if (view.getUint32(at, true) !== 0x02014b50) throw damaged();
     const method = view.getUint16(at + 10, true);
     const crc = view.getUint32(at + 16, true);
-    const packedSize = view.getUint32(at + 20, true);
-    const size = view.getUint32(at + 24, true);
+    let packedSize = view.getUint32(at + 20, true);
+    let size = view.getUint32(at + 24, true);
     const nameLen = view.getUint16(at + 28, true);
     const extraLen = view.getUint16(at + 30, true);
     const commentLen = view.getUint16(at + 32, true);
-    const localAt = view.getUint32(at + 42, true);
+    let localAt = view.getUint32(at + 42, true);
+    need(at + 46, nameLen + extraLen + commentLen);
     const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    if (size === 0xffffffff || packedSize === 0xffffffff || localAt === 0xffffffff) {
+      // ZIP64 extra field carries the real values, in this order:
+      // uncompressed size, compressed size, local header offset —
+      // each present only when its plain field is saturated.
+      let extraAt = at + 46 + nameLen;
+      const extraEnd = extraAt + extraLen;
+      let values: number[] | null = null;
+      while (extraAt + 4 <= extraEnd) {
+        const id = view.getUint16(extraAt, true);
+        const len = view.getUint16(extraAt + 2, true);
+        need(extraAt + 4, len);
+        if (id === 0x0001) {
+          values = [];
+          for (let i = 0; i + 8 <= len; i += 8)
+            values.push(Number(view.getBigUint64(extraAt + 4 + i, true)));
+        }
+        extraAt += 4 + len;
+      }
+      if (!values) throw damaged();
+      if (size === 0xffffffff) size = values.shift() ?? NaN;
+      if (packedSize === 0xffffffff) packedSize = values.shift() ?? NaN;
+      if (localAt === 0xffffffff) localAt = values.shift() ?? NaN;
+      if (![size, packedSize, localAt].every(Number.isSafeInteger)) throw damaged();
+    }
     if (
       path.startsWith("/") ||
       path.split("/").includes("..") ||
       path.includes("\\") ||
       out.has(path)
     )
-      throw new Error("Backup file is damaged.");
+      throw damaged();
     total += size;
     if (total > MAX_BACKUP_BYTES) throw new Error("Backup file is too large.");
-    if (view.getUint32(localAt, true) !== 0x04034b50)
-      throw new Error("Backup file is damaged.");
+    need(localAt, 30);
+    if (view.getUint32(localAt, true) !== 0x04034b50) throw damaged();
     const localNameLen = view.getUint16(localAt + 26, true);
     const localExtraLen = view.getUint16(localAt + 28, true);
     const dataAt = localAt + 30 + localNameLen + localExtraLen;
+    need(dataAt, packedSize);
     const packed = bytes.subarray(dataAt, dataAt + packedSize);
     let data: Uint8Array;
-    if (method === 0) data = new Uint8Array(packed);
-    else if (method === 8) data = new Uint8Array(inflateRawSync(packed));
-    else throw new Error("Backup file is damaged.");
-    if (data.length !== size || crc32(data) !== crc)
-      throw new Error("Backup file is damaged.");
+    if (method === 0) {
+      if (packedSize !== size) throw damaged();
+      data = new Uint8Array(packed);
+    } else if (method === 8) {
+      // Zip-bomb guard (audit fix #11): inflation is capped at the
+      // declared size, so a small file cannot expand without bound
+      // in memory before the size check below ever runs.
+      try {
+        data = new Uint8Array(
+          inflateRawSync(packed, { maxOutputLength: Math.max(size, 1) }),
+        );
+      } catch {
+        throw damaged();
+      }
+    } else throw damaged();
+    if (data.length !== size || crc32(data) !== crc) throw damaged();
     out.set(path, data);
     at += 46 + nameLen + extraLen + commentLen;
   }
@@ -154,6 +382,39 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
 }
 
 // ------------------------------------------------------------ validation
+
+/**
+ * One blob meta, checked the way the live store writes it (audit
+ * fix #11): the key must hash to the filename, the content type
+ * must be an image type TapOne actually stores, and `public` may
+ * be true ONLY for profile pictures (avatars/). Face, help and
+ * proof photos are private — a tampered backup must not be able
+ * to restore them as public.
+ */
+export function validateBlobMeta(metaBytes: Uint8Array, blobPath: string): void {
+  if (metaBytes.length > 4096) throw new Error("Backup file is damaged.");
+  let meta: { key?: unknown; contentType?: unknown; public?: unknown };
+  try {
+    meta = JSON.parse(new TextDecoder().decode(metaBytes)) as typeof meta;
+  } catch {
+    throw new Error("Backup file is damaged.");
+  }
+  if (
+    typeof meta.key !== "string" ||
+    sha256(new TextEncoder().encode(meta.key)) !== blobPath.slice(6)
+  )
+    throw new Error("Backup file is damaged.");
+  if (
+    meta.contentType !== "image/png" &&
+    meta.contentType !== "image/jpeg" &&
+    meta.contentType !== "image/webp"
+  )
+    throw new Error("Backup file is damaged.");
+  if (meta.public !== undefined && typeof meta.public !== "boolean")
+    throw new Error("Backup file is damaged.");
+  if (meta.public === true && !meta.key.startsWith("avatars/"))
+    throw new Error("Backup file is damaged.");
+}
 
 /** Throws with a plain message unless the set is a sound TapOne backup. */
 export function validateBackup(files: Map<string, Uint8Array>): BackupManifest {
@@ -197,39 +458,336 @@ export function validateBackup(files: Map<string, Uint8Array>): BackupManifest {
     } else {
       const metaBytes = files.get(`${path}.meta.json`);
       if (!metaBytes) throw new Error("Backup file is damaged.");
-      let key: unknown;
-      try {
-        key = (JSON.parse(new TextDecoder().decode(metaBytes)) as { key?: unknown }).key;
-      } catch {
-        throw new Error("Backup file is damaged.");
-      }
-      if (typeof key !== "string" || sha256(new TextEncoder().encode(key)) !== path.slice(6))
-        throw new Error("Backup file is damaged.");
+      validateBlobMeta(metaBytes, path);
     }
   }
   return manifest;
 }
 
-/** SQLite integrity + the tables TapOne cannot run without. */
+const REQUIRED_TABLES = [
+  "users", "sessions", "email_verifications", "content_items",
+  "transactions", "click_ad_clicks", "withdrawals", "messages",
+  "support_messages", "chat_messages", "chat_blocks", "announcements",
+  "announcement_reads", "postbacks", "redeem_codes",
+  "redeem_redemptions", "proof_submissions", "face_verifications",
+  "proof_notification_sends", "settings", "banned_countries",
+  "withdraw_methods", "checkins", "admin_notifications",
+  "partner_callbacks", "daily_contest_settlements",
+  "affiliate_contest_settlements", "backfill_runs",
+  "contest_prize_backfill", "affiliate_withdrawal_commissions",
+  "admin_adjustments", "promoter_panels", "promoter_panel_sessions",
+  "admin_audit_log",
+];
+
+// Fresh audit #34: restore validation used to stop at table names,
+// so a crafted database with the right tables but wrong columns,
+// a view standing in for a table, a money-moving trigger, a
+// generated balance column or text stored in a cents column would
+// restore "successfully" and break (or worse) at runtime. The
+// check below validates the schema semantics against the real
+// Drizzle schema: exact columns/types/primary keys, stored value
+// types, no views, no foreign keys, no CHECK/collation tricks,
+// no unknown tables/columns/unique indexes, and triggers/virtual
+// tables only in their one canonical FTS form (migration 0061).
+// A column/table a not-yet-applied migration will add/create is
+// allowed missing, so a genuine older backup still restores and
+// the boot migrations finish the job; if the bookkeeping says
+// that migration already ran, missing means damaged.
+const LEGACY_TABLES = new Set([
+  "contest_joins", "contest_payouts", "contest_awards",
+  "entries", "watch_ad_views",
+  "__standalone_migrations", "__drizzle_migrations", "__migration_once",
+  "sqlite_sequence",
+  // FTS5 shadow tables for the two canonical virtual tables.
+  "users_fts_data", "users_fts_idx", "users_fts_content",
+  "users_fts_docsize", "users_fts_config",
+  "withdrawals_fts_data", "withdrawals_fts_idx", "withdrawals_fts_content",
+  "withdrawals_fts_docsize", "withdrawals_fts_config",
+]);
+// Columns later migrations dropped; an older backup may carry them.
+const LEGACY_COLUMNS = new Set(["users.twofa_enabled", "users.watch_ads_paid_cents"]);
+
+function normalizeSql(sql: string): string {
+  return sql
+    .toLowerCase()
+    .replace(/[`"[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([(),=;])\s*/g, "$1")
+    .replace(/;$/, "")
+    .trim();
+}
+
+const CANONICAL_FTS_TABLES: Record<string, string> = {
+  users_fts:
+    "CREATE VIRTUAL TABLE users_fts USING fts5(name,email,user_code,offer_token,country_name,country_code,content='users',content_rowid='id',tokenize='trigram')",
+  withdrawals_fts:
+    "CREATE VIRTUAL TABLE withdrawals_fts USING fts5(method,details_json,status,content='withdrawals',content_rowid='id',tokenize='trigram')",
+};
+const CANONICAL_TRIGGERS: Record<string, { table: string; sql: string }> = {
+  users_fts_ai: { table: "users", sql: "CREATE TRIGGER users_fts_ai AFTER INSERT ON users BEGIN INSERT INTO users_fts(rowid,name,email,user_code,offer_token,country_name,country_code) VALUES(new.id,new.name,new.email,new.user_code,coalesce(new.offer_token,''),coalesce(new.country_name,''),coalesce(new.country_code,''));END" },
+  users_fts_ad: { table: "users", sql: "CREATE TRIGGER users_fts_ad AFTER DELETE ON users BEGIN INSERT INTO users_fts(users_fts,rowid,name,email,user_code,offer_token,country_name,country_code) VALUES('delete',old.id,old.name,old.email,old.user_code,coalesce(old.offer_token,''),coalesce(old.country_name,''),coalesce(old.country_code,''));END" },
+  users_fts_au: { table: "users", sql: "CREATE TRIGGER users_fts_au AFTER UPDATE OF name,email,user_code,offer_token,country_name,country_code ON users BEGIN INSERT INTO users_fts(users_fts,rowid,name,email,user_code,offer_token,country_name,country_code) VALUES('delete',old.id,old.name,old.email,old.user_code,coalesce(old.offer_token,''),coalesce(old.country_name,''),coalesce(old.country_code,''));INSERT INTO users_fts(rowid,name,email,user_code,offer_token,country_name,country_code) VALUES(new.id,new.name,new.email,new.user_code,coalesce(new.offer_token,''),coalesce(new.country_name,''),coalesce(new.country_code,''));END" },
+  withdrawals_fts_ai: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_ai AFTER INSERT ON withdrawals BEGIN INSERT INTO withdrawals_fts(rowid,method,details_json,status) VALUES(new.id,new.method,new.details_json,new.status);END" },
+  withdrawals_fts_ad: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_ad AFTER DELETE ON withdrawals BEGIN INSERT INTO withdrawals_fts(withdrawals_fts,rowid,method,details_json,status) VALUES('delete',old.id,old.method,old.details_json,old.status);END" },
+  withdrawals_fts_au: { table: "withdrawals", sql: "CREATE TRIGGER withdrawals_fts_au AFTER UPDATE OF method,details_json,status ON withdrawals BEGIN INSERT INTO withdrawals_fts(withdrawals_fts,rowid,method,details_json,status) VALUES('delete',old.id,old.method,old.details_json,old.status);INSERT INTO withdrawals_fts(rowid,method,details_json,status) VALUES(new.id,new.method,new.details_json,new.status);END" },
+};
+
+type ExpectedColumn = {
+  name: string;
+  affinity: "INTEGER" | "TEXT" | "REAL";
+  notNull: boolean;
+  primary: boolean;
+  unique: boolean;
+};
+type ExpectedTable = {
+  name: string;
+  columns: ExpectedColumn[];
+  uniqueIndexNames: Set<string>;
+};
+
+function expectedSchema(): ExpectedTable[] {
+  const out: ExpectedTable[] = [];
+  for (const value of Object.values(schema)) {
+    if (!is(value, SQLiteTable)) continue;
+    const columns = Object.values(getTableColumns(value)).map((c) => {
+      const col = c as unknown as {
+        name: string; columnType: string; notNull: boolean;
+        primary: boolean; isUnique?: boolean;
+      };
+      return {
+        name: col.name,
+        affinity: (col.columnType === "SQLiteText"
+          ? "TEXT"
+          : col.columnType === "SQLiteReal"
+            ? "REAL"
+            : "INTEGER") as ExpectedColumn["affinity"],
+        notNull: col.notNull,
+        primary: col.primary,
+        unique: Boolean(col.isUnique),
+      };
+    });
+    const uniqueIndexNames = new Set<string>();
+    for (const idx of getTableConfig(value).indexes)
+      if (idx.config.unique && idx.config.name)
+        uniqueIndexNames.add(idx.config.name);
+    out.push({ name: getTableName(value), columns, uniqueIndexNames });
+  }
+  return out;
+}
+
+/** table.column / table -> migration file that adds/creates it. */
+function migrationAdditions(): {
+  columns: Map<string, string>;
+  tables: Map<string, string>;
+} {
+  const columns = new Map<string, string>();
+  const tables = new Map<string, string>();
+  const dirs = [
+    join(process.cwd(), "drizzle"),
+    join(import.meta.dir, "..", "..", "drizzle"),
+  ];
+  const dir = dirs.find(
+    (d) => existsSync(d) && readdirSync(d).some((f) => f.endsWith(".sql")),
+  );
+  if (!dir) return { columns, tables };
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    const text = readFileSync(join(dir, file), "utf8");
+    for (const m of text.matchAll(
+      /ALTER\s+TABLE\s+[`"]?(\w+)[`"]?\s+ADD\s+(?:COLUMN\s+)?[`"]?(\w+)[`"]?/gi,
+    ))
+      columns.set(`${m[1]!.toLowerCase()}.${m[2]!.toLowerCase()}`, file);
+    for (const m of text.matchAll(
+      /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?(\w+)[`"]?/gi,
+    ))
+      if (!tables.has(m[1]!.toLowerCase())) tables.set(m[1]!.toLowerCase(), file);
+  }
+  return { columns, tables };
+}
+
+function declaredAffinity(declType: string): string {
+  const t = declType.toUpperCase();
+  if (t.includes("INT")) return "INTEGER";
+  if (/CHAR|CLOB|TEXT/.test(t)) return "TEXT";
+  if (t.includes("BLOB") || t === "") return "BLOB";
+  if (/REAL|FLOA|DOUB/.test(t)) return "REAL";
+  return "NUMERIC";
+}
+
+const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/** SQLite integrity + full schema semantics (fresh audit #34). */
 export function checkDatabaseFile(path: string): void {
   const header = readFileSync(path).subarray(0, 16).toString("latin1");
   if (!header.startsWith("SQLite format 3"))
     throw new Error("Backup database is damaged.");
+  const damaged = () => new Error("Backup database is damaged.");
   const db = new Database(path, { readonly: true });
   try {
-    const integrity = db.query("PRAGMA integrity_check").get() as {
+    const integrity = db.query("PRAGMA integrity_check").all() as {
       integrity_check: string;
-    } | null;
-    if (integrity?.integrity_check !== "ok")
-      throw new Error("Backup database is damaged.");
-    const tables = new Set(
-      db
-        .query("SELECT name FROM sqlite_master WHERE type='table'")
-        .all()
-        .map((r) => (r as { name: string }).name),
-    );
-    for (const required of ["users", "settings", "sessions"])
-      if (!tables.has(required)) throw new Error("Backup database is damaged.");
+    }[];
+    if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok")
+      throw damaged();
+    if ((db.query("PRAGMA foreign_key_check").all() as unknown[]).length)
+      throw damaged();
+
+    const objects = db
+      .query("SELECT type, name, tbl_name, sql FROM sqlite_master")
+      .all() as { type: string; name: string; tbl_name: string; sql: string | null }[];
+    const expected = expectedSchema();
+    const expectedByName = new Map(expected.map((t) => [t.name, t]));
+    const tables = new Map<string, string | null>();
+    for (const obj of objects) {
+      if (obj.type === "view") throw damaged();
+      if (obj.type === "trigger") {
+        const canonical = CANONICAL_TRIGGERS[obj.name];
+        if (
+          !canonical ||
+          obj.tbl_name !== canonical.table ||
+          !obj.sql ||
+          normalizeSql(obj.sql) !== normalizeSql(canonical.sql)
+        )
+          throw damaged();
+        continue;
+      }
+      if (obj.type !== "table") continue; // indexes checked per table below
+      const virtual = /^create\s+virtual\s+table/i.test(obj.sql ?? "");
+      if (virtual) {
+        const canonical = CANONICAL_FTS_TABLES[obj.name];
+        if (!canonical || normalizeSql(obj.sql!) !== normalizeSql(canonical))
+          throw damaged();
+      } else if (
+        !expectedByName.has(obj.name) &&
+        !LEGACY_TABLES.has(obj.name) &&
+        !(obj.name in CANONICAL_FTS_TABLES)
+      )
+        throw damaged();
+      tables.set(obj.name, obj.sql);
+    }
+
+    // Migration bookkeeping decides whether a missing column/table
+    // is an older genuine backup (boot migration adds it) or damage.
+    let applied: Set<string> | null = null;
+    if (tables.has("__standalone_migrations")) {
+      const cols = db.query("PRAGMA table_xinfo(__standalone_migrations)").all() as {
+        name: string;
+      }[];
+      if (!cols.some((c) => c.name === "name")) throw damaged();
+      const rows = db.query("SELECT name FROM __standalone_migrations").all() as {
+        name: unknown;
+      }[];
+      if (rows.some((r) => typeof r.name !== "string")) throw damaged();
+      if (rows.length) applied = new Set(rows.map((r) => r.name as string));
+    }
+    const additions = migrationAdditions();
+    const migrationWillAdd = (file: string | undefined) =>
+      Boolean(file && (!applied || !applied.has(file)));
+
+    for (const required of REQUIRED_TABLES) {
+      if (tables.has(required)) continue;
+      // Final recheck #4: a genuine backup from before the audit-log
+      // migration has no admin_audit_log yet — boot migration +
+      // ensureAuditTable create it, so missing is only damage when
+      // bookkeeping says that migration already ran.
+      const file = additions.tables.get(required);
+      if (file && (!applied || !applied.has(file))) continue;
+      throw damaged();
+    }
+
+    for (const table of expected) {
+      if (!tables.has(table.name)) {
+        // A future table an unapplied migration creates is fine;
+        // anything else missing is damage (core tables above are
+        // always required).
+        if (migrationWillAdd(additions.tables.get(table.name))) continue;
+        throw damaged();
+      }
+      const sql = tables.get(table.name) ?? "";
+      if (
+        /^create\s+virtual\s+table/i.test(sql) ||
+        /\bcheck\s*\(/i.test(sql) ||
+        /\bcollate\b/i.test(sql) ||
+        /without\s+rowid/i.test(sql) ||
+        /\)\s*strict\s*$/i.test(sql.trim())
+      )
+        throw damaged();
+      if ((db.query(`PRAGMA foreign_key_list(${quoteIdent(table.name)})`).all() as unknown[]).length)
+        throw damaged();
+
+      const actual = db.query(`PRAGMA table_xinfo(${quoteIdent(table.name)})`).all() as {
+        name: string; type: string; notnull: number;
+        dflt_value: string | null; pk: number; hidden: number;
+      }[];
+      const actualByName = new Map(actual.map((c) => [c.name, c]));
+      if (actualByName.size !== actual.length) throw damaged();
+      for (const col of actual) {
+        if (col.hidden !== 0) throw damaged(); // generated/hidden column
+        if (
+          !table.columns.some((c) => c.name === col.name) &&
+          !LEGACY_COLUMNS.has(`${table.name}.${col.name}`)
+        )
+          throw damaged();
+        // Expression defaults can smuggle behaviour into inserts;
+        // real defaults are plain literals / CURRENT_TIMESTAMP.
+        if (col.dflt_value !== null && col.dflt_value.includes("("))
+          throw damaged();
+      }
+      const expectedPk = table.columns.filter((c) => c.primary).map((c) => c.name);
+      const actualPk = actual
+        .filter((c) => c.pk > 0)
+        .sort((a, b) => a.pk - b.pk)
+        .map((c) => c.name);
+      if (JSON.stringify(actualPk) !== JSON.stringify(expectedPk)) throw damaged();
+
+      const valueChecks: string[] = [];
+      for (const col of table.columns) {
+        const found = actualByName.get(col.name);
+        if (!found) {
+          if (migrationWillAdd(additions.columns.get(`${table.name}.${col.name}`)))
+            continue;
+          throw damaged();
+        }
+        if (declaredAffinity(found.type) !== col.affinity) throw damaged();
+        const q = quoteIdent(col.name);
+        if (col.notNull) valueChecks.push(`${q} IS NULL`);
+        valueChecks.push(
+          col.affinity === "INTEGER"
+            ? `(${q} IS NOT NULL AND typeof(${q}) <> 'integer')`
+            : col.affinity === "TEXT"
+              ? `(${q} IS NOT NULL AND typeof(${q}) <> 'text')`
+              : `(${q} IS NOT NULL AND typeof(${q}) NOT IN ('integer','real'))`,
+        );
+      }
+      if (valueChecks.length) {
+        const bad = db
+          .query(
+            `SELECT COUNT(*) AS n FROM ${quoteIdent(table.name)} WHERE ${valueChecks.join(" OR ")}`,
+          )
+          .get() as { n: number };
+        if (bad.n > 0) throw damaged();
+      }
+
+      // Unique indexes beyond the schema's own could make ordinary
+      // inserts fail (e.g. UNIQUE on balance). Autoindexes backing
+      // a UNIQUE column / the PK are the schema's own.
+      const indexes = db.query(`PRAGMA index_list(${quoteIdent(table.name)})`).all() as {
+        name: string; unique: number; origin: string;
+      }[];
+      for (const idx of indexes) {
+        if (!idx.unique) continue;
+        if (table.uniqueIndexNames.has(idx.name)) continue;
+        if (idx.origin !== "u" && idx.origin !== "pk") throw damaged();
+        const idxCols = db.query(`PRAGMA index_xinfo(${quoteIdent(idx.name)})`).all() as {
+          name: string | null; key: number;
+        }[];
+        const keyCols = idxCols.filter((c) => c.key).map((c) => c.name);
+        const backsUniqueColumn =
+          keyCols.length === 1 &&
+          table.columns.some((c) => c.name === keyCols[0] && (c.unique || c.primary));
+        const backsPk = JSON.stringify(keyCols) === JSON.stringify(expectedPk);
+        if (!backsUniqueColumn && !backsPk) throw damaged();
+      }
+    }
   } finally {
     db.close();
   }
@@ -237,27 +795,31 @@ export function checkDatabaseFile(path: string): void {
 
 // ------------------------------------------------------------ build
 
-export function buildBackupZip(dbCopyPath: string, blobsDir: string): Uint8Array {
-  const entries: { path: string; bytes: Uint8Array }[] = [
-    { path: "app.db", bytes: new Uint8Array(readFileSync(dbCopyPath)) },
-  ];
+function backupEntries(dbCopyPath: string, blobsDir: string): ZipEntry[] {
+  const entries: ZipEntry[] = [{ path: "app.db", filePath: dbCopyPath }];
   if (existsSync(blobsDir)) {
     for (const name of readdirSync(blobsDir).sort()) {
       if (!/^[0-9a-f]{64}(\.meta\.json)?$/.test(name)) continue;
-      entries.push({
-        path: `blobs/${name}`,
-        bytes: new Uint8Array(readFileSync(join(blobsDir, name))),
-      });
+      entries.push({ path: `blobs/${name}`, filePath: join(blobsDir, name) });
     }
   }
+  return entries;
+}
+
+function* backupZipChunks(
+  dbCopyPath: string,
+  blobsDir: string,
+): Generator<Uint8Array> {
+  const entries = backupEntries(dbCopyPath, blobsDir);
+  const metas = entries.map(entryMeta);
   const manifest: BackupManifest = {
     format: "tapone-backup",
     version: 1,
     createdAt: new Date().toISOString(),
-    files: entries.map((e) => ({
+    files: entries.map((e, i) => ({
       path: e.path,
-      sha256: sha256(e.bytes),
-      size: e.bytes.length,
+      sha256: metas[i]!.sha256,
+      size: metas[i]!.size,
     })),
   };
   const readme = [
@@ -266,22 +828,79 @@ export function buildBackupZip(dbCopyPath: string, blobsDir: string): Uint8Array
     "balance, password hash and photo.",
     "",
     "To restore: Admin -> Overview -> Database backup -> choose this file",
-    "-> Restore backup, then restart/redeploy the site once. The restore",
+    "-> Restore backup, then restart/redeploy the site once, within",
+    "24 hours — a staged restore older than that is refused. The restore",
     "is checked first; a damaged file changes nothing, and the data from",
     "before the restore is kept on the server as a safety copy.",
     "",
   ].join("\n");
-  return makeZip([
-    ...entries,
-    { path: "manifest.json", bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) },
+  const tail: ZipEntry[] = [
+    {
+      path: "manifest.json",
+      bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)),
+    },
     { path: "README.txt", bytes: new TextEncoder().encode(readme) },
-  ]);
+  ];
+  yield* zipChunks(
+    [...entries, ...tail],
+    [...metas, ...tail.map(entryMeta)],
+  );
+}
+
+/** Streamed backup download (#22): bounded memory at any site size.
+ *  onDone runs when the stream ends, errors or is cancelled, so the
+ *  caller can delete its temporary database copy. */
+export function streamBackupZip(
+  dbCopyPath: string,
+  blobsDir: string,
+  onDone?: () => void,
+): ReadableStream<Uint8Array> {
+  const it = backupZipChunks(dbCopyPath, blobsDir)[Symbol.iterator]();
+  let finished = false;
+  const finish = () => {
+    if (!finished) {
+      finished = true;
+      onDone?.();
+    }
+  };
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      try {
+        const next = it.next();
+        if (next.done) {
+          controller.close();
+          finish();
+        } else controller.enqueue(next.value);
+      } catch (err) {
+        controller.error(err);
+        finish();
+      }
+    },
+    cancel() {
+      it.return?.(undefined as never);
+      finish();
+    },
+  });
+}
+
+export function buildBackupZip(dbCopyPath: string, blobsDir: string): Uint8Array {
+  const chunks = [...backupZipChunks(dbCopyPath, blobsDir)];
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------ restore
 
 /** Validate an uploaded backup and stage it for the next boot. */
-export function stageRestore(zipBytes: Uint8Array, dbPath: string): { photos: number } {
+export function stageRestore(
+  zipBytes: Uint8Array,
+  dbPath: string,
+): { photos: number; expiresAt: number } {
   const files = readZip(zipBytes);
   const manifest = validateBackup(files);
   const parent = dirname(dbPath);
@@ -294,6 +913,11 @@ export function stageRestore(zipBytes: Uint8Array, dbPath: string): { photos: nu
       writeFileSync(target, files.get(entry.path)!);
     }
     checkDatabaseFile(join(staging, "app.db"));
+    const stagedAt = Date.now();
+    writeFileSync(
+      join(staging, STAGED_AT_FILE),
+      JSON.stringify({ stagedAt, expiresAt: stagedAt + RESTORE_EXPIRY_MS }),
+    );
     const pending = `${dbPath}${RESTORE_PENDING_SUFFIX}`;
     rmSync(pending, { recursive: true, force: true });
     renameSync(staging, pending);
@@ -305,6 +929,7 @@ export function stageRestore(zipBytes: Uint8Array, dbPath: string): { photos: nu
     photos: manifest.files.filter(
       (f) => f.path.startsWith("blobs/") && !f.path.endsWith(".meta.json"),
     ).length,
+    expiresAt: Date.now() + RESTORE_EXPIRY_MS,
   };
 }
 
@@ -319,10 +944,27 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
   if (!existsSync(pending)) return;
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   try {
+    // Expiry (audit fix #11): a staged restore older than the window
+    // is refused and moved aside like any other rejected restore —
+    // it must never overwrite newer data at an unrelated restart.
+    // Staged folders from before this fix have no stamp file; their
+    // folder mtime stands in.
+    let stagedAt = statSync(pending).mtimeMs;
+    const stampFile = join(pending, STAGED_AT_FILE);
+    if (existsSync(stampFile)) {
+      const parsed = JSON.parse(readFileSync(stampFile, "utf8")) as {
+        stagedAt?: unknown;
+      };
+      if (typeof parsed.stagedAt !== "number") throw new Error("bad staged stamp");
+      stagedAt = parsed.stagedAt;
+    }
+    if (Date.now() - stagedAt > RESTORE_EXPIRY_MS)
+      throw new Error("staged restore expired");
     const files = new Map<string, Uint8Array>();
     const walk = (dir: string, prefix: string) => {
       for (const name of readdirSync(dir)) {
         const full = join(dir, name);
+        if (name === STAGED_AT_FILE && prefix === "") continue;
         if (name === "blobs" && prefix === "") walk(full, "blobs/");
         else files.set(`${prefix}${name}`, new Uint8Array(readFileSync(full)));
       }
@@ -339,9 +981,7 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
       if (!path.endsWith(".meta.json")) {
         const meta = files.get(`${path}.meta.json`);
         if (!meta) throw new Error("missing meta");
-        const key = (JSON.parse(new TextDecoder().decode(meta)) as { key?: unknown }).key;
-        if (typeof key !== "string" || sha256(new TextEncoder().encode(key)) !== path.slice(6))
-          throw new Error("bad blob key");
+        validateBlobMeta(meta, path);
         void bytes;
       }
     }
