@@ -3,12 +3,13 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, useCopyFeedback, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, SafeImage, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
   normalizeLang,
   t as translate,
+  useLang,
   useT,
   useTf,
   type Lang,
@@ -57,12 +58,12 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "offers", label: "Offers", icon: Icons.grid },
   { id: "surveys", label: "Surveys", icon: Icons.survey },
   { id: "playtime", label: "Games", icon: Icons.game },
-  { id: "partners", label: "Surveys partners", icon: (c?: string) => <img src={surveysPartnersIcon} alt="" className={`${c ?? ""} object-contain`} /> },
+  { id: "partners", label: "Surveys partners", icon: (c?: string) => <SafeImage src={surveysPartnersIcon} alt="" fallbackText="Surveys partners" className={`${c ?? ""} object-contain`} /> },
   { id: "click-ads", label: "Click Ads", icon: Icons.play },
   { id: "level", label: "Level & Privileges", icon: Icons.chart },
   { id: "cashout", label: "Live Cashout", icon: Icons.clock },
   { id: "contest", label: "Daily Contest", icon: Icons.trophy },
-  { id: "affiliate-contest", label: "Affiliate Contest", icon: (c?: string) => <img src={affiliateContestIcon} alt="" className={`${c ?? ""} object-contain`} /> },
+  { id: "affiliate-contest", label: "Affiliate Contest", icon: (c?: string) => <SafeImage src={affiliateContestIcon} alt="" fallbackText="Affiliate Contest" className={`${c ?? ""} object-contain`} /> },
   { id: "withdraw", label: "Withdraw", icon: Icons.wallet },
   { id: "invite", label: "Invite Friends", icon: Icons.users },
   { id: "history", label: "History", icon: Icons.history },
@@ -209,6 +210,12 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   const holdSinceRef = useRef<number | null>(null);
   const stepRef = useRef(0);
   const finishedRef = useRef(false);
+  // Fresh audit #18: bumped by every stopCamera() so an async
+  // start (camera permission / model load still in flight) that
+  // resolves AFTER the user cancelled can tell it is stale and
+  // shut its stream down instead of turning the camera back on
+  // behind a closed popup.
+  const scanGenRef = useRef(0);
   const lastDetectRef = useRef(0);
   // Lighting check (owner order 2026-12-02 ~02:42 PST): a scratch
   // canvas for sampling the video frame's brightness, the last
@@ -233,6 +240,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   const [sendFailed, setSendFailed] = useState(false);
 
   const stopCamera = () => {
+    scanGenRef.current++;
     if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -245,6 +253,11 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     photosRef.current = [];
   };
   useEffect(() => stopCamera, []);
+  // Escape closes the face popup like "Not now" / "Done" — except
+  // while the photos are actually sending.
+  useEscapeClose(!sending, () => { stopCamera(); onClose(); });
+  const faceDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, faceDialogRef);
 
   // Attach the camera stream once the video element is on screen.
   useEffect(() => {
@@ -391,12 +404,14 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     if (stepId !== "closer") {
       void capturePhoto()
         .then((photo) => {
+          if (!streamRef.current) return; // cancelled mid-capture
           photosRef.current.push({ direction: stepId, ...photo });
           const next = stepRef.current + 1;
           if (next >= FACE_SCAN_STEPS.length) finishScan();
           else goToStep(next);
         })
         .catch((e) => {
+          if (!streamRef.current) return; // cancelled mid-capture
           // Photo failed: stay on this step — the movement is still
           // verified, so the loop re-holds and re-tries the capture
           // on its own.
@@ -417,6 +432,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
 
   const startCamera = async () => {
     stopCamera();
+    const gen = scanGenRef.current;
     setError(null);
     setCameraError(null);
     setSendFailed(false);
@@ -429,6 +445,11 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
         video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
         audio: false,
       });
+      if (gen !== scanGenRef.current) {
+        // Cancelled while the camera was starting: never go live.
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       baselineRef.current = null;
       baselineSamplesRef.current = [];
@@ -446,23 +467,25 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
       setModelState("loading");
       try {
         const landmarker = await loadFaceLandmarker();
-        if (!streamRef.current) return; // user closed the screen while loading
+        if (gen !== scanGenRef.current || !streamRef.current) return; // cancelled while loading
         landmarkerRef.current = landmarker;
         setModelState("ready");
         startLoop();
       } catch {
+        if (gen !== scanGenRef.current) return; // cancelled while loading
         landmarkerRef.current = null;
         setModelState("error");
         setError("Face detection could not load. Please check your connection and try again.");
       }
     } catch {
+      if (gen !== scanGenRef.current) return; // cancelled while starting
       setCameraError("Camera is not available on this device or browser. Please allow camera access and try again.");
     }
   };
 
   if (sent) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Face verification sent">
+      <div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification sent")}>
         <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl ring-1 ring-[var(--border)]">
           <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--brand)] text-white">
             {Icons.check("h-10 w-10")}
@@ -484,7 +507,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Face verification">
+    <div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification")}>
       <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9.3-8 11-4.5-1.7-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
@@ -511,7 +534,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
             {/* Mirrored preview (like a mirror): turning right looks
                 right on screen. Detection uses the raw camera frame. */}
             <div className="relative mx-auto mt-5 w-64">
-              <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-[var(--brand)] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white">LIVE</span>
+              <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-[var(--brand)] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-white">{t("LIVE")}</span>
               <div className="aspect-square w-64 overflow-hidden rounded-full bg-black ring-4 ring-[var(--brand)]">
                 <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" style={{ transform: "scaleX(-1)" }} />
                 <canvas ref={canvasRef} className="hidden" />
@@ -569,11 +592,19 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
         )}
-        {!started && (
+        {/* Fresh audit #18: cancel stays visible after Start too —
+            if the camera or model stalls on mobile there was no
+            way out except desktop Escape. Hidden only while the
+            photos are actually sending (same rule as Escape). */}
+        {!sending && (
           <button
             type="button"
             onClick={() => { stopCamera(); onClose(); }}
-            className="mx-auto mt-3 block text-xs font-semibold text-[var(--dim)] underline"
+            className={
+              started
+                ? "mx-auto mt-4 block rounded-full px-6 py-2.5 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)] transition hover:text-[var(--text)]"
+                : "mx-auto mt-3 block text-xs font-semibold text-[var(--dim)] underline"
+            }
           >
             {t("Not now")}
           </button>
@@ -615,6 +646,13 @@ export function Dashboard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [faceScanOpen, setFaceScanOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  useEscapeClose(avatarOpen, () => setAvatarOpen(false));
+  useEscapeClose(menuOpen, () => setMenuOpen(false));
+  const avatarMenuWrapRef = useRef<HTMLElement | null>(null);
+  useMenuKeyboard(avatarOpen, avatarMenuWrapRef, setAvatarOpen);
+  const moreSheetRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(menuOpen, moreSheetRef);
+  const [showFullName, setShowFullName] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">(() => getThemeMode());
   const queryClient = useQueryClient();
 
@@ -665,7 +703,12 @@ export function Dashboard({
   // 26,844.77" wrapped to two lines. When the pill text would be
   // long the "Balance" word is dropped and only the amount shows
   // (smaller), so the pill stays one line and never overlaps the
-  // bell or avatar. USD keeps its exact current look.
+  // bell or avatar. USD keeps its exact current look. The pill
+  // itself also truncates with an ellipsis (fresh audit #10): a
+  // very large converted balance used to paint OUTSIDE the capped
+  // pill instead of clipping inside it; the full amount stays in
+  // the title tooltip, and extra shrink steps keep realistic
+  // amounts fully visible before the ellipsis ever engages.
   const headerBalance = user ? fmt(user.balanceCents) : "";
 
   // App language (owner order 2026-11-30): the user's saved
@@ -678,6 +721,11 @@ export function Dashboard({
   // above displayTabs below — displayTabs calls translate(lang, …)
   // while it renders, so `lang` has to exist before that line runs.
   const lang = normalizeLang(user?.language);
+  // Keep <html lang> truthful for screen readers / browser translate.
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    return () => { document.documentElement.lang = "en"; };
+  }, [lang]);
 
   // Site Controls (Admin → Site Controls): which dashboard sections
   // show, what they are called, and the owner's custom menu links.
@@ -834,20 +882,20 @@ export function Dashboard({
         scroller.getBoundingClientRect().top +
         scroller.scrollTop;
       const fits = contentBottom <= scroller.clientHeight - navH + 1;
-      scroller.style.overflowY = fits ? "hidden" : "auto";
-      if (fits) scroller.scrollTop = 0;
+      const next = fits ? "hidden" : "auto";
+      if (scroller.style.overflowY !== next) scroller.style.overflowY = next;
+      if (fits && scroller.scrollTop !== 0) scroller.scrollTop = 0;
     };
     const schedule = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(apply);
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; apply(); });
     };
     const resizeObserver = new ResizeObserver(schedule);
     const mutationObserver = new MutationObserver(schedule);
-    mutationObserver.observe(scroller, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+    // Only watch for the home block appearing/replaced — NOT every
+    // text tick inside it (timers re-render each second; the
+    // ResizeObserver on the home block catches real size changes).
+    mutationObserver.observe(scroller, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
     window.visualViewport?.addEventListener("resize", schedule);
     schedule();
@@ -930,7 +978,7 @@ export function Dashboard({
           <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
             <span className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
               {user.pictureUrl ? (
-                <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
+                <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-full w-full object-cover" />
               ) : user.letterAvatar ? (
                 user.letterAvatar.letter
               ) : (
@@ -938,16 +986,16 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <span title={user.name} className={`block truncate whitespace-nowrap font-semibold ${sidebarNameCls(user.name)}`}>{user.name}</span>
+              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={showFullName ? "Show shorter username" : "Show full username"} onClick={() => setShowFullName((v) => !v)} className={`block min-h-0 w-full p-0 text-left font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
               <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
             </span>
           </div>
         )}
-        <nav className="mt-5 flex-1 space-y-1" aria-label="Dashboard">
+        <nav className="mt-5 flex-1 space-y-1" aria-label={translate(lang, "Dashboard")}>
           {visibleTabs.map((t) => navButton(t))}
         </nav>
         {customLinks.length > 0 && (
-          <div className="mt-4 space-y-1 border-t border-[var(--border)] pt-4" aria-label="Custom links">
+          <div className="mt-4 space-y-1 border-t border-[var(--border)] pt-4" aria-label={translate(lang, "Custom links")}>
             {customLinks.map((l) => (
               <a
                 key={l.id}
@@ -983,8 +1031,9 @@ export function Dashboard({
           <span className="flex min-w-0 items-center gap-2.5">
             {user && (
               <span
-                className={`min-w-0 max-w-[38vw] truncate whitespace-nowrap rounded-full bg-[var(--pill)] px-3.5 py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-none ${
-                  headerBalance.length + 8 > 16 ? "text-xs" : "text-sm"
+                title={headerBalance}
+                className={`min-w-0 max-w-[46vw] truncate rounded-full bg-[var(--pill)] py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-[40vw] ${
+                  headerBalance.length > 26 ? "px-2 text-[10px]" : headerBalance.length > 18 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-3.5 text-xs" : "px-3.5 text-sm"
                 }`}
               >
                 {headerBalance.length + 8 > 16
@@ -994,17 +1043,17 @@ export function Dashboard({
             )}
             {user && <NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
             {user && (
-              <span className="relative">
+              <span ref={avatarMenuWrapRef} className="relative">
                 <button
                   type="button"
-                  aria-label="Profile menu"
+                  aria-label={translate(lang, "Profile menu")}
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
                   onClick={() => setAvatarOpen((v) => !v)}
                   className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
                 >
                   {user.pictureUrl ? (
-                    <img src={user.pictureUrl} alt="" className="h-full w-full object-cover" />
+                    <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-full w-full object-cover" />
                   ) : user.letterAvatar ? (
                     user.letterAvatar.letter
                   ) : (
@@ -1013,18 +1062,17 @@ export function Dashboard({
                 </button>
                 {avatarOpen && (
                   <>
-                    <button
-                      type="button"
-                      aria-label="Close profile menu"
+                    <div
+                      aria-hidden="true"
                       className="fixed inset-0 z-10 cursor-default"
                       onClick={() => setAvatarOpen(false)}
-                    />
+                      />
                     <span
                       role="menu"
                       className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <span title={user.name} className={`block truncate whitespace-nowrap font-semibold ${menuNameCls(user.name)}`}>{user.name}</span>
+                        <button type="button" title={user.name} aria-expanded={showFullName} aria-label={showFullName ? "Show shorter username" : "Show full username"} onClick={() => setShowFullName((v) => !v)} className={`block min-h-0 w-full p-0 text-left font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
                         <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
                       </span>
                       <button
@@ -1142,7 +1190,7 @@ export function Dashboard({
               here (owner order 2026-11-20): the hidden owner entry
               lives ONLY in the pre-login homepage footer; inside a
               signed-in account nothing may open the admin panel. */}
-          <div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label="Follow us">
+          <div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label={translate(lang, "Follow us")}>
             <span className="font-display text-sm font-semibold text-white">{translate(lang, "Follow us")}</span>
             {socialLinks.map((s) => (
               <a
@@ -1150,7 +1198,7 @@ export function Dashboard({
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
+                className="touch-hit relative inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
               </a>
@@ -1166,7 +1214,7 @@ export function Dashboard({
         {/* mobile bottom nav — white bar, orange active */}
         <nav
           className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--text)] lg:hidden"
-          aria-label="Dashboard"
+          aria-label={translate(lang, "Dashboard")}
         >
           <div className={`grid ${bottomCols}`}>
             {bottomTabs.map((t) => (
@@ -1175,7 +1223,7 @@ export function Dashboard({
                 type="button"
                 onClick={() => pick(t.id)}
                 aria-current={effectiveTab === t.id ? "page" : undefined}
-                className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal ${
+                className={`flex flex-col items-center gap-1 py-2.5 text-xs font-normal ${
                   effectiveTab === t.id ? "text-[#f77419]" : "text-[var(--dim)]"
                 }`}
               >
@@ -1187,7 +1235,7 @@ export function Dashboard({
               key="more"
               type="button"
               onClick={() => setMenuOpen(true)}
-              className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[var(--dim)]"
+              className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[var(--dim)]"
             >
               {Icons.grid("h-6 w-6")}
               {translate(lang, "More")}
@@ -1197,13 +1245,13 @@ export function Dashboard({
 
         {/* mobile "more" sheet */}
         {menuOpen && (
-          <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" role="dialog" aria-label="All sections">
+          <div ref={moreSheetRef} tabIndex={-1} className="fixed inset-0 z-40 bg-black/50 outline-none lg:hidden" role="dialog" aria-modal="true" aria-label={translate(lang, "All sections")}>
             <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-[var(--surface)] p-5 pb-safe">
               <div className="mb-4 flex items-center justify-between">
                 <p className="font-display text-lg font-bold">{translate(lang, "All sections")}</p>
                 <button
                   type="button"
-                  aria-label="Close menu"
+                  aria-label={translate(lang, "Close menu")}
                   onClick={() => setMenuOpen(false)}
                   className="rounded-full bg-[var(--surface-2)] p-2"
                 >
@@ -1275,13 +1323,17 @@ export function Dashboard({
 // server-side welcomeBonusPending flag on getMe, never by browser
 // storage, so closing the site or switching device cannot lose it.
 // After the claim the flag is 0 and the popup never shows again.
-// The text is the owner's exact English wording (with emojis) and is
-// deliberately NOT translated — like the check-in one-liner, it stays
-// English on every language. The VIP look is the site's own gold +
+// The text is the owner's exact English wording (with emojis); fix #8
+// translates it through i18n like the rest of the signed-in chrome
+// (English wording unchanged). The VIP look is the site's own gold +
 // TapOne orange.
 function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const [claimed, setClaimed] = useState(false);
+  const welcomeRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(!claimed, welcomeRef);
   const [error, setError] = useState<string | null>(null);
   const claim = useMutation({
     mutationFn: async () => api.claimWelcomeBonus({ token }),
@@ -1293,27 +1345,29 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
       void queryClient.invalidateQueries({ queryKey: ["dashboard", token] });
     },
     onError: (err: unknown) => {
-      setError(err instanceof Error ? err.message : "Something went wrong — please try again.");
+      setError(err instanceof Error ? err.message : t("Something went wrong — please try again."));
     },
   });
   if (claimed) return null;
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+      ref={welcomeRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/70 p-4 outline-none"
       role="dialog"
       aria-modal="true"
-      aria-label="Welcome bonus"
+      aria-label={t("Welcome bonus")}
     >
-      <div className="w-full max-w-sm overflow-hidden rounded-3xl bg-[var(--surface)] text-center shadow-2xl ring-2 ring-[var(--gold)]">
+      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-3xl bg-[var(--surface)] text-center shadow-2xl ring-2 ring-[var(--gold)]">
         <div className="bg-gradient-to-r from-[#f7cb05] via-[#ff8d32] to-[#f7cb05] px-6 py-5">
           <div className="text-4xl" aria-hidden="true">🎁</div>
-          <p className="mt-2 font-display text-xl font-extrabold leading-snug text-white">
-            🎉 {user.name}, welcome to TapOne, your bonus has been added {fmt(user.welcomeBonusAmountCents)} 🎉
+          <p className="mt-2 break-words font-display text-xl font-extrabold leading-snug text-white">
+            {tf("🎉 {0}, welcome to TapOne, your bonus has been added {1} 🎉", user.name, fmt(user.welcomeBonusAmountCents))}
           </p>
         </div>
         <div className="px-6 py-5">
           <p className="font-display text-4xl font-extrabold text-[var(--brand)]">{fmt(user.welcomeBonusAmountCents)}</p>
-          <p className="mt-1 text-sm text-[var(--dim)]">Added to your balance when you continue — one time only.</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t("Added to your balance when you continue — one time only.")}</p>
           {error && (
             <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
           )}
@@ -1323,7 +1377,7 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
             onClick={() => { setError(null); claim.mutate(); }}
             className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
-            {claim.isPending ? "Adding…" : "Continue"}
+            {claim.isPending ? t("Adding…") : t("Continue")}
           </button>
         </div>
       </div>
@@ -1402,7 +1456,7 @@ function DashboardHome({
           rows fit above the bottom nav on a real phone (Safari chrome)
           and short laptop windows. No text, amount, order or colour changed. */}
       {homeVisible(controls, "balance") && (
-      <section className="mt-3 text-center" aria-label="Balance">
+      <section className="mt-3 text-center" aria-label={t("Balance")}>
         <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
         <div className="relative mx-auto mt-1 w-fit">
           {/* Demo 7 approved picture: coins are SMALLER than live and
@@ -1425,7 +1479,7 @@ function DashboardHome({
         <p className="mt-1 text-sm text-[var(--dim)]">
           <span className="relative inline-block">
             {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
-            <Coin className="right-[-3.25rem] top-1/2 h-5 w-5 -translate-y-1/2 text-[11px]" />
+            <Coin className="right-[-3.25rem] top-1/2 h-5 w-5 -translate-y-1/2 text-xs" />
           </span>
         </p>
         <div className="mt-3 flex flex-wrap justify-center gap-3">
@@ -1450,7 +1504,7 @@ function DashboardHome({
       {/* earn shortcuts — Demo 7 order: right after the balance hero,
           peach tiles with white icon circles */}
       {homeVisible(controls, "earn") && earnShortcuts.length > 0 && (
-      <section className="mt-3 grid grid-cols-3 gap-3" aria-label="Earn">
+      <section className="mt-3 grid grid-cols-3 gap-3" aria-label={t("Earn")}>
         {earnShortcuts.map((s) => (
           <button
             key={s.tab}
@@ -1547,6 +1601,7 @@ function DashboardHistorySection({
   go: (t: DashboardTab) => void;
 }) {
   const t = useT();
+  const lang = useLang();
   const history = useQuery({
     queryKey: ["dashboard-history", token],
     queryFn: () => api.getHistory({ token, limit: 2 }),
@@ -1589,7 +1644,7 @@ function DashboardHistorySection({
     },
   ].slice(0, starterCount);
   return (
-    <section className="mt-3" aria-label="History">
+    <section className="mt-3" aria-label={t("History")}>
       {history.isPending && !history.data ? (
         // Fix #34: same card, same 2 rows, same height as loaded —
         // the dashboard below/above does not move when rows arrive.
@@ -1603,7 +1658,7 @@ function DashboardHistorySection({
               { title: "w-2/5", sub: "w-1/4" },
               { title: "w-1/3", sub: "w-1/5" },
             ].map((w, i) => (
-              <li key={i} className="flex w-full items-center gap-3 px-3.5 py-2.5">
+              <li key={i} className="history-skeleton-row flex w-full items-center gap-3 px-3.5 py-2.5">
                 <HistorySkeletonRow iconClass="h-10 w-10" titleWidth={w.title} subWidth={w.sub} />
               </li>
             ))}
@@ -1629,7 +1684,7 @@ function DashboardHistorySection({
                     <span className="block truncate text-sm font-semibold">
                       {e.note || t(KIND_LABELS[e.kind] ?? e.kind)}
                     </span>
-                    <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt)}</span>
+                    <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt, lang)}</span>
                   </span>
                   {e.amountCents !== 0 && (
                     <span
@@ -1764,7 +1819,7 @@ function CheckinBonus({ token }: { token: string }) {
   return (
     <section
       className="mb-4 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-[#ffd9b3] sm:p-5"
-      aria-label="Weekly check-in"
+      aria-label={t("Weekly Check-in")}
     >
       {/* Black + brand-orange look (owner orders 2026-12-09, v2+v4 — the
           gold/brown did not suit, then the orange did not suit
@@ -1794,6 +1849,8 @@ function CheckinBonus({ token }: { token: string }) {
         <p className="mt-4 text-sm text-[var(--dim)]">
           {t("Loading your streak…")}
         </p>
+      ) : checkin.isError && !d ? (
+        <ErrorRetry compact message="This could not be loaded just now." onRetry={() => void checkin.refetch()} fetching={checkin.isFetching} />
       ) : d ? (
         <>
           {/* Progress row: earned on the left; the live countdown (when
@@ -1833,7 +1890,7 @@ function CheckinBonus({ token }: { token: string }) {
               for future days. Completed days show ✓ Done. */}
           <div
             className="mt-3 flex gap-1 sm:gap-2"
-            aria-label="Your check-in streak, Day 1 to Day 7"
+            aria-label={t("Your check-in streak, Day 1 to Day 7")}
           >
             {(d?.days ?? []).map((day, i) => {
               const cls = day.completed
@@ -1859,7 +1916,7 @@ function CheckinBonus({ token }: { token: string }) {
                     className="max-w-full font-display font-extrabold leading-none"
                   />
                   <span
-                    className="max-w-full truncate text-[9px] font-semibold leading-none sm:text-[10px]"
+                    className="max-w-full truncate text-[11px] font-semibold leading-none sm:text-xs"
                     aria-hidden="true"
                   >
                     {day.completed
@@ -1933,8 +1990,15 @@ function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" |
             ["Offer Earnings", moneyCell(d?.offerEarningsCents)],
             ["Pending Earnings", moneyCell(d?.pendingCents)],
           ];
+  if (stats.isError && !d) {
+    return (
+      <div className="mb-6">
+        <ErrorRetry compact message="This could not be loaded just now." onRetry={() => void stats.refetch()} fetching={stats.isFetching} />
+      </div>
+    );
+  }
   return (
-    <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label="Your stats in this section">
+    <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label={t("Your stats in this section")}>
       {cells.map(([label, value]) => (
         <div
           key={label}
@@ -1945,7 +2009,7 @@ function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" |
           }
         >
           <p className="min-w-0">{value}</p>
-          <p className={`mt-0.5 font-normal text-[var(--dim)] ${big ? "text-xs" : "text-[11px] sm:text-xs"}`}>{t(label)}</p>
+          <p className={`mt-0.5 font-normal text-[var(--dim)] text-xs`}>{t(label)}</p>
         </div>
       ))}
     </section>
@@ -2000,6 +2064,7 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
  * and games live on their own tabs, never as wall cards.
  */
 function OfferwallCard({ item }: { item: ContentListItem }) {
+  const tf = useTf();
   const [imgOk, setImgOk] = useState(true);
   const name = item.provider || item.title;
   const inner = (
@@ -2041,7 +2106,7 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
       href={item.url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Open ${name}`}
+      aria-label={tf("Open {0}", name)}
       className={cls}
     >
       {inner}
@@ -2056,10 +2121,12 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
 // Error retry (owner order 2026-12-14): when loading fails (slow
 // net, server hiccup) the section must say so and offer a Try again
 // button — never look empty as if there is no data.
-function ErrorRetry({ message, onRetry, fetching }: { message: string; onRetry: () => void; fetching?: boolean }) {
+function ErrorRetry({ message, onRetry, fetching, compact }: { message: string; onRetry: () => void; fetching?: boolean; compact?: boolean }) {
   const t = useT();
   return (
-    <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+    <div className={compact
+      ? "mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center"
+      : "mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center"}>
       <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(message)}</p>
       <button
         type="button"
@@ -2545,6 +2612,13 @@ function ClickAdsSection({ token }: { token: string }) {
     left: boolean;
     leftAtMs: number;
     leftViaHidden: boolean;
+    // Audit #30: accumulated milliseconds with the TapOne tab
+    // hidden/blurred (ad in front), and when the current away
+    // interval began (0 = present). Credit needs 10s away.
+    awayMs: number;
+    awaySinceMs: number;
+    isHidden: boolean;
+    isBlurred: boolean;
     sessionId: string | null;
     mint: Promise<ApiResponse<typeof api, "startClickAd"> | null> | null;
     mintError: unknown;
@@ -2676,8 +2750,24 @@ function ClickAdsSection({ token }: { token: string }) {
         refresh();
         return;
       }
+      // Stayed-away total (#30), closing any open away interval.
+      const stayedAwayMs =
+        active.awayMs +
+        (active.awaySinceMs > 0 ? Date.now() - active.awaySinceMs : 0);
+      // The mint lands a beat after the tap, so a user who
+      // returns at exactly 10s away can be a few hundred ms
+      // short of the server's 10s session age — wait that out
+      // instead of rejecting a full stay.
+      const settleMs = active.startedAtMs + 10200 - Date.now();
+      if (stayedAwayMs >= 10000 && settleMs > 0)
+        await new Promise((r) => window.setTimeout(r, settleMs));
+      if (activeClickRef.current !== active) return;
       const res = await withTimeout(
-        api.completeClickAd({ token, sessionId: session.sessionId }),
+        api.completeClickAd({
+          token,
+          sessionId: session.sessionId,
+          stayedAwayMs: Math.round(stayedAwayMs),
+        }),
         10000,
       );
       if (activeClickRef.current !== active) return;
@@ -2686,7 +2776,7 @@ function ClickAdsSection({ token }: { token: string }) {
       if (res.credited || res.alreadyCredited) {
         setLastEarnedMillicents(amountRef.current);
         setPhase("won");
-      } else if (res.tooEarly) {
+      } else if (res.tooEarly || res.expired) {
         setPhase("early");
       } else {
         // limitReached — the count line + timer show the state.
@@ -2717,38 +2807,61 @@ function ClickAdsSection({ token }: { token: string }) {
   // pop-under tab takes focus. Cleanup clears the auto timer when
   // the section unmounts (script/guard disarm is the arm effect).
   useEffect(() => {
-    const onVisibility = () => {
-      const active = activeClickRef.current;
-      if (!active) return;
-      if (document.visibilityState === "hidden") {
-        if (!active.left) active.leftAtMs = Date.now();
-        active.left = true;
-        active.leftViaHidden = true;
-      } else if (document.visibilityState === "visible" && active.left) {
-        void finishRef.current();
-      }
-    };
-    const onBlur = () => {
-      const active = activeClickRef.current;
-      if (active && !active.left) {
+    // Away tracking (#30): the click only earns if the TapOne
+    // tab spends a full 10 seconds hidden or blurred (the ad
+    // in front). Returning sooner finishes as too-early with
+    // no credit; never leaving earns nothing either.
+    const markAway = (active: ActiveClick, viaHidden: boolean) => {
+      if (!active.left) {
         active.left = true;
         active.leftAtMs = Date.now();
-        active.leftViaHidden = false;
+        active.leftViaHidden = viaHidden;
       }
+      if (active.awaySinceMs === 0) active.awaySinceMs = Date.now();
     };
-    const onFocus = () => {
-      const active = activeClickRef.current;
-      if (!active || !active.left) return;
+    const markBack = (active: ActiveClick) => {
+      if (active.isHidden || active.isBlurred) return;
+      if (active.awaySinceMs > 0) {
+        active.awayMs += Date.now() - active.awaySinceMs;
+        active.awaySinceMs = 0;
+      }
+      if (!active.left) return;
       // Spurious blur/refocus (the pop-under opening behind this
       // tab, browser chrome, a notification): the tab was never
       // hidden and focus came back almost instantly. That is not
       // a return from the ad — keep the countdown running; the
-      // 10.2s auto-finish still credits a full wait.
+      // away total stays near zero, so it cannot earn by itself.
       if (!active.leftViaHidden && Date.now() - active.leftAtMs < 1000) {
         active.left = false;
+        active.awayMs = 0;
         return;
       }
       void finishRef.current();
+    };
+    const onVisibility = () => {
+      const active = activeClickRef.current;
+      if (!active) return;
+      if (document.visibilityState === "hidden") {
+        active.isHidden = true;
+        markAway(active, true);
+      } else if (document.visibilityState === "visible") {
+        active.isHidden = false;
+        active.isBlurred = false;
+        markBack(active);
+      }
+    };
+    const onBlur = () => {
+      const active = activeClickRef.current;
+      if (!active) return;
+      active.isBlurred = true;
+      markAway(active, false);
+    };
+    const onFocus = () => {
+      const active = activeClickRef.current;
+      if (!active) return;
+      active.isBlurred = false;
+      active.isHidden = document.visibilityState === "hidden";
+      markBack(active);
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
@@ -2781,7 +2894,7 @@ function ClickAdsSection({ token }: { token: string }) {
     if (
       stale &&
       !completingRef.current &&
-      Date.now() - stale.startedAtMs > 15000
+      Date.now() - stale.startedAtMs > 310000
     ) {
       healedStale = true;
       activeClickRef.current = null;
@@ -2825,6 +2938,10 @@ function ClickAdsSection({ token }: { token: string }) {
       left: false,
       leftAtMs: 0,
       leftViaHidden: false,
+      awayMs: 0,
+      awaySinceMs: 0,
+      isHidden: false,
+      isBlurred: false,
       sessionId: null,
       mint: null,
       mintError: null,
@@ -2837,11 +2954,17 @@ function ClickAdsSection({ token }: { token: string }) {
     setWaitNowMs(startedAtMs);
     setPhase("waiting");
     // If the user never leaves this tab (pop-under opened behind
-    // it), the 10 seconds still run: finish on time so nobody is
-    // stuck on the counting card. 10.2s from the tap keeps the
-    // client just past the server's 10s floor.
+    // it, or they stayed on TapOne), the countdown ends with NO
+    // credit (#30 — staying on the ad is mandatory): finish at
+    // 10.2s so nobody is stuck on the counting card, and the
+    // server rejects it for lack of away time. While the user
+    // IS away on the ad this timer must not finish the click —
+    // returning does that, whenever it happens (session TTL
+    // 5 minutes on the server). A second timer ends a click
+    // still present after the TTL window the same way.
     autoTimerRef.current = window.setTimeout(() => {
-      void finishRef.current();
+      const a = activeClickRef.current;
+      if (a && a.awaySinceMs === 0) void finishRef.current();
     }, 10200);
     // No-pop fast redo: a real pop signals within moments of the
     // tap (window.open / overlay anchor click). If nothing has
@@ -3070,13 +3193,14 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
  * opens that one survey directly, never the partner's website.
  */
 function SurveyCard({ survey }: { survey: FeedSurvey }) {
+  const tf = useTf();
   const logo = survey.imageUrl ?? survey.providerImageUrl;
   return (
     <a
       href={survey.url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Survey from ${survey.provider} paying ${fmt(survey.payoutCents)}${survey.minutes != null ? `, about ${survey.minutes} minutes` : ""}`}
+      aria-label={tf("Survey from {0} paying {1}", survey.provider, fmt(survey.payoutCents)) + (survey.minutes != null ? tf(", about {0} minutes", survey.minutes) : "")}
       className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
     >
       <span className="flex items-start justify-between gap-2">
@@ -3102,7 +3226,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
           {survey.title ?? ""}
         </span>
         {logo ? (
-          <img
+          <SafeImage
             src={logo}
             alt={survey.provider}
             className="h-6 max-w-[76px] flex-none object-contain"
@@ -3314,6 +3438,7 @@ function GameCard({
   item: GameItem;
   onOpen: () => void;
 }) {
+  const tf = useTf();
   const [imgOk, setImgOk] = useState(true);
   const total = gameTotalCents(item);
   return (
@@ -3321,7 +3446,7 @@ function GameCard({
       type="button"
       role="listitem"
       onClick={onOpen}
-      aria-label={`${item.title} — earn up to ${fmt(total)}`}
+      aria-label={tf("{0} — earn up to {1}", item.title, fmt(total))}
       className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
@@ -3382,6 +3507,7 @@ function FeedGameCard({
   game: FeedGame;
   onOpen: () => void;
 }) {
+  const tf = useTf();
   const [imgOk, setImgOk] = useState(true);
   const title = game.title ?? game.provider;
   const art = cleanedGameImageUrl(
@@ -3393,7 +3519,7 @@ function FeedGameCard({
       type="button"
       onClick={onOpen}
       role="listitem"
-      aria-label={`${title} — earn ${fmt(game.payoutCents)}`}
+      aria-label={tf("{0} — earn {1}", title, fmt(game.payoutCents))}
       className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
@@ -3448,16 +3574,14 @@ function GamePopup({
   const t = useT();
   const tf = useTf();
   const total = gameTotalCents(item);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEscapeClose(true, onClose);
+  const gameDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, gameDialogRef);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
+      ref={gameDialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 outline-none sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={item.title}
@@ -3469,7 +3593,7 @@ function GamePopup({
       >
         <div className="flex items-start gap-4 px-5 pt-5">
           {item.imageUrl && (
-            <img
+            <SafeImage
               src={cleanedGameImageUrl(item.imageUrl, item.title)}
               alt={item.title}
               className="h-24 w-24 flex-none rounded-xl object-cover"
@@ -3486,8 +3610,8 @@ function GamePopup({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
+            aria-label={t("Close")}
+            className="touch-hit relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
           </button>
@@ -3620,13 +3744,9 @@ function FeedGamePopup({
     enabled: hasOfferId,
     staleTime: 60_000,
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useEscapeClose(true, onClose);
+  const gameDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, gameDialogRef);
   const completed = new Set(ticks.data?.completedGoalIds ?? []);
   const total = game.payoutCents;
   const art = cleanedGameImageUrl(
@@ -3636,7 +3756,9 @@ function FeedGamePopup({
   const playUrl = game.url;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
+      ref={gameDialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 outline-none sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -3648,7 +3770,7 @@ function FeedGamePopup({
       >
         <div className="flex items-start gap-4 px-5 pt-5">
           {art && (
-            <img
+            <SafeImage
               src={art}
               alt={title}
               className="h-24 w-24 flex-none rounded-xl object-cover"
@@ -3665,8 +3787,8 @@ function FeedGamePopup({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
+            aria-label={t("Close")}
+            className="touch-hit relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
           </button>
@@ -3678,9 +3800,10 @@ function FeedGamePopup({
                 {t("Provider:")}
               </span>
               {game.providerImageUrl && (
-                <img
+                <SafeImage
                   src={game.providerImageUrl}
                   alt=""
+                  fallbackText={game.provider}
                   className="h-5 w-5 rounded object-contain"
                 />
               )}
@@ -3712,12 +3835,12 @@ function FeedGamePopup({
                     <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
                       {m.event}
                       {m.optional && (
-                        <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--dim)]">
+                        <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
                           {t("Bonus")}
                         </span>
                       )}
                       {done && (
-                        <span className="ml-2 rounded-full bg-[#f77419] px-2 py-0.5 text-[11px] font-semibold text-white">
+                        <span className="ml-2 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-semibold text-white">
                           {t("✓ Done")}
                         </span>
                       )}
@@ -3851,7 +3974,7 @@ function GamesSection({ token }: { token: string }) {
       <div
         className="mt-2 flex gap-2"
         role="group"
-        aria-label="Choose your device platform"
+        aria-label={t("Choose your device platform")}
       >
         {(["android", "ios"] as const).map((p) => (
           <button
@@ -3916,6 +4039,22 @@ function GamesSection({ token }: { token: string }) {
 }
 
 // ------------------------------------------------------------- withdraw tab
+
+/** Owner scope (2026-12-17, fresh audit #27): only payout fields
+ *  that ask for an email (PayPal, Payoneer, Wise, custom email
+ *  fields) are checked, and the only check is "@" with something
+ *  before/after — every kind of email is allowed, no domain/dot
+ *  format required. All other fields stay exactly as they were.
+ *  Server enforces too. */
+function isEmailPayoutField(field: { key: string; label: string }): boolean {
+  return /email/i.test(field.key) || /\bemail\b/i.test(field.label);
+}
+
+function hasEmailAtSign(value: string): boolean {
+  const v = value.trim();
+  const at = v.indexOf("@");
+  return at > 0 && at < v.length - 1;
+}
 
 function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenFaceVerification?: () => void }) {
   const t = useT();
@@ -3986,14 +4125,14 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       </p>
 
       {/* Demo 7: open balance, no box, coins around it */}
-      <section className="mt-5 text-center" aria-label="Balance">
+      <section className="mt-5 text-center" aria-label={t("Balance")}>
         <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
         <div className="relative mx-auto mt-1 w-fit">
           {/* Same coin sizes/gaps as the dashboard hero (left h-8, top-right
               h-6, bottom-right h-5; gaps 40/44/32) — one coin style everywhere. */}
           <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
           <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
-          <Coin className="bottom-[-1rem] right-[-3.25rem] h-5 w-5 text-[11px]" />
+          <Coin className="bottom-[-1rem] right-[-3.25rem] h-5 w-5 text-xs" />
           <p className="font-display font-extrabold text-[var(--text)]">
             {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
           </p>
@@ -4001,7 +4140,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
       </section>
 
       {info.data?.faceVerificationStatus === "required" && (
-        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label="Face verification required">
+        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification required")}>
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9.3-8 11-4.5-1.7-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
@@ -4021,7 +4160,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         </section>
       )}
       {info.data?.faceVerificationStatus === "pending" && (
-        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label="Face verification pending">
+        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification pending")}>
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--brand)] text-white">
               {Icons.check("h-5 w-5")}
@@ -4049,12 +4188,19 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
               setFormError(tf("Please fill in: {0}", field.label));
               return;
             }
+            if (
+              isEmailPayoutField(field) &&
+              !hasEmailAtSign(details[field.key] ?? "")
+            ) {
+              setFormError(t("Enter a valid email address."));
+              return;
+            }
           }
           request.mutate();
         }}
       >
         <p className="font-display text-base font-bold">{t("Payment method")}</p>
-        <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Payment method">
+        <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label={t("Payment method")}>
           {methods.map((m) => (
             <button
               key={m.id}
@@ -4086,6 +4232,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
                 </label>
                 <input
                   id={`wd-${field.key}`}
+                  inputMode={isEmailPayoutField(field) ? "email" : undefined}
                   value={details[field.key] ?? ""}
                   onChange={(e) =>
                     setDetails((d) => ({ ...d, [field.key]: e.target.value }))
@@ -4573,7 +4720,7 @@ function ContestBoardRow({
         <span className="relative">
           <span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
             {pictureUrl ? (
-              <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
+              <SafeImage src={pictureUrl} alt="" fallbackText={name} className="h-full w-full object-cover" />
             ) : letterAvatar ? (
               letterAvatar.letter
             ) : (
@@ -4802,9 +4949,12 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
   return (
     <button
       type="button"
-      onClick={() => go("level")}
+      onClick={() => {
+        if (lvl.isError && !d) void lvl.refetch();
+        else go("level");
+      }}
       className="mt-3 block w-full rounded-3xl bg-[var(--surface)] p-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
-      aria-label="Your level and progress"
+      aria-label={t("Your level and progress")}
     >
       <span className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate font-display text-base font-semibold text-[var(--text)]">
@@ -4832,7 +4982,9 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           ? d.nextTitle
             ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), d.nextTitle.name, d.progressPct)
             : tf("{0} earned · Highest title reached", fmt(d.totalEarnedCents))
-          : t("Loading your progress…")}
+          : lvl.isError
+            ? `${t("This could not be loaded just now.")} ${t("Try again")}`
+            : t("Loading your progress…")}
       </span>
     </button>
   );
@@ -4923,6 +5075,7 @@ const TITLE_THEME_FALLBACK: TitleTheme = {
 // Flat-top hexagon: lighter outer ring, darker inner hexagon, gem in
 // the middle; a white facet highlight gives the bevelled look.
 function TitleBadge({ name, size = 68 }: { name: string; size?: number }) {
+  const tf = useTf();
   const t = TITLE_THEMES[name] ?? TITLE_THEME_FALLBACK;
   const gem =
     name === "Bronze" ? (
@@ -4951,7 +5104,7 @@ function TitleBadge({ name, size = 68 }: { name: string; size?: number }) {
       <polygon points="60,36 76,60 60,84 44,60" fill={t.gem} />
     );
   return (
-    <svg width={size} height={size} viewBox="0 0 120 120" role="img" aria-label={`${name} badge`}>
+    <svg width={size} height={size} viewBox="0 0 120 120" role="img" aria-label={tf("{0} badge", name)}>
       <polygon points="112,60 86,105 34,105 8,60 34,15 86,15" fill={t.badgeOuter} />
       <polygon points="100,60 80,95 40,95 20,60 40,25 80,25" fill={t.badgeInner} />
       <polygon points="34,15 86,15 80,25 40,25" fill="#ffffff" opacity={0.3} />
@@ -5021,25 +5174,25 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         {t("Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.")}
       </p>
 
-      <section className="mt-6" aria-label="Titles">
+      <section className="mt-6" aria-label={t("Titles")}>
 {d && shown ? (
           <div className="mt-3 overflow-hidden rounded-3xl ring-1 ring-[var(--border)]">
             <div className="relative px-4 pb-5 pt-4 text-center" style={{ background: theme.banner }}>
               <button
                 type="button"
-                aria-label="Previous title"
+                aria-label={t("Previous title")}
                 disabled={titleIdx <= 0}
                 onClick={() => setTitleIdx((i) => Math.max(0, i - 1))}
-                className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
+                className="touch-hit absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ‹
               </button>
               <button
                 type="button"
-                aria-label="Next title"
+                aria-label={t("Next title")}
                 disabled={titleIdx >= titles.length - 1}
                 onClick={() => setTitleIdx((i) => Math.min(titles.length - 1, i + 1))}
-                className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
+                className="touch-hit absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ›
               </button>
@@ -5054,7 +5207,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <span className="font-display text-lg font-semibold">Lv.{d.level}</span>
                 )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
-                  Unlocks at Level {shown.level.toLocaleString()}
+                  {tf("Unlocks at Level {0}", shown.level.toLocaleString())}
                 </span>
               </p>
               <div className="mt-3 flex items-center justify-center gap-2">
@@ -5062,9 +5215,9 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <button
                     key={t.name}
                     type="button"
-                    aria-label={`Show ${t.name}`}
+                    aria-label={tf("Show {0}", t.name)}
                     onClick={() => setTitleIdx(i)}
-                    className={`h-2.5 w-2.5 rounded-full ${i === titleIdx ? "bg-white" : "bg-white/40"}`}
+                    className={`touch-dot h-2.5 w-2.5 rounded-full ${i === titleIdx ? "bg-white" : "bg-white/40"}`}
                   />
                 ))}
               </div>
@@ -5072,9 +5225,9 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             <div className="bg-[var(--surface)] px-5 py-5">
               <div className="flex items-center justify-between gap-3">
                 <span>
-                  <span className="block text-sm font-normal text-[var(--dim)]">One-time reward</span>
+                  <span className="block text-sm font-normal text-[var(--dim)]">{t("One-time reward")}</span>
                   <span className="block text-xs text-[var(--dim)]">
-                    Paid once, the moment you reach {shown.name}
+                    {tf("Paid once, the moment you reach {0}", shown.name)}
                   </span>
                 </span>
                 <span className="font-display text-2xl font-extrabold" style={{ color: theme.accentDark }}>
@@ -5089,7 +5242,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <p className="mt-2 flex items-center justify-between gap-3 text-sm font-normal text-[var(--dim)]">
                     <span>
                       {shown.reached
-                        ? `Level ${shown.level.toLocaleString()} reached`
+                        ? tf("Level {0} reached", shown.level.toLocaleString())
                         : `Lv.${d.level}`}
                     </span>
                     <span>{shownPct}%</span>
@@ -5107,8 +5260,10 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
               ) : null}
             </div>
           </div>
+        ) : lvl.isError && !d ? (
+          <ErrorRetry compact message="This could not be loaded just now." onRetry={() => void lvl.refetch()} fetching={lvl.isFetching} />
         ) : (
-          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
           {t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
@@ -5121,10 +5276,14 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
           grouping, no per-type icons). Note text, date and amount are
           unchanged; the amount keeps its brand-orange text and only
           gains the section's peach pill background. */}
-      <section className="mt-6" aria-label="Level reward history">
+      <section className="mt-6" aria-label={t("Level reward history")}>
         <h2 className="font-display text-lg font-bold">{t("Level Rewards you received")}</h2>
         {lvl.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        ) : lvl.isError && !d ? (
+          <p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+            {t("This could not be loaded just now.")}
+          </p>
         ) : d && d.rewardHistory.length > 0 ? (
           <ul className="mt-3 space-y-3">
             {d.rewardHistory.map((h) => {
@@ -5192,7 +5351,7 @@ function AffiliateTab({ token }: { token: string }) {
           of History (no day grouping, no per-type icons). Text,
           colours, amounts, percentages and crediting rules are
           unchanged — only spacing, rounding, pills and arrangement. */}
-      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Referral link">
+      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={t("Referral link")}>
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.send("h-5 w-5")}
@@ -5223,7 +5382,7 @@ function AffiliateTab({ token }: { token: string }) {
         </div>
       </section>
 
-      <section className="mt-4 grid grid-cols-2 gap-3" aria-label="Affiliate stats">
+      <section className="mt-4 grid grid-cols-2 gap-3" aria-label={t("Affiliate stats")}>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.users("h-5 w-5")}
@@ -5242,7 +5401,7 @@ function AffiliateTab({ token }: { token: string }) {
         </div>
       </section>
 
-      <section className="mt-6" aria-label="My referrals">
+      <section className="mt-6" aria-label={t("My referrals")}>
         <h2 className="font-display text-lg font-bold">{t("My referrals")}</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
           {t("Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.")}
@@ -5259,7 +5418,7 @@ function AffiliateTab({ token }: { token: string }) {
                   <div className="flex items-start gap-3">
                     <span className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-display text-lg font-extrabold text-white ${r.letterAvatar ? letterAvatarBg(r.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`} aria-hidden="true">
                       {r.pictureUrl ? (
-                        <img src={r.pictureUrl} alt="" className="h-full w-full object-cover" />
+                        <SafeImage src={r.pictureUrl} alt="" fallbackText={r.name} className="h-full w-full object-cover" />
                       ) : r.letterAvatar ? (
                         r.letterAvatar.letter
                       ) : (
@@ -5274,9 +5433,9 @@ function AffiliateTab({ token }: { token: string }) {
                       </span>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className="text-[11px] font-normal text-[var(--dim)]">{t("They earned")}</p>
+                      <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
                       <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
-                      <p className="mt-2 text-[11px] font-normal text-[var(--dim)]">{t("Your commission")}</p>
+                      <p className="mt-2 text-xs font-normal text-[var(--dim)]">{t("Your commission")}</p>
                       <p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                         +{fmt(r.earnedForYouCents)}
                       </p>
@@ -5300,7 +5459,7 @@ function AffiliateTab({ token }: { token: string }) {
 
 // Fix #60 (owner-approved 2026-12-17): a long name/email must stay
 // READABLE. It may shrink a little, but never below the floor for
-// its surface (email/sidebar/menu 11px, username/profile greeting
+// its surface (email/sidebar/menu 12px, username/profile greeting
 // 12px, dashboard greeting 13px). Past that it wraps onto the next
 // line at the floor size (sidebar/menu truncate with a title, as
 // their boxes are fixed) instead of shrinking to 6-9.5px. Normal
@@ -5311,18 +5470,18 @@ function emailFitCls(email: string, narrow = false): string {
   // it has less room than the Email row and shrinks a step earlier.
   if (narrow) {
     if (n <= 24) return "text-[13.5px]";
-    if (n <= 28) return "text-[11.5px] min-[420px]:text-[12.5px] sm:text-[13.5px]";
-    if (n <= 32) return "text-[11px] min-[420px]:text-[11.5px] sm:text-[13.5px]";
-    if (n <= 36) return "text-[11px] min-[420px]:text-[11.5px] sm:text-[12.5px]";
-    return "text-[11px] min-[768px]:text-[11.5px]";
+    if (n <= 28) return "text-[12px] min-[420px]:text-[12.5px] sm:text-[13.5px]";
+    if (n <= 32) return "text-[12px] min-[420px]:text-[12.5px] sm:text-[13.5px]";
+    if (n <= 36) return "text-[12px] min-[420px]:text-[12.5px] sm:text-[12.5px]";
+    return "text-[12px] min-[768px]:text-[12.5px]";
   }
   if (n <= 24) return "text-[13.5px]";
   // Normal-length emails (owner's is 28 chars) stay at/near the
   // original 13.5px — shrinking them looked too small (2026-12-13).
   if (n <= 28) return "text-[12.5px] min-[390px]:text-[13px] min-[420px]:text-[13.5px]";
-  if (n <= 32) return "text-[11.5px] min-[420px]:text-[12.5px] min-[768px]:text-[13.5px]";
-  if (n <= 36) return "text-[11px] min-[420px]:text-[11.5px] min-[768px]:text-[13.5px]";
-  return "text-[11px] min-[768px]:text-[11.5px]";
+  if (n <= 32) return "text-[12px] min-[420px]:text-[12.5px] min-[768px]:text-[13.5px]";
+  if (n <= 36) return "text-[12px] min-[420px]:text-[12.5px] min-[768px]:text-[13.5px]";
+  return "text-[12px] min-[768px]:text-[12.5px]";
 }
 
 function dashGreetingCls(text: string): string {
@@ -5356,14 +5515,14 @@ function usernameCls(name: string): string {
 function sidebarNameCls(name: string): string {
   const n = name.length;
   if (n <= 15) return "text-sm";
-  if (n <= 20) return "text-[11.5px]";
-  return "text-[11px]";
+  if (n <= 20) return "text-[12.5px]";
+  return "text-[12px]";
 }
 function menuNameCls(name: string): string {
   const n = name.length;
   if (n <= 22) return "text-sm";
-  if (n <= 28) return "text-[11.5px]";
-  return "text-[11px]";
+  if (n <= 28) return "text-[12.5px]";
+  return "text-[12px]";
 }
 
 // Avatar bandwidth fix (owner-approved 2026-12-16): a profile photo
@@ -5512,6 +5671,9 @@ function ProfileTab({
   const currentLangOption =
     languageOptions.find((o) => o.code === lang) ?? languageOptions[0];
   const [langOpen, setLangOpen] = useState(false);
+  useEscapeClose(langOpen, () => setLangOpen(false));
+  const langMenuWrapRef = useRef<HTMLElement | null>(null);
+  useMenuKeyboard(langOpen, langMenuWrapRef, setLangOpen);
   const [langError, setLangError] = useState<string | null>(null);
   const setLanguage = useMutation({
     mutationFn: async (code: Lang) => api.setLanguage({ token, language: code }),
@@ -5539,6 +5701,9 @@ function ProfileTab({
   const currentCurrencyOption =
     currencyOptions.find((o) => o.code === currency) ?? currencyOptions[0];
   const [curOpen, setCurOpen] = useState(false);
+  useEscapeClose(curOpen, () => setCurOpen(false));
+  const curMenuWrapRef = useRef<HTMLElement | null>(null);
+  useMenuKeyboard(curOpen, curMenuWrapRef, setCurOpen);
   const [curError, setCurError] = useState<string | null>(null);
   const setCurrency = useMutation({
     mutationFn: async (code: string) => api.setCurrency({ token, currency: code }),
@@ -5586,7 +5751,7 @@ function ProfileTab({
       <section className="mt-4 rounded-[22px] border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           {user.pictureUrl ? (
-            <img src={user.pictureUrl} alt="" className="h-16 w-16 rounded-full object-cover" />
+            <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-16 w-16 rounded-full object-cover" />
           ) : (
             <span className="flex h-16 w-16 items-center justify-center rounded-full avatar-letter bg-[#f77419] text-2xl font-extrabold text-white">
               {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
@@ -5603,7 +5768,7 @@ function ProfileTab({
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="sr-only"
-                aria-label="Choose a new profile picture"
+                aria-label={t("Choose a new profile picture")}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) upload.mutate(f);
@@ -5655,7 +5820,7 @@ function ProfileTab({
                 saveName.mutate();
               }}
             >
-              <label htmlFor="profile-display-name" className="sr-only">Username</label>
+              <label htmlFor="profile-display-name" className="sr-only">{t("Username")}</label>
               <input
                 id="profile-display-name"
                 {...FIELDS.updateDisplayName.name}
@@ -5725,8 +5890,8 @@ function ProfileTab({
         {/* Performance — balance cards, screenshot look (owner order
             2026-11-30): one white card, two rows; Cashout/History buttons
             keep their exact onClick targets, only the look changed. */}
-        <section className="mt-4" aria-label="Performance">
-          <h2 className="font-display text-lg font-bold text-[#1a1a1a]">Performance</h2>
+        <section className="mt-4" aria-label={t("Performance")}>
+          <h2 className="font-display text-lg font-bold text-[#1a1a1a]">{t("Performance")}</h2>
           <div className="mt-3 rounded-2xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.75)] p-4 sm:p-5">
             <div className="flex items-center gap-4">
               <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[rgba(255,255,255,0.85)] text-[26px] leading-none" aria-hidden="true">
@@ -5797,7 +5962,7 @@ function ProfileTab({
                     <span className="break-all">{value}</span>
                     <button
                       type="button"
-                      aria-label="Copy your Offer Token"
+                      aria-label={t("Copy your Offer Token")}
                       aria-live="polite"
                       onClick={() => copyToken(user.offerToken)}
                       className="shrink-0 rounded-full border border-[#efe3d3] bg-[#fff3e5] px-3 py-1.5 font-sans text-xs font-semibold text-[#f77419]"
@@ -5834,7 +5999,7 @@ function ProfileTab({
               <span className="shrink-0 text-base leading-none" aria-hidden="true">🌐</span>
               {t("Language")}
             </dt>
-            <dd className="relative">
+            <dd ref={langMenuWrapRef} className="relative">
               <button
                 type="button"
                 aria-haspopup="listbox"
@@ -5848,12 +6013,11 @@ function ProfileTab({
               </button>
               {langOpen && (
                 <>
-                  <button
-                    type="button"
-                    aria-label="Close language menu"
+                  <div
+                    aria-hidden="true"
                     className="fixed inset-0 z-10 cursor-default"
                     onClick={() => setLangOpen(false)}
-                  />
+                    />
                   <span
                     role="listbox"
                     className="absolute right-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
@@ -5902,7 +6066,7 @@ function ProfileTab({
               <span className="shrink-0 text-base leading-none" aria-hidden="true">💲</span>
               {t("Currency")}
             </dt>
-            <dd className="relative">
+            <dd ref={curMenuWrapRef} className="relative">
               <button
                 type="button"
                 aria-haspopup="listbox"
@@ -5917,12 +6081,11 @@ function ProfileTab({
               </button>
               {curOpen && (
                 <>
-                  <button
-                    type="button"
-                    aria-label="Close currency menu"
+                  <div
+                    aria-hidden="true"
                     className="fixed inset-0 z-10 cursor-default"
                     onClick={() => setCurOpen(false)}
-                  />
+                    />
                   <span
                     role="listbox"
                     className="absolute right-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
@@ -6038,7 +6201,7 @@ function TaskBrandIcon({
   if (kind === "facebook") {
     if (imageUrl) {
       return (
-        <img
+        <SafeImage
           src={imageUrl}
           alt=""
           aria-hidden="true"
@@ -6213,14 +6376,14 @@ function RedeemTab({ token }: { token: string }) {
         {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
       </p>
       {links.length > 0 && (
-        <section className="mt-5 grid gap-3 sm:grid-cols-2" aria-label="Redeem codes on social media">
+        <section className="mt-5 grid gap-3 sm:grid-cols-2" aria-label={t("Redeem codes on social media")}>
           {links.map((link) => (
             <a
               key={link.platform}
               href={link.url}
               target="_blank"
               rel="noreferrer"
-              aria-label={`Follow TapOne on ${link.label} (opens in a new tab)`}
+              aria-label={tf("Follow TapOne on {0} (opens in a new tab)", link.label)}
               className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
             >
               <SocialLogo imageUrl={link.imageUrl} label={link.label} />
@@ -6239,7 +6402,7 @@ function RedeemTab({ token }: { token: string }) {
       )}
       <section
         className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
-        aria-label="Redeem a code"
+        aria-label={t("Redeem a code")}
       >
         <h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -6298,7 +6461,7 @@ function RedeemTab({ token }: { token: string }) {
           proofs.data.trustpilot !== "approved") && (
           <section
             className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
-            aria-label="One-time rewards"
+            aria-label={t("One-time rewards")}
           >
             <h2 className="font-display text-lg font-bold">{t("One-time rewards")}</h2>
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -6366,7 +6529,7 @@ function RedeemTab({ token }: { token: string }) {
                       />
                     </label>
                     {fbImage && (
-                      <img
+                      <SafeImage
                         src={fbImage.preview}
                         alt="Facebook follow proof"
                         className="mt-1 max-h-40 rounded-xl object-contain ring-1 ring-[var(--border)]"
@@ -6434,7 +6597,7 @@ function RedeemTab({ token }: { token: string }) {
                       />
                     </label>
                     {tpImage && (
-                      <img
+                      <SafeImage
                         src={tpImage.preview}
                         alt="Trustpilot review proof"
                         className="mt-1 max-h-40 rounded-xl object-contain ring-1 ring-[var(--border)]"
@@ -6506,8 +6669,12 @@ function NotificationBell({
   onOpenFaceVerification?: () => void;
 }) {
   const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  useEscapeClose(open, () => setOpen(false));
+  const bellWrapRef = useRef<HTMLElement | null>(null);
+  useMenuKeyboard(open, bellWrapRef, setOpen);
   const list = useQuery({
     queryKey: ["announcements", token],
     queryFn: () => api.getAnnouncements({ token }),
@@ -6533,30 +6700,29 @@ function NotificationBell({
   });
 
   return (
-    <span className="relative">
+    <span ref={bellWrapRef} className="relative">
       <button
         type="button"
-        aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}
+        aria-label={t("Notifications") + (unread > 0 ? ", " + tf("{0} unread", unread) : "")}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--pill)] text-[var(--text)] ring-1 ring-[var(--border)]"
+        className="touch-hit relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--pill)] text-[var(--text)] ring-1 ring-[var(--border)]"
       >
         {Icons.bell("h-5 w-5")}
         {unread > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold text-white">
+          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-semibold text-white">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
       </button>
       {open && (
         <>
-          <button
-            type="button"
-            aria-label="Close notifications"
+          <div
+            aria-hidden="true"
             className="fixed inset-0 z-10 cursor-default"
             onClick={() => setOpen(false)}
-          />
+            />
           <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <span className="font-display text-sm font-semibold">{t("Notifications")}</span>
@@ -6576,6 +6742,18 @@ function NotificationBell({
             <span className="block max-h-96 overflow-y-auto">
               {list.isPending ? (
                 <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">{t("Loading…")}</span>
+              ) : list.isError && !list.data ? (
+                <span className="block px-4 py-6 text-center">
+                  <span className="block text-sm text-[var(--dim)]">{t("This could not be loaded just now.")}</span>
+                  <button
+                    type="button"
+                    disabled={list.isFetching}
+                    onClick={() => void list.refetch()}
+                    className="mt-3 rounded-full bg-[#f77419] px-5 py-2 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+                  >
+                    {list.isFetching ? t("Trying again…") : t("Try again")}
+                  </button>
+                </span>
               ) : items.length > 0 ? (
                 items.map((a) => (
                   <button
@@ -6605,7 +6783,7 @@ function NotificationBell({
                   >
                     <span className="flex items-center gap-2">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
+                        className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
                           a.kind === "event" || a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
                             : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message" || a.kind === "face_verification"
@@ -6628,11 +6806,11 @@ function NotificationBell({
                                     : "Announcement")}
                       </span>
                       {!a.read && (
-                        <span className="rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
-                          NEW
+                        <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
+                          {t("NEW")}
                         </span>
                       )}
-                      <span className="ml-auto shrink-0 text-[11px] text-[var(--dim)]">
+                      <span className="ml-auto shrink-0 text-xs text-[var(--dim)]">
                         {fmtDate(a.createdAt)}
                       </span>
                     </span>
@@ -6870,7 +7048,7 @@ function HelpTab({ token }: { token: string }) {
           <p className="mt-1 text-xs text-[#8a7a6a]">{t("PNG / JPG / WebP, under 2 MB")}</p>
           {imagePreview && (
             <div className="mt-2 flex items-start gap-3">
-              <img
+              <SafeImage
                 src={imagePreview}
                 alt="Photo you attached"
                 className="h-20 w-20 rounded-xl object-cover ring-1 ring-[var(--border)]"
@@ -6929,13 +7107,13 @@ function ChatRoleBadge({ role }: { role: ChatMsg["role"] }) {
   const t = useT();
   if (role === "owner")
     return (
-      <span className="mt-[3px] rounded-full bg-[#f97516] px-2 py-0.5 text-[11px] font-extrabold text-white">
+      <span className="mt-[3px] rounded-full bg-[#f97516] px-2 py-0.5 text-xs font-extrabold text-white">
         ✓ {t("Official TapOne")}
       </span>
     );
   if (role === "manager")
     return (
-      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+      <span className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
         ✓ {t("Manager")}
       </span>
     );
@@ -7032,7 +7210,7 @@ function LiveChatPanel({ token }: { token: string }) {
   return (
     <section
       className="mt-4 rounded-2xl border border-[#ffd9b3] bg-white p-3"
-      aria-label="Live Chat"
+      aria-label={t("Live Chat")}
     >
       <button
         type="button"
@@ -7084,7 +7262,7 @@ function LiveChatPanel({ token }: { token: string }) {
                     return (
                       <div key={m.id} className="flex items-start gap-2.5">
                         {m.pictureUrl ? (
-                          <img
+                          <SafeImage
                             src={m.pictureUrl}
                             alt={m.name}
                             className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-[#f6e7d6]"
@@ -7117,7 +7295,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                     setBlockBusy(m.userId);
                                     unblockUser.mutate(m.userId);
                                   }}
-                                  className="rounded-full bg-[#f77419] px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
+                                  className="rounded-full bg-[#f77419] px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                                 >
                                   {t("Unblock user")}
                                 </button>
@@ -7131,8 +7309,8 @@ function LiveChatPanel({ token }: { token: string }) {
                                         [m.userId]: e.target.value,
                                       }))
                                     }
-                                    aria-label="Block length"
-                                    className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold outline-none"
+                                    aria-label={t("Block length")}
+                                    className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs font-semibold outline-none"
                                   >
                                     <option value="permanent">{t("Permanent")}</option>
                                     <option value="1">{t("1 day")}</option>
@@ -7150,7 +7328,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                         ...(v === "permanent" ? {} : { days: Number(v) }),
                                       });
                                     }}
-                                    className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
+                                    className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                                   >
                                     {t("Block user")}
                                   </button>
@@ -7163,7 +7341,7 @@ function LiveChatPanel({ token }: { token: string }) {
                                   setDeleteBusy(m.id);
                                   deleteMsg.mutate(m.id);
                                 }}
-                                className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
+                                className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                               >
                                 {t("Delete")}
                               </button>
@@ -7207,7 +7385,7 @@ function LiveChatPanel({ token }: { token: string }) {
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder={t("Write a message…")}
                     maxLength={1000}
-                    aria-label="Live Chat message"
+                    aria-label={t("Live Chat message")}
                     className="min-w-0 flex-1 rounded-full border border-[#ffd9b3] bg-white px-[14px] py-2.5 text-[13.5px] outline-none focus:border-[#f97516]"
                   />
                   <button

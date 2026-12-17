@@ -9,7 +9,6 @@ captureReferralCode,
 clearReferralCode,
 applyThemeMode,
 consumeGoogleRedirectResult,
-detectNetworkClient,
 getThemeMode,
 isAuthError,
 FlagBadge,
@@ -19,7 +18,9 @@ letterAvatarBg,
 loadGoogleIdentity,
 renderGoogleButton,
 setSessionToken,
-type NetworkInfo,
+useEscapeClose,
+useMenuKeyboard,
+  SafeImage,
 } from "./lib";
 import { Dashboard, ensureClickAdsArmed, type DashboardTab } from "./Dashboard";
 // Admin and Promoter Panel load only when their route opens, so the
@@ -99,6 +100,29 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   // scrollLeft never accumulated and the row stood still.
   const posRef = useRef(0);
 
+  // Full-bleed width WITHOUT the laptop scrollbar (fresh audit #9):
+  // 100vw includes the classic scrollbar's width, so a w-screen row
+  // ran ~15px wider than the visible page and its right edge sat
+  // under the scrollbar (masked only by body overflow-x: clip).
+  // Publish the real content width (clientWidth excludes the
+  // scrollbar) as a CSS var the row below sizes from; the 100vw
+  // fallback covers first paint / no-JS-var yet, and on phones
+  // (overlay scrollbar) clientWidth == 100vw so nothing changes.
+  useEffect(() => {
+    const set = () =>
+      document.documentElement.style.setProperty(
+        "--tapone-client-w",
+        `${document.documentElement.clientWidth}px`,
+      );
+    set();
+    window.addEventListener("resize", set);
+    window.visualViewport?.addEventListener("resize", set);
+    return () => {
+      window.removeEventListener("resize", set);
+      window.visualViewport?.removeEventListener("resize", set);
+    };
+  }, []);
+
   useEffect(() => {
     const track = trackRef.current;
     if (!track || games.length === 0) return;
@@ -152,7 +176,13 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     // the page padding and runs edge to edge on mobile and laptop,
     // so no white space shows at the left/right. Card size and the
     // glide loop are unchanged; nothing else on the page moves.
-    <div className="ml-[calc(50%-50vw)] w-screen overflow-hidden">
+    <div
+      className="overflow-hidden"
+      style={{
+        width: "var(--tapone-client-w, 100vw)",
+        marginLeft: "calc(50% - var(--tapone-client-w, 100vw) / 2)",
+      }}
+    >
       <div
         ref={trackRef}
         onMouseEnter={pause}
@@ -175,7 +205,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
             className="w-[120px] shrink-0 rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
           >
             {g.imageUrl ? (
-              <img
+              <SafeImage
                 src={g.imageUrl}
                 alt={g.title}
                 loading="lazy"
@@ -234,7 +264,7 @@ function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
             }`}
           >
             {g.imageUrl ? (
-              <img
+              <SafeImage
                 src={g.imageUrl}
                 alt={g.title}
                 loading="lazy"
@@ -268,6 +298,8 @@ function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
 
 export function SignInCard({
   googleClientId,
+  googleLoadError,
+  onRetryGoogleLoad,
   onSignedIn,
   compact,
   signupCount24h,
@@ -276,6 +308,10 @@ export function SignInCard({
   // null = home data still loading (reserve the button space);
   // "" = loaded, Google not configured.
   googleClientId: string | null;
+  // Home data failed before the client ID arrived: the placeholder
+  // becomes a real retry button instead of sitting busy forever.
+  googleLoadError?: boolean;
+  onRetryGoogleLoad?: () => void;
   onSignedIn: (token: string) => void;
   compact?: boolean; onOpenLegal?: (page: "terms" | "privacy") => void;
   // "Sign ups in the last 24 hours" (owner order 2026-12-02): the
@@ -288,10 +324,11 @@ export function SignInCard({
   // paused. Existing users sign in exactly as before either way.
   signupsEnabled?: boolean;
 }) {
-  const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const gisRef = useRef<HTMLDivElement>(null);
+  const gisSlotRef = useRef<HTMLDivElement>(null);
+  const gisRenderedWidthRef = useRef(0);
   // The Google button loads silently with auto-retries (slow networks
   // must never see a setup/dev error box). Until Google's own button
   // renders, a clean "Continue with Google" placeholder sits in its
@@ -300,22 +337,11 @@ export function SignInCard({
   const [gisState, setGisState] = useState<"loading" | "ready" | "failed">("loading");
   const [gisAttempt, setGisAttempt] = useState(0);
 
-  useEffect(() => {
-    let alive = true;
-    void detectNetworkClient().then((info) => {
-      if (alive) setNetwork(info);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const signIn = useMutation({
     mutationFn: async (input: { idToken: string }) => {
       const referralCode = captureReferralCode() ?? undefined;
       return api.signInWithGoogle({
         ...input,
-        ip: network?.ip ?? undefined,
         referralCode,
       });
     },
@@ -386,7 +412,6 @@ export function SignInCard({
         email: emailAddr.trim(),
         password: emailPass,
         name: emailUsername.trim() || undefined,
-        ip: network?.ip ?? undefined,
         referralCode,
       });
     },
@@ -415,7 +440,6 @@ export function SignInCard({
       api.signInWithEmail({
         email: emailAddr.trim(),
         password: emailPass,
-        ip: network?.ip ?? undefined,
       }),
     onSuccess: (result) => signedInFromEmail(result),
     onError: (error) => setEmailError(error.message),
@@ -457,7 +481,6 @@ export function SignInCard({
       api.verifyEmailCode({
         email: codeEmail,
         code: code.trim(),
-        ip: network?.ip ?? undefined,
       }),
     onSuccess: (result) => signedInFromEmail(result),
     onError: (error) => setEmailError(error.message),
@@ -591,6 +614,9 @@ export function SignInCard({
         if (cancelled) return;
         const ok = await loadGoogleIdentity(attempt > 0 || gisAttempt > 0);
         if (cancelled) return;
+        if (ok && gisRef.current) {
+          gisRenderedWidthRef.current = Math.round(gisRef.current.clientWidth);
+        }
         if (
           ok &&
           gisRef.current &&
@@ -619,11 +645,49 @@ export function SignInCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleClientId, gisAttempt, showEmail]);
 
+  // Google's iframe is rendered at one fixed pixel width. On rotate /
+  // window resize the slot changes width but the iframe does not, so
+  // it clipped or sat off-centre. Watch the slot and re-render the
+  // button at the new width (debounced; tiny changes ignored).
+  useEffect(() => {
+    if (!googleClientId || showEmail || gisState !== "ready") return;
+    const slot = gisSlotRef.current;
+    if (!slot) return;
+    let timer: number | undefined;
+    const checkWidth = () => {
+      const width = Math.round(slot.clientWidth);
+      if (!width || Math.abs(width - gisRenderedWidthRef.current) <= 2) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const settled = Math.round(slot.clientWidth);
+        if (Math.abs(settled - gisRenderedWidthRef.current) > 2) {
+          setGisAttempt((a) => a + 1);
+        }
+      }, 200);
+    };
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(checkWidth);
+      observer.observe(slot);
+      return () => {
+        window.clearTimeout(timer);
+        observer.disconnect();
+      };
+    }
+    window.addEventListener("resize", checkWidth);
+    window.addEventListener("orientationchange", checkWidth);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", checkWidth);
+      window.removeEventListener("orientationchange", checkWidth);
+    };
+  }, [googleClientId, showEmail, gisState]);
+
   // VPN is NOT blocked any more (owner order 2026-11-27): a VPN
   // sign-up creates the account and a VPN login signs in normally,
   // so there is no VPN screen here at all. The connection is still
-  // detected (network.ip) so the server can lock the account's
-  // country from the login IP, as before.
+  // detected by the server from the connection itself (fix #3 —
+  // the client no longer sends an IP) so the account's country
+  // locks from the real login IP, VPN exit included.
   if (blockedMsg === "blocked") {
     return (
       <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-left dark:border-red-900 dark:bg-red-950/40">
@@ -735,13 +799,19 @@ export function SignInCard({
           {/* Fixed 44px-tall, max-400px-wide slot reserved from the
               first paint (skeleton = exact button size) so nothing
               below jumps when home data / Google's button arrives. */}
-          <div className="relative mx-auto mt-4 flex h-[44px] w-full max-w-[400px] items-center justify-center">
-            <div ref={gisRef} aria-label="Continue with Google" className="flex h-[44px] w-full items-center justify-center [&>div]:!w-full" />
+          <div ref={gisSlotRef} className="relative mx-auto mt-4 flex h-[44px] w-full max-w-[400px] items-center justify-center">
+            <div ref={gisRef} aria-label="Continue with Google" className="flex h-[44px] w-full items-center justify-center [&>div]:!w-full [&_iframe]:max-w-full" />
             {googleClientId !== "" && gisState !== "ready" && (
               <button
                 type="button"
-                aria-busy={googleClientId === null || gisState === "loading"}
+                aria-busy={(googleClientId === null && !googleLoadError) || (googleClientId !== null && gisState === "loading")}
+                aria-label={googleLoadError || gisState === "failed" ? "Retry Google sign-in" : "Continue with Google"}
                 onClick={() => {
+                  if (googleClientId === null && googleLoadError) {
+                    setFormError(null);
+                    onRetryGoogleLoad?.();
+                    return;
+                  }
                   if (gisState !== "failed") return;
                   setFormError(null);
                   setGisAttempt((a) => a + 1);
@@ -753,6 +823,11 @@ export function SignInCard({
               </button>
             )}
           </div>
+          {googleClientId === null && googleLoadError && !formError && (
+            <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+              Google sign-in could not load. Tap the button to try again, or continue with email above.
+            </p>
+          )}
           {formError && (
             <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {formError}
@@ -985,7 +1060,7 @@ export function SignInCard({
       )}
       {!showEmail && signupCount24h != null && (
         <p className="mt-4 text-center text-sm text-[var(--dim)]">
-          {signupCount24h} sign ups in the last 24 hours
+          {signupCount24h} sign up{signupCount24h === 1 ? "" : "s"} in the last 24 hours
         </p>
       )}
       {!showEmail && <div aria-hidden="true" className="h-4" />}
@@ -1019,7 +1094,7 @@ export function ThemeToggle() {
         applyThemeMode(next);
         setMode(next);
       }}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--dim)] ring-1 ring-[var(--border)] transition hover:text-[var(--text)]"
+      className="touch-hit relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--dim)] ring-1 ring-[var(--border)] transition hover:text-[var(--text)]"
     >
       {mode === "dark" ? Icons.sun("h-5 w-5") : Icons.moon("h-5 w-5")}
     </button>
@@ -1091,7 +1166,7 @@ export function Wordmark({
     <span
       className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1.5 min-[400px]:gap-2" : "gap-2"}`}
     >
-      <img
+      <SafeImage
         src={squirrelLogoSmall}
         alt="TapOne logo"
         width={36}
@@ -1409,6 +1484,9 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
 function SupportForm({ token, onBack }: { token: string | null; onBack: () => void }) {
   const [countryCode, setCountryCode] = useState("");
   const [countryOpen, setCountryOpen] = useState(false);
+  useEscapeClose(countryOpen, () => setCountryOpen(false));
+  const countryWrapRef = useRef<HTMLDivElement | null>(null);
+  useMenuKeyboard(countryOpen, countryWrapRef, setCountryOpen);
   const [email, setEmail] = useState("");
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -1458,7 +1536,7 @@ function SupportForm({ token, onBack }: { token: string | null; onBack: () => vo
               send.mutate();
             }}
           >
-            <div className="relative">
+            <div ref={countryWrapRef} className="relative">
               <span className="text-sm font-semibold">Country</span>
               <button
                 type="button"
@@ -1470,9 +1548,10 @@ function SupportForm({ token, onBack }: { token: string | null; onBack: () => vo
               >
                 {countryCode ? (
                   <>
-                    <img
+                    <SafeImage
                       src={`https://flagcdn.com/w40/${countryCode.toLowerCase()}.png`}
                       alt=""
+                      fallbackText={countryCode}
                       className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                     />
                     <span className="min-w-0 flex-1 truncate">{COUNTRIES.find((c) => c.code === countryCode)?.name}</span>
@@ -1496,9 +1575,10 @@ function SupportForm({ token, onBack }: { token: string | null; onBack: () => vo
                           setCountryOpen(false);
                         }}
                       >
-                        <img
+                        <SafeImage
                           src={`https://flagcdn.com/w40/${c.code.toLowerCase()}.png`}
                           alt=""
+                          fallbackText={c.code}
                           loading="lazy"
                           className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                         />
@@ -1711,20 +1791,6 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     };
   }, [token]);
 
-  // The visitor's own country (same browser lookup SignInCard uses)
-  // — only so the DEFAULT carousel (before the owner picks 7) shows
-  // Playtime games for their country. Picks need no country at all.
-  const [landingNetwork, setLandingNetwork] = useState<NetworkInfo | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void detectNetworkClient().then((info) => {
-      if (alive) setLandingNetwork(info);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const home = useQuery({
     queryKey: ["public-home"],
     queryFn: () => api.getPublicHome({}),
@@ -1732,18 +1798,15 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
 
   // Sign-in page games carousel (owner order 2026-12-02): the owner's
   // Admin picks when he has picked 7, else any 7 live Playtime games
-  // for the visitor's own country. Refetches once the visitor's
-  // country is known (detectNetworkClient above) so the default 7
-  // match their country.
+  // for the visitor's own country — the server reads that country
+  // from the connection itself (fix #3), the client sends nothing.
   const manyWays = useQuery({
-    queryKey: ["many-ways", landingNetwork?.countryCode ?? ""],
-    queryFn: () =>
-      api.getManyWaysGames({ countryCode: landingNetwork?.countryCode ?? undefined }),
+    queryKey: ["many-ways"],
+    queryFn: () => api.getManyWaysGames({}),
     // SPEED (owner order 2026-12-09): the carousel is the same 7 games
     // for every visitor — it must not refetch on every tab switch,
     // window focus, or blanket invalidation. 10 minutes fresh, then
-    // it refetches once; a new country (query key change) still
-    // fetches immediately.
+    // it refetches once.
     staleTime: 10 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
@@ -1761,6 +1824,12 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   const knownHash =
     hash === "" ||
     hash === "#/" ||
+    // In-page anchor (fresh audit #20): the header/FAQ "Sign in" /
+    // "Start earning now" links point at #signup, the sign-in card
+    // on this same homepage. It is NOT a route word — treating it
+    // as one replaced the homepage with the route-check loading
+    // screen (blank page) and lost the scroll.
+    hash === "#signup" ||
     hash.startsWith("#/app") ||
     hash in STATIC_HASH_PAGES ||
     hash === "#/support";
@@ -1771,19 +1840,68 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     staleTime: 60 * 1000,
     retry: false,
   });
+  // Per-page browser title (fresh audit #1): tab/history/share show
+  // which page is open instead of the homepage title everywhere.
+  const routeKind = routeCheck.data?.kind;
+  useEffect(() => {
+    const pageTitles: Record<string, string> = {
+      "#/faq": "FAQ",
+      "#/privacy": "Privacy Policy",
+      "#/cookies": "Cookie Policy",
+      "#/terms": "Terms",
+      "#/forum": "Forum",
+      "#/testimonials": "Testimonials",
+      "#/careers": "Careers",
+      "#/support": "Support",
+    };
+    document.title =
+      routeKind === "admin"
+        ? "Admin | TapOne"
+        : routeKind === "panel"
+          ? "Promoter Panel | TapOne"
+          : hash.startsWith("#/app")
+            ? "Dashboard | TapOne"
+            : pageTitles[hash]
+              ? `${pageTitles[hash]} | TapOne`
+              : "TapOne - Tap One Earn Money by Surveys, Offers & Games | tapone.store";
+  }, [hash, routeKind]);
+  // #signup anchor (fresh audit #20): once the homepage (and its
+  // sign-in card) is actually rendered, scroll the card into view.
+  // Covers a direct /#signup load (card does not exist yet when the
+  // browser tries its native anchor jump, and the boot effect
+  // resets scroll to the top) and a tap from an open footer page
+  // (hero was hidden, so there was nothing to jump to). A tap while
+  // already on the homepage keeps the browser's native anchor
+  // scroll; this effect then just re-affirms the same position.
+  useEffect(() => {
+    if (hash !== "#signup" || footerPageOpen) return;
+    if (token && !sessionChecked) return; // boot hold still up
+    const scrollToSignup = () =>
+      document
+        .getElementById("signup")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const raf = requestAnimationFrame(scrollToSignup);
+    // Games/carousel loading can shift the card after first paint;
+    // one short retry lands on the card's settled position.
+    const retry = window.setTimeout(scrollToSignup, 350);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(retry);
+    };
+  }, [hash, footerPageOpen, token, sessionChecked]);
   if (!knownHash && hashWord !== "" && routeCheck.isPending) {
-    return <div className="min-h-screen bg-white" aria-label="Loading" />;
+    return <div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />;
   }
   if (routeCheck.data?.kind === "admin") {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
+      <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />}>
         <Admin />
       </Suspense>
     );
   }
   if (routeCheck.data?.kind === "panel") {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-white" aria-label="Loading" />}>
+      <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />}>
         <PromoterPanel />
       </Suspense>
     );
@@ -1804,6 +1922,8 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             </button>
             <SignInCard
               googleClientId={home.data ? home.data.googleClientId : null}
+            googleLoadError={home.isError && !home.isFetching}
+            onRetryGoogleLoad={() => void home.refetch()}
               signupCount24h={home.data?.signupCount24h ?? null}
               signupsEnabled={home.data?.signupsEnabled ?? true}
               onSignedIn={(t) => setToken(t)} onOpenLegal={openLegal}
@@ -1869,7 +1989,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="#ffffff" />
+      {/* Notch scrim matches the sticky header surface (white in
+          light, dark surface in dark) — was hardcoded white, a
+          bright strip in dark mode (fresh audit #16). */}
+      <SafeAreaTopScrim backgroundColor="var(--surface)" />
 
       {/* header — white; STICKY (owner order 2026-12-02): the logo
           + Sign in / Start earning now stay pinned at the top no
@@ -1889,15 +2012,15 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             <div className="flex shrink-0 items-center gap-1.5 min-[400px]:gap-2">
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 py-2 font-display text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[400px]:px-4 min-[400px]:text-sm"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[400px]:px-4 min-[400px]:text-sm"
               >
                 Sign in
               </a>
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-2.5 py-2 font-display text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
+                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
               >
-                Start earning now
+                Start earning<span className="hidden min-[340px]:inline">&nbsp;now</span>
               </a>
             </div>
           )}
@@ -1931,6 +2054,8 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           </p>
           <SignInCard
             googleClientId={home.data ? home.data.googleClientId : null}
+            googleLoadError={home.isError && !home.isFetching}
+            onRetryGoogleLoad={() => void home.refetch()}
             signupCount24h={home.data?.signupCount24h ?? null}
             signupsEnabled={home.data?.signupsEnabled ?? true}
             onOpenLegal={openLegal} onSignedIn={(t) => {
@@ -2042,24 +2167,20 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
 
             {/* live cashout — pre-login, screenshot design: avatar with
                 country-flag badge + masked name + amount only. No time,
-                no method.
-                "All" is plain text, not a link — there is nowhere to
-                go from the sign-in page. */}
+                no method. No "All" label: it looked like a link but
+                there is nowhere to go from the sign-in page. */}
             {home.data && home.data.recentPayouts.length > 0 && (
               <section className="pb-12" aria-label="Live cashout">
-                <div className="flex items-center justify-between">
-                  <h2 className="flex items-center gap-2.5 font-display text-2xl font-bold">
-                    <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full bg-[var(--brand)]" />
-                    Live cashout
-                  </h2>
-                  <span className="text-base font-medium text-[var(--dim)]">All</span>
-                </div>
+                <h2 className="flex items-center gap-2.5 font-display text-2xl font-bold">
+                  <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full bg-[var(--brand)]" />
+                  Live cashout
+                </h2>
                 <ul className="mt-4 space-y-3">
                   {home.data.recentPayouts.map((p, i) => (
                     <li key={i} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
                       <span className="relative h-12 w-12 shrink-0">
                         {p.pictureUrl ? (
-                          <img
+                          <SafeImage
                             src={p.pictureUrl}
                             alt={p.name}
                             className="h-full w-full rounded-full object-cover ring-1 ring-[var(--border)]"
@@ -2105,19 +2226,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           <nav aria-label="About">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">About</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>FAQ</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>Cookie Policy</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>FAQ</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>Cookie Policy</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Info</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>Forum</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>Testimonials</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>Support</button></li>
-              <li><button type="button" className="min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>Careers</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>Forum</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>Testimonials</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>Support</button></li>
+              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>Careers</button></li>
             </ul>
           </nav>
         </div>
@@ -2132,7 +2253,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
+                className="touch-hit relative inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
               </a>
@@ -2158,10 +2279,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           aria-label="Mobile"
         >
           <div className="grid grid-cols-2">
-            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[#f77419]">
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[#f77419]">
               {Icons.home("h-6 w-6")} Home
             </button>
-            <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-normal text-[var(--dim)]">
+            <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[var(--dim)]">
               {Icons.user("h-6 w-6")} Account
             </button>
           </div>
