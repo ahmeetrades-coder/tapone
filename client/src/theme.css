@@ -90,6 +90,10 @@
   body {
     font-family: var(--font-sans);
     overflow-x: clip;
+    /* Page colour behind the app (overscroll / pre-render): follows
+       the theme so dark users never see a white edge (audit #16). */
+    background: var(--bg);
+    color: var(--text);
   }
   img, svg, video {
     max-width: 100%;
@@ -103,14 +107,48 @@
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
-  /* Touch-sized targets on phones / touch devices. */
+  /* Touch-sized targets on phones / touch devices: at least
+     44x44px so small icon buttons (bell, copy, close) are easy to
+     tap. Only the hit box grows to 44px — colours, icons and
+     desktop sizes are unchanged. */
   @media (pointer: coarse) {
     button, [role="button"], a, select, summary {
       min-height: 2.75rem;
+      min-width: 2.75rem;
     }
     input:not([type="checkbox"], [type="radio"]), textarea {
       min-height: 2.75rem;
       font-size: 16px; /* stops iOS zoom-on-focus */
+    }
+    /* Fresh audit #17: the blanket 44px box inflated tiny round
+       controls — the Level title dots (10px) rendered as 44px
+       circles and 36/40px icon buttons grew, shifting layout —
+       while footer text links (min-h-0) stayed ~28px. These two
+       opt-outs keep the VISUAL size exactly as designed and grow
+       only the invisible hit area to 44px:
+       - .touch-dot: a 10px dot; hit area 44px tall, 18px wide
+         (the dot pitch, so neighbouring dots never overlap).
+       - .touch-hit: any small button/link that is already
+         positioned (relative/absolute); a centred 44px hit box
+         via ::after, unioned with the element's own box. */
+    .touch-dot {
+      min-height: 0;
+      min-width: 0;
+      position: relative;
+    }
+    .touch-dot::after {
+      content: "";
+      position: absolute;
+      inset: -1.0625rem -0.25rem;
+    }
+    .touch-hit {
+      min-height: 0;
+      min-width: 0;
+    }
+    .touch-hit::after {
+      content: "";
+      position: absolute;
+      inset: calc((100% - 2.75rem) / 2);
     }
   }
 }
@@ -129,6 +167,31 @@
   --dash-bg: #14100d;
   --pill: #332619;
   --brand-deep: #ffa25e;
+}
+
+/* Keyboard focus (fresh audit #12): Tab focus was invisible because
+   controls use outline-none and no :focus-visible style existed.
+   A clear brand ring shows ONLY for keyboard focus; mouse/touch
+   look is unchanged. Hidden file inputs ring their visible label. */
+:focus-visible {
+  outline: 3px solid var(--brand-deep);
+  outline-offset: 2px;
+}
+label:has(> input[type="file"]:focus-visible) {
+  outline: 3px solid var(--brand-deep);
+  outline-offset: 2px;
+}
+/* SafeImage fallback box: same size/shape as the image it replaces. */
+.safe-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--pill);
+  color: var(--brand-deep);
+  font-weight: 800;
+  line-height: 1;
+  user-select: none;
 }
 
 /* Avatar letters render in the system sans stack, NOT Sora
@@ -256,7 +319,8 @@
   .dashboard-home [aria-label="Your level and progress"] > span:last-child {
     margin-top: 0.25rem;
   }
-  .dashboard-home [aria-label="History"] li button {
+  .dashboard-home [aria-label="History"] li button,
+  .dashboard-home [aria-label="History"] .history-skeleton-row {
     padding-top: 0.375rem;
     padding-bottom: 0.375rem;
   }
@@ -310,7 +374,8 @@
   .tapone-dashboard-tab .dashboard-home [aria-label="Your level and progress"] .h-3 {
     height: 0.5rem;
   }
-  .tapone-dashboard-tab .dashboard-home [aria-label="History"] li button > span:first-child {
+  .tapone-dashboard-tab .dashboard-home [aria-label="History"] li button > span:first-child,
+  .tapone-dashboard-tab .dashboard-home [aria-label="History"] .history-skeleton-row > span:first-child {
     height: 2rem;
     width: 2rem;
   }
@@ -354,3 +419,40 @@
 :root[data-theme="dark"] input,
 :root[data-theme="dark"] textarea,
 :root[data-theme="dark"] select { color: var(--text); }
+
+/* Dark mode fix #16 (new audit): --ink flips light in dark, which
+   broke every place that used it as a DARK colour — gold badges got
+   white text on yellow, callback code blocks got mint text on a
+   pale block. Pin those two uses back to dark. Also: Google
+   placeholder text, Live Chat message body (#333), promoter emerald
+   alerts (light patch + off-brand green), pale #fff8f1 panels, and
+   the payment-logo chip (logos have white baked in, so in dark the
+   chip becomes a deliberate warm off-white instead of a stark white
+   rectangle). Light mode untouched. */
+:root[data-theme="dark"] .bg-\[var\(--gold\)\] { color: #333333; }
+:root[data-theme="dark"] .bg-\[var\(--ink\)\] { background-color: #1d1713; }
+:root[data-theme="dark"] .text-\[\#3c4043\] { color: var(--text); }
+:root[data-theme="dark"] .border-\[\#dadce0\] { border-color: var(--border); }
+:root[data-theme="dark"] .text-\[\#333\] { color: var(--text); }
+:root[data-theme="dark"] .text-\[\#b3261e\] { color: #ff9d94; }
+:root[data-theme="dark"] .bg-\[\#fff8f1\] { background-color: #332619; }
+:root[data-theme="dark"] .bg-emerald-50 { background-color: #332619; }
+:root[data-theme="dark"] .text-emerald-800,
+:root[data-theme="dark"] .text-emerald-700 { color: var(--gold); }
+:root[data-theme="dark"] .ring-emerald-100 { --tw-ring-color: var(--border); }
+:root[data-theme="dark"] .method-logo { background-color: #f7f2ea; }
+:root[data-theme="dark"] ::placeholder { color: var(--dim); opacity: 1; }
+
+/* Dark mode fix (fresh audit #19): the Profile / Withdraw "soft
+   peach glass" cards are translucent WHITE (rgba(255,255,255,.68/.75))
+   with near-white borders, and their inner chips .85 white. In dark
+   mode the text inside flips light (--text / --dim overrides above)
+   but the glass stayed pale — light text on a pale card (~1.8:1,
+   headings/email/amounts unreadable). Same glass idea in dark:
+   translucent warm-dark surface, chips one step lighter, borders
+   the normal dark border. Light mode untouched. */
+:root[data-theme="dark"] .bg-\[rgba\(255\,255\,255\,0\.68\)\] { background-color: rgba(36, 29, 24, 0.82); }
+:root[data-theme="dark"] .bg-\[rgba\(255\,255\,255\,0\.75\)\] { background-color: rgba(43, 33, 26, 0.88); }
+:root[data-theme="dark"] .bg-\[rgba\(255\,255\,255\,0\.85\)\] { background-color: #332619; }
+:root[data-theme="dark"] .border-\[rgba\(255\,255\,255\,0\.9\)\] { border-color: var(--border); }
+:root[data-theme="dark"] .divide-\[rgba\(255\,255\,255\,0\.9\)\] > :not(:last-child) { border-color: var(--border); }

@@ -5,11 +5,16 @@
 //
 // Capture point is the standalone server's /actions dispatch
 // (server.ts): every Admin action passes through it, so a future
-// Admin feature is recorded automatically with no extra code. Only
-// SUCCESSFUL changes are recorded (a refused/failed action changed
-// nothing). Read-only Admin actions (list/get/search) are not
-// changes and are skipped. Admin login, backup download and
-// restore staging are recorded too.
+// Admin feature is recorded automatically with no extra code.
+// Fix #31 (2026-12-17): the row is written BEFORE the action runs
+// (fail-closed — if the audit write fails, the action is refused,
+// so no change can happen unrecorded) and then marked succeeded
+// or FAILED, so refused attempts by a signed-in admin are visible
+// too. Chat-manager block/unblock/delete actions are recorded
+// with the manager as actor. Read-only Admin actions
+// (list/get/search) are not changes and are skipped. Admin login
+// (success and failure), backup download and restore staging are
+// recorded too.
 //
 // Secrets are NEVER stored: any argument whose name looks like a
 // token / password / secret / key / hash is replaced with
@@ -36,16 +41,42 @@ export interface AuditRow {
 }
 
 const READ_ONLY_PREFIXES = ["adminList", "adminGet", "adminSearch"];
+const MANAGER_ACTIONS = new Set([
+  "managerBlockChatUser",
+  "managerUnblockChatUser",
+  "managerDeleteChatMessage",
+]);
 
-/** True when this action changes something from the Admin panel. */
+/** True when this action changes something from the Admin panel
+ *  (or is a chat-manager moderation action, fix #31). */
 export function isAuditedAdminAction(action: string): boolean {
   if (action === "adminLogin") return true;
+  if (MANAGER_ACTIONS.has(action)) return true;
   if (!action.startsWith("admin")) return false;
   return !READ_ONLY_PREFIXES.some((p) => action.startsWith(p));
 }
 
+// Fix #31: "key" anywhere in the name (pubscalePubKey slipped past
+// the old api-key-only pattern), a bare redeem "code" (the code
+// itself is money), signatures, cookies and auth fields.
+// Fresh audit #25: the secret link words too — adminRouteWord,
+// panelRouteWord and healthWord were stored in plain text in the
+// audit detail, so anyone reading the log (or a backup) learned
+// the very words meant to stay secret.
 const SENSITIVE_KEY =
-  /(token|password|secret|hash|credential|api[_-]?key|private|answer|recovery|^key$)/i;
+  /(token|password|secret|hash|credential|key|private|answer|recovery|signature|cookie|session|auth|routeword|healthword|salt|^code$|redeemcode)/i;
+
+// Secrets also hide inside string values — an offerwall URL the
+// owner pastes can carry ?api_key=… and a script tag can carry a
+// data-key. Redact those in place so the rest stays readable.
+function redactStringSecrets(value: string): string {
+  return value
+    .replace(
+      /([?&#](?:api[_-]?key|access[_-]?token|token|secret|password|signature|hash|key)=)[^&#\s"']+/gi,
+      "$1[hidden]",
+    )
+    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/g, "$1[hidden]");
+}
 
 function sanitizeValue(value: unknown, depth: number): unknown {
   if (value === null || value === undefined) return value ?? null;
@@ -53,13 +84,16 @@ function sanitizeValue(value: unknown, depth: number): unknown {
   if (typeof value === "string") {
     if (value.startsWith("data:") || value.length > 500)
       return `[large text hidden — ${value.length} characters]`;
-    return value.length > 240 ? `${value.slice(0, 240)}…` : value;
+    const clean = redactStringSecrets(value);
+    return clean.length > 240 ? `${clean.slice(0, 240)}…` : clean;
   }
   if (depth >= 4) return "[…]";
   if (Array.isArray(value))
     return value.slice(0, 20).map((v) => sanitizeValue(v, depth + 1));
   if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
+    // Null-prototype: a "__proto__" argument key must be stored
+    // as data, not swallowed by (or mutate) the prototype.
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
       out[k] = SENSITIVE_KEY.test(k) ? "[hidden]" : sanitizeValue(v, depth + 1);
     }
@@ -132,12 +166,18 @@ const ACTION_LABELS: Record<string, string> = {
   adminCreatePromoterPanel: "Promoter panel created",
   adminChangePromoterPanelPassword: "Promoter panel password changed",
   adminDeletePromoterPanel: "Promoter panel deleted",
+  managerBlockChatUser: "Live Chat user blocked by manager",
+  managerUnblockChatUser: "Live Chat user unblocked by manager",
+  managerDeleteChatMessage: "Live Chat message deleted by manager",
   adminBackupDownload: "Full backup downloaded",
+  adminCsvDownload: "CSV downloaded",
   adminRestoreStage: "Backup restore staged",
 };
 
 function humanizeAction(action: string): string {
-  const known = ACTION_LABELS[action];
+  const known = Object.prototype.hasOwnProperty.call(ACTION_LABELS, action)
+    ? ACTION_LABELS[action]
+    : undefined;
   if (known) return known;
   const words = action
     .replace(/^admin/, "")
@@ -158,7 +198,7 @@ export function auditSummary(action: string, args: unknown): string {
   pick("user", a.userId);
   pick("id", a.id ?? a.withdrawalId ?? a.messageId ?? a.postbackId);
   pick("decision", a.decision ?? a.status);
-  pick("country", a.countryCode ?? a.code);
+  pick("country", a.countryCode);
   if (typeof a.newEmail === "string" && a.newEmail.trim())
     hints.push(`email ${a.newEmail.trim().toLowerCase().slice(0, 60)}`);
   if (typeof a.amountCents === "number")
@@ -166,6 +206,33 @@ export function auditSummary(action: string, args: unknown): string {
   if (typeof a.blocked === "boolean") hints.push(a.blocked ? "blocked" : "unblocked");
   if (typeof a.active === "boolean") hints.push(a.active ? "on" : "off");
   return hints.length ? `${base} — ${hints.join(", ")}` : base;
+}
+
+// Fresh audit #25: rows written before the route/health words
+// were redacted still hold them in plain text — scrub those
+// rows once per database handle, the first time the table is
+// ensured after this fix lands.
+const scrubbedHandles = new WeakSet<object>();
+function scrubStoredLinkWords(sqlite: AuditSqlite): void {
+  if (scrubbedHandles.has(sqlite)) return;
+  scrubbedHandles.add(sqlite);
+  try {
+    const rows = sqlite
+      .query(
+        `SELECT id, detail_json FROM admin_audit_log
+          WHERE action IN ('adminUpdateRouteWords', 'adminUpdateHealthWord')`,
+      )
+      .all() as { id: number; detail_json: string }[];
+    for (const row of rows) {
+      try {
+        const clean = sanitizeAuditArgs(JSON.parse(row.detail_json));
+        if (clean !== row.detail_json)
+          sqlite
+            .query("UPDATE admin_audit_log SET detail_json = ? WHERE id = ?")
+            .run(clean, row.id);
+      } catch { /* one unreadable row never blocks the log */ }
+    }
+  } catch { /* table not there yet: nothing stored to scrub */ }
 }
 
 export function ensureAuditTable(sqlite: AuditSqlite): void {
@@ -186,12 +253,22 @@ export function ensureAuditTable(sqlite: AuditSqlite): void {
   sqlite.exec(
     "CREATE INDEX IF NOT EXISTS admin_audit_log_action_idx ON admin_audit_log (action, id DESC)",
   );
+  scrubStoredLinkWords(sqlite);
 }
 
 export function recordAdminAudit(
   sqlite: AuditSqlite,
-  entry: { action: string; args?: unknown; ip?: string | null; adminUsername?: string },
-): void {
+  entry: {
+    action: string;
+    args?: unknown;
+    ip?: string | null;
+    adminUsername?: string;
+    /** Fix #31: rows are written before the action runs; the
+     *  dispatch then marks the outcome. "attempted" rows whose
+     *  outcome update never landed still prove the attempt. */
+    outcome?: "attempted" | "succeeded" | "failed";
+  },
+): number {
   ensureAuditTable(sqlite);
   let username = entry.adminUsername ?? "";
   if (!username && entry.action === "adminLogin") {
@@ -208,6 +285,14 @@ export function recordAdminAudit(
       username = "Admin";
     }
   }
+  const outcome = entry.outcome ?? "succeeded";
+  const summary =
+    auditSummary(entry.action, entry.args) +
+    (outcome === "failed"
+      ? " — FAILED"
+      : outcome === "attempted"
+        ? " — attempted"
+        : "");
   sqlite
     .query(
       `INSERT INTO admin_audit_log
@@ -216,12 +301,146 @@ export function recordAdminAudit(
     )
     .run(
       entry.action,
-      auditSummary(entry.action, entry.args),
+      summary,
       sanitizeAuditArgs(entry.args),
       username,
       entry.ip ?? null,
       Date.now(),
     );
+  const row = sqlite
+    .query("SELECT last_insert_rowid() AS id")
+    .get() as { id: number };
+  return row.id;
+}
+
+// Fresh audit #33: adminLogin is the one audited action an
+// unauthenticated stranger can invoke at will. Pre-writing a row
+// for every attempt (fix #31) let anyone grow the database (and
+// bury the real log) with failed-login rows, faster than the
+// login lockout ever engages — the row was written before the
+// lockout check inside the action. So login is recorded AFTER
+// the outcome is known (server.ts): a success or security-
+// question step always gets its own row, while failures are
+// coalesced — one row per (IP, username) per hour with a running
+// attempt count, and at most a handful of NEW failure rows per
+// hour overall, further failures folding into the latest row.
+// The owner still sees that guessing happened, from where, and
+// how many times; the table just cannot be flooded.
+const LOGIN_FAIL_WINDOW_MS = 60 * 60 * 1000;
+const LOGIN_FAIL_NEW_ROWS_PER_HOUR = 10;
+
+export function recordAdminLoginAudit(
+  sqlite: AuditSqlite,
+  entry: {
+    args?: unknown;
+    ip?: string | null;
+    outcome: "succeeded" | "failed" | "question";
+  },
+): number {
+  if (entry.outcome !== "failed") {
+    const id = recordAdminAudit(sqlite, {
+      action: "adminLogin",
+      args: entry.args,
+      ip: entry.ip,
+      outcome: entry.outcome === "question" ? "attempted" : "succeeded",
+    });
+    if (entry.outcome === "question")
+      markAdminAuditOutcome(sqlite, id, "question");
+    return id;
+  }
+  ensureAuditTable(sqlite);
+  const now = Date.now();
+  const since = now - LOGIN_FAIL_WINDOW_MS;
+  const usernameRaw = (entry.args as { username?: unknown } | undefined)
+    ?.username;
+  const username =
+    typeof usernameRaw === "string" && usernameRaw.trim()
+      ? usernameRaw.trim()
+      : "";
+  const ip = entry.ip ?? null;
+  type FailRow = { id: number; summary: string; detail_json: string };
+  const sameSource = sqlite
+    .query(
+      `SELECT id, summary, detail_json FROM admin_audit_log
+        WHERE action = 'adminLogin' AND summary LIKE '% — FAILED%'
+          AND created_at >= ? AND ip IS ? AND lower(admin_username) = lower(?)
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .get(since, ip, username) as FailRow | null;
+  let foldInto = sameSource;
+  if (!foldInto) {
+    const recent = sqlite
+      .query(
+        `SELECT COUNT(*) AS n FROM admin_audit_log
+          WHERE action = 'adminLogin' AND summary LIKE '% — FAILED%'
+            AND created_at >= ?`,
+      )
+      .get(since) as { n: number };
+    if (recent.n >= LOGIN_FAIL_NEW_ROWS_PER_HOUR)
+      foldInto = sqlite
+        .query(
+          `SELECT id, summary, detail_json FROM admin_audit_log
+            WHERE action = 'adminLogin' AND summary LIKE '% — FAILED%'
+              AND created_at >= ?
+            ORDER BY id DESC LIMIT 1`,
+        )
+        .get(since) as FailRow | null;
+  }
+  if (!foldInto)
+    return recordAdminAudit(sqlite, {
+      action: "adminLogin",
+      args: entry.args,
+      ip,
+      outcome: "failed",
+    });
+  // Fold this attempt into the existing row: bump the count in
+  // the summary, remember the latest source in the detail, and
+  // refresh created_at so the row stays the current episode.
+  const countMatch = / — FAILED ×(\d+)$/.exec(foldInto.summary);
+  const count = (countMatch ? Number.parseInt(countMatch[1]!, 10) : 1) + 1;
+  const base = foldInto.summary.replace(/ — FAILED( ×\d+)?$/, "");
+  let detail: Record<string, unknown> = {};
+  try {
+    detail = JSON.parse(foldInto.detail_json) as Record<string, unknown>;
+  } catch { /* keep the count even if old detail is unreadable */ }
+  detail.failedAttempts = count;
+  detail.lastIp = ip;
+  detail.lastUsername = username;
+  sqlite
+    .query(
+      "UPDATE admin_audit_log SET summary = ?, detail_json = ?, created_at = ? WHERE id = ?",
+    )
+    .run(
+      `${base} — FAILED ×${count}`,
+      sanitizeAuditArgs(detail),
+      now,
+      foldInto.id,
+    );
+  return foldInto.id;
+}
+
+/** Fix #31: settle a pre-written audit row once the action's
+ *  outcome is known. Best-effort by design — the attempt row is
+ *  already stored, so a failure here never un-records the change. */
+export function markAdminAuditOutcome(
+  sqlite: AuditSqlite,
+  id: number,
+  outcome: "succeeded" | "failed" | "question",
+): void {
+  const row = sqlite
+    .query("SELECT summary FROM admin_audit_log WHERE id = ?")
+    .get(id) as { summary: string } | null;
+  if (!row) return;
+  const base = row.summary.replace(/ — (attempted|FAILED)$/, "");
+  sqlite
+    .query("UPDATE admin_audit_log SET summary = ? WHERE id = ?")
+    .run(outcome === "failed"
+      ? `${base} — FAILED`
+      : outcome === "question"
+        ? `${base} — security question asked`
+        : base,
+    id,
+  );
 }
 
 export function listAdminAudit(
@@ -230,7 +449,7 @@ export function listAdminAudit(
 ): { rows: AuditRow[]; total: number; page: number; pageSize: number } {
   ensureAuditTable(sqlite);
   const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 50));
-  const page = Math.max(0, Math.floor(opts.page ?? 0));
+  const requestedPage = Math.max(0, Math.floor(opts.page ?? 0));
   const q = (opts.search ?? "").trim();
   const pattern = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const where = pattern
@@ -242,6 +461,12 @@ export function listAdminAudit(
   const totalRow = sqlite
     .query(`SELECT COUNT(*) AS n FROM admin_audit_log ${where}`)
     .get(...params) as { n: number };
+  // Audit #18: clamp to the last page that really exists, same
+  // as every other Admin list.
+  const page =
+    totalRow.n <= 0
+      ? 0
+      : Math.min(requestedPage, Math.floor((totalRow.n - 1) / pageSize));
   const raw = sqlite
     .query(
       `SELECT id, action, summary, detail_json, admin_username, ip, created_at

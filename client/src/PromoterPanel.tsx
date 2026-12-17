@@ -3,6 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { FlagImg, Icons, fmt, fmtDate, resetDisplayMoney } from "./lib";
 import { Wordmark } from "./App";
+import {
+  LANGUAGE_META,
+  LangContext,
+  normalizeLang,
+  useT,
+  useTf,
+  type Lang,
+} from "./i18n";
 
 // Promoter Panel (owner order 2026-12-12): one shared link for every
 // promoter (/#/panel by default — the word is owner-changeable in
@@ -16,7 +24,44 @@ import { Wordmark } from "./App";
 // but never counted, each labelled "Invited by <invitee name>". The panel is kept generic so more options can
 // be added to it later. No emails are ever shown here. Amounts are
 // always USD, like Admin.
+// Fix #8: the panel is no longer English-only — a language picker in
+// the header (same languages/dictionaries as the signed-in app) is
+// saved on the device, because a promoter has no TapOne user account
+// to read a saved language from. Server error messages stay English.
 const PANEL_TOKEN_KEY = "tapone3.panel";
+const PANEL_LANG_KEY = "tapone3.panelLang";
+
+function getPanelLang(): Lang {
+  try {
+    return normalizeLang(window.localStorage.getItem(PANEL_LANG_KEY));
+  } catch {
+    return "en";
+  }
+}
+
+function LanguageSelect({
+  lang,
+  onChange,
+}: {
+  lang: Lang;
+  onChange: (lang: Lang) => void;
+}) {
+  const t = useT();
+  return (
+    <select
+      aria-label={t("Language")}
+      value={lang}
+      onChange={(e) => onChange(normalizeLang(e.target.value))}
+      className="shrink-0 rounded-full bg-[var(--surface-2)] px-2 py-1.5 text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)]"
+    >
+      {(Object.keys(LANGUAGE_META) as Lang[]).map((code) => (
+        <option key={code} value={code}>
+          {LANGUAGE_META[code].flag} {LANGUAGE_META[code].name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function getPanelToken(): string | null {
   try {
@@ -41,33 +86,60 @@ type Level2 = Invitee["invites"][number];
 
 export function PromoterPanel() {
   const [panelToken, setToken] = useState<string | null>(() => getPanelToken());
+  const [lang, setLang] = useState<Lang>(() => getPanelLang());
   // Panel amounts stay in USD (same rule as Admin).
   useEffect(() => {
     resetDisplayMoney();
   }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    return () => { document.documentElement.lang = "en"; };
+  }, [lang]);
+  const changeLang = (next: Lang) => {
+    setLang(next);
+    try {
+      window.localStorage.setItem(PANEL_LANG_KEY, next);
+    } catch {
+      /* storage unavailable */
+    }
+  };
 
-  if (!panelToken) {
-    return (
-      <PanelLogin
-        onLogin={(t) => {
-          setPanelToken(t);
-          setToken(t);
-        }}
-      />
-    );
-  }
   return (
-    <PanelDashboard
-      panelToken={panelToken}
-      onSignOut={() => {
-        setPanelToken(null);
-        setToken(null);
-      }}
-    />
+    <LangContext.Provider value={lang}>
+      {!panelToken ? (
+        <PanelLogin
+          lang={lang}
+          onLangChange={changeLang}
+          onLogin={(t) => {
+            setPanelToken(t);
+            setToken(t);
+          }}
+        />
+      ) : (
+        <PanelDashboard
+          panelToken={panelToken}
+          lang={lang}
+          onLangChange={changeLang}
+          onSignOut={() => {
+            setPanelToken(null);
+            setToken(null);
+          }}
+        />
+      )}
+    </LangContext.Provider>
   );
 }
 
-function PanelLogin({ onLogin }: { onLogin: (token: string) => void }) {
+function PanelLogin({
+  lang,
+  onLangChange,
+  onLogin,
+}: {
+  lang: Lang;
+  onLangChange: (lang: Lang) => void;
+  onLogin: (token: string) => void;
+}) {
+  const t = useT();
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -91,8 +163,11 @@ function PanelLogin({ onLogin }: { onLogin: (token: string) => void }) {
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
           <Wordmark compactOnSmall />
-          <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-[10px] font-semibold text-[var(--ink)] sm:px-2.5 sm:text-xs">
-            PROMOTER PANEL
+          <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-xs font-semibold text-[var(--ink)] sm:px-2.5">
+            PROMOTER<span className="hidden min-[340px]:inline"> PANEL</span>
+          </span>
+          <span className="ml-auto">
+            <LanguageSelect lang={lang} onChange={onLangChange} />
           </span>
         </div>
       </header>
@@ -101,40 +176,39 @@ function PanelLogin({ onLogin }: { onLogin: (token: string) => void }) {
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.chart("h-6 w-6")}
           </span>
-          <h1 className="mt-4 font-display text-2xl font-bold">Promoter Panel</h1>
+          <h1 className="mt-4 font-display text-2xl font-bold">{t("Promoter Panel")}</h1>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Sign in with the panel ID and password given to you by the TapOne
-            team to open your panel.
+            {t("Sign in with the panel ID and password given to you by the TapOne team to open your panel.")}
           </p>
           <form
             className="mt-5 space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
               if (!loginId.trim() || !password) {
-                setError("Enter your panel ID and password.");
+                setError(t("Enter your panel ID and password."));
                 return;
               }
               login.mutate();
             }}
           >
             <label className="block">
-              <span className="text-sm font-semibold">Panel ID</span>
+              <span className="text-sm font-semibold">{t("Panel ID")}</span>
               <input
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
                 autoComplete="username"
-                placeholder="Your panel ID"
+                placeholder={t("Your panel ID")}
                 className="mt-1.5 w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm outline-none ring-1 ring-[var(--border)] focus:ring-[var(--brand)]"
               />
             </label>
             <label className="block">
-              <span className="text-sm font-semibold">Password</span>
+              <span className="text-sm font-semibold">{t("Password")}</span>
               <input
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 type="password"
                 autoComplete="current-password"
-                placeholder="Your panel password"
+                placeholder={t("Your panel password")}
                 className="mt-1.5 w-full rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-sm outline-none ring-1 ring-[var(--border)] focus:ring-[var(--brand)]"
               />
             </label>
@@ -148,7 +222,7 @@ function PanelLogin({ onLogin }: { onLogin: (token: string) => void }) {
               disabled={login.isPending}
               className="w-full rounded-full bg-[var(--brand)] px-5 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
             >
-              {login.isPending ? "Signing in…" : "Sign in to my panel"}
+              {login.isPending ? t("Signing in…") : t("Sign in to my panel")}
             </button>
           </form>
         </section>
@@ -176,11 +250,11 @@ function StatCard({
       <p className="mt-1.5 break-words font-display text-xl font-bold leading-tight text-[var(--brand)] [overflow-wrap:anywhere] sm:mt-3 sm:text-2xl">
         {value}
       </p>
-      <p className="mt-0.5 text-[11px] font-normal leading-tight text-[var(--dim)] sm:text-xs">
+      <p className="mt-0.5 text-xs font-normal leading-tight text-[var(--dim)]">
         {label}
       </p>
       {sub && (
-        <p className="mt-0.5 text-[11px] font-medium leading-tight text-[var(--dim)] sm:mt-1 sm:text-xs">
+        <p className="mt-0.5 text-xs font-medium leading-tight text-[var(--dim)] sm:mt-1">
           {sub}
         </p>
       )}
@@ -189,18 +263,21 @@ function StatCard({
 }
 
 function ValidPill({ valid }: { valid: boolean }) {
+  const t = useT();
   return valid ? (
     <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#fff3e5] px-2.5 py-1 text-left text-xs font-semibold leading-snug text-[#f77419] ring-1 ring-[#ffd9b8]">
-      <span className="shrink-0">{Icons.check("h-3.5 w-3.5")}</span> Valid invite
+      <span className="shrink-0">{Icons.check("h-3.5 w-3.5")}</span> {t("Valid invite")}
     </span>
   ) : (
     <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-left text-xs font-medium leading-snug text-[var(--dim)] ring-1 ring-[var(--border)]">
-      <span className="shrink-0">{Icons.clock("h-3.5 w-3.5")}</span> Not valid yet — first withdrawal pending
+      <span className="shrink-0">{Icons.clock("h-3.5 w-3.5")}</span> {t("Not valid yet — first withdrawal pending")}
     </span>
   );
 }
 
 function InviteeRow({ invitee }: { invitee: Invitee }) {
+  const t = useT();
+  const tf = useTf();
   const [open, setOpen] = useState(false);
   return (
     <li className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -215,9 +292,9 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
           <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{invitee.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--dim)]">
             <FlagImg flagEmoji={invitee.flagEmoji} />
-            <span>{invitee.countryName ?? "Country not set"}</span>
+            <span>{invitee.countryName ?? t("Country not set")}</span>
             <span aria-hidden="true">·</span>
-            <span>Joined {fmtDate(invitee.joinedAt)}</span>
+            <span>{tf("Joined {0}", fmtDate(invitee.joinedAt))}</span>
           </p>
           <div className="mt-2">
             <ValidPill valid={invitee.valid} />
@@ -225,28 +302,28 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
         </div>
         <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-14 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
           <div>
-            <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
+            <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
             <p className="mt-0.5 break-all text-sm font-semibold">
               {fmt(invitee.totalEarnedCents)}
             </p>
           </div>
           <div className="sm:mt-2">
-            <p className="text-[11px] font-normal text-[var(--dim)]">
-              Withdrawals
+            <p className="text-xs font-normal text-[var(--dim)]">
+              {t("Withdrawals")}
             </p>
             <p className="mt-0.5 break-all text-sm font-semibold">
               {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
             </p>
           </div>
           <div className="sm:mt-2">
-            <p className="text-[11px] font-normal text-[var(--dim)]">
-              Their invites
+            <p className="text-xs font-normal text-[var(--dim)]">
+              {t("Their invites")}
             </p>
             <p className="mt-0.5 break-all text-sm font-semibold">{invitee.invitesCount}</p>
           </div>
           <div className="sm:mt-2">
-            <p className="text-[11px] font-normal text-[var(--dim)]">
-              Your commission
+            <p className="text-xs font-normal text-[var(--dim)]">
+              {t("Your commission")}
             </p>
             <p className="mt-0.5 inline-block max-w-full break-all rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419]">
               +{fmt(invitee.commissionCents)}
@@ -263,8 +340,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
             className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-[var(--brand-deep)]"
           >
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-              {invitee.name}&rsquo;s invites ({invitee.invites.length}) — shown
-              for information, not counted
+              {tf("{0}'s invites ({1}) — shown for information, not counted", invitee.name, invitee.invites.length)}
             </span>
             <span className={`shrink-0 ${open ? "rotate-180 transition" : "transition"}`}>
               {Icons.chevronDown("h-4 w-4")}
@@ -284,6 +360,8 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
 }
 
 function Level2Row({ invitee }: { invitee: Level2 }) {
+  const t = useT();
+  const tf = useTf();
   return (
     <li className="flex flex-wrap items-start gap-3 rounded-2xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)] sm:flex-nowrap">
       <span
@@ -296,12 +374,12 @@ function Level2Row({ invitee }: { invitee: Level2 }) {
         <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{invitee.name}</p>
         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--dim)]">
           <FlagImg flagEmoji={invitee.flagEmoji} />
-          <span>{invitee.countryName ?? "Country not set"}</span>
+          <span>{invitee.countryName ?? t("Country not set")}</span>
           <span aria-hidden="true">·</span>
-          <span>Joined {fmtDate(invitee.joinedAt)}</span>
+          <span>{tf("Joined {0}", fmtDate(invitee.joinedAt))}</span>
         </p>
         <p className="mt-1 break-words text-xs font-semibold text-[var(--brand-deep)] [overflow-wrap:anywhere]">
-          Invited by {invitee.invitedByName}
+          {tf("Invited by {0}", invitee.invitedByName)}
         </p>
         <div className="mt-1.5">
           <ValidPill valid={invitee.valid} />
@@ -309,14 +387,14 @@ function Level2Row({ invitee }: { invitee: Level2 }) {
       </div>
       <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-12 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
         <div>
-          <p className="text-[11px] font-normal text-[var(--dim)]">They earned</p>
+          <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
           <p className="mt-0.5 break-all text-sm font-semibold">
             {fmt(invitee.totalEarnedCents)}
           </p>
         </div>
         <div className="sm:mt-1.5">
-          <p className="text-[11px] font-normal text-[var(--dim)]">
-            Withdrawals
+          <p className="text-xs font-normal text-[var(--dim)]">
+            {t("Withdrawals")}
           </p>
           <p className="mt-0.5 break-all text-sm font-semibold">
             {invitee.withdrawalCount} · {fmt(invitee.withdrawalCents)}
@@ -329,12 +407,21 @@ function Level2Row({ invitee }: { invitee: Level2 }) {
 
 function PanelDashboard({
   panelToken,
+  lang,
+  onLangChange,
   onSignOut,
 }: {
   panelToken: string;
+  lang: Lang;
+  onLangChange: (lang: Lang) => void;
   onSignOut: () => void;
 }) {
+  const t = useT();
+  const tf = useTf();
   const queryClient = useQueryClient();
+  // #28: render invitees 50 at a time so a big promoter's panel
+  // never builds thousands of rows at once.
+  const [visibleInvitees, setVisibleInvitees] = useState(50);
   const q = useQuery({
     queryKey: ["promoter-panel", panelToken],
     queryFn: () => api.promoterPanelDashboard({ panelToken }),
@@ -361,105 +448,123 @@ function PanelDashboard({
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
           <span className="flex min-w-0 items-center gap-1.5 min-[400px]:gap-2 sm:gap-3">
             <Wordmark compactOnSmall />
-            <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-1.5 py-1 text-[9px] font-semibold text-[var(--ink)] min-[400px]:px-2 min-[400px]:text-[10px] sm:px-2.5 sm:text-xs">
-              PROMOTER PANEL
+            <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-1.5 py-1 text-[11px] font-semibold text-[var(--ink)] min-[400px]:px-2 min-[400px]:text-xs sm:px-2.5">
+              PROMOTER<span className="hidden min-[340px]:inline"> PANEL</span>
             </span>
           </span>
+          <LanguageSelect lang={lang} onChange={onLangChange} />
           <button
             type="button"
             onClick={() => logout.mutate()}
             disabled={logout.isPending}
             className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--brand)] px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60 min-[400px]:gap-1.5 min-[400px]:px-3.5 sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm"
           >
-            {Icons.logout("h-4 w-4")} Logout
+            {Icons.logout("h-4 w-4")} <span className="hidden min-[340px]:inline">{t("Logout")}</span>
           </button>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-6xl px-3 py-3.5 pb-16 sm:px-4 sm:py-6">
         {q.isPending ? (
-          <p className="text-sm text-[var(--dim)]">Loading your panel…</p>
+          <p className="text-sm text-[var(--dim)]">{t("Loading your panel…")}</p>
         ) : q.error ? (
-          <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-100">
-            {q.error.message}
-          </p>
+          <div className="rounded-2xl bg-red-50 px-4 py-4 text-center ring-1 ring-red-100 dark:bg-red-950/40 dark:ring-red-900">
+            <p className="text-sm font-medium text-red-700 dark:text-red-200">
+              {t("This could not be loaded just now.")}
+            </p>
+            <button
+              type="button"
+              disabled={q.isFetching}
+              onClick={() => void q.refetch()}
+              className="mt-3 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            >
+              {q.isFetching ? t("Trying again…") : t("Try again")}
+            </button>
+          </div>
         ) : d && s ? (
           <>
             <h1 className="break-words font-display text-xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-3xl">
-              {d.promoterName}&rsquo;s Promoter Panel
+              {tf("{0}'s Promoter Panel", d.promoterName)}
             </h1>
             <p className="mt-0.5 break-all text-xs text-[var(--dim)] sm:mt-1 sm:text-sm">
-              Panel ID: <span className="font-semibold text-[var(--text)]">{d.loginId}</span>
+              {t("Panel ID")}: <span className="font-semibold text-[var(--text)]">{d.loginId}</span>
             </p>
 
             <section
               className="mt-3 grid grid-cols-2 gap-2 sm:mt-5 sm:gap-3 lg:grid-cols-4"
-              aria-label="Commission statistics"
+              aria-label={t("Commission statistics")}
             >
               <StatCard
                 icon={Icons.dollar("h-5 w-5")}
-                label="Total commission earned"
+                label={t("Total commission earned")}
                 value={fmt(s.totalCommissionCents)}
               />
               <StatCard
                 icon={Icons.calendar("h-5 w-5")}
-                label="Commission this month"
+                label={t("Commission this month")}
                 value={fmt(s.monthCommissionCents)}
               />
               <StatCard
                 icon={Icons.clock("h-5 w-5")}
-                label="Commission today"
+                label={t("Commission today")}
                 value={fmt(s.todayCommissionCents)}
               />
               <StatCard
                 icon={Icons.trophy("h-5 w-5")}
-                label="Valid invites"
+                label={t("Valid invites")}
                 value={String(s.validInvites)}
-                sub={`of ${s.totalInvites} total invites`}
+                sub={tf("of {0} total invites", s.totalInvites)}
               />
               <StatCard
                 icon={Icons.users("h-5 w-5")}
-                label="Total invites"
+                label={t("Total invites")}
                 value={String(s.totalInvites)}
               />
               <StatCard
                 icon={Icons.user("h-5 w-5")}
-                label="Joined today"
+                label={t("Joined today")}
                 value={String(s.joinedToday)}
-                sub={`${s.joinedThisMonth} joined this month`}
+                sub={tf("{0} joined this month", s.joinedThisMonth)}
               />
               <StatCard
                 icon={Icons.chart("h-5 w-5")}
-                label="Invitees' total earning"
+                label={t("Invitees' total earning")}
                 value={fmt(s.inviteesTotalEarnedCents)}
               />
               <StatCard
                 icon={Icons.wallet("h-5 w-5")}
-                label="Invitees' withdrawals"
+                label={t("Invitees' withdrawals")}
                 value={fmt(s.inviteesWithdrawalCents)}
-                sub={`${s.inviteesWithdrawalCount} approved withdrawals`}
+                sub={tf("{0} approved withdrawals", s.inviteesWithdrawalCount)}
               />
             </section>
 
-            <section className="mt-4 sm:mt-7" aria-label="My invites">
-              <h2 className="font-display text-lg font-bold">My invites</h2>
+            <section className="mt-4 sm:mt-7" aria-label={t("My invites")}>
+              <h2 className="font-display text-lg font-bold">{t("My invites")}</h2>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)] sm:mt-1 sm:text-sm">
-                Everyone who joined with your invite link. An invite becomes
-                valid when that person takes their first withdrawal. Their own
-                invites are shown under each person for information only — they
-                are not counted in your totals or commission.
+                {t("Everyone who joined with your invite link. An invite becomes valid when that person takes their first withdrawal. Their own invites are shown under each person for information only — they are not counted in your totals or commission.")}
               </p>
               {d.invitees.length === 0 ? (
                 <p className="mt-3 rounded-2xl bg-[var(--surface)] p-5 text-sm text-[var(--dim)] ring-1 ring-[var(--border)]">
-                  No invites yet. Share your TapOne invite link and your invites
-                  will appear here.
+                  {t("No invites yet. Share your TapOne invite link and your invites will appear here.")}
                 </p>
               ) : (
-                <ul className="mt-3 space-y-3">
-                  {d.invitees.map((invitee, i) => (
-                    <InviteeRow key={i} invitee={invitee} />
-                  ))}
-                </ul>
+                <>
+                  <ul className="mt-3 space-y-3">
+                    {d.invitees.slice(0, visibleInvitees).map((invitee, i) => (
+                      <InviteeRow key={i} invitee={invitee} />
+                    ))}
+                  </ul>
+                  {d.invitees.length > visibleInvitees ? (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleInvitees((n) => n + 50)}
+                      className="mt-3 w-full rounded-full bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]"
+                    >
+                      {tf("Show more ({0} more)", d.invitees.length - visibleInvitees)}
+                    </button>
+                  ) : null}
+                </>
               )}
             </section>
           </>

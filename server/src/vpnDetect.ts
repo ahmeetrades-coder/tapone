@@ -1,3 +1,5 @@
+import { safeFetch } from "./safeFetch";
+
 // VPN / proxy suspicion signals (owner order 2026-12-13).
 //
 // Scene (unchanged): VPN sign-up/login is ALLOWED, never blocked.
@@ -201,19 +203,22 @@ type FetchFn = typeof fetch;
 
 export async function checkProxycheck(
   ip: string,
-  fetchFn: FetchFn = fetch,
+  fetchFn?: FetchFn,
 ): Promise<boolean> {
   try {
     const key = process.env.PROXYCHECK_API_KEY?.trim();
     const url =
       `https://proxycheck.io/v2/${encodeURIComponent(ip)}?vpn=1` +
       (key ? `&key=${encodeURIComponent(key)}` : "");
-    const res = await fetchFn(url, {
-      signal: AbortSignal.timeout(3500),
-      headers: { accept: "application/json" },
-    });
+    // Audit #30: capped body + total deadline via safeFetch; a
+    // test may still inject a raw fetch, which safeFetch wraps.
+    const res = await safeFetch(
+      url,
+      { headers: { accept: "application/json" } },
+      { timeoutMs: 3500, maxBytes: 64 * 1024, fetchFn },
+    );
     if (!res.ok) return false;
-    return parseProxycheck(await res.json(), ip);
+    return parseProxycheck(res.json(), ip);
   } catch {
     // Down / slow / quota exhausted: never block anything.
     return false;

@@ -4,6 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff8f1" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1410" />
+    <!-- Dark-mode flash fix (fresh audit #16): apply the saved theme
+         BEFORE the bundle/CSS load, so a dark user never sees a white
+         flash. Same localStorage key lib.tsx uses ("tapone3.theme");
+         initTheme/applyThemeMode keep it in sync after load. The
+         inline background paints the page the right colour even
+         before theme.css arrives. -->
+    <style>html{background:#fffbf8}html[data-theme="dark"]{background:#171310}</style>
+    <script>
+      try {
+        var taponeTheme = window.localStorage.getItem("tapone3.theme") === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = taponeTheme;
+        document.documentElement.style.colorScheme = taponeTheme;
+        var taponeThemeColor = taponeTheme === "dark" ? "#1c1410" : "#fff8f1";
+        document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+          m.removeAttribute("media");
+          m.setAttribute("content", taponeThemeColor);
+        });
+      } catch (e) { /* private mode: light default, initTheme retries */ }
+    </script>
     <!-- Stop iOS browsers auto-linking email addresses shown as plain
          text (Profile email row got an underline, owner 2026-12-13).
          Only email detection is off; other detection is untouched. -->
@@ -25,11 +46,14 @@
     <meta property="og:title" content="TapOne - Earn Money by Surveys, Offers & Games" />
     <meta property="og:description" content="TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5." />
     <meta property="og:url" content="https://www.tapone.store/" />
-    <meta property="og:image" content="https://www.tapone.store/favicon.png" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://www.tapone.store/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="TapOne — earn money by surveys, offers and games" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="TapOne - Earn Money by Surveys, Offers & Games" />
     <meta name="twitter:description" content="TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5." />
-    <meta name="twitter:image" content="https://www.tapone.store/favicon.png" />
+    <meta name="twitter:image" content="https://www.tapone.store/og-image.png" />
     <title>TapOne - Tap One Earn Money by Surveys, Offers & Games | tapone.store</title>
     <!-- Google sign-in script preloads from the very start (owner order
          2026-12-13: button must feel instant, no waiting), in parallel

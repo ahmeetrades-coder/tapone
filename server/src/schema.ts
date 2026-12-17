@@ -55,7 +55,15 @@
 //                HMAC-SHA1 / HMAC-SHA256). Adding a partner is then pure
 //                admin data — no code change or redeploy.
 
-import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { desc, sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -185,7 +193,22 @@ export const users = sqliteTable("users", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #35: usernames unique case-insensitively at the DB
+  // level too, so concurrent sign-up/rename cannot create a
+  // duplicate. The standalone server ensures this index at boot
+  // (renaming any legacy duplicates first) — see
+  // ensureUsernameUniqueIndex in server.ts.
+  uniqueIndex("users_name_lower_unique_idx").on(sql`lower(${table.name})`),
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("users_offer_token_unique").on(table.offerToken),
+  index("users_verified_blocked_idx").on(table.emailVerified, table.blocked),
+  index("users_referred_by_idx").on(table.referredById),
+  index("users_total_earned_idx").on(table.totalEarnedCents),
+  index("users_created_idx").on(table.createdAt),
+  index("users_verified_country_idx").on(table.emailVerified, table.countryCode),
+]);
 
 export const sessions = sqliteTable("sessions", {
   token: text("token").primaryKey(),
@@ -193,11 +216,16 @@ export const sessions = sqliteTable("sessions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("sessions_user_idx").on(table.userId),
+]);
 
 // email_verifications — one row per 6-digit code sent to an email
 // address (email sign-up verification and password reset). The code
-// itself is never stored — only its SHA-256 hash — and a row is good
+// itself is never stored — only a salted scrypt hash bound to the
+// email + purpose (fix #12) — and a row is good
 // for 15 minutes and 5 wrong attempts; issuing a new code deletes
 // every older row for that email + purpose, so only one code is ever
 // live. purpose is "signup" or "reset".
@@ -209,11 +237,23 @@ export const emailVerifications = sqliteTable("email_verifications", {
     .notNull()
     .default("signup"),
   attempts: integer("attempts").notNull().default(0),
+  // Re-signup pending credentials (fix #12): typed password hash +
+  // username for an unverified account, applied ONLY when the code
+  // is verified — never on the unauthenticated re-signup request.
+  pendingPasswordHash: text("pending_password_hash"),
+  pendingName: text("pending_name"),
+  // Invite code typed at (re-)signup (fresh audit #54), resolved
+  // to referredById only at activation.
+  pendingReferralCode: text("pending_referral_code"),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("email_verifications_email_idx").on(table.email),
+]);
 
 export const contentItems = sqliteTable("content_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -273,7 +313,10 @@ export const contentItems = sqliteTable("content_items", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: migration index declared here too.
+  index("content_items_kind_sort_idx").on(table.kind, table.sortOrder, table.id),
+]);
 
 export const transactions = sqliteTable("transactions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -330,7 +373,13 @@ export const transactions = sqliteTable("transactions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("transactions_user_created_idx").on(table.userId, table.createdAt),
+  index("transactions_kind_created_idx").on(table.kind, table.createdAt),
+  index("transactions_user_kind_created_idx").on(table.userId, table.kind, table.createdAt),
+]);
 
 // click_ad_clicks — one row per Click Ads click (owner order
 // 2026-12-12, Adsterra pop-under). The server mints a session when
@@ -358,7 +407,13 @@ export const clickAdClicks = sqliteTable("click_ad_clicks", {
     .notNull()
     .$defaultFn(() => new Date()),
   creditedAt: integer("credited_at", { mode: "timestamp_ms" }),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("click_ad_clicks_ip_idx").on(table.ip, table.status, table.creditedAt),
+  index("click_ad_clicks_user_idx").on(table.userId, table.status),
+  index("click_ad_clicks_status_user_idx").on(table.status, table.userId),
+]);
 
 export const withdrawals = sqliteTable("withdrawals", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -374,7 +429,14 @@ export const withdrawals = sqliteTable("withdrawals", {
     .notNull()
     .$defaultFn(() => new Date()),
   decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("withdrawals_status_created_idx").on(table.status, table.createdAt),
+  index("withdrawals_user_created_idx").on(table.userId, table.createdAt),
+  uniqueIndex("withdrawals_one_held_per_user_idx").on(table.userId).where(sql`${table.status} = 'awaiting_verification'`),
+  index("withdrawals_status_user_idx").on(table.status, table.userId),
+]);
 
 export const messages = sqliteTable("messages", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -398,7 +460,13 @@ export const messages = sqliteTable("messages", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("messages_user_id_idx").on(table.userId, table.id),
+  index("messages_sender_read_idx").on(table.sender, table.readByAdmin),
+  index("messages_user_sender_read_idx").on(table.userId, table.sender, table.readByAdmin),
+]);
 
 // support_messages — PUBLIC Support form (owner order 2026-12-13):
 // anyone can send from the footer Support link, no sign-up/log-in,
@@ -417,7 +485,12 @@ export const supportMessages = sqliteTable("support_messages", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("support_messages_read_idx").on(table.readByAdmin, table.id),
+  index("support_messages_id_idx").on(table.id),
+]);
 
 // chat_messages — the public Live Chat inside Help: one shared room for
 // all signed-in users. role is "user", "manager" (a user the owner made
@@ -433,7 +506,12 @@ export const chatMessages = sqliteTable("chat_messages", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("chat_messages_created_idx").on(table.createdAt),
+  index("chat_messages_role_id_idx").on(table.role, table.id),
+]);
 
 // chat_blocks — Live Chat send blocks: one active row per user.
 // expires_at null = blocked permanently; set = blocked until that time.
@@ -502,7 +580,11 @@ export const announcements = sqliteTable("announcements", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("announcements_user_idx").on(table.userId),
+]);
 
 // announcementReads — per-user read state for announcements; a row means
 // this user has seen that announcement (the bell badge counts the rest).
@@ -513,7 +595,11 @@ export const announcementReads = sqliteTable("announcement_reads", {
   readAt: integer("read_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("announcement_reads_user_announcement_idx").on(table.userId, table.announcementId),
+]);
 
 export const postbacks = sqliteTable("postbacks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -529,13 +615,18 @@ export const postbacks = sqliteTable("postbacks", {
     // live feed / overview sums only count status "credited", so a
     // reversed row drops out of both by itself. Text column, no
     // migration needed for the new value.
-    enum: ["credited", "duplicate", "unknown_user", "reversed"],
+    enum: ["credited", "duplicate", "unknown_user", "reversed", "held"],
   }).notNull(),
   rawJson: text("raw_json").notNull().default("{}"), offerTitle: text("offer_title"), offerImageUrl: text("offer_image_url"), kind: text("kind"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("postbacks_live_idx").on(table.status, table.creditedCents, table.createdAt),
+  index("postbacks_user_status_idx").on(table.userId, table.status),
+]);
 
 // redeem_codes — owner-created codes for the Redeem Code section
 // (replaces Contact Us, owner order 2026-11-27). code is the text the
@@ -569,7 +660,13 @@ export const redeemRedemptions = sqliteTable("redeem_redemptions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("redeem_redemptions_code_user_idx").on(table.codeId, table.userId),
+  index("redeem_redemptions_created_idx").on(table.createdAt),
+  index("redeem_redemptions_user_idx").on(table.userId),
+]);
 
 // proof_submissions — see the header comment above. kind is one of
 // "facebook_follow" (username required) or "trustpilot_review"
@@ -599,7 +696,13 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("proof_submissions_user_kind_idx").on(table.userId, table.kind),
+  index("proof_submissions_status_idx").on(table.status),
+  index("proof_submissions_created_idx").on(table.createdAt),
+]);
 
 // face_verifications — one row per face scan submitted for the
 // withdrawal check (owner order 2026-12-02). The owner reviews each
@@ -638,7 +741,14 @@ export const faceVerifications = sqliteTable("face_verifications", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("face_verifications_user_idx").on(table.userId),
+  index("face_verifications_status_idx").on(table.status),
+  index("face_verifications_hash_idx").on(table.imageHash),
+  index("face_verifications_status_id_idx").on(table.status, table.id),
+]);
 
 // proof_notification_sends — once-only delivery record for the
 // one-time-rewards invite notification (owner order 2026-11-28): one
@@ -659,8 +769,12 @@ export const proofNotificationSends = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-  },
-);
+  }, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("proof_notification_sends_user_version_idx").on(table.userId, table.version),
+  index("proof_notification_sends_user_idx").on(table.userId),
+]);
 
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
@@ -675,7 +789,10 @@ export const bannedCountries = sqliteTable("banned_countries", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: migration index declared here too.
+  index("banned_countries_name_idx").on(table.countryName),
+]);
 
 export const withdrawMethods = sqliteTable("withdraw_methods", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -694,7 +811,10 @@ export const withdrawMethods = sqliteTable("withdraw_methods", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: migration index declared here too.
+  index("withdraw_methods_active_country_idx").on(table.active, table.countryCode, table.id),
+]);
 
 export const checkins = sqliteTable("checkins", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -705,7 +825,12 @@ export const checkins = sqliteTable("checkins", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("checkins_user_day_unique").on(table.userId, table.dayKey),
+  index("checkins_user_idx").on(table.userId),
+]);
 
 export const adminNotifications = sqliteTable("admin_notifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -722,7 +847,11 @@ export const adminNotifications = sqliteTable("admin_notifications", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("admin_notifications_read_idx").on(table.read, table.id),
+]);
 
 export const partnerCallbacks = sqliteTable("partner_callbacks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -793,7 +922,12 @@ export const partnerCallbacks = sqliteTable("partner_callbacks", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("partner_callbacks_key_unique").on(table.key),
+  index("partner_callbacks_name_idx").on(table.name),
+]);
 
 // dailyContestSettlements — one row per settled day of the NEW Daily
 // Contest (owner-approved 2026-11-26; NOT the old Leaderboard daily /
@@ -815,8 +949,11 @@ export const dailyContestSettlements = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-  },
-);
+  }, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("daily_contest_settlements_day_unique").on(table.dayKey),
+]);
 
 // affiliateContestSettlements — one row per settled week of the NEW
 // Affiliate Contest (owner-approved 2026-11-28). week_key is the UTC
@@ -837,8 +974,11 @@ export const affiliateContestSettlements = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-  },
-);
+  }, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("affiliate_contest_settlements_week_unique").on(table.weekKey),
+]);
 
 // backfillRuns — one row per one-time backfill job that has run
 // (owner order 2026-11-30, contest prize backfill). key is the job
@@ -891,8 +1031,13 @@ export const affiliateWithdrawalCommissions = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-  },
-);
+  }, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("affiliate_withdrawal_commissions_withdrawal_unique").on(table.withdrawalId),
+  index("affiliate_commissions_referrer_idx").on(table.referrerId),
+  index("affiliate_commissions_invitee_idx").on(table.inviteeId),
+]);
 
 // admin_adjustments — durable manual adjustments the owner makes from
 // Admin → Users (owner order 2026-11-29, "Admin adjust" patch). ONE
@@ -964,7 +1109,12 @@ export const adminAdjustments = sqliteTable("admin_adjustments", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("admin_adjustments_user_kind_period_idx").on(table.userId, table.kind, table.periodKey),
+  index("admin_adjustments_user_kind_created_idx").on(table.userId, table.kind, table.createdAt),
+]);
 
 // promoterPanels — owner-created statistics panels for users who bring
 // many invites (owner order 2026-12-12). The owner picks any existing
@@ -996,7 +1146,12 @@ export const promoterPanels = sqliteTable("promoter_panels", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  uniqueIndex("promoter_panels_login_id_lower_idx").on(sql`lower(${table.loginId})`),
+  index("promoter_panels_user_idx").on(table.userId),
+]);
 
 // promoterPanelSessions — sign-in sessions for promoter panels, kept
 // in their OWN table on purpose: a panel token must never work as a
@@ -1009,7 +1164,11 @@ export const promoterPanelSessions = sqliteTable("promoter_panel_sessions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("promoter_panel_sessions_panel_idx").on(table.panelId),
+]);
 
 // adminAuditLog — one row per change made from the Admin panel
 // (fix #40, owner order 2026-12-16): what changed (action +
@@ -1030,4 +1189,27 @@ export const adminAuditLog = sqliteTable("admin_audit_log", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Audit fix #23: every index the migrations create is declared
+  // here too, so a database rebuilt from schema.ts keeps them.
+  index("admin_audit_log_created_idx").on(desc(table.createdAt), desc(table.id)),
+  index("admin_audit_log_action_idx").on(table.action, desc(table.id)),
+]);
+
+// abuseLimits — persistent login lockouts + rate-limit buckets
+// (fresh audit #32, migration 0062). One row per limit key; the
+// payload is the same small JSON the in-memory maps in actions.ts
+// hold (a login-failure record or an array of hit timestamps).
+// The standalone server preloads live rows at boot and every change
+// is written through synchronously, so a restart/redeploy no longer
+// resets a lockout. Rows older than the longest window (24h) are
+// pruned and the table is capped. Never user-visible, never in a
+// CSV; an older backup without this table still restores (boot
+// recreates it empty).
+export const abuseLimits = sqliteTable("abuse_limits", {
+  key: text("key").primaryKey(),
+  payloadJson: text("payload_json").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("abuse_limits_updated_idx").on(table.updatedAt),
+]);

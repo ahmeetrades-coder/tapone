@@ -7,23 +7,46 @@
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, fmt, letterAvatarBg, type LetterAvatar } from "./lib";
-import { useT, useTf } from "./i18n";
+import { FlagBadge, SafeImage, fmt, letterAvatarBg, type LetterAvatar } from "./lib";
+import { tf, useLang, useT, useTf, type Lang } from "./i18n";
 
 // Relative time ("28m ago") — Latest completed rows ONLY, matching the
 // owner's reference screenshots (2026-12-06). Local to this file on purpose:
 // fmtTime in lib.tsx still shows clock time ("7:15 AM") and must keep
-// working wherever it is used. English units, exactly like the reference.
-// Exported so the dashboard History section can reuse it (Demo 7 patch).
-export function fmtTimeAgo(iso: string): string {
+// working wherever it is used. Exported so the dashboard History section
+// can reuse it (Demo 7 patch). Fix #7: the words follow the signed-in
+// language (the pre-login homepage has no LangContext, so it stays
+// English), and a broken date shows nothing instead of "NaNd ago".
+export function fmtTimeAgo(iso: string, lang: Lang = "en"): string {
   const diffMs = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diffMs)) return "";
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return tf(lang, "just now");
+  if (mins < 60) return tf(lang, "{0}m ago", mins);
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return tf(lang, "{0}h ago", hours);
   const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return tf(lang, "{0}d ago", days);
+}
+
+// Error + retry (fresh audit #15): a failed load must never look
+// like "nothing here yet". Same words/style as the dashboard's
+// ErrorRetry; local because LiveFeed also renders pre-login.
+function FeedErrorRetry({ onRetry, fetching }: { onRetry: () => void; fetching?: boolean }) {
+  const t = useT();
+  return (
+    <div className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center">
+      <p className="text-sm text-[var(--dim)]">{t("This could not be loaded just now.")}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={fetching}
+        className="mt-3 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+      >
+        {fetching ? t("Trying again…") : t("Try again")}
+      </button>
+    </div>
+  );
 }
 
 type LiveItem = ApiResponse<typeof api, "getLiveCompletions">["items"][number];
@@ -47,7 +70,7 @@ function Avatar({
       ? "h-11 w-11 text-base"
       : "h-10 w-10 text-sm";
   const inner = pictureUrl ? (
-    <img
+    <SafeImage
       src={pictureUrl}
       alt={name}
       className={`${cls} shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]`}
@@ -92,7 +115,7 @@ function OfferThumb({
 }) {
   if (imageUrl) {
     return (
-      <img
+      <SafeImage
         src={imageUrl}
         alt={name}
         className="h-14 w-14 shrink-0 rounded-xl object-contain bg-[var(--surface-2)] ring-1 ring-[var(--border)]"
@@ -111,6 +134,7 @@ function OfferThumb({
 }
 
 export function LiveCompletionsFeed() {
+  const lang = useLang();
   const t = useT();
   const tf = useTf();
   const q = useQuery({
@@ -120,7 +144,7 @@ export function LiveCompletionsFeed() {
   });
   const items: LiveItem[] = q.data?.items ?? [];
   return (
-    <section className="mt-8" aria-label="Latest completed">
+    <section className="mt-8" aria-label={t("Latest completed")}>
       <h2 className="font-display text-xl font-extrabold">
         {t("Latest completed")}
       </h2>
@@ -129,6 +153,8 @@ export function LiveCompletionsFeed() {
       </p>
       {q.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+      ) : q.isError && !q.data ? (
+        <FeedErrorRetry onRetry={() => void q.refetch()} fetching={q.isFetching} />
       ) : items.length > 0 ? (
         <ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {items.map((i) => (
@@ -156,7 +182,7 @@ export function LiveCompletionsFeed() {
                   +{fmt(i.creditedCents)}
                 </span>
                 <span className="block text-xs text-[var(--dim)]">
-                  {fmtTimeAgo(i.createdAt)}
+                  {fmtTimeAgo(i.createdAt, lang)}
                 </span>
               </span>
             </li>
@@ -181,13 +207,15 @@ export function TopEarnersList() {
   });
   const items: TopItem[] = q.data?.items ?? [];
   return (
-    <section className="mt-8" aria-label="Top 100 earners">
+    <section className="mt-8" aria-label={t("Top 100 earners")}>
       <h2 className="font-display text-xl font-extrabold">{t("Top 100 earners")}</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("The users who earned the most on TapOne — total earning and total cashout for each.")}
       </p>
       {q.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+      ) : q.isError && !q.data ? (
+        <FeedErrorRetry onRetry={() => void q.refetch()} fetching={q.isFetching} />
       ) : items.length > 0 ? (
         <ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {items.map((u) => (
@@ -204,7 +232,7 @@ export function TopEarnersList() {
                   {fmt(u.totalEarnedCents)}
                 </span>
                 <span className="block break-words text-xs text-[var(--dim)]">
-                  {tf("{0} earned · {1} cashed out", fmt(u.totalEarnedCents), fmt(u.totalCashoutCents))}
+                  {tf("earned · {0} cashed out", fmt(u.totalCashoutCents))}
                 </span>
               </span>
             </li>
