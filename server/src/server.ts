@@ -25,6 +25,23 @@
 //                  Until it is set, cf-* headers are trusted
 //                  only from a Cloudflare-range or private
 //                  (platform-proxy) socket — see requestClientIp.
+//   TAPONE_SECRET_ENCRYPTION_KEY
+//                  32-byte key (openssl rand -base64 32) that
+//                  encrypts partner secrets at rest in the DB
+//                  and therefore in Admin backups (retest #48,
+//                  see secretCrypto.ts). Set it once in the
+//                  host env and keep a copy outside the site:
+//                  a backup restored without the same key
+//                  cannot decrypt its partner secrets. Until it
+//                  is set, partner secrets stay plain text and
+//                  boot logs a warning.
+//   TAPONE_BACKUP_DIR
+//                  directory for the daily scheduled encrypted
+//                  backup (retest #68, keep 7). Point it at a
+//                  mounted offsite volume for a true offsite
+//                  copy; unset = <db>.backups/ next to the DB.
+//                  Needs TAPONE_SECRET_ENCRYPTION_KEY — without
+//                  it no scheduled backup is written (never plain).
 //   TRUST_CLOUDFLARE_HEADERS=1
 //                  escape hatch: trust cf-* headers from any
 //                  socket (only if the platform proxy in front
@@ -85,7 +102,13 @@ import {
   loadAbuseLimits,
   resolvePartnerOpenUrl,
 } from "./actions";
-import { applyPendingRestore, stageRestore, streamBackupZip } from "./backup";
+import {
+  applyPendingRestore,
+  getScheduledBackupStatus,
+  stageRestore,
+  startScheduledBackups,
+  streamBackupZip,
+} from "./backup";
 import {
   streamUsersCsv,
   streamWithdrawalsCsv,
@@ -100,6 +123,13 @@ import {
   recordAdminLoginAudit,
 } from "./auditLog";
 import * as schema from "./schema";
+import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
+import {
+  encryptBackupStream,
+  encryptSecretValue,
+  isEncryptedSecret,
+  secretEncryptionConfigured,
+} from "./secretCrypto";
 
 // ------------------------------------------------------------------ config
 
@@ -164,6 +194,17 @@ mkdir(dirname(DB_PATH), { recursive: true });
 applyPendingRestore(DB_PATH, BLOBS_DIR);
 const sqlite = new Database(DB_PATH, { create: true });
 sqlite.exec("PRAGMA journal_mode = WAL;");
+// Retest #65: a second process/instance (redeploy overlap, a stray
+// restart) sharing this file must WAIT for the writer instead of
+// failing instantly with SQLITE_BUSY mid-settlement; 5s covers a
+// full contest batch. synchronous=NORMAL is the safe WAL pairing
+// (durable across process crash; only an OS/power loss can drop
+// the last commit), and the page cache is sized for the contest/
+// history scans instead of SQLite's tiny default.
+sqlite.exec("PRAGMA busy_timeout = 5000;");
+sqlite.exec("PRAGMA synchronous = NORMAL;");
+sqlite.exec("PRAGMA cache_size = -16000;");
+sqlite.exec("PRAGMA temp_store = MEMORY;");
 sqlite.exec("PRAGMA foreign_keys = ON;");
 
 // Apply any drizzle/*.sql migration that has not run yet, in filename
@@ -186,31 +227,46 @@ function applyMigrations(): string[] {
         .filter((f: string) => f.endsWith(".sql"))
         .sort()
     : [];
-  // Audit fix #24 (journal drift): drizzle/meta/_journal.json must list
-  // every migration file, in filename order — it once missed 18 files
-  // (0027, 0029-0045). The standalone runner applies by filename, so a
-  // drifted journal never blocks boot; it is shouted about here instead
-  // of silently re-mapping anything, and verify-indexes-journal23-24.ts
-  // asserts the two lists match before upload.
+  // Audit fix #24 + retest #28 (journal drift): drizzle/meta/
+  // _journal.json must list every migration file, in filename
+  // order — it once missed 18 files (0027, 0029-0045). Drift now
+  // FAILS boot safely (before anything is applied or seeded): the
+  // process stays up in degraded mode serving only the health
+  // link as 503, so the owner/monitor sees a clear error instead
+  // of the site silently running on a possibly wrong schema.
+  const journalPath = join(MIGRATIONS_DIR, "meta", "_journal.json");
+  if (!existsSync(journalPath)) {
+    throw new Error(
+      `migration journal drift: ${journalPath} is missing (${files.length} migration file(s) on disk)`,
+    );
+  }
+  let tags: string[];
   try {
-    const journalPath = join(MIGRATIONS_DIR, "meta", "_journal.json");
-    if (existsSync(journalPath)) {
-      const tags = (
-        JSON.parse(readFileSync(journalPath, "utf8")) as {
-          entries?: { tag?: string }[];
-        }
-      ).entries?.map((e) => `${e.tag}.sql`);
-      if (tags && JSON.stringify(tags) !== JSON.stringify(files)) {
-        console.warn(
-          `[tapone] WARNING migration journal drift: journal=${tags.length} files=${files.length}; ` +
-            `missing from journal: ${files.filter((f) => !tags.includes(f)).join(", ") || "none"}; ` +
-            `missing on disk: ${tags.filter((t) => !files.includes(t)).join(", ") || "none"}`,
-        );
+    const entries = (
+      JSON.parse(readFileSync(journalPath, "utf8")) as {
+        entries?: { tag?: unknown }[];
       }
+    ).entries;
+    if (
+      !Array.isArray(entries) ||
+      entries.some((e) => typeof e?.tag !== "string" || !e.tag)
+    ) {
+      throw new Error("journal entries are missing or malformed");
     }
+    tags = entries.map((e) => `${e.tag as string}.sql`);
   } catch (err) {
-    console.warn(
-      `[tapone] WARNING could not read migration journal: ${err instanceof Error ? err.message : String(err)}`,
+    throw new Error(
+      `migration journal drift: could not read journal: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (JSON.stringify(tags) !== JSON.stringify(files)) {
+    throw new Error(
+      `migration journal drift: journal=${tags.length} files=${files.length}; ` +
+        `missing from journal: ${files.filter((f) => !tags.includes(f)).join(", ") || "none"}; ` +
+        `missing on disk: ${tags.filter((t) => !files.includes(t)).join(", ") || "none"}` +
+        (JSON.stringify([...tags].sort()) === JSON.stringify(files)
+          ? "; same files, wrong order"
+          : ""),
     );
   }
   // A database copied from the Muse runtime already ran the migrations
@@ -310,22 +366,133 @@ function applyMigrations(): string[] {
   return applied;
 }
 
-const newlyApplied = applyMigrations();
-if (newlyApplied.length > 0) {
-  console.log(`[tapone] applied migrations: ${newlyApplied.join(", ")}`);
+// Retest #28: a migration/boot failure must fail SAFELY, not
+// crash-loop with no answer at all (owner may be busy; the
+// health link is how he/monitor finds out). On failure the
+// process stays up in degraded mode: every route answers 503
+// except the health link, which reports status/migrations
+// "error" — no website, actions or callbacks run against a
+// possibly wrong schema, and partner callbacks get a retryable
+// 503 instead of being consumed. Fix the cause and redeploy/
+// restart; boot then proceeds normally.
+let bootError: string | null = null;
+function noteBootError(stage: string, err: unknown): void {
+  const first = !bootError;
+  if (first) {
+    bootError = `${stage}: ${err instanceof Error ? err.message : String(err)}`;
+    // Missing H (health alerting): degraded boot used to be silent
+    // outside logs/health link. Bell row (if the table exists) +
+    // email to the business inbox, once per boot failure.
+    const message = `Website health kharab hai: boot fail (${stage}) — site degraded mode mein hai, health link error de raha hai. Redeploy/restart se pehle wajah check karein.`;
+    try {
+      sqlite.query(
+        "INSERT INTO admin_notifications (type, user_name, read, created_at) VALUES ('health_alert', ?, 0, ?)",
+      ).run(message, Date.now());
+    } catch { /* table may not exist yet on a fresh/broken DB */ }
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (apiKey) {
+      void fetch(RESEND_API_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: MAIL_FROM,
+          to: [HELP_EMAIL],
+          subject: "TapOne alert — website health kharab hai",
+          text: message,
+        }),
+      }).catch(() => {});
+    }
+  }
+  console.error(
+    `[tapone] BOOT ERROR (${stage}) — degraded mode, health link reports error, all other routes 503:`,
+    err,
+  );
+}
+try {
+  const newlyApplied = applyMigrations();
+  if (newlyApplied.length > 0) {
+    console.log(`[tapone] applied migrations: ${newlyApplied.join(", ")}`);
+  }
+  // Admin audit log table (fix #40): migration 0055 creates it; this
+  // IF NOT EXISTS keeps recording working even if a restored/older
+  // database predates the migration.
+  ensureAuditTable(sqlite);
+  // Persistent abuse limits (fresh audit #32): preload login lockouts
+  // and rate-limit buckets from the database and register the handle
+  // for synchronous write-through, so a restart/redeploy no longer
+  // resets them. Creates the table IF NOT EXISTS for restored older
+  // backups that predate migration 0062.
+  loadAbuseLimits(sqlite);
+  migratePartnerSecretsToEncrypted();
+} catch (err) {
+  noteBootError("migrations", err);
 }
 
-// Admin audit log table (fix #40): migration 0055 creates it; this
-// IF NOT EXISTS keeps recording working even if a restored/older
-// database predates the migration.
-ensureAuditTable(sqlite);
-
-// Persistent abuse limits (fresh audit #32): preload login lockouts
-// and rate-limit buckets from the database and register the handle
-// for synchronous write-through, so a restart/redeploy no longer
-// resets them. Creates the table IF NOT EXISTS for restored older
-// backups that predate migration 0062.
-loadAbuseLimits(sqlite);
+// Retest #48: encrypt existing plain-text partner secrets in
+// place at boot (settings keys, partner-callback secret/salt,
+// content url/feed_url/feed_secret — URLs carry partner
+// api_keys). Idempotent: enc:v1: values are skipped, so this is
+// a cheap scan per boot and also covers a restored old backup.
+// Without TAPONE_SECRET_ENCRYPTION_KEY nothing can encrypt: the
+// site keeps working on plain text and boot warns loudly.
+function migratePartnerSecretsToEncrypted(): void {
+  const targets: { table: string; idCol: string; cols: string[]; where?: string }[] = [
+    {
+      table: "settings",
+      idCol: "key",
+      cols: ["value"],
+      where:
+        "key IN ('theoremreach_secret','pubscale_secret_key','pubscale_pub_key','gemiad_secret_key','partner_open_secret')",
+    },
+    {
+      table: "partner_callbacks",
+      idCol: "id",
+      cols: ["secret", "link_hash_salt"],
+    },
+    {
+      table: "content_items",
+      idCol: "id",
+      cols: ["url", "feed_url", "feed_secret"],
+    },
+  ];
+  let plain = 0;
+  let migrated = 0;
+  for (const t of targets) {
+    const exists = sqlite
+      .query(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+      )
+      .get(t.table);
+    if (!exists) continue;
+    const rows = sqlite
+      .query(
+        `SELECT ${t.idCol} AS id, ${t.cols.join(", ")} FROM ${t.table}` +
+          (t.where ? ` WHERE ${t.where}` : ""),
+      )
+      .all() as Record<string, unknown>[];
+    for (const row of rows) {
+      for (const col of t.cols) {
+        const value = row[col];
+        if (typeof value !== "string" || !value) continue;
+        if (isEncryptedSecret(value)) continue;
+        plain++;
+        if (!secretEncryptionConfigured()) continue;
+        sqlite
+          .query(`UPDATE ${t.table} SET ${col} = ? WHERE ${t.idCol} = ?`)
+          .run(encryptSecretValue(value), row.id as never);
+        migrated++;
+      }
+    }
+  }
+  if (migrated > 0)
+    console.log(
+      `[tapone] encrypted ${migrated} plain-text partner secret value(s) at rest (#48)`,
+    );
+  if (plain > migrated)
+    console.error(
+      "[tapone] WARNING: partner secrets are stored in PLAIN TEXT in the database/backup. Set TAPONE_SECRET_ENCRYPTION_KEY (openssl rand -base64 32) in the server environment and restart to encrypt them (#48).",
+    );
+}
 
 // Audit fix #35: usernames are unique case-insensitively in code, but
 // there was no DB constraint, so two simultaneous sign-ups/renames
@@ -378,7 +545,13 @@ function ensureUsernameUniqueIndex(): void {
     "CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower_unique_idx ON users (lower(name))",
   );
 }
-ensureUsernameUniqueIndex();
+if (!bootError) {
+  try {
+    ensureUsernameUniqueIndex();
+  } catch (err) {
+    noteBootError("username index", err);
+  }
+}
 
 // Audit fix #35 (orphans): most tables carry a bare user_id with no
 // foreign key (sessions/chat even use the -1 owner sentinel, so a
@@ -415,7 +588,13 @@ function sweepOrphanRows(): void {
     }
   }
 }
-sweepOrphanRows();
+if (!bootError) {
+  try {
+    sweepOrphanRows();
+  } catch (err) {
+    noteBootError("orphan sweep", err);
+  }
+}
 
 const rawDb = drizzle(sqlite, { schema });
 
@@ -841,8 +1020,9 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
-  ".txt": "text/plain; charset=utf-8",  
+  ".txt": "text/plain; charset=utf-8",
   ".xml": "application/xml; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
 };
 
 // Website-verify code from Admin -> Click Ads (owner 2026-12-14):
@@ -1091,7 +1271,11 @@ function healthLinkWord(): string {
     const word = (row?.value ?? "").trim().toLowerCase();
     if (HEALTH_WORD_RE.test(word) && !RESERVED_HEALTH_WORDS.has(word))
       return word;
-    if (!row) {
+    // Retest #28: in degraded boot never generate/write a new
+    // secret word the owner cannot read (Admin is down too) —
+    // the plain /health fallback stays answerable so the error
+    // state is always checkable.
+    if (!row && !bootError) {
       // Fresh audit #25: no word saved yet — generate a secret
       // one and persist it (INSERT OR IGNORE + re-read, so a
       // concurrent Admin read generating its own candidate can
@@ -1115,6 +1299,44 @@ function healthLinkWord(): string {
   } catch { /* settings unreadable: fallback word, check will 503 */ }
   return "health";
 }
+// Retest #77: keep-alive transition. The owner's keep-alive /
+// monitor still points at plain /health; the moment the secret
+// word is generated /health would stop answering and the
+// keep-alive would report the site down (and stop waking it
+// cleanly) until he repoints it. So plain /health keeps
+// answering for 30 days from when the secret word first exists
+// (stamped in settings; an existing unstamped word stamps on
+// first sight, i.e. this deploy), and Admin → Settings → Health
+// link shows the exact date it stops so he can repoint in time.
+// After the grace, /health is a plain 404 like any unknown word.
+const HEALTH_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+function healthGraceUntil(): number | null {
+  try {
+    const word = healthLinkWord();
+    if (word === "health") return null;
+    const row = sqlite
+      .query("SELECT value FROM settings WHERE key = 'health_link_generated_at'")
+      .get() as { value: string } | null;
+    let stamp = Number(row?.value ?? "");
+    if (!Number.isFinite(stamp) || stamp <= 0) {
+      if (bootError) return null;
+      stamp = Date.now();
+      sqlite
+        .query("INSERT OR IGNORE INTO settings (key, value) VALUES ('health_link_generated_at', ?)")
+        .run(String(stamp));
+      const saved = sqlite
+        .query("SELECT value FROM settings WHERE key = 'health_link_generated_at'")
+        .get() as { value: string } | null;
+      const savedStamp = Number(saved?.value ?? "");
+      if (Number.isFinite(savedStamp) && savedStamp > 0) stamp = savedStamp;
+    }
+    const until = stamp + HEALTH_GRACE_MS;
+    return until > Date.now() ? until : null;
+  } catch { return null; }
+}
+function isHealthWord(word: string): boolean {
+  return word === healthLinkWord() || (word === "health" && healthGraceUntil() !== null);
+}
 function serveHealth(req: Request): Response {
   let databaseOk = false;
   try {
@@ -1123,11 +1345,16 @@ function serveHealth(req: Request): Response {
     databaseOk = true;
   } catch { /* broken database: reported below, detail stays in logs */ }
   const websiteOk = existsSync(join(CLIENT_DIR, "index.html"));
-  const ok = databaseOk && websiteOk;
+  // Retest #28: a failed migration/boot is a clear health error
+  // even if the database still answers reads — detail (file
+  // names, SQL) stays in the server log, never in this body.
+  const migrationsOk = !bootError;
+  const ok = databaseOk && websiteOk && migrationsOk;
   const body = JSON.stringify({
     status: ok ? "ok" : "error",
     database: databaseOk ? "ok" : "error",
     website: websiteOk ? "ok" : "error",
+    migrations: migrationsOk ? "ok" : "error",
     time: new Date().toISOString(),
   });
   return new Response(req.method === "HEAD" ? null : body, {
@@ -1178,7 +1405,10 @@ function serveNotFound(): Response {
     status: 404,
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-cache",
+      // Retest #76: a 404 must never be cached — a cached HTML
+      // 404/fallback under an asset URL (og-image.png did this)
+      // keeps serving the wrong body long after the file exists.
+      "cache-control": "no-store",
       "x-robots-tag": "noindex",
     },
   });
@@ -1224,7 +1454,31 @@ async function serveStatic(pathname: string): Promise<Response> {
       });
     }
   }
-  /* SEO files: serve the real sitemap.xml / robots.txt / favicon.png / favicon.ico, never the SPA fallback. */ if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon.ico" || rel === "og-image.png") { const sourcePath = join(process.cwd(), "client", rel); if (existsSync(sourcePath)) { const ext = sourcePath.slice(sourcePath.lastIndexOf(".")); return new Response(Bun.file(sourcePath), { headers: { "content-type": mimeFor(ext) } }); } return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }); }
+  // SEO files: serve the real sitemap.xml / robots.txt / favicon /
+  // og-image.png / manifest, never the SPA fallback. Retest #76:
+  // explicit cache headers — og-image/favicon/manifest may cache a
+  // day but must revalidate after, sitemap/robots an hour, and a
+  // missing file 404s no-store so the error body can never be
+  // cached under the asset URL (cache poisoning). The og:image
+  // meta URL is versioned (?v=2) to bypass the already-poisoned
+  // unversioned cache entry without an owner Cloudflare purge.
+  if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon-96.png" || rel === "favicon.ico" || rel === "og-image.png" || rel === "manifest.webmanifest") {
+    const sourcePath = join(process.cwd(), "client", rel);
+    if (existsSync(sourcePath)) {
+      const ext = sourcePath.slice(sourcePath.lastIndexOf("."));
+      const maxAge = rel === "sitemap.xml" || rel === "robots.txt" ? 3600 : 86400;
+      return new Response(Bun.file(sourcePath), {
+        headers: {
+          "content-type": mimeFor(ext),
+          "cache-control": `public, max-age=${maxAge}, must-revalidate`,
+        },
+      });
+    }
+    return new Response("Not found", {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
   // Fresh audit #5 (soft-404): the app is hash-routed, so the only
   // real page paths are "/" (+ index.html) and the /terms + /privacy
   // shortcuts the client rewrites to their hash pages. Those serve
@@ -1289,18 +1543,43 @@ const ACTIONS_BODY_MAX = 13 * 1024 * 1024;
 const ACTIONS_BODY_MAX_SINGLE = 3_400_000;
 const AUDIT_BODY_MAX = 64 * 1024;
 const RESTORE_BODY_MAX = 512 * 1024 * 1024;
+// Retest #66: a slow/trickling client must not hold a connection
+// (and its buffered body) forever. Every body read has an idle
+// deadline between chunks and a total deadline; either expiring
+// answers 408 and drops the connection. Legit slow uploads (face
+// photos on mobile data, a big restore) sit far inside these.
 async function readBodyCapped(
   req: Request,
   maxBytes: number,
-): Promise<Uint8Array | null> {
+  totalMs = 120_000,
+  idleMs = 20_000,
+): Promise<Uint8Array | null | "timeout"> {
   const declared = Number(req.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) return null;
   if (!req.body) return new Uint8Array(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const deadline = Date.now() + totalMs;
   for (;;) {
-    const { done, value } = await reader.read();
+    const waitMs = Math.min(idleMs, deadline - Date.now());
+    if (waitMs <= 0) {
+      await reader.cancel().catch(() => {});
+      return "timeout";
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      reader.read(),
+      new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), waitMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (result === "timeout") {
+      await reader.cancel().catch(() => {});
+      return "timeout";
+    }
+    const { done, value } = result;
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
@@ -1316,6 +1595,12 @@ async function readBodyCapped(
     at += chunk.byteLength;
   }
   return out;
+}
+function bodyTimeout(): Response {
+  return Response.json(
+    { error: { message: "That request took too long. Please try again." } },
+    { status: 408 },
+  );
 }
 function bodyTooLarge(): Response {
   return Response.json(
@@ -1450,6 +1735,35 @@ async function handleRequest(
   srv: Bun.Server<undefined>,
 ): Promise<Response> {
     const url = new URL(req.url);
+    // Retest #28 degraded boot: only the health link answers
+    // (503 with the clear error state); everything else —
+    // website, actions, partner callbacks — is a retryable 503
+    // so nothing runs or is consumed against a wrong schema.
+    if (bootError) {
+      const healthMatch = url.pathname.match(
+        /^\/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])\/?$/,
+      );
+      if (
+        healthMatch &&
+        isHealthWord(healthMatch[1] ?? "") &&
+        (req.method === "GET" || req.method === "HEAD")
+      ) {
+        return serveHealth(req);
+      }
+      return Response.json(
+        {
+          status: "error",
+          error: {
+            message:
+              "TapOne is temporarily unavailable. Please try again later.",
+          },
+        },
+        {
+          status: 503,
+          headers: { "cache-control": "no-store", "retry-after": "300" },
+        },
+      );
+    }
     if (url.pathname === "/actions" || url.pathname === "/actions/") {
       if (req.method !== "POST") {
         return Response.json(
@@ -1458,6 +1772,7 @@ async function handleRequest(
         );
       }
       const rawBody = await readBodyCapped(req, ACTIONS_BODY_MAX);
+      if (rawBody === "timeout") return bodyTimeout();
       if (rawBody === null) return bodyTooLarge();
       let body: { action?: unknown; args?: unknown };
       try {
@@ -1809,6 +2124,23 @@ async function handleRequest(
         );
       }
       const q = url.searchParams;
+      // Retest #50: same duplicate-parameter refusal as the
+      // generic partner route — a duplicated payout/status/hash
+      // name must never silently pick one value from a captured
+      // callback URL. Refuse the call.
+      {
+        const seen = new Set<string>();
+        let duplicateParam = false;
+        url.searchParams.forEach((_value, name) => {
+          if (seen.has(name)) duplicateParam = true;
+          seen.add(name);
+        });
+        if (duplicateParam)
+          return Response.json(
+            { error: { message: "Duplicate callback parameter." } },
+            { status: 400 },
+          );
+      }
       try {
         const data = await dispatch("gemiadCallback", {
           userId: q.get("userId") ?? "",
@@ -1889,7 +2221,8 @@ async function handleRequest(
       // first. Anyone else gets a plain 404.
       if (req.method !== "POST")
         return Response.json({ error: { message: "Audit log is read with POST." } }, { status: 405 });
-      const rawAuditBody = await readBodyCapped(req, AUDIT_BODY_MAX);
+      const rawAuditBody = await readBodyCapped(req, AUDIT_BODY_MAX, 30_000);
+      if (rawAuditBody === "timeout") return bodyTimeout();
       if (rawAuditBody === null) return bodyTooLarge();
       let body: { adminToken?: unknown; page?: unknown; search?: unknown };
       try {
@@ -1918,6 +2251,20 @@ async function handleRequest(
         }),
       });
     }
+
+    // #78 step-up: when Admin TOTP is on, sensitive downloads/
+    // restore need a fresh verification (10 min, set at login or
+    // Admin -> Settings). 2FA off = unchanged behaviour.
+    const adminStepUpOk = (token: string): boolean => {
+      try {
+        const secret = sqlite.query("SELECT value FROM settings WHERE key='admin_totp_secret'").get() as {value:string}|null;
+        if (!secret?.value) return true;
+        const key = "admin_stepup_" + createHash("sha256").update(token).digest("hex").slice(0,24);
+        const row = sqlite.query("SELECT value FROM settings WHERE key=?").get(key) as {value:string}|null;
+        const at = Number.parseInt(row?.value ?? "0", 10);
+        return Number.isFinite(at) && Date.now() - at <= 10*60*1000;
+      } catch { return true; }
+    };
     if (url.pathname === "/admin-csv") {
       // Admin CSV download (owner order 2026-12-17): Users /
       // Withdrawals as an Excel-openable .csv that follows the
@@ -1944,6 +2291,8 @@ async function handleRequest(
       ) {
         return new Response("Not found", { status: 404 });
       }
+      if (!adminStepUpOk(token))
+        return Response.json({ error: { message: "Step-up verification required: enter your authenticator code in Admin \u2192 Settings \u2192 Two-factor authentication, then try again." } }, { status: 403 });
       const kind = url.searchParams.get("kind") ?? "";
       const search = (url.searchParams.get("search") ?? "").slice(0, 200);
       const status = url.searchParams.get("status") ?? "all";
@@ -1999,7 +2348,11 @@ async function handleRequest(
         );
       }
     }
-    if (url.pathname === "/admin-backup" || url.pathname === "/admin-restore") {
+    if (
+      url.pathname === "/admin-backup" ||
+      url.pathname === "/admin-restore" ||
+      url.pathname === "/admin-backup-status"
+    ) {
       // Admin full backup/restore (owner order 2026-12-14, photos
       // added fix #12 2026-12-16): download = one ZIP with the whole
       // SQLite database AND every uploaded photo (avatars, face
@@ -2025,6 +2378,16 @@ async function handleRequest(
       ) {
         return new Response("Not found", { status: 404 });
       }
+      if (url.pathname !== "/admin-backup-status" && !adminStepUpOk(token))
+        return Response.json({ error: { message: "Step-up verification required: enter your authenticator code in Admin \u2192 Settings \u2192 Two-factor authentication, then try again." } }, { status: 403 });
+      if (url.pathname === "/admin-backup-status") {
+        if (req.method !== "GET")
+          return Response.json({ error: { message: "Backup status is read with GET." } }, { status: 405 });
+        return Response.json(
+          { data: getScheduledBackupStatus(DB_PATH) },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       if (url.pathname === "/admin-restore") {
         if (req.method !== "POST")
           return Response.json({ error: { message: "Restore is uploaded with POST." } }, { status: 405 });
@@ -2044,7 +2407,16 @@ async function handleRequest(
           );
         }
         try {
-          const bytes = await readBodyCapped(req, RESTORE_BODY_MAX);
+          const bytes = await readBodyCapped(
+            req,
+            RESTORE_BODY_MAX,
+            15 * 60_000,
+            30_000,
+          );
+          if (bytes === "timeout") {
+            markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
+            return bodyTimeout();
+          }
           if (bytes === null) {
             markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
             return bodyTooLarge();
@@ -2080,13 +2452,26 @@ async function handleRequest(
           );
         }
       }
+      // Retest #67: backups are encrypted; without the env key no
+      // plain backup is handed out at all.
+      if (!secretEncryptionConfigured()) {
+        return Response.json(
+          {
+            error: {
+              message:
+                "Backup encryption key is not set. Set TAPONE_SECRET_ENCRYPTION_KEY on the server, then download the backup again.",
+            },
+          },
+          { status: 503 },
+        );
+      }
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       const tmp = join(dirname(DB_PATH), `.tapone-backup-${Date.now()}.db`);
       let backupAuditId: number;
       try {
         backupAuditId = recordAdminAudit(sqlite, {
           action: "adminBackupDownload",
-          args: { file: `tapone-backup-${stamp}.zip` },
+          args: { file: `tapone-backup-${stamp}.zip.enc` },
           ip: requestClientIp(req, srv),
           outcome: "attempted",
         });
@@ -2102,13 +2487,15 @@ async function handleRequest(
         // #22: streamed in 64 KB chunks (bounded memory at any site
         // size); the temp database copy is deleted when the stream
         // ends/cancels, not before it is read.
-        const zip = streamBackupZip(tmp, BLOBS_DIR, () => {
-          void unlink(tmp).catch(() => {});
-        });
+        const zip = encryptBackupStream(
+          streamBackupZip(tmp, BLOBS_DIR, () => {
+            void unlink(tmp).catch(() => {});
+          }),
+        );
         return new Response(auditOutcomeStream(zip, sqlite, backupAuditId), {
           headers: {
-            "content-type": "application/zip",
-            "content-disposition": `attachment; filename="tapone-backup-${stamp}.zip"`,
+            "content-type": "application/octet-stream",
+            "content-disposition": `attachment; filename="tapone-backup-${stamp}.zip.enc"`,
             "cache-control": "private, no-store",
             "x-content-type-options": "nosniff",
           },
@@ -2123,21 +2510,21 @@ async function handleRequest(
       const file = Bun.file(blobFile(key));
       if (await file.exists()) {
         const meta = await blobs.head(key);
-        // Private uploads (security fix 2026-12-14): face-verification
-        // photos, Help screenshots and proof screenshots need a valid
-        // session — the Admin session, or the owning user's session.
-        // The token rides in ?t= (an <img> cannot send a header) or
-        // an Authorization: Bearer header. Public blobs (profile
-        // pictures) stay open.
+        // Private uploads: face-verification photos, Help screenshots
+        // and proof screenshots need a valid session — the Admin
+        // session, or the owning user's session. Retest #72: the
+        // token rides ONLY in the Authorization header. A ?t= token
+        // is refused, because URLs land in browser history,
+        // server/proxy logs and referrers; Admin fetches the bytes
+        // with the header and displays a blob: object URL instead.
+        // Public blobs (profile pictures) stay open.
         const isPrivate =
           key.startsWith("face-verification/") ||
           key.startsWith("help/") ||
           key.startsWith("proof/");
         if (isPrivate && !meta?.public) {
           const auth = req.headers.get("authorization") ?? "";
-          const token =
-            url.searchParams.get("t") ??
-            (auth.startsWith("Bearer ") ? auth.slice(7) : "");
+          const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           let allowed = false;
           if (token) {
             const row = sqlite
@@ -2198,7 +2585,7 @@ async function handleRequest(
     const healthMatch = url.pathname.match(
       /^\/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])\/?$/,
     );
-    if (healthMatch && healthMatch[1] === healthLinkWord()) {
+    if (healthMatch && isHealthWord(healthMatch[1] ?? "")) {
       if (req.method !== "GET" && req.method !== "HEAD") {
         return Response.json(
           { error: { message: "Health check is read with GET." } },
@@ -2227,10 +2614,16 @@ async function handleRequest(
 //   never applied there, so the ad script still loads.
 // - Face verification: camera=(self), MediaPipe JS/WASM from
 //   jsdelivr ('wasm-unsafe-eval', no 'unsafe-eval') and its model
-//   from storage.googleapis.com.
-// - 'unsafe-inline' script is only for the index.html Google
-//   preload onerror fallback; style 'unsafe-inline' is for React
-//   style attributes and the Google button.
+//   from storage.googleapis.com. jsdelivr is path-restricted to
+//   the exact pinned MediaPipe package (retest #27), so no other
+//   jsdelivr package can run or be fetched on the page.
+// - No 'unsafe-inline' script (retest #27): the one inline script
+//   in index.html (dark-mode theme init) is allowlisted by its
+//   sha256 hash. If that script's text ever changes, recompute
+//   the hash or the theme init is blocked (site still loads,
+//   dark users may see a flash). script-src-attr 'none' blocks
+//   inline event handlers; style 'unsafe-inline' remains for
+//   React style attributes and the Google button.
 // - img-src https: covers game/offerwall art, flags and Google
 //   profile pictures; network/country detection is server-side (fix #3).
 // - HSTS + upgrade-insecure-requests only on HTTPS requests (the
@@ -2239,14 +2632,15 @@ async function handleRequest(
 //   untouched and local http testing still works.
 const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net https://static.cloudflareinsights.com",
+  "script-src 'self' 'sha256-fgqcR6CvkHF0x/Dmw+NKS8LblsOcHxR2Hm6ypNjhqpc=' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://static.cloudflareinsights.com",
+  "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net https://storage.googleapis.com https://cloudflareinsights.com",
+  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://storage.googleapis.com https://cloudflareinsights.com",
   "frame-src 'self' https://accounts.google.com",
   "media-src 'self' blob:",
-  "worker-src 'self' blob: https://cdn.jsdelivr.net",
+  "worker-src 'self' blob: https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -2315,6 +2709,13 @@ if (!CLOUDFLARE_ORIGIN_SECRET && !TRUST_CLOUDFLARE_HEADERS)
 const server = Bun.serve({
   port: PORT,
   hostname: HOST,
+  // Retest #66: drop connections idle (no data either way) for
+  // 60s — slow-loris header/body trickles and stalled downloads
+  // cannot pile up. Streaming backup/CSV chunks keep resetting it.
+  idleTimeout: 60,
+  // Restore uploads may be up to RESTORE_BODY_MAX; Bun's default
+  // 128 MB would refuse a large legitimate backup.
+  maxRequestBodySize: RESTORE_BODY_MAX + 1024 * 1024,
   async fetch(req, srv) {
     let response: Response;
     try {
@@ -2362,6 +2763,13 @@ console.log(
 // A failure here never crashes the server — the next midnight (and
 // the next dashboard load) retries.
 async function runContestSettle(reason: string): Promise<void> {
+  // Retest #28: never settle/pay on a degraded boot.
+  if (bootError) {
+    console.error(
+      `[tapone] contest auto-settle (${reason}) skipped — degraded boot: ${bootError}`,
+    );
+    return;
+  }
   try {
     const r = (await dispatch("settleDueContests", {})) as {
       settledDays?: string[];
@@ -2402,3 +2810,8 @@ function scheduleContestSettle(): void {
 // midnight timer.
 setTimeout(() => void runContestSettle("startup catch-up"), 10_000);
 scheduleContestSettle();
+
+// Retest #68: daily scheduled encrypted backup (keep 7, byte-capped).
+// Skipped on a degraded boot — never back up a half-migrated DB.
+if (!bootError) startScheduledBackups({ dbPath: DB_PATH, blobsDir: BLOBS_DIR });
+else console.error("[tapone] scheduled backup skipped — degraded boot.");

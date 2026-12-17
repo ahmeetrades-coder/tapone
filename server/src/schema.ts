@@ -90,6 +90,12 @@ export const users = sqliteTable("users", {
   // the same verified email signs into the SAME account and does not
   // change this label.
   loginMethod: text("login_method").notNull().default("google"),
+  // Retest #32: Google's stable subject id (sub). Email can change
+  // on the Google account; sub never does, so sign-in matches this
+  // first and the same TapOne account is found after an email
+  // change. Unique when present; null for email-only accounts and
+  // legacy Google rows until their next Google sign-in binds it.
+  googleSub: text("google_sub"),
   ip: text("ip"),
   countryCode: text("country_code"),
   countryName: text("country_name"),
@@ -203,6 +209,7 @@ export const users = sqliteTable("users", {
   // Audit fix #23: every index the migrations create is declared
   // here too, so a database rebuilt from schema.ts keeps them.
   uniqueIndex("users_offer_token_unique").on(table.offerToken),
+  uniqueIndex("users_google_sub_idx").on(table.googleSub).where(sql`${table.googleSub} IS NOT NULL`),
   index("users_verified_blocked_idx").on(table.emailVerified, table.blocked),
   index("users_referred_by_idx").on(table.referredById),
   index("users_total_earned_idx").on(table.totalEarnedCents),
@@ -379,6 +386,9 @@ export const transactions = sqliteTable("transactions", {
   index("transactions_user_created_idx").on(table.userId, table.createdAt),
   index("transactions_kind_created_idx").on(table.kind, table.createdAt),
   index("transactions_user_kind_created_idx").on(table.userId, table.kind, table.createdAt),
+  // Retest #62: History keyset paging + contest period aggregates.
+  index("transactions_history_idx").on(table.userId, desc(table.createdAt), desc(table.id), table.kind, table.amountCents),
+  index("transactions_kind_created_user_amount_idx").on(table.kind, table.createdAt, table.userId, table.amountCents),
 ]);
 
 // click_ad_clicks — one row per Click Ads click (owner order
@@ -425,6 +435,11 @@ export const withdrawals = sqliteTable("withdrawals", {
     .notNull()
     .default("pending"),
   adminNote: text("admin_note").notNull().default(""),
+  // Missing D / retest #46: the external payment reference (PayPal
+  // transaction id, bank/JazzCash receipt number...) the owner
+  // records when approving — proof the money was actually sent,
+  // and the guard against paying the same withdrawal twice.
+  paymentReference: text("payment_reference").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -436,6 +451,8 @@ export const withdrawals = sqliteTable("withdrawals", {
   index("withdrawals_user_created_idx").on(table.userId, table.createdAt),
   uniqueIndex("withdrawals_one_held_per_user_idx").on(table.userId).where(sql`${table.status} = 'awaiting_verification'`),
   index("withdrawals_status_user_idx").on(table.status, table.userId),
+  // One external payment can settle exactly one withdrawal.
+  uniqueIndex("withdrawals_payment_reference_idx").on(table.paymentReference).where(sql`${table.paymentReference} <> ''`),
 ]);
 
 export const messages = sqliteTable("messages", {
@@ -525,7 +542,10 @@ export const chatBlocks = sqliteTable("chat_blocks", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // Retest #63: active-block filter on every chat load.
+  index("chat_blocks_expires_idx").on(table.expiresAt),
+]);
 
 // announcements — the notification bell. Most rows are owner broadcasts
 // (userId null): every row is shown to ALL users. kind is "announcement"
@@ -615,7 +635,9 @@ export const postbacks = sqliteTable("postbacks", {
     // live feed / overview sums only count status "credited", so a
     // reversed row drops out of both by itself. Text column, no
     // migration needed for the new value.
-    enum: ["credited", "duplicate", "unknown_user", "reversed", "held"],
+    // "expired" (retest #54): a held/unknown row unreviewed for
+    // 180 days; raw JSON scrubbed, deleted after 365 days.
+    enum: ["credited", "duplicate", "unknown_user", "reversed", "held", "expired"],
   }).notNull(),
   rawJson: text("raw_json").notNull().default("{}"), offerTitle: text("offer_title"), offerImageUrl: text("offer_image_url"), kind: text("kind"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -834,7 +856,7 @@ export const checkins = sqliteTable("checkins", {
 
 export const adminNotifications = sqliteTable("admin_notifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  type: text("type", { enum: ["registration", "face_verification"] }).notNull().default("registration"),
+  type: text("type", { enum: ["registration", "face_verification", "geo_alert", "partner_alert", "feed_alert", "health_alert"] }).notNull().default("registration"),
   userId: integer("user_id"),
   userName: text("user_name").notNull().default(""),
   userEmail: text("user_email").notNull().default(""),
@@ -1194,6 +1216,8 @@ export const adminAuditLog = sqliteTable("admin_audit_log", {
   // here too, so a database rebuilt from schema.ts keeps them.
   index("admin_audit_log_created_idx").on(desc(table.createdAt), desc(table.id)),
   index("admin_audit_log_action_idx").on(table.action, desc(table.id)),
+  // Retest #63: login-failure coalescing window lookup.
+  index("admin_audit_log_action_created_idx").on(table.action, desc(table.createdAt), desc(table.id)),
 ]);
 
 // abuseLimits — persistent login lockouts + rate-limit buckets

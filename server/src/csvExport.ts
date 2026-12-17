@@ -5,8 +5,13 @@
 // The export follows the list on screen: the current search (and,
 // for withdrawals, the status filter) decides which rows land in
 // the file, but ALL matching rows are included, not just the
-// 50-row page. Password hashes and session tokens are never
-// exported. Every download is written to the Admin Audit Log
+// 50-row page. Retest #69 (sensitive-data minimisation): a CSV
+// is a plain-text file that can be forwarded or left in Downloads,
+// so it never carries password hashes, session tokens, Offer
+// Tokens, IP addresses or ISPs; emails and payout destinations
+// are masked to just enough to recognise the row (the full values
+// stay in Admin, behind the Admin session). Every download is
+// written to the Admin Audit Log
 // before the file is handed over (server.ts, fail-closed).
 
 export interface CsvSqlite {
@@ -95,6 +100,24 @@ const iso = (ms: number | null) =>
   ms == null ? "" : new Date(ms).toISOString();
 const yesNo = (v: number) => (v === 1 ? "Yes" : "No");
 
+/** "ahmee@example.com" -> "a***@example.com" (#69). */
+function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at <= 0) return "***";
+  return `${email[0]}***${email.slice(at)}`;
+}
+
+/** Payout destination -> last 4 characters only (#69): enough to
+ *  match a payment record, useless to anyone who finds the file.
+ *  Email-shaped destinations keep the masked-email form. */
+function maskPayoutValue(value: unknown): string {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return maskEmail(text);
+  const compact = text.replace(/\s+/g, "");
+  return compact.length <= 4 ? "****" : `****${compact.slice(-4)}`;
+}
+
 /** Same search semantics as adminListUsers / adminListWithdrawals:
  *  substring match, % and _ in the typed text are literal. */
 function searchPattern(search: string): string | null {
@@ -116,11 +139,8 @@ interface UserCsvRow {
   user_code: string;
   name: string;
   email: string;
-  offer_token: string | null;
   country_name: string | null;
   country_code: string | null;
-  ip: string | null;
-  isp: string | null;
   vpn_suspected: number;
   login_method: string;
   balance_cents: number;
@@ -151,8 +171,8 @@ function* usersCsvChunks(sqlite: CsvSqlite, search: string): Generator<string> {
     : [];
   const rows = iterateRows<UserCsvRow>(
     sqlite,
-    `SELECT u.user_code, u.name, u.email, u.offer_token, u.country_name,
-            u.country_code, u.ip, u.isp, u.vpn_suspected, u.login_method,
+    `SELECT u.user_code, u.name, u.email, u.country_name,
+            u.country_code, u.vpn_suspected, u.login_method,
             u.balance_cents, u.total_earned_cents, u.level, u.blocked,
             u.face_verified, u.referral_code,
             r.user_code AS invited_by_code, u.created_at, u.last_seen_at
@@ -164,16 +184,16 @@ function* usersCsvChunks(sqlite: CsvSqlite, search: string): Generator<string> {
   );
   yield* csvChunks(
     [
-      "User ID", "Name", "Email", "Offer Token", "Country", "Country code",
-      "IP address", "ISP", "VPN use", "Login method", "Balance (USD)",
+      "User ID", "Name", "Email (masked)", "Country", "Country code",
+      "VPN use", "Login method", "Balance (USD)",
       "Lifetime earned (USD)", "Level", "Blocked", "Face verified",
       "Referral code", "Invited by", "Joined", "Last seen",
     ],
     (function* () {
       for (const u of rows)
         yield [
-          u.user_code, u.name, u.email, u.offer_token ?? u.user_code,
-          u.country_name, u.country_code, u.ip, u.isp, yesNo(u.vpn_suspected),
+          u.user_code, u.name, maskEmail(u.email),
+          u.country_name, u.country_code, yesNo(u.vpn_suspected),
           u.login_method, usd(u.balance_cents), usd(u.total_earned_cents),
           u.level, yesNo(u.blocked), yesNo(u.face_verified), u.referral_code,
           u.invited_by_code, iso(u.created_at), iso(u.last_seen_at),
@@ -216,9 +236,9 @@ interface WithdrawalCsvRow {
   method: string;
   details_json: string;
   status: string;
-  admin_note: string;
   created_at: number;
   decided_at: number | null;
+  payment_reference: string;
 }
 
 export const CSV_WITHDRAWAL_STATUSES = [
@@ -245,9 +265,10 @@ function* withdrawalsCsvChunks(
     clauses.push(
       `(u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR
         u.user_code LIKE ? ESCAPE '\\' OR w.method LIKE ? ESCAPE '\\' OR
-        w.details_json LIKE ? ESCAPE '\\' OR w.status LIKE ? ESCAPE '\\')`,
+        w.details_json LIKE ? ESCAPE '\\' OR w.status LIKE ? ESCAPE '\\' OR
+        w.payment_reference LIKE ? ESCAPE '\\')`,
     );
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     const phrase = ftsPhrase(search);
     if (phrase) {
       clauses.push(
@@ -256,15 +277,18 @@ function* withdrawalsCsvChunks(
             WHERE user_id IN (SELECT rowid FROM users_fts WHERE users_fts MATCH ?)
            UNION
            SELECT rowid FROM withdrawals_fts WHERE withdrawals_fts MATCH ?
+           UNION
+           SELECT id FROM withdrawals WHERE payment_reference LIKE ? ESCAPE '\\'
          )`,
       );
-      params.push(phrase, phrase);
+      params.push(phrase, phrase, pattern);
     }
   }
   const rows = iterateRows<WithdrawalCsvRow>(
     sqlite,
     `SELECT w.id, u.user_code, u.name, u.email, w.amount_cents, w.method,
-            w.details_json, w.status, w.admin_note, w.created_at, w.decided_at
+            w.details_json, w.status, w.created_at, w.decided_at,
+            w.payment_reference
        FROM withdrawals w
        INNER JOIN users u ON u.id = w.user_id
        ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
@@ -283,27 +307,29 @@ function* withdrawalsCsvChunks(
       const parsed: unknown = JSON.parse(json);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
         return Object.entries(parsed as Record<string, unknown>)
-          .map(([k, v]) => `${k}: ${String(v)}`)
+          .map(([k, v]) => `${k}: ${maskPayoutValue(v)}`)
           .join("; ");
-    } catch { /* fall through to the raw text */ }
-    return json;
+    } catch { /* unparseable details are never exported raw (#69) */ }
+    return "****";
   };
   yield* csvChunks(
     [
-      "Withdrawal ID", "User ID", "Name", "Email", "Amount (USD)", "Method",
-      "Payout details", "Status", "Admin note", "Requested", "Decided",
+      "Withdrawal ID", "User ID", "Name", "Email (masked)", "Amount (USD)", "Method",
+      "Payout details (masked)", "Status", "Requested", "Decided",
+      "Payment reference",
     ],
     (function* () {
       for (const w of rows)
         yield [
-          w.id, w.user_code, w.name, w.email, usd(w.amount_cents),
+          w.id, w.user_code, w.name, maskEmail(w.email), usd(w.amount_cents),
           (Object.prototype.hasOwnProperty.call(BUILTIN_METHOD_LABELS, w.method)
         ? BUILTIN_METHOD_LABELS[w.method]
         : undefined) ??
         customLabels.get(w.method) ??
         w.method,
-          detailsText(w.details_json), w.status, w.admin_note,
+          detailsText(w.details_json), w.status,
           iso(w.created_at), iso(w.decided_at),
+          w.payment_reference ?? "",
         ] as Cell[];
     })(),
   );

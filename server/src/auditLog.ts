@@ -64,7 +64,7 @@ export function isAuditedAdminAction(action: string): boolean {
 // audit detail, so anyone reading the log (or a backup) learned
 // the very words meant to stay secret.
 const SENSITIVE_KEY =
-  /(token|password|secret|hash|credential|key|private|answer|recovery|signature|cookie|session|auth|routeword|healthword|salt|^code$|redeemcode)/i;
+  /(token|password|secret|hash|credential|key|private|answer|recovery|totp|signature|cookie|session|auth|routeword|healthword|salt|^code$|redeemcode)/i;
 
 // Secrets also hide inside string values — an offerwall URL the
 // owner pastes can carry ?api_key=… and a script tag can carry a
@@ -253,7 +253,67 @@ export function ensureAuditTable(sqlite: AuditSqlite): void {
   sqlite.exec(
     "CREATE INDEX IF NOT EXISTS admin_audit_log_action_idx ON admin_audit_log (action, id DESC)",
   );
+  sqlite.exec(
+    "CREATE INDEX IF NOT EXISTS admin_audit_log_action_created_idx ON admin_audit_log (action, created_at DESC, id DESC)",
+  );
+  ensureAuditFts(sqlite);
   scrubStoredLinkWords(sqlite);
+}
+
+
+// Retest #63: audit search was a 5-column LIKE '%q%' scan (plus a
+// COUNT over the same scan) — the log only grows, so search degraded
+// forever. FTS5 trigram (same scene as users_fts, migration 0061)
+// narrows 3+ character queries to candidates; the exact LIKE still
+// decides, so search meaning is unchanged. Created here as well as
+// in migration 0064 so a database that reaches this code without
+// the migration (restored backup) still gets it; failure (no FTS5)
+// never breaks the log — search falls back to plain LIKE.
+const auditFtsHandles = new WeakSet<object>();
+function ensureAuditFts(sqlite: AuditSqlite): boolean {
+  if (auditFtsHandles.has(sqlite)) return true;
+  try {
+    const exists = sqlite
+      .query(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'admin_audit_log_fts'",
+      )
+      .get();
+    if (!exists) {
+      sqlite.exec(
+        `CREATE VIRTUAL TABLE admin_audit_log_fts USING fts5(
+           action, summary, detail_json, admin_username, ip,
+           content='admin_audit_log', content_rowid='id',
+           tokenize='trigram')`,
+      );
+      sqlite.exec(
+        "INSERT INTO admin_audit_log_fts(admin_audit_log_fts) VALUES('rebuild')",
+      );
+    }
+    sqlite.exec(`DROP TRIGGER IF EXISTS admin_audit_log_fts_ai`);
+    sqlite.exec(`CREATE TRIGGER admin_audit_log_fts_ai
+      AFTER INSERT ON admin_audit_log BEGIN
+        INSERT INTO admin_audit_log_fts(rowid, action, summary, detail_json, admin_username, ip)
+        VALUES (new.id, new.action, new.summary, new.detail_json, new.admin_username, coalesce(new.ip, ''));
+      END`);
+    sqlite.exec(`DROP TRIGGER IF EXISTS admin_audit_log_fts_ad`);
+    sqlite.exec(`CREATE TRIGGER admin_audit_log_fts_ad
+      AFTER DELETE ON admin_audit_log BEGIN
+        INSERT INTO admin_audit_log_fts(admin_audit_log_fts, rowid, action, summary, detail_json, admin_username, ip)
+        VALUES ('delete', old.id, old.action, old.summary, old.detail_json, old.admin_username, coalesce(old.ip, ''));
+      END`);
+    sqlite.exec(`DROP TRIGGER IF EXISTS admin_audit_log_fts_au`);
+    sqlite.exec(`CREATE TRIGGER admin_audit_log_fts_au
+      AFTER UPDATE OF action, summary, detail_json, admin_username, ip ON admin_audit_log BEGIN
+        INSERT INTO admin_audit_log_fts(admin_audit_log_fts, rowid, action, summary, detail_json, admin_username, ip)
+        VALUES ('delete', old.id, old.action, old.summary, old.detail_json, old.admin_username, coalesce(old.ip, ''));
+        INSERT INTO admin_audit_log_fts(rowid, action, summary, detail_json, admin_username, ip)
+        VALUES (new.id, new.action, new.summary, new.detail_json, new.admin_username, coalesce(new.ip, ''));
+      END`);
+    auditFtsHandles.add(sqlite);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function recordAdminAudit(
@@ -452,12 +512,21 @@ export function listAdminAudit(
   const requestedPage = Math.max(0, Math.floor(opts.page ?? 0));
   const q = (opts.search ?? "").trim();
   const pattern = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  // Retest #63: 3+ char queries narrow via FTS first (exact LIKE
+  // still decides); shorter queries keep the plain LIKE.
+  const phrase =
+    q.length >= 3 && /[\p{L}\p{N}]/u.test(q)
+      ? `"${q.replace(/"/g, '""')}"`
+      : null;
+  const fts = phrase && ensureAuditFts(sqlite) ? phrase : null;
   const where = pattern
-    ? `WHERE action LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\'
+    ? `WHERE ${fts ? "id IN (SELECT rowid FROM admin_audit_log_fts WHERE admin_audit_log_fts MATCH ?) AND " : ""}(action LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\'
          OR detail_json LIKE ? ESCAPE '\\' OR admin_username LIKE ? ESCAPE '\\'
-         OR ip LIKE ? ESCAPE '\\'`
+         OR ip LIKE ? ESCAPE '\\')`
     : "";
-  const params = pattern ? [pattern, pattern, pattern, pattern, pattern] : [];
+  const params = pattern
+    ? [...(fts ? [fts] : []), pattern, pattern, pattern, pattern, pattern]
+    : [];
   const totalRow = sqlite
     .query(`SELECT COUNT(*) AS n FROM admin_audit_log ${where}`)
     .get(...params) as { n: number };
