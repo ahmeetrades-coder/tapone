@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagImg, Icons, fmt, fmtDate, resetDisplayMoney } from "./lib";
+import { FlagImg, Icons, fmt, fmtDate, resetDisplayMoney, setDisplayLocale } from "./lib";
 import { Wordmark } from "./App";
 import {
   LANGUAGE_META,
@@ -27,7 +27,7 @@ import {
 // Fix #8: the panel is no longer English-only — a language picker in
 // the header (same languages/dictionaries as the signed-in app) is
 // saved on the device, because a promoter has no TapOne user account
-// to read a saved language from. Server error messages stay English.
+// to read a saved language from. Server errors translate via t().
 const PANEL_TOKEN_KEY = "tapone3.panel";
 const PANEL_LANG_KEY = "tapone3.panelLang";
 
@@ -90,7 +90,9 @@ export function PromoterPanel() {
   // Panel amounts stay in USD (same rule as Admin).
   useEffect(() => {
     resetDisplayMoney();
+    return () => resetDisplayMoney();
   }, []);
+  setDisplayLocale(lang);
   useEffect(() => {
     document.documentElement.lang = lang;
     return () => { document.documentElement.lang = "en"; };
@@ -155,7 +157,7 @@ function PanelLogin({
       });
       onLogin(data.panelToken);
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => setError(t(e.message)),
   });
 
   return (
@@ -419,12 +421,20 @@ function PanelDashboard({
   const t = useT();
   const tf = useTf();
   const queryClient = useQueryClient();
-  // #28: render invitees 50 at a time so a big promoter's panel
-  // never builds thousands of rows at once.
-  const [visibleInvitees, setVisibleInvitees] = useState(50);
-  const q = useQuery({
+  // Retest #61: invitees arrive one server page (50) at a time —
+  // a big promoter's panel never downloads or renders thousands
+  // of rows at once. Show more fetches the next page; stats are
+  // always the full totals from the server.
+  const q = useInfiniteQuery({
     queryKey: ["promoter-panel", panelToken],
-    queryFn: () => api.promoterPanelDashboard({ panelToken }),
+    queryFn: ({ pageParam }) =>
+      api.promoterPanelDashboard({ panelToken, offset: pageParam, limit: 50 }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) =>
+      lastPage.dashboard.inviteesHasMore
+        ? lastPage.dashboard.inviteesOffset +
+          lastPage.dashboard.invitees.length
+        : undefined,
   });
 
   useEffect(() => {
@@ -439,7 +449,13 @@ function PanelDashboard({
     },
   });
 
-  const d = q.data?.dashboard;
+  const firstPage = q.data?.pages[0]?.dashboard;
+  const d = firstPage
+    ? {
+        ...firstPage,
+        invitees: (q.data?.pages ?? []).flatMap((p) => p.dashboard.invitees),
+      }
+    : undefined;
   const s = d?.stats;
 
   return (
@@ -513,7 +529,7 @@ function PanelDashboard({
                 icon={Icons.trophy("h-5 w-5")}
                 label={t("Valid invites")}
                 value={String(s.validInvites)}
-                sub={tf("of {0} total invites", s.totalInvites)}
+                sub={tf(s.totalInvites === 1 ? "of {0} total invite" : "of {0} total invites", s.totalInvites)}
               />
               <StatCard
                 icon={Icons.users("h-5 w-5")}
@@ -535,7 +551,7 @@ function PanelDashboard({
                 icon={Icons.wallet("h-5 w-5")}
                 label={t("Invitees' withdrawals")}
                 value={fmt(s.inviteesWithdrawalCents)}
-                sub={tf("{0} approved withdrawals", s.inviteesWithdrawalCount)}
+                sub={tf(s.inviteesWithdrawalCount === 1 ? "{0} approved withdrawal" : "{0} approved withdrawals", s.inviteesWithdrawalCount)}
               />
             </section>
 
@@ -551,17 +567,18 @@ function PanelDashboard({
               ) : (
                 <>
                   <ul className="mt-3 space-y-3">
-                    {d.invitees.slice(0, visibleInvitees).map((invitee, i) => (
+                    {d.invitees.map((invitee, i) => (
                       <InviteeRow key={i} invitee={invitee} />
                     ))}
                   </ul>
-                  {d.invitees.length > visibleInvitees ? (
+                  {q.hasNextPage ? (
                     <button
                       type="button"
-                      onClick={() => setVisibleInvitees((n) => n + 50)}
-                      className="mt-3 w-full rounded-full bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]"
+                      disabled={q.isFetchingNextPage}
+                      onClick={() => void q.fetchNextPage()}
+                      className="mt-3 w-full rounded-full bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)] disabled:opacity-60"
                     >
-                      {tf("Show more ({0} more)", d.invitees.length - visibleInvitees)}
+                      {tf("Show more ({0} more)", s.totalInvites - d.invitees.length)}
                     </button>
                   ) : null}
                 </>

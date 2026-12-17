@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
@@ -21,6 +21,7 @@ resetDisplayMoney,
 setAdminToken,
 useEscapeClose,
   SafeImage,
+  scrollBehavior,
 } from "./lib";
 import { Wordmark, goHome } from "./App";
 import {
@@ -150,19 +151,147 @@ function NotifBadge({ token }: { token: string }) {
 // (same queryKey as the Overview tab, so nav + Overview share one
 // cached fetch; it also refreshes every 30s while the panel is open
 // and whenever an admin action invalidates queries). 0 = no pill.
-// Private uploads (face photos, Help/proof screenshots) need the
-// Admin session token on the image URL — an <SafeImage> cannot send a
-// header, so it rides in ?t= (security fix 2026-12-14).
-function adminBlobUrl(url: string, token: string): string {
-  if (!url.startsWith("/blobs/")) return url;
-  const key = decodeURIComponent(url.slice("/blobs/".length));
-  if (
-    !key.startsWith("face-verification/") &&
-    !key.startsWith("help/") &&
-    !key.startsWith("proof/")
-  )
-    return url;
-  return `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(token)}`;
+// Private uploads (face photos, Help/proof screenshots) are fetched
+// with the Admin token ONLY in the Authorization header, then shown
+// through a short-lived blob: object URL (retest #72). The token must
+// never ride in an image/link URL query: URLs land in browser
+// history, server/proxy logs and referrers.
+function isPrivateAdminBlob(url: string): boolean {
+  if (!url.startsWith("/blobs/")) return false;
+  let key: string;
+  try {
+    key = decodeURIComponent(url.slice("/blobs/".length).split(/[?#]/)[0] ?? "");
+  } catch {
+    return false;
+  }
+  return (
+    key.startsWith("face-verification/") ||
+    key.startsWith("help/") ||
+    key.startsWith("proof/")
+  );
+}
+
+async function fetchAdminBlobObjectUrl(
+  url: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  // Strip any legacy query/fragment before fetching: the private path
+  // itself is the identifier, credentials travel in the header only.
+  const path = url.split(/[?#]/)[0] ?? url;
+  const res = await fetch(path, {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+    signal,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error("Private image could not be loaded.");
+  const blob = await res.blob();
+  if (!blob.type.startsWith("image/"))
+    throw new Error("Private image could not be loaded.");
+  return URL.createObjectURL(blob);
+}
+
+function AdminPrivateImage({
+  url,
+  token,
+  alt,
+  className,
+}: {
+  url: string;
+  token: string;
+  alt: string;
+  className?: string;
+}) {
+  const privateBlob = isPrivateAdminBlob(url);
+  const [objectUrl, setObjectUrl] = useState("");
+  useEffect(() => {
+    if (!privateBlob) {
+      setObjectUrl("");
+      return;
+    }
+    const controller = new AbortController();
+    let created = "";
+    setObjectUrl("");
+    void fetchAdminBlobObjectUrl(url, token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(next);
+          return;
+        }
+        created = next;
+        setObjectUrl(next);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setObjectUrl("");
+      });
+    return () => {
+      controller.abort();
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [privateBlob, token, url]);
+  return (
+    <SafeImage
+      src={privateBlob ? objectUrl : url}
+      alt={alt}
+      className={className}
+    />
+  );
+}
+
+function AdminPrivateImageLink({
+  url,
+  token,
+  className,
+  ariaLabel,
+  children,
+}: {
+  url: string;
+  token: string;
+  className?: string;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  if (!isPrivateAdminBlob(url)) {
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className={className}
+        aria-label={ariaLabel}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <a
+      href="#"
+      target="_blank"
+      rel="noreferrer"
+      className={className}
+      aria-label={ariaLabel}
+      onClick={(e) => {
+        e.preventDefault();
+        // Open synchronously so popup blockers allow the tab, then
+        // point it at the fetched blob: URL (no token anywhere).
+        const opened = window.open("", "_blank");
+        if (opened) opened.opener = null;
+        void fetchAdminBlobObjectUrl(url, token)
+          .then((objectUrl) => {
+            if (opened) opened.location.replace(objectUrl);
+            else window.location.assign(objectUrl);
+            // Give the new tab time to load before releasing it.
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+          })
+          .catch(() => opened?.close());
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 function AdminSectionBadge({ token, tab }: { token: string; tab: AdminTab }) {
@@ -436,14 +565,14 @@ export function Admin() {
   const goTo = useCallback((next: AdminTab, anchor?: string) => {
     setTab(next);
     if (!anchor) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
       return;
     }
     let tries = 0;
     const tick = () => {
       const el = document.getElementById(anchor);
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
         flashAdminTarget(el);
         return;
       }
@@ -583,6 +712,10 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
   const [question, setQuestion] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
+  // TOTP 2FA (#78): after password (+ question), authenticator code.
+  const [totpStage, setTotpStage] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
+  const [useTotpRecovery, setUseTotpRecovery] = useState(false);
   const login = useMutation({
     mutationFn: async () =>
       api.adminLogin({
@@ -593,10 +726,19 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
             ? { recoveryCode: answer }
             : { securityAnswer: answer }
           : {}),
+        ...(totpStage
+          ? useTotpRecovery
+            ? { totpRecoveryCode: totpCode }
+            : { totpCode }
+          : {}),
       }),
     onSuccess: (r) => {
       if (r.token) onLogin(r.token);
-      else if (r.securityQuestion) {
+      else if (r.totpRequired) {
+        setTotpStage(true);
+        setTotpCode("");
+        setUseTotpRecovery(false);
+      } else if (r.securityQuestion) {
         setQuestion(r.securityQuestion);
         setAnswer("");
         setUseRecovery(false);
@@ -617,7 +759,23 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         <Wordmark />
         <p className="mt-4 font-display text-xl font-semibold">Owner sign in</p>
         <p className="mt-1 text-sm text-[var(--dim)]">This panel is not linked anywhere on the site.</p>
-        {!question ? (
+        {totpStage ? (
+          <div className="mt-5">
+            <p className="text-sm font-semibold">Authenticator code</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">Enter the 6-digit code from your authenticator app.</p>
+            <label htmlFor="adm-totp" className="mt-3 block text-sm font-normal">
+              {useTotpRecovery ? "Recovery code" : "6-digit code"}
+            </label>
+            <input id="adm-totp" inputMode={useTotpRecovery ? "text" : "numeric"} autoComplete="one-time-code" autoFocus
+              value={totpCode} onChange={(e) => setTotpCode(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]" />
+            <button type="button" onClick={() => { setUseTotpRecovery(!useTotpRecovery); setTotpCode(""); setError(null); }}
+              className="mt-2 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
+              {useTotpRecovery ? "Use authenticator code instead" : "Lost your phone? Use a recovery code"}
+            </button>
+            {useTotpRecovery && <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">Each recovery code works once. Two-factor stays on.</p>}
+          </div>
+        ) : !question ? (
           <>
             <div className="mt-5">
               <label htmlFor="adm-user" className="text-sm font-normal">
@@ -685,15 +843,15 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         )}
         <button
           type="submit"
-          disabled={login.isPending || (!!question && answer.trim() === "")}
+          disabled={login.isPending || (!!question && !totpStage && answer.trim() === "") || (totpStage && totpCode.trim() === "")}
           className="mt-5 w-full rounded-full bg-[var(--brand)] px-5 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
-          {login.isPending ? "Signing in…" : question ? "Verify & sign in" : "Sign in"}
+          {login.isPending ? "Signing in…" : question || totpStage ? "Verify & sign in" : "Sign in"}
         </button>
-        {question && (
+        {(question || totpStage) && (
           <button
             type="button"
-            onClick={() => { setQuestion(null); setAnswer(""); setUseRecovery(false); setError(null); }}
+            onClick={() => { setQuestion(null); setAnswer(""); setUseRecovery(false); setTotpStage(false); setTotpCode(""); setError(null); }}
             className="mt-3 w-full text-center text-sm font-medium text-[var(--dim)]"
           >
             Back
@@ -731,7 +889,12 @@ function CsvDownloadButton({
       const res = await fetch(`/admin-csv?${params.toString()}`, {
         headers: { authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error("download failed");
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as
+          | { error?: { message?: string } }
+          | null;
+        throw new Error(data?.error?.message ?? "download failed");
+      }
       const blob = await res.blob();
       const name =
         /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
@@ -766,6 +929,32 @@ function CsvDownloadButton({
 // AND every photo; restore uploads are checked and staged server-side
 // and apply on the next restart, keeping current data as safety copy.
 function BackupSection({ token }: { token: string }) {
+  // Retest #68: daily scheduled encrypted backup status.
+  const [scheduled, setScheduled] = useState<{
+    configuredOffsiteDir: boolean;
+    encryptionConfigured: boolean;
+    count: number;
+    latestAt: string | null;
+    keep: number;
+    intervalHours: number;
+    storage?: "configured-folder" | "same-server";
+    stale?: boolean;
+    nextExpectedAt?: string | null;
+  } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/admin-backup-status", {
+      headers: { authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (alive && data?.data) setScheduled(data.data);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [token]);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -781,7 +970,12 @@ function BackupSection({ token }: { token: string }) {
       const res = await fetch("/admin-backup", {
         headers: { authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error("download failed");
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as
+          | { error?: { message?: string } }
+          | null;
+        throw new Error(data?.error?.message ?? "download failed");
+      }
       const blob = await res.blob();
       const name =
         /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
@@ -792,8 +986,12 @@ function BackupSection({ token }: { token: string }) {
       a.download = name;
       a.click();
       URL.revokeObjectURL(objectUrl);
-    } catch {
-      setMessage("Backup download failed. Please try again.");
+    } catch (err) {
+      setMessage(
+        err instanceof Error && err.message !== "download failed"
+          ? err.message
+          : "Backup download failed. Please try again.",
+      );
     } finally {
       setDownloading(false);
     }
@@ -828,10 +1026,11 @@ function BackupSection({ token }: { token: string }) {
     <section id="ov-backup" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Database backup">
       <h2 className="font-display text-lg font-semibold">Database backup</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-        Download one ZIP with the whole TapOne database and every uploaded
-        photo — profile, face verification, help and proof pictures. Keep it
-        somewhere safe and private; if the site ever breaks, this file brings
-        everything back.
+        Download one encrypted backup (.zip.enc) with the whole TapOne
+        database and every uploaded photo — profile, face verification,
+        help and proof pictures. It can only be opened by this site with
+        its server encryption key, so keep that key safe too; if the site
+        ever breaks, this file brings everything back.
       </p>
       <button
         type="button"
@@ -841,16 +1040,48 @@ function BackupSection({ token }: { token: string }) {
       >
         {downloading ? "Preparing…" : "Download backup"}
       </button>
+      {scheduled ? (
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+          Automatic backup: every {scheduled.intervalHours} hours, newest{" "}
+          {scheduled.keep} copies kept
+          {scheduled.latestAt
+            ? ` — latest ${new Date(scheduled.latestAt).toLocaleString()} (${scheduled.count} on the server)`
+            : " — first copy is made shortly after the server starts"}
+          .{" "}
+          {!scheduled.encryptionConfigured
+            ? "It is paused until the server encryption key is set; no plain backup is ever made."
+            : scheduled.configuredOffsiteDir
+              ? "Copies go to the configured backup folder."
+              : "Copies stay on this server, so still download one regularly and keep it somewhere else."}
+          {scheduled.nextExpectedAt
+            ? ` Next copy expected ${new Date(scheduled.nextExpectedAt).toLocaleString()}.`
+            : ""}
+        </p>
+      ) : null}
+      {scheduled?.stale ? (
+        <p role="alert" className="mt-2 max-w-2xl rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-700 dark:text-amber-400">
+          Warning: the newest automatic backup is overdue. Download a backup
+          now and check the server encryption key.
+        </p>
+      ) : null}
+      <div className="mt-3 max-w-2xl rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
+        <p className="font-semibold text-[var(--text)]">Keep a copy outside this server (offsite)</p>
+        <ol className="mt-1 list-decimal space-y-1 pl-5">
+          <li>Download a backup here every week and keep it in two places you control (for example your phone and a cloud drive). If this server is lost, that file is the site.</li>
+          <li>Keep the server encryption key saved separately from the backup file — without the key the backup cannot be opened.</li>
+          <li>For true automatic offsite copies, point the server setting TAPONE_BACKUP_DIR at a mounted storage volume outside this server, then redeploy; this card will show copies going to the configured folder.</li>
+        </ol>
+      </div>
       <div className="mt-5 border-t border-[var(--border)] pt-4">
         <p className="text-sm leading-relaxed text-[var(--dim)]">
-          Restore a backup ZIP: it is checked first, then applies after one
+          Restore a backup file (.zip.enc, or an older .zip): it is checked first, then applies after one
           restart/redeploy within 24 hours. The current data is kept as a
           safety copy.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <input
             type="file"
-            accept=".zip,application/zip"
+            accept=".enc,.zip,application/octet-stream,application/zip"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="max-w-full text-sm"
           />
@@ -1074,7 +1305,7 @@ function Overview({
               In the TheoremReach publisher dashboard, open the TapOne app and
               set its server-side reward callback to your site address plus
               this path (for example{" "}
-              <code className="font-normal break-all text-[var(--text)]">https://www.tapone.store/theoremreach-callback?...</code>).
+              <code className="font-normal break-all text-[var(--text)]">{getSiteOrigin()}/theoremreach-callback?...</code>).
               When a user finishes a survey, TheoremReach calls it, TapOne
               checks the signature with the Secret Key from Settings →
               Postback security, and credits the user —
@@ -1093,7 +1324,7 @@ function Overview({
               In the GemiAd publisher dashboard, open the TapOne placement and
               set its Server Postback URL to your site address plus
               this path (for example{" "}
-              <code className="font-normal break-all text-[var(--text)]">https://www.tapone.store/partner-callback/gemiad?...</code>).
+              <code className="font-normal break-all text-[var(--text)]">{getSiteOrigin()}/partner-callback/gemiad?...</code>).
               When a user finishes an offer, GemiAd calls it, TapOne
               checks the signature with the Secret Key from Settings →
               Postback security, and credits the user —
@@ -2631,6 +2862,8 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [notes, setNotes] = useState<Record<number, string>>({});
+  // Missing D / #46: external payment reference per withdrawal.
+  const [references, setReferences] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const list = useQuery({
@@ -2656,6 +2889,7 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
         withdrawalId: input.id,
         decision: input.decision,
         note: notes[input.id]?.trim() ?? "",
+        paymentReference: references[input.id]?.trim() ?? "",
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["admin-withdrawals", token] });
@@ -2668,7 +2902,9 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
     <div>
       <h1 className="font-display text-2xl font-bold">Withdrawals</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Pay the user first, then Approve — the user sees the new status immediately. Reject
+        Pay the user first, write the payment reference (transaction / receipt
+        number), then Approve — the user sees the new status and the reference
+        immediately. One reference can settle only one withdrawal. Reject
         returns the amount to their balance.
       </p>
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Status filter">
@@ -2771,6 +3007,14 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
               ) : w.status === "pending" ? (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <input
+                    aria-label={`Payment reference for withdrawal ${w.id}`}
+                    {...FIELDS.adminDecideWithdrawal.paymentReference}
+                    value={references[w.id] ?? ""}
+                    onChange={(e) => setReferences((n) => ({ ...n, [w.id]: e.target.value }))}
+                    placeholder="Payment reference (transaction / receipt no.) — required to approve"
+                    className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+                  />
+                  <input
                     aria-label={`Note for withdrawal ${w.id}`}
                     {...FIELDS.adminDecideWithdrawal.note}
                     value={notes[w.id] ?? ""}
@@ -2783,6 +3027,16 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
                     disabled={decide.isPending}
                     onClick={() => {
                       setError(null);
+                      const reference = references[w.id]?.trim() ?? "";
+                      if (!reference) {
+                        setError("Write the payment reference first (transaction or receipt number), then approve.");
+                        return;
+                      }
+                      // Two-step: confirm amount + destination + reference.
+                      const destination = Object.values(w.details).join(" · ");
+                      if (!window.confirm(
+                        `Approve ${fmt(w.amountCents)} to ${w.userName} via ${w.methodLabel}?\nDestination: ${destination}\nPayment reference: ${reference}`,
+                      )) return;
                       decide.mutate({ id: w.id, decision: "approved" });
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
@@ -2802,7 +3056,12 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
                   </button>
                 </div>
               ) : (
-                w.adminNote && <p className="mt-2 text-sm"><span className="font-normal">Your note:</span> {w.adminNote}</p>
+                <>
+                  {w.paymentReference ? (
+                    <p className="mt-2 text-sm"><span className="font-normal">Payment reference:</span> {w.paymentReference}</p>
+                  ) : null}
+                  {w.adminNote ? <p className="mt-2 text-sm"><span className="font-normal">Your note:</span> {w.adminNote}</p> : null}
+                </>
               )}
             </li>
           ))}
@@ -2843,6 +3102,8 @@ interface ContentForm {
   feedUrl: string;
   feedAuthKind: "none" | "bearer";
   feedSecret: string;
+  clearFeedSecret: boolean;
+  feedSecretSet: boolean;
   feedCategory: string;
   feedCategoryMode: "include" | "exclude";
   imageUrl: string;
@@ -2866,6 +3127,8 @@ const EMPTY_FORM: ContentForm = {
   feedUrl: "",
   feedAuthKind: "none",
   feedSecret: "",
+  clearFeedSecret: false,
+  feedSecretSet: false,
   feedCategory: "",
   feedCategoryMode: "include",
   imageUrl: "",
@@ -3561,6 +3824,10 @@ function ContentTab({ token }: { token: string }) {
             );
           return { event, amountCents: cents };
         });
+      if (f.feedSecret.trim() && f.feedSecret.trim().length < 8)
+        throw new Error("The feed secret must be at least 8 characters.");
+      if (f.clearFeedSecret && f.feedSecret.trim())
+        throw new Error("Type a new feed secret or tick clear — not both.");
       return api.adminUpsertContent({
         adminToken: token,
         id: f.id,
@@ -3574,6 +3841,7 @@ function ContentTab({ token }: { token: string }) {
         feedUrl: f.feedUrl.trim() === "" ? null : f.feedUrl.trim(),
         feedAuthKind: f.feedAuthKind,
         feedSecret: f.feedSecret.trim() === "" ? undefined : f.feedSecret.trim(),
+        clearFeedSecret: f.clearFeedSecret || undefined,
         feedCategory: f.feedCategory.trim(),
         feedCategoryMode: f.feedCategoryMode,
         imageUrl: f.imageUrl.trim() === "" ? null : f.imageUrl.trim(),
@@ -3632,6 +3900,8 @@ function ContentTab({ token }: { token: string }) {
     feedUrl: item.feedUrl ?? "",
     feedAuthKind: item.feedAuthKind,
     feedSecret: "",
+    clearFeedSecret: false,
+    feedSecretSet: item.feedSecretSet,
     feedCategory: item.feedCategory,
     feedCategoryMode: item.feedCategoryMode,
     imageUrl: item.imageUrl ?? "",
@@ -3823,7 +4093,13 @@ function ContentTab({ token }: { token: string }) {
                         <span className="font-normal text-[var(--dim)]">(leave blank to keep the saved one)</span>
                       )}
                     </label>
-                    <input id="ct-feed-secret" type="password" autoComplete="off" value={form.feedSecret} onChange={(e) => setForm({ ...form, feedSecret: e.target.value })} className={fieldCls} placeholder="Partner API key for this feed" />
+                    <input id="ct-feed-secret" type="password" autoComplete="off" value={form.feedSecret} onChange={(e) => setForm({ ...form, feedSecret: e.target.value, clearFeedSecret: false })} className={fieldCls} placeholder="Partner API key for this feed (8+ characters)" />
+                    {form.id !== undefined && form.feedSecretSet && (
+                      <label className="mt-1.5 flex items-center gap-2 text-xs text-[var(--dim)]">
+                        <input type="checkbox" checked={form.clearFeedSecret} onChange={(e) => setForm({ ...form, clearFeedSecret: e.target.checked, feedSecret: e.target.checked ? "" : form.feedSecret })} />
+                        Clear the saved feed secret
+                      </label>
+                    )}
                   </div>
                   <div>
                     <label htmlFor="ct-feed-category" className="text-sm font-normal">Category filter (optional)</label>
@@ -4095,13 +4371,14 @@ function InboxTab({ token }: { token: string }) {
                     </p>
                   )}
                   {m.imageUrl && (
-                    <a href={adminBlobUrl(m.imageUrl, token)} target="_blank" rel="noreferrer" className="mt-2 block">
-                      <SafeImage
-                        src={adminBlobUrl(m.imageUrl, token)}
+                    <AdminPrivateImageLink url={m.imageUrl} token={token} className="mt-2 block">
+                      <AdminPrivateImage
+                        url={m.imageUrl}
+                        token={token}
                         alt="Photo attached by the user"
                         className="max-h-48 rounded-xl object-cover ring-1 ring-white/40"
                       />
-                    </a>
+                    </AdminPrivateImageLink>
                   )}
                   {m.sender === "user" && (
                     <span className="mt-2 flex flex-wrap items-center gap-2">
@@ -4711,6 +4988,21 @@ function ClickAdsAdminTab({ token }: { token: string }) {
     },
     onError: (e) => setCodeMsg(e.message),
   });
+  const rec = q.data?.reconcile;
+  const [netRevenue, setNetRevenue] = useState<string | null>(null);
+  const [netClicks, setNetClicks] = useState<string | null>(null);
+  const [globalCap, setGlobalCap] = useState<string | null>(null);
+  const [recMsg, setRecMsg] = useState<string | null>(null);
+  const saveRec = useMutation({
+    mutationFn: () => api.adminSaveClickAdsReconcile({
+      adminToken: token,
+      networkRevenueMillicents: Math.round((parseFloat(netRevenue ?? "") || 0) * 100000),
+      networkClicks: Math.max(0, Math.trunc(parseFloat(netClicks ?? "") || 0)),
+      globalDailyCap: Math.max(0, Math.trunc(parseFloat(globalCap ?? "") || 0)),
+    }),
+    onSuccess: () => { setRecMsg("Saved. Hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-click-ads", token] }); },
+    onError: (e) => setRecMsg(e.message),
+  });
   const codeFieldCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-xs outline-none focus:border-[var(--brand)]";
   return (
     <div>
@@ -4750,6 +5042,31 @@ function ClickAdsAdminTab({ token }: { token: string }) {
           ))}
         </div>
       )}
+      {totals && rec && (() => {
+        const assumedGross = totals.grossMillicents;
+        const actualPerClick = rec.networkClicks > 0 ? rec.networkRevenueMillicents / rec.networkClicks : null;
+        const overpay = actualPerClick !== null && rec.perClickGrossMillicents > actualPerClick;
+        const stale = rec.reconciledAtMs === 0 || Date.now() - rec.reconciledAtMs > 7 * 86400000;
+        return (
+        <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+          <h2 className="font-display text-lg font-bold">Network hisaab (reconcile)</h2>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            Assumed gross total {fmtMillicents(assumedGross)} · users ko {fmtMillicents(totals.earnedMillicents)} ·
+            per click gross ${(rec.perClickGrossMillicents / 100000).toFixed(4)} (Settings → Money).
+            Ad network panel se asal revenue aur clicks yahan likhein — agar asal per-click assumed se kam hai to aap zyada de rahe hain.
+          </p>
+          {stale && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: network hisaab {rec.reconciledAtMs === 0 ? "kabhi save nahi hua" : "7 din se purana hai"} — panel check karke update karein.</p>}
+          {overpay && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: asal network per click ${(actualPerClick! / 100000).toFixed(4)} hai, assumed ${(rec.perClickGrossMillicents / 100000).toFixed(4)} — gross kam karein, warna nuqsan hai.</p>}
+          {actualPerClick !== null && !overpay && <p className="mt-2 text-sm text-[var(--dim)]">Asal network per click ${(actualPerClick / 100000).toFixed(4)} — assumed theek hai.</p>}
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <label className="text-sm font-semibold">Network revenue ($)<input className={codeFieldCls} inputMode="decimal" value={netRevenue ?? (rec.networkRevenueMillicents / 100000).toFixed(4)} onChange={(e) => setNetRevenue(e.target.value)} /></label>
+            <label className="text-sm font-semibold">Network clicks<input className={codeFieldCls} inputMode="numeric" value={netClicks ?? String(rec.networkClicks)} onChange={(e) => setNetClicks(e.target.value)} /></label>
+            <label className="text-sm font-semibold">Global daily cap (0 = off)<input className={codeFieldCls} inputMode="numeric" value={globalCap ?? String(rec.globalDailyCap)} onChange={(e) => setGlobalCap(e.target.value)} /></label>
+          </div>
+          <button type="button" disabled={saveRec.isPending} onClick={() => saveRec.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save hisaab</button>
+          {recMsg && <p className="mt-2 text-sm text-[var(--dim)]">{recMsg}</p>}
+        </div>);
+      })()}
       {q.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : q.data && q.data.rows.length > 0 ? (
@@ -5130,7 +5447,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
                   </span>
                   <div className="min-w-0">
                     <p className="font-display font-semibold">
-                      {n.type === "face_verification" ? <>Face verification — {n.userName}</> : <>New registration — {n.userName}</>}{" "}
+                      {n.type.endsWith("_alert") ? <>{n.userName}</> : n.type === "face_verification" ? <>Face verification — {n.userName}</> : <>New registration — {n.userName}</>}{" "}
                       {!n.read && <span className="ml-1 rounded-full bg-[var(--gold)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">NEW</span>}
                     </p>
                     <p className="break-all text-sm text-[var(--dim)]">{n.userEmail}</p>
@@ -5154,7 +5471,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
                   ["User ID", n.userCode || "—"],
                   ["Country", `${n.flagEmoji ?? "🌍"} ${n.countryName ?? "—"}${n.countryCode ? ` (${n.countryCode})` : ""}`],
                   ["IP address", n.ip ?? "—"],
-                  [n.type === "face_verification" ? "Submitted" : "Registered", fmtDateTime(n.createdAt)],
+                  [n.type === "face_verification" ? "Submitted" : n.type.endsWith("_alert") ? "Alert" : "Registered", fmtDateTime(n.createdAt)],
                 ].map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
@@ -7119,13 +7436,14 @@ function ProofRewardsTab({ token }: { token: string }) {
                   <span className="text-[var(--dim)]"> · Paid {fmt(s.amountCents)}</span>
                 )}
               </p>
-              <a href={adminBlobUrl(s.imageUrl, token)} target="_blank" rel="noreferrer" aria-label="Open proof screenshot full-size">
-                <SafeImage
-                  src={adminBlobUrl(s.imageUrl, token)}
+              <AdminPrivateImageLink url={s.imageUrl} token={token} ariaLabel="Open proof screenshot full-size">
+                <AdminPrivateImage
+                  url={s.imageUrl}
+                  token={token}
                   alt="Proof screenshot"
                   className="mt-2 max-h-56 rounded-xl object-contain ring-1 ring-[var(--border)]"
                 />
-              </a>
+              </AdminPrivateImageLink>
               {s.status === "pending" && (
                 <div className="mt-3 flex gap-2">
                   <button
@@ -7381,9 +7699,16 @@ function FaceVerificationTab({ token }: { token: string }) {
                           duplicateOfUsername: item.duplicateOfUsername,
                           duplicateOfEmail: item.duplicateOfEmail,
                           duplicateOfImageUrl: item.duplicateOfImageUrl,
+                          perceptualHash: null,
+                          similarOfUserId: null,
+                          similarOfUsername: null,
+                          similarOfEmail: null,
+                          similarOfImageUrl: null,
+                          similarDistance: null,
                         },
                       ];
                 const dupPhotos = photos.filter((p) => p.duplicateOfUserId != null);
+                const simPhotos = photos.filter((p) => p.duplicateOfUserId == null && p.similarOfUserId != null);
                 const dirLabel = (d: string) => (d === "photo" ? "Photo" : d.charAt(0).toUpperCase() + d.slice(1));
                 return (
                   <>
@@ -7398,18 +7723,48 @@ function FaceVerificationTab({ token }: { token: string }) {
                           ))}
                         </p>
                         <p className="mt-1 text-xs text-[var(--dim)]">
-                          The exact same picture file was already submitted from another account. Compare the pictures below — the same face in a different photo is not auto-detected.
+                          The exact same picture file was already submitted from another account. Compare the pictures below before approving.
                         </p>
                         {dupPhotos.map((p) => (
                           <div key={p.direction} className="mt-3 grid grid-cols-2 gap-3">
                             <figure>
-                              <SafeImage src={adminBlobUrl(p.imageUrl, token)} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                              <AdminPrivateImage url={p.imageUrl} token={token} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
                               <figcaption className="mt-1 text-xs font-normal">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
                             </figure>
                             {p.duplicateOfImageUrl && (
                               <figure>
-                                <SafeImage src={adminBlobUrl(p.duplicateOfImageUrl, token)} alt="Earlier submission" className="w-full rounded-xl object-cover" />
+                                <AdminPrivateImage url={p.duplicateOfImageUrl} token={token} alt="Earlier submission" className="w-full rounded-xl object-cover" />
                                 <figcaption className="mt-1 text-xs font-normal">Earlier — {p.duplicateOfUsername}</figcaption>
+                              </figure>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {simPhotos.length > 0 && (
+                      <div className="mt-4 rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
+                        <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
+                          {simPhotos.map((p) => (
+                            <span key={p.direction} className="block">
+                              Ye chehra pehle bhi aaya lagta hai, is account se — {p.similarOfUsername}
+                              {p.similarOfEmail ? ` (${p.similarOfEmail})` : ""} ({dirLabel(p.direction)} photo)
+                            </span>
+                          ))}
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--dim)]">
+                          A very similar picture was already submitted from another account. Compare both pictures below before approving.
+                        </p>
+                        {simPhotos.map((p) => (
+                          <div key={p.direction} className="mt-3 grid grid-cols-2 gap-3">
+                            <figure>
+                              <AdminPrivateImage url={p.imageUrl} token={token} alt={`This submission (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                              <figcaption className="mt-1 text-xs font-normal">This submission — {item.userName} ({dirLabel(p.direction)})</figcaption>
+                            </figure>
+                            {p.similarOfImageUrl && (
+                              <figure>
+                                <AdminPrivateImage url={p.similarOfImageUrl} token={token} alt="Earlier similar submission" className="w-full rounded-xl object-cover" />
+                                <figcaption className="mt-1 text-xs font-normal">Earlier — {p.similarOfUsername}</figcaption>
                               </figure>
                             )}
                           </div>
@@ -7420,10 +7775,10 @@ function FaceVerificationTab({ token }: { token: string }) {
                     <div className="mt-4 grid grid-cols-2 gap-3">
                       {photos.map((p) => (
                         <figure key={p.direction}>
-                          <SafeImage src={adminBlobUrl(p.imageUrl, token)} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
+                          <AdminPrivateImage url={p.imageUrl} token={token} alt={`Face verification photo (${dirLabel(p.direction)})`} className="w-full rounded-xl object-cover" />
                           <figcaption className="mt-1 text-xs font-normal">
                             {dirLabel(p.direction)}
-                            {p.duplicateOfUserId != null ? " — same picture as another account" : ""}
+                            {p.duplicateOfUserId != null ? " — same picture as another account" : p.similarOfUserId != null ? " — similar picture from another account" : ""}
                           </figcaption>
                         </figure>
                       ))}
@@ -8044,6 +8399,7 @@ function SettingsTab({ token }: { token: string }) {
   const [pubscaleSecretKey, setPubscaleSecretKey] = useState("");
   const [pubscalePubKey, setPubscalePubKey] = useState("");
   const [gemiadSecretKey, setGemiadSecretKey] = useState("");
+  const [clearKeys, setClearKeys] = useState({ tr: false, ps: false, pub: false, gm: false });
   const [checkinGoal, setCheckinGoal] = useState("");
   const [checkinDays, setCheckinDays] = useState<string[]>(["", "", "", "", "", "", ""]);
   const [centsPerLevel, setCentsPerLevel] = useState("");
@@ -8077,6 +8433,14 @@ function SettingsTab({ token }: { token: string }) {
   const [recoveryCopied, setRecoveryCopied] = useState<"idle" | "ok" | "fail">("idle");
   const [securityMsg, setSecurityMsg] = useState<string | null>(null);
   const [securityError, setSecurityError] = useState<string | null>(null);
+  // TOTP 2FA (#78) card state.
+  const [totpPassword, setTotpPassword] = useState("");
+  const [totpSetupSecret, setTotpSetupSecret] = useState<string | null>(null);
+  const [totpSetupUri, setTotpSetupUri] = useState("");
+  const [totpInputCode, setTotpInputCode] = useState("");
+  const [totpRecoveryCodes, setTotpRecoveryCodes] = useState<string[] | null>(null);
+  const [totpMsg, setTotpMsg] = useState<string | null>(null);
+  const [totpError, setTotpError] = useState<string | null>(null);
   const [loginMsg, setLoginMsg] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -8238,9 +8602,51 @@ function SettingsTab({ token }: { token: string }) {
         throw new Error(
           "Type your current admin password to change the admin username or password.",
         );
+      for (const [label, v] of [["TheoremReach secret key", theoremReachSecret], ["PubScale S2S secret key", pubscaleSecretKey], ["PubScale Pub-Key", pubscalePubKey], ["GemiAd secret key", gemiadSecretKey]] as const)
+        if (v.trim() && v.trim().length < 8)
+          throw new Error(`The ${label} must be at least 8 characters.`);
       if (minWithdrawCents < 1)
         throw new Error("Minimum withdrawal must be above $0.");
+      // Retest #47: money changes need an explicit confirm listing
+      // old -> new, so a typo (extra zero) cannot save silently.
+      // The server refuses changed money without this confirmation.
+      const moneyChanges: string[] = [];
+      if (s) {
+        const cents = (label: string, next: number, cur: number) => {
+          if (next !== cur)
+            moneyChanges.push(`${label}: $${(cur / 100).toFixed(2)} -> $${(next / 100).toFixed(2)}`);
+        };
+        const pctChange = (label: string, next: number, cur: number) => {
+          if (next !== cur) moneyChanges.push(`${label}: ${cur}% -> ${next}%`);
+        };
+        cents("Minimum withdrawal", minWithdrawCents, s.minWithdrawCents);
+        cents("Daily Contest pool", dailyContestTotalCents, s.dailyContestTotalCents);
+        cents("Affiliate Contest pool", affiliateContestTotalCents, s.affiliateContestTotalCents);
+        cents("Contest unlock", contestUnlockCents, s.contestUnlockCents);
+        cents("Facebook proof reward", facebookProofAmountCents, s.facebookProofAmountCents);
+        cents("Trustpilot proof reward", trustpilotProofAmountCents, s.trustpilotProofAmountCents);
+        cents("Welcome bonus", welcomeBonusAmountCents, s.welcomeBonusAmountCents);
+        pctChange("User share", pct(userSharePct, "User share"), s.userSharePct);
+        pctChange("First withdrawal commission", pct(affiliateFirstWithdrawalPct, "First withdrawal commission"), s.affiliateEarningPct);
+        pctChange("Lifetime commission", pct(affiliateLifetimePct, "Lifetime withdrawal commission"), s.affiliateSpendingPct);
+        if (clickAdsGrossMillicents !== s.clickAdsGrossMillicents)
+          moneyChanges.push(`Click Ads gross: $${(s.clickAdsGrossMillicents / 100000).toFixed(4)} -> $${(clickAdsGrossMillicents / 100000).toFixed(4)}`);
+        cents("Check-in daily goal", checkinGoalCents, s.checkinGoalCents);
+        if ((checkinRewardsCents as number[]).join(",") !== s.checkinRewardsCents.join(","))
+          moneyChanges.push("Check-in day rewards changed");
+        cents("Earnings per level", levelCentsPerLevel, s.levelCentsPerLevel);
+        if (JSON.stringify(levelTitles) !== JSON.stringify(s.levelTitles))
+          moneyChanges.push("Level titles/rewards changed");
+      }
+      if (
+        moneyChanges.length > 0 &&
+        !window.confirm(
+          `Money settings will change:\n\n${moneyChanges.join("\n")}\n\nSave these changes?`,
+        )
+      )
+        throw new Error("Save cancelled — money settings were not changed.");
       return api.adminUpdateSettings({
+        confirmMoneyChanges: moneyChanges.length > 0 || undefined,
         adminToken: token,
         googleClientId: googleClientId.trim(),
         minWithdrawCents,
@@ -8263,6 +8669,10 @@ function SettingsTab({ token }: { token: string }) {
         pubscaleSecretKey: pubscaleSecretKey.trim() === "" ? undefined : pubscaleSecretKey.trim(),
         pubscalePubKey: pubscalePubKey.trim() === "" ? undefined : pubscalePubKey.trim(),
         gemiadSecretKey: gemiadSecretKey.trim() === "" ? undefined : gemiadSecretKey.trim(),
+        clearTheoremReachSecret: clearKeys.tr || undefined,
+        clearPubscaleSecretKey: clearKeys.ps || undefined,
+        clearPubscalePubKey: clearKeys.pub || undefined,
+        clearGemiadSecretKey: clearKeys.gm || undefined,
         checkinGoalCents,
         checkinRewardsCents: checkinRewardsCents as number[],
         levelCentsPerLevel,
@@ -8277,6 +8687,10 @@ function SettingsTab({ token }: { token: string }) {
     onSuccess: () => {
       setOkMsg("Settings saved — they apply across the whole site right away.");
       setTheoremReachSecret("");
+      setPubscaleSecretKey("");
+      setPubscalePubKey("");
+      setGemiadSecretKey("");
+      setClearKeys({ tr: false, ps: false, pub: false, gm: false });
       setAdminPassword("");
       setCurrentAdminPassword("");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
@@ -8295,9 +8709,9 @@ function SettingsTab({ token }: { token: string }) {
       const u = adminUsername.trim();
       if (u.length < 3)
         throw new Error("Admin username must be at least 3 characters.");
-      if (adminPassword !== "" && adminPassword.length < 6)
+      if (adminPassword !== "" && adminPassword.length < 8)
         throw new Error(
-          "New admin password must be at least 6 characters — or leave it blank to keep the current password.",
+          "New admin password must be at least 8 characters — or leave it blank to keep the current password.",
         );
       if (
         (adminPassword !== "" || u !== (s?.adminUsername ?? "")) &&
@@ -8368,6 +8782,50 @@ function SettingsTab({ token }: { token: string }) {
       setSecurityMsg(null);
       setSecurityError(e.message);
     },
+  });
+
+  const totpBegin = useMutation({
+    mutationFn: async () => {
+      if (!totpPassword) throw new Error("Type your current admin password first.");
+      return api.adminBeginTotpSetup({ adminToken: token, currentPassword: totpPassword });
+    },
+    onSuccess: (r) => { setTotpError(null); setTotpSetupSecret(r.secret); setTotpSetupUri(r.otpauthUri);
+      setTotpMsg("Add this secret to your authenticator app (Google Authenticator / Authy), then enter the 6-digit code it shows."); },
+    onError: (e) => { setTotpMsg(null); setTotpError(e.message); },
+  });
+  const totpConfirm = useMutation({
+    mutationFn: async () => api.adminConfirmTotpSetup({ adminToken: token, code: totpInputCode.trim() }),
+    onSuccess: (r) => { setTotpError(null); setTotpRecoveryCodes(r.recoveryCodes);
+      setTotpSetupSecret(null); setTotpInputCode(""); setTotpPassword("");
+      setTotpMsg("Two-factor is ON. Save the recovery codes below — shown only once. Other Admin sessions were signed out.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] }); },
+    onError: (e) => { setTotpMsg(null); setTotpError(e.message); },
+  });
+  const totpStepUp = useMutation({
+    mutationFn: async () => api.adminStepUpVerify({ adminToken: token, code: totpInputCode.trim() }),
+    onSuccess: (r) => { setTotpError(null); setTotpInputCode("");
+      setTotpMsg(`Verified. Sensitive actions are unlocked for ${r.unlockMinutes} minutes.`); },
+    onError: (e) => { setTotpMsg(null); setTotpError(e.message); },
+  });
+  const totpRegen = useMutation({
+    mutationFn: async () => {
+      if (!totpPassword) throw new Error("Type your current admin password first.");
+      return api.adminRegenerateTotpRecovery({ adminToken: token, currentPassword: totpPassword, code: totpInputCode.trim() });
+    },
+    onSuccess: (r) => { setTotpError(null); setTotpRecoveryCodes(r.recoveryCodes); setTotpInputCode(""); setTotpPassword("");
+      setTotpMsg("New recovery codes — old ones no longer work. Save them now, shown only once."); },
+    onError: (e) => { setTotpMsg(null); setTotpError(e.message); },
+  });
+  const totpDisable = useMutation({
+    mutationFn: async () => {
+      if (!totpPassword) throw new Error("Type your current admin password first.");
+      if (!window.confirm("Turn OFF two-factor authentication?")) throw new Error("Cancelled.");
+      return api.adminDisableTotp({ adminToken: token, currentPassword: totpPassword, code: totpInputCode.trim() });
+    },
+    onSuccess: () => { setTotpError(null); setTotpInputCode(""); setTotpPassword(""); setTotpRecoveryCodes(null);
+      setTotpMsg("Two-factor is OFF.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] }); },
+    onError: (e) => { if (e.message !== "Cancelled.") { setTotpMsg(null); setTotpError(e.message); } },
   });
   const removeSecurityQuestion = useMutation({
     mutationFn: async () => {
@@ -8975,7 +9433,13 @@ function SettingsTab({ token }: { token: string }) {
             <label htmlFor="set-tr-secret" className="text-sm font-normal">
               TheoremReach secret key {s?.theoremReachSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — TheoremReach callbacks are refused, not credited)</span>}
             </label>
-            <input id="set-tr-secret" {...FIELDS.adminUpdateSettings.theoremReachSecret} value={theoremReachSecret} onChange={(e) => setTheoremReachSecret(e.target.value)} placeholder="Paste the Secret Key from your TheoremReach app" className={fieldCls} />
+            <input id="set-tr-secret" {...FIELDS.adminUpdateSettings.theoremReachSecret} value={theoremReachSecret} onChange={(e) => { setTheoremReachSecret(e.target.value); setClearKeys((c) => ({ ...c, tr: false })); }} placeholder="Paste the Secret Key from your TheoremReach app" className={fieldCls} />
+            {s?.theoremReachSecretSet && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs text-[var(--dim)]">
+                <input type="checkbox" checked={clearKeys.tr} onChange={(e) => setClearKeys((c) => ({ ...c, tr: e.target.checked }))} />
+                Clear the saved key on save (blank alone keeps it)
+              </label>
+            )}
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
               Find it in the TheoremReach publisher dashboard, in the TapOne
               app&apos;s details. TapOne uses it to verify the signature on
@@ -8988,14 +9452,20 @@ function SettingsTab({ token }: { token: string }) {
             <label htmlFor="set-ps-secret" className="text-sm font-normal">
               PubScale S2S secret key {s?.pubscaleSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — PubScale callbacks are refused, nothing credits)</span>}
             </label>
-            <input id="set-ps-secret" value={pubscaleSecretKey} onChange={(e) => setPubscaleSecretKey(e.target.value)} placeholder="Paste the S2S secret key from your PubScale dashboard (Settings → API Key)" className={fieldCls} />
+            <input id="set-ps-secret" value={pubscaleSecretKey} onChange={(e) => { setPubscaleSecretKey(e.target.value); setClearKeys((c) => ({ ...c, ps: false })); }} placeholder="Paste the S2S secret key from your PubScale dashboard (Settings → API Key)" className={fieldCls} />
+            {s?.pubscaleSecretSet && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs text-[var(--dim)]">
+                <input type="checkbox" checked={clearKeys.ps} onChange={(e) => setClearKeys((c) => ({ ...c, ps: e.target.checked }))} />
+                Clear the saved key on save (blank alone keeps it)
+              </label>
+            )}
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
               Server-only — TapOne uses it to verify the MD5 signature on
               every PubScale reward callback, and it is never shown to
               users. Find it in the PubScale dashboard, provided along
               with the App API key. The PubScale wall card also needs the
               S2S Callback URL set in the PubScale dashboard to
-              https://www.tapone.store/pubscale-callback — without it,
+              {getSiteOrigin()}/pubscale-callback — without it,
               wall completions never reach TapOne.
             </p>
           </div>
@@ -9003,7 +9473,13 @@ function SettingsTab({ token }: { token: string }) {
             <label htmlFor="set-ps-pubkey" className="text-sm font-normal">
               PubScale Pub-Key (Offers API) {s?.pubscalePubKeySet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — PubScale games list in Games)</span> : <span className="text-[var(--dim)]">(not set — no PubScale games list in Games)</span>}
             </label>
-            <input id="set-ps-pubkey" value={pubscalePubKey} onChange={(e) => setPubscalePubKey(e.target.value)} placeholder="Paste the Pub-Key from your PubScale dashboard (generated 7 Dec 2026)" className={fieldCls} />
+            <input id="set-ps-pubkey" value={pubscalePubKey} onChange={(e) => { setPubscalePubKey(e.target.value); setClearKeys((c) => ({ ...c, pub: false })); }} placeholder="Paste the Pub-Key from your PubScale dashboard (generated 7 Dec 2026)" className={fieldCls} />
+            {s?.pubscalePubKeySet && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs text-[var(--dim)]">
+                <input type="checkbox" checked={clearKeys.pub} onChange={(e) => setClearKeys((c) => ({ ...c, pub: e.target.checked }))} />
+                Clear the saved key on save (blank alone keeps it)
+              </label>
+            )}
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
               Server-only — TapOne uses it to fetch PubScale games from
               the Offers API, and it is never shown to users. This is a
@@ -9016,7 +9492,13 @@ function SettingsTab({ token }: { token: string }) {
             <label htmlFor="set-gm-secret" className="text-sm font-normal">
               GemiAd secret key {s?.gemiadSecretSet ? <span className="text-[#f77419] dark:text-[var(--brand)]">(currently set — GemiAd callbacks are signature-checked)</span> : <span className="text-[var(--dim)]">(not set — GemiAd callbacks are refused, nothing credits)</span>}
             </label>
-            <input id="set-gm-secret" value={gemiadSecretKey} onChange={(e) => setGemiadSecretKey(e.target.value)} placeholder="Paste the Secret Key from your GemiAd dashboard (Profile Settings)" className={fieldCls} />
+            <input id="set-gm-secret" value={gemiadSecretKey} onChange={(e) => { setGemiadSecretKey(e.target.value); setClearKeys((c) => ({ ...c, gm: false })); }} placeholder="Paste the Secret Key from your GemiAd dashboard (Profile Settings)" className={fieldCls} />
+            {s?.gemiadSecretSet && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs text-[var(--dim)]">
+                <input type="checkbox" checked={clearKeys.gm} onChange={(e) => setClearKeys((c) => ({ ...c, gm: e.target.checked }))} />
+                Clear the saved key on save (blank alone keeps it)
+              </label>
+            )}
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
               Server-only — TapOne uses it to verify the SHA256 signature on
               every GemiAd reward and reversal callback, and it is never shown to
@@ -9026,7 +9508,7 @@ function SettingsTab({ token }: { token: string }) {
               refuses it, the Games tab stays empty until a different key is
               saved here). The GemiAd wall card also needs the Server Postback URL set in the
               GemiAd placement settings to
-              https://www.tapone.store/partner-callback/gemiad — without it,
+              {getSiteOrigin()}/partner-callback/gemiad — without it,
               wall completions never reach TapOne.
             </p>
           </div>
@@ -9158,6 +9640,85 @@ function SettingsTab({ token }: { token: string }) {
                 >
                   {removeSecurityQuestion.isPending ? "Removing…" : "Remove security question"}
                 </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-6 border-t border-[var(--border)] pt-5">
+            <h3 className="font-display text-base font-semibold">
+              Two-factor authentication (authenticator app){" "}
+              {s?.adminTotpEnabled ? (
+                <span className="text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">(ON — {s.adminTotpRecoveryLeft} recovery codes left)</span>
+              ) : (
+                <span className="text-sm font-medium text-[var(--dim)]">(OFF)</span>
+              )}
+            </h3>
+            <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
+              Optional second lock: after your password, sign-in asks
+              for the 6-digit code from your authenticator app.
+              Sensitive actions (withdrawal decisions, balance
+              changes, settings, backup/CSV download, restore) also
+              need a fresh code if you signed in more than 10 minutes
+              ago — verify below, then do the action.
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="set-totp-pass" className="text-sm font-normal">Current admin password</label>
+                <input id="set-totp-pass" type="password" autoComplete="current-password" value={totpPassword} onChange={(e) => setTotpPassword(e.target.value)} className={fieldCls} />
+              </div>
+              <div>
+                <label htmlFor="set-totp-code" className="text-sm font-normal">Authenticator / recovery code</label>
+                <input id="set-totp-code" inputMode="numeric" autoComplete="one-time-code" value={totpInputCode} onChange={(e) => setTotpInputCode(e.target.value)} placeholder="6-digit code" className={fieldCls} />
+              </div>
+            </div>
+            {totpSetupSecret && (
+              <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
+                <p className="text-xs font-normal">Secret key — type this into your authenticator app (manual entry):</p>
+                <p className="mt-1 select-all break-all font-mono text-base font-semibold tracking-wider">{totpSetupSecret}</p>
+                <p className="mt-2 break-all text-xs text-[var(--dim)]">{totpSetupUri}</p>
+                <button type="button" onClick={() => void copyTextToClipboard(totpSetupSecret)} className="mt-2 rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white">Copy secret key</button>
+              </div>
+            )}
+            {totpRecoveryCodes && (
+              <div className="mt-3 rounded-xl bg-[var(--surface-2)] p-3 ring-1 ring-[var(--border)]">
+                <p className="text-xs font-normal">Recovery codes — save them now, shown only once. Each works once:</p>
+                <p className="mt-1 select-all whitespace-pre-line font-mono text-base font-semibold tracking-wider">{totpRecoveryCodes.join("\n")}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void copyTextToClipboard(totpRecoveryCodes.join("\n"))} className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white">Copy recovery codes</button>
+                  <button type="button" onClick={() => setTotpRecoveryCodes(null)} className="rounded-full px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)]">I saved them — hide codes</button>
+                </div>
+              </div>
+            )}
+            {totpError && <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{totpError}</p>}
+            {totpMsg && <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{totpMsg}</p>}
+            <div className="mt-4 flex flex-wrap gap-3">
+              {!s?.adminTotpEnabled && !totpSetupSecret && (
+                <button type="button" disabled={totpBegin.isPending} onClick={() => { setTotpMsg(null); setTotpError(null); totpBegin.mutate(); }}
+                  className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
+                  {totpBegin.isPending ? "Starting…" : "Set up two-factor"}
+                </button>
+              )}
+              {!s?.adminTotpEnabled && totpSetupSecret && (
+                <button type="button" disabled={totpConfirm.isPending || totpInputCode.trim() === ""} onClick={() => { setTotpMsg(null); setTotpError(null); totpConfirm.mutate(); }}
+                  className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
+                  {totpConfirm.isPending ? "Turning on…" : "Confirm code & turn on"}
+                </button>
+              )}
+              {s?.adminTotpEnabled && (
+                <>
+                  <button type="button" disabled={totpStepUp.isPending || totpInputCode.trim() === ""} onClick={() => { setTotpMsg(null); setTotpError(null); totpStepUp.mutate(); }}
+                    className="rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
+                    {totpStepUp.isPending ? "Verifying…" : "Verify for sensitive actions"}
+                  </button>
+                  <button type="button" disabled={totpRegen.isPending || totpInputCode.trim() === ""} onClick={() => { setTotpMsg(null); setTotpError(null); totpRegen.mutate(); }}
+                    className="rounded-full px-6 py-2.5 font-display text-sm font-semibold ring-1 ring-[var(--border)] transition hover:bg-[var(--surface-2)] disabled:opacity-60">
+                    New recovery codes
+                  </button>
+                  <button type="button" disabled={totpDisable.isPending || totpInputCode.trim() === ""} onClick={() => { setTotpMsg(null); setTotpError(null); totpDisable.mutate(); }}
+                    className="rounded-full px-6 py-2.5 font-display text-sm font-semibold ring-1 ring-[var(--border)] transition hover:bg-[var(--surface-2)] disabled:opacity-60">
+                    Turn off two-factor
+                  </button>
+                </>
               )}
             </div>
           </div>

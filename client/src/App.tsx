@@ -21,10 +21,21 @@ setSessionToken,
 useEscapeClose,
 useMenuKeyboard,
   SafeImage,
+  SkipLink,
+  PasswordInput,
+  scrollBehavior,
+  responsiveSrcSet,
 } from "./lib";
-import { Dashboard, ensureClickAdsArmed, type DashboardTab } from "./Dashboard";
+import type { DashboardTab } from "./Dashboard";
+import { ensureClickAdsArmed } from "./clickAds";
+// Retest #20: Dashboard (with i18n dictionaries + LiveFeed) loads
+// only after sign-in, so homepage visitors no longer download it.
+// Click Ads preload stays via the small clickAds module above.
 // Admin and Promoter Panel load only when their route opens, so the
 // sign-in page and dashboard bundle stay light (speed, no look change).
+const Dashboard = lazy(() =>
+  import("./Dashboard").then((m) => ({ default: m.Dashboard })),
+);
 const Admin = lazy(() => import("./Admin").then((m) => ({ default: m.Admin })));
 const PromoterPanel = lazy(() =>
   import("./PromoterPanel").then((m) => ({ default: m.PromoterPanel })),
@@ -94,6 +105,11 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
   // unchanged; tapping a card still goes to sign-up.
   const trackRef = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
+  // Retest #10: keyboard focus inside the row and the row being
+  // off-screen both pause the glide (rAF also stops entirely
+  // off-screen instead of measuring layout every frame).
+  const focusWithinRef = useRef(false);
+  const onScreenRef = useRef(true);
   const resumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Glide position kept as a float here: some mobile browsers round
   // scrollLeft to whole pixels, so adding <1px per frame directly to
@@ -129,17 +145,40 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let raf = 0;
     let last = performance.now();
+    // Cached set width (retest #10): reading offsetLeft every frame
+    // forced layout each tick. Measure once, re-measure on resize.
+    let setWidth = 0;
+    const measure = () => {
+      setWidth =
+        (track.children[games.length] as HTMLElement | undefined)
+          ?.offsetLeft ?? 0;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              onScreenRef.current = entries[0]?.isIntersecting ?? true;
+              last = performance.now();
+            },
+            { threshold: 0 },
+          )
+        : null;
+    io?.observe(track);
     const tick = (now: number) => {
       const dt = Math.min(now - last, 64);
       last = now;
-      if (!pausedRef.current && !document.hidden) {
+      if (
+        !pausedRef.current &&
+        !focusWithinRef.current &&
+        onScreenRef.current &&
+        !document.hidden
+      ) {
         // One set's width = where the second copy's first card sits.
         // The list is tripled, so there is always a full set ahead
         // even on wide laptop screens (with only two copies the set
         // was narrower than the full-width row and the glide stopped).
-        const setWidth =
-          (track.children[games.length] as HTMLElement | undefined)
-            ?.offsetLeft ?? 0;
         if (setWidth > 0) {
           // If the user swiped, continue from where they stopped.
           if (Math.abs(track.scrollLeft - posRef.current) > 2)
@@ -152,7 +191,11 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", measure);
+      io?.disconnect();
+    };
   }, [games.length]);
 
   const pause = useCallback(() => {
@@ -166,7 +209,7 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
     }, 1200);
   }, []);
   const goSignup = useCallback(() => {
-    document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("signup")?.scrollIntoView({ behavior: scrollBehavior() });
   }, []);
   // NO heading on this section (owner correction 2026-12-02): the
   // carousel shows with no title text at all above it.
@@ -193,6 +236,13 @@ function ManyWaysToEarn({ games }: { games: ManyWaysGame[] }) {
         onTouchEnd={resumeSoon}
         onPointerCancel={resumeSoon}
         onTouchCancel={resumeSoon}
+        onFocus={() => {
+          focusWithinRef.current = true;
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+            focusWithinRef.current = false;
+        }}
         className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tripled.map((g, i) => (
@@ -246,7 +296,7 @@ function HeroGamesShowcase({ games }: { games: ManyWaysGame[] }) {
       ? [top[1], top[0], top[2]].filter((g): g is ManyWaysGame => g != null)
       : top;
   const goSignup = () => {
-    document.getElementById("signup")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("signup")?.scrollIntoView({ behavior: scrollBehavior() });
   };
   return (
     <div className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4 lg:mx-0 lg:mt-10 lg:max-w-none lg:gap-5">
@@ -386,6 +436,21 @@ export function SignInCard({
   const [newPass, setNewPass] = useState("");
   const [emailInfo, setEmailInfo] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
+  // Retest #6: which field the error belongs to, so the input can
+  // point at the message (aria-describedby / aria-invalid).
+  const [emailErrorField, setEmailErrorField] = useState<string | null>(null);
+  const fieldError = (field: string, msg: string) => {
+    setEmailErrorField(field);
+    setEmailError(msg);
+  };
+  const clearEmailError = () => {
+    setEmailErrorField(null);
+    setEmailError(null);
+  };
+  const errProps = (field: string) =>
+    emailError && emailErrorField === field
+      ? { "aria-invalid": true as const, "aria-describedby": "email-form-error" }
+      : {};
 
   const signedInFromEmail = (result: { status: string; token: string | null }) => {
     if (result.status === "ok" && result.token) {
@@ -422,8 +487,6 @@ export function SignInCard({
         setCode("");
         setEmailInfo(`We sent a 6-digit code to ${emailAddr.trim()} — enter it below to activate your account.`);
         setEmailView("code");
-      } else if (result.status === "email_in_use") {
-        setEmailError("This email already has an account — please log in instead.");
       } else if (result.status === "email_unavailable") {
         setEmailError("We could not send the verification email right now — please try again later.");
       } else if (result.status === "country_banned") {
@@ -448,7 +511,7 @@ export function SignInCard({
   const checkEmail = useMutation({
     mutationFn: async () => api.checkEmailAccount({ email: emailAddr.trim() }),
     onSuccess: (result) => {
-      if (result.exists && result.loginMethod === "google") {
+      if (result.next === "google") {
         setEmailError(
           "This email uses Google sign-in — use the Google button below.",
         );
@@ -457,7 +520,7 @@ export function SignInCard({
       // Existing verified email account -> log in. No account (or an
       // unverified one, where signing up again sends a fresh code)
       // -> sign up.
-      setEmailMode(result.exists && result.emailVerified ? "login" : "signup");
+      setEmailMode(result.next === "login" ? "login" : "signup");
       setEmailPass("");
       setEmailView("main");
       setShowEmail(true);
@@ -466,11 +529,11 @@ export function SignInCard({
   });
 
   const submitEntryEmail = () => {
-    setEmailError(null);
+    clearEmailError();
     setEmailInfo(null);
     setFormError(null);
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
-      setEmailError("Enter a valid email address.");
+      fieldError("entry-email", "Enter a valid email address.");
       return;
     }
     checkEmail.mutate();
@@ -492,21 +555,15 @@ export function SignInCard({
       if (result.status === "code_sent") setEmailInfo("A new code was sent — check your email.");
       else if (result.status === "signups_closed") setBlockedMsg("signups_closed");
       else if (result.status === "email_unavailable") setEmailError("We could not send the email right now — please try again later.");
-      else setEmailError("This account is not waiting for a code — sign in instead.");
     },
     onError: (error) => setEmailError(error.message),
   });
 
   const forgotRequest = useMutation({
     mutationFn: async () => api.requestPasswordReset({ email: forgotEmail.trim() }),
-    onSuccess: (result) => {
-      if (result.status === "google_account") {
-        // A Google-only account has no password to reset and no code
-        // was sent — stay on the forgot screen and say so, instead of
-        // showing the code screen for a code that will never arrive.
-        setEmailInfo("This account was created with Google — please sign in with Google instead. No reset code was sent.");
-        return;
-      }
+    onSuccess: () => {
+      // Retest #31: the answer is always the same code screen —
+      // it never reveals whether the email has an account.
       setCodePurpose("reset");
       setCodeEmail(forgotEmail.trim().toLowerCase());
       setCode("");
@@ -536,25 +593,25 @@ export function SignInCard({
   });
 
   const submitEmailMain = () => {
-    setEmailError(null);
+    clearEmailError();
     setEmailInfo(null);
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
-      setEmailError("Enter a valid email address.");
+      fieldError("email-addr", "Enter a valid email address.");
       return;
     }
     if (emailMode === "signup") {
       if (!emailUsername.trim()) {
-        setEmailError("Please enter a username.");
+        fieldError("email-username", "Please enter a username.");
         return;
       }
       if (emailPass.length < 8) {
-        setEmailError("Password must be at least 8 characters.");
+        fieldError("email-pass", "Password must be at least 8 characters.");
         return;
       }
       emailSignUp.mutate();
     } else {
       if (!emailPass) {
-        setEmailError("Enter your password.");
+        fieldError("email-pass", "Enter your password.");
         return;
       }
       emailSignIn.mutate();
@@ -562,15 +619,15 @@ export function SignInCard({
   };
 
   const submitCode = () => {
-    setEmailError(null);
+    clearEmailError();
     setEmailInfo(null);
     if (code.trim().length !== 6) {
-      setEmailError("Enter the 6-digit code from your email.");
+      fieldError("email-code", "Enter the 6-digit code from your email.");
       return;
     }
     if (codePurpose === "reset") {
       if (newPass.length < 8) {
-        setEmailError("New password must be at least 8 characters.");
+        fieldError("email-newpass", "New password must be at least 8 characters.");
         return;
       }
       resetPass.mutate();
@@ -578,6 +635,16 @@ export function SignInCard({
       verifyCode.mutate();
     }
   };
+
+  // Retest #17: start Google's script the moment the sign-in card
+  // mounts — in parallel with the home-data request that brings the
+  // client ID — instead of preloading it in index.html on every
+  // route (Admin/dashboard included). Skipped only when home data
+  // already says Google is not configured ("").
+  useEffect(() => {
+    if (googleClientId !== "") void loadGoogleIdentity();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Returning from the full-page Google sign-in: the credential (or an
   // error) arrives in the URL fragment. Consume it once on mount.
@@ -767,7 +834,7 @@ export function SignInCard({
         <div className="mt-5">
           <label htmlFor="entry-email" className="sr-only">Email address</label>
           <input
-            id="entry-email"
+            id="entry-email" {...errProps("entry-email")}
             type="email"
             value={emailAddr}
             onChange={(e) => setEmailAddr(e.target.value)}
@@ -779,7 +846,7 @@ export function SignInCard({
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--brand)]"
           />
           {emailError && (
-            <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+            <p id="email-form-error" role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {emailError}
             </p>
           )}
@@ -839,7 +906,7 @@ export function SignInCard({
           <button
             type="button"
             onClick={() => {
-              setEmailError(null);
+              clearEmailError();
               setEmailInfo(null);
               setEmailView("main");
               setShowEmail(false);
@@ -863,7 +930,7 @@ export function SignInCard({
         </p>
       )}
       {showEmail && emailError && (
-        <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+        <p id="email-form-error" role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
           {emailError}
         </p>
       )}
@@ -873,16 +940,16 @@ export function SignInCard({
             {emailMode === "signup" && (
               <div>
                 <label htmlFor="email-username" className="text-sm font-normal">Username</label>
-                <input id="email-username" type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+                <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
               <label htmlFor="email-addr" className="text-sm font-normal">Email</label>
-              <input id="email-addr" type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <input id="email-addr" {...errProps("email-addr")} type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
             </div>
             <div>
               <label htmlFor="email-pass" className="text-sm font-normal">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span>}</label>
-              <input id="email-pass" type="password" value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               {emailMode === "signup" && (
                 <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
@@ -907,7 +974,7 @@ export function SignInCard({
                   type="button"
                   onClick={() => {
                     setForgotEmail(emailAddr);
-                    setEmailError(null);
+                    clearEmailError();
                     setEmailInfo(null);
                     setEmailView("forgot");
                   }}
@@ -930,7 +997,7 @@ export function SignInCard({
           <div>
             <label htmlFor="email-code" className="text-sm font-normal">6-digit code</label>
             <input
-              id="email-code"
+              id="email-code" {...errProps("email-code")}
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -947,7 +1014,7 @@ export function SignInCard({
           {codePurpose === "reset" && (
             <div>
               <label htmlFor="email-newpass" className="text-sm font-normal">New password <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span></label>
-              <input id="email-newpass" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
               </p>
@@ -970,7 +1037,7 @@ export function SignInCard({
               <button
                 type="button"
                 onClick={() => {
-                  setEmailError(null);
+                  clearEmailError();
                   setEmailInfo(null);
                   resendCode.mutate();
                 }}
@@ -983,7 +1050,7 @@ export function SignInCard({
               <button
                 type="button"
                 onClick={() => {
-                  setEmailError(null);
+                  clearEmailError();
                   setEmailInfo(null);
                   setForgotEmail(codeEmail);
                   setEmailView("forgot");
@@ -997,7 +1064,7 @@ export function SignInCard({
             <button
               type="button"
               onClick={() => {
-                setEmailError(null);
+                clearEmailError();
                 setEmailInfo(null);
                 setEmailView("main");
               }}
@@ -1015,15 +1082,15 @@ export function SignInCard({
           </p>
           <div>
             <label htmlFor="forgot-email" className="text-sm font-normal">Email</label>
-            <input id="forgot-email" type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+            <input id="forgot-email" {...errProps("forgot-email")} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
           </div>
           <button
             type="button"
             onClick={() => {
-              setEmailError(null);
+              clearEmailError();
               setEmailInfo(null);
               if (!forgotEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
-                setEmailError("Enter a valid email address.");
+                fieldError("forgot-email", "Enter a valid email address.");
                 return;
               }
               forgotRequest.mutate();
@@ -1037,7 +1104,7 @@ export function SignInCard({
             <button
               type="button"
               onClick={() => {
-                setEmailError(null);
+                clearEmailError();
                 setEmailInfo(null);
                 setEmailView("main");
               }}
@@ -1207,8 +1274,12 @@ export function ContentCard({ item, big }: { item: ContentItem; big?: boolean })
         {item.imageUrl && imgOk ? (
           <img
             src={item.imageUrl}
+            srcSet={responsiveSrcSet(item.imageUrl, [224, 448, 672])}
+            sizes={big ? "(max-width: 639px) 100vw, 224px" : "(max-width: 639px) 100vw, 33vw"}
             alt={item.title}
             className="absolute inset-0 h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
             onError={() => setImgOk(false)}
           />
         ) : item.kind === "game" ? (
@@ -1551,6 +1622,8 @@ function SupportForm({ token, onBack }: { token: string | null; onBack: () => vo
                     <SafeImage
                       src={`https://flagcdn.com/w40/${countryCode.toLowerCase()}.png`}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       fallbackText={countryCode}
                       className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                     />
@@ -1580,6 +1653,7 @@ function SupportForm({ token, onBack }: { token: string | null; onBack: () => vo
                           alt=""
                           fallbackText={c.code}
                           loading="lazy"
+                          decoding="async"
                           className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                         />
                         <span className="min-w-0 truncate">{c.name}</span>
@@ -1879,7 +1953,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     const scrollToSignup = () =>
       document
         .getElementById("signup")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        ?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     const raf = requestAnimationFrame(scrollToSignup);
     // Games/carousel loading can shift the card after first paint;
     // one short retry lands on the card's settled position.
@@ -1933,6 +2007,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       );
     }
     return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-[var(--bg)]"><div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--brand)]" role="status" aria-label="Loading" /></div>}>
       <Dashboard
         token={token}
         onSignOut={() => {
@@ -1942,6 +2017,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           navigate("");
         }}
       />
+      </Suspense>
     );
   }
 
@@ -1984,11 +2060,12 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         /* ignore */
       }
     }
-    navigate("#/app");
+    navigate(tab ? `#/app/${tab}` : "#/app");
   };
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <SkipLink label="Skip to main content" />
       {/* Notch scrim matches the sticky header surface (white in
           light, dark surface in dark) — was hardcoded white, a
           bright strip in dark mode (fresh audit #16). */}
@@ -2077,7 +2154,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       </section>
       )}
 
-      <main className={`mx-auto w-full max-w-6xl px-3 sm:px-4 ${footerPageOpen ? "min-h-[60vh]" : ""}`}>
+      <main id="main-content" tabIndex={-1} className={`mx-auto w-full max-w-6xl px-3 outline-none sm:px-4 ${footerPageOpen ? "min-h-[60vh]" : ""}`}>
         {supportOpen ? (
           <SupportForm token={token} onBack={goBackFromFooterPage} />
         ) : shownStaticPage ? (
@@ -2226,19 +2303,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           <nav aria-label="About">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">About</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>FAQ</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>Cookie Policy</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>FAQ</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>Privacy Policy</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>Cookie Policy</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>Terms of Service</button></li>
             </ul>
           </nav>
           <nav aria-label="Info">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">Info</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>Forum</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>Testimonials</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>Support</button></li>
-              <li><button type="button" className="touch-hit relative min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>Careers</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>Forum</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>Testimonials</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>Support</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>Careers</button></li>
             </ul>
           </nav>
         </div>
@@ -2279,7 +2356,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           aria-label="Mobile"
         >
           <div className="grid grid-cols-2">
-            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[#f77419]">
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: scrollBehavior() })} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[#f77419]">
               {Icons.home("h-6 w-6")} Home
             </button>
             <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[var(--dim)]">

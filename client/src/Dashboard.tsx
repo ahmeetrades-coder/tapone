@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, SafeImage, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayMoney, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -29,6 +29,7 @@ import {
   type PoseBaseline,
 } from "./facePose";
 import { FooterThemePill, Wordmark } from "./App";
+import { disarmClickAds, ensureClickAdsArmed, getClickAdsConfig, getClickAdsPopSignalAtMs, getClickAdsScriptStatus, hideClickAdsOverlay, isClickAdsScriptSpent, markClickAdsScriptSpent, noteClickAdsPopSignal, rearmClickAdsScript, setClickAdsOverlayTapHandler, syncClickAdsOverlay } from "./clickAds";
 import gemBlockPuzzleClean from "./assets/gem-block-puzzle-clean.webp";
 import affiliateContestIcon from "./assets/affiliate-contest-icon.png";
 import surveysPartnersIcon from "./assets/surveys-partners-icon.png";
@@ -71,6 +72,14 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "help", label: "Help", icon: Icons.mail },
   { id: "contact", label: "Redeem Code", icon: Icons.gift },
 ];
+
+// Retest #5: dashboard tab lives in the URL (#/app/<tab>) so Back /
+// Forward move between tabs and a tab link can be shared/bookmarked.
+export function tabFromHash(hash: string): DashboardTab | null {
+  if (hash === "#/app" || hash === "#/app/") return "dashboard";
+  const m = /^#\/app\/([a-z-]+)$/.exec(hash);
+  return m && TABS.some((t) => t.id === m[1]) ? (m[1] as DashboardTab) : null;
+}
 
 type MeData = ApiResponse<typeof api, "getMe">;
 type User = MeData["user"];
@@ -226,7 +235,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   const tooDarkRef = useRef(false);
   // Captured direction photos, in step order (left, right, up, down).
   // The closer step takes no photo. Sent together at the end.
-  const photosRef = useRef<{ direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string }[]>([]);
+  const photosRef = useRef<{ direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash?: string }[]>([]);
   const [step, setStep] = useState(0);
   const [started, setStarted] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -269,7 +278,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
 
   // Takes ONE still photo from the live camera (no submit). Used at the
   // end of each direction step, once that step's movement is verified.
-  const capturePhoto = async (): Promise<{ dataBase64: string; mimeType: string }> => {
+  const capturePhoto = async (): Promise<{ dataBase64: string; mimeType: string; perceptualHash?: string }> => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.videoWidth === 0)
@@ -283,17 +292,41 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     const vh = video.videoHeight;
     const side = Math.min(vw, vh);
     ctx2d.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, size, size);
+    // Retest #37: 64-bit perceptual dHash of the centre crop
+    // (9x8 grayscale brightness gradient — a picture fingerprint,
+    // not a face template). Lets Admin flag "ye chehra pehle bhi
+    // aaya lagta hai" when a similar photo came from another
+    // account. Best-effort: any failure just omits the hash.
+    let perceptualHash: string | undefined;
+    try {
+      const small = document.createElement("canvas");
+      small.width = 9; small.height = 8;
+      const sctx = small.getContext("2d", { willReadFrequently: true });
+      if (sctx) {
+        const crop = size * 0.6, off = (size - crop) / 2;
+        sctx.drawImage(canvas, off, off, crop, crop, 0, 0, 9, 8);
+        const px = sctx.getImageData(0, 0, 9, 8).data;
+        const gray: number[] = [];
+        for (let i = 0; i < 72; i++)
+          gray.push(0.299 * px[i * 4]! + 0.587 * px[i * 4 + 1]! + 0.114 * px[i * 4 + 2]!);
+        let bits = 0n;
+        for (let y = 0; y < 8; y++)
+          for (let x = 0; x < 8; x++)
+            bits = (bits << 1n) | (gray[y * 9 + x]! > gray[y * 9 + x + 1]! ? 1n : 0n);
+        perceptualHash = bits.toString(16).padStart(16, "0");
+      }
+    } catch { perceptualHash = undefined; }
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     const base64 = dataUrl.split(",")[1] ?? "";
     if (!base64) throw new Error("Could not take the photo — please try again.");
-    return { dataBase64: base64, mimeType: "image/jpeg" };
+    return { dataBase64: base64, mimeType: "image/jpeg", perceptualHash };
   };
 
   // Sends all four direction photos together. On failure the photos
   // are kept, so "Try sending again" re-sends them without re-doing
   // the scan.
   const submitPhotos = async (
-    photos: { direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string }[],
+    photos: { direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash?: string }[],
   ) => {
     setSending(true);
     setError(null);
@@ -301,7 +334,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     try {
       await api.submitFaceVerification({
         token,
-        photos: photos.map((p) => ({ direction: p.direction, imageDataBase64: p.dataBase64, imageMimeType: p.mimeType })),
+        photos: photos.map((p) => ({ direction: p.direction, imageDataBase64: p.dataBase64, imageMimeType: p.mimeType, perceptualHash: p.perceptualHash })),
       });
       stopCamera();
       setSent(true);
@@ -309,7 +342,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
       void queryClient.invalidateQueries({ queryKey: ["me", token] });
     } catch (e) {
       setSendFailed(true);
-      setError(e instanceof Error ? e.message : "Could not send the photos — please try again.");
+      setError(t(e instanceof Error ? e.message : "Could not send the photos — please try again."));
     } finally {
       setSending(false);
     }
@@ -415,7 +448,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
           // Photo failed: stay on this step — the movement is still
           // verified, so the loop re-holds and re-tries the capture
           // on its own.
-          setError(e instanceof Error ? e.message : "Could not take the photo — please try again.");
+          setError(t(e instanceof Error ? e.message : "Could not take the photo — please try again."));
         });
       return;
     }
@@ -638,6 +671,9 @@ export function Dashboard({
           .__taponeTabIntent;
         return intent as DashboardTab;
       }
+      // Shared/bookmarked tab link (#/app/<tab>) opens that tab.
+      const fromHash = tabFromHash(window.location.hash);
+      if (fromHash) return fromHash;
     } catch {
       /* ignore */
     }
@@ -721,6 +757,7 @@ export function Dashboard({
   // above displayTabs below — displayTabs calls translate(lang, …)
   // while it renders, so `lang` has to exist before that line runs.
   const lang = normalizeLang(user?.language);
+  setDisplayLocale(lang);
   // Keep <html lang> truthful for screen readers / browser translate.
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -742,6 +779,25 @@ export function Dashboard({
   // If the section the user is on was just hidden from Admin, fall
   // back to the Dashboard instead of showing a blank page.
   const effectiveTab = visibleTabs.some((t) => t.id === tab) ? tab : "dashboard";
+  // Retest #5: Back/Forward (hashchange) switches the tab; the
+  // browser title names the open tab.
+  useEffect(() => {
+    const onHash = () => {
+      const t = tabFromHash(window.location.hash);
+      if (t) {
+        setTab(t);
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const effectiveLabel =
+    displayTabs.find((t) => t.id === effectiveTab)?.label ??
+    translate(lang, "Dashboard");
+  useEffect(() => {
+    document.title = `${effectiveLabel} | TapOne`;
+  }, [effectiveLabel]);
   const customLinks = controls.customLinks;
   // Mobile bottom bar: the 4 favourite sections first, filled from
   // the rest so the bar always has 4 buttons + More — even when some
@@ -934,6 +990,9 @@ export function Dashboard({
     // menu, not from a shortcut, not from a saved tab.
     if (!tabVisible(controls, t)) return;
     setTab(t);
+    // Retest #5: push the tab into the URL so Back returns here.
+    const nextHash = t === "dashboard" ? "#/app" : `#/app/${t}`;
+    if (window.location.hash !== nextHash) window.location.hash = nextHash;
     setMenuOpen(false);
     try {
       window.localStorage.setItem("tapone3.tab", t);
@@ -971,6 +1030,8 @@ export function Dashboard({
   return (
     <LangContext.Provider value={lang}>
     <div className="min-h-screen bg-[var(--dash-bg)] text-[var(--text)] lg:flex">
+      <SkipLink label={translate(lang, "Skip to main content")} />
+      <p className="sr-only" role="status" aria-live="polite">{effectiveLabel}</p>
       {/* desktop sidebar — light grey, orange active pill */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[var(--surface-2)] p-4 lg:flex">
         <Wordmark />
@@ -986,7 +1047,7 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={showFullName ? "Show shorter username" : "Show full username"} onClick={() => setShowFullName((v) => !v)} className={`block min-h-0 w-full p-0 text-left font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
+              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-left font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
               <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
             </span>
           </div>
@@ -1072,7 +1133,7 @@ export function Dashboard({
                       className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <button type="button" title={user.name} aria-expanded={showFullName} aria-label={showFullName ? "Show shorter username" : "Show full username"} onClick={() => setShowFullName((v) => !v)} className={`block min-h-0 w-full p-0 text-left font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
+                        <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-left font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
                         <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
                       </span>
                       <button
@@ -1131,7 +1192,7 @@ export function Dashboard({
           </span>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 sm:px-4 sm:pt-5 lg:pb-10 lg:pt-8">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 outline-none sm:px-4 sm:pt-5 lg:pb-10 lg:pt-8">
           {me.isError && !isAuthError(me.error) ? (
             <div className="py-16 text-center">
               <p className="font-display text-lg font-bold text-[var(--text)]">
@@ -1345,7 +1406,7 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
       void queryClient.invalidateQueries({ queryKey: ["dashboard", token] });
     },
     onError: (err: unknown) => {
-      setError(err instanceof Error ? err.message : t("Something went wrong — please try again."));
+      setError(t(err instanceof Error ? err.message : "Something went wrong — please try again."));
     },
   });
   if (claimed) return null;
@@ -2078,9 +2139,12 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
         {item.imageUrl && imgOk ? (
           <img
             src={item.imageUrl}
+            srcSet={responsiveSrcSet(item.imageUrl, [160, 320])}
+            sizes="160px"
             alt={name}
             className="max-h-16 max-w-[75%] object-contain sm:max-h-20"
             loading="lazy"
+            decoding="async"
             onError={() => setImgOk(false)}
           />
         ) : (
@@ -2281,260 +2345,6 @@ function ContentSection({
 // clicks) has accumulated. No History rows (sub-cent rows would
 // confuse users into thinking each click pays $0.01).
 
-// Ad code from Admin -> Click Ads (owner 2026-12-14): either a
-// plain Smartlink URL (button opens it in a new tab) or a
-// pop-under script tag (isolated in the sandboxed frame).
-// Default is the owner's Adsterra Smartlink.
-const CLICK_ADS_DEFAULT_CODE =
-  "https://asiafilm.org/4/34578d425acf1f3da171957bc53362a7";
-let clickAdsCode = CLICK_ADS_DEFAULT_CODE;
-type ClickAdsConfig =
-  | { kind: "link"; url: string }
-  | { kind: "script"; src: string; attrs: Record<string, string> }
-  | null;
-function parseClickAdsCode(code: string): ClickAdsConfig {
-  const trimmed = code.trim();
-  if (/^https?:\/\/\S+$/i.test(trimmed)) {
-    try {
-      const url = new URL(trimmed);
-      if (url.protocol === "http:" || url.protocol === "https:")
-        return { kind: "link", url: url.href };
-    } catch { return null; }
-    return null;
-  }
-  const m = trimmed.match(/<script\b([^>]*)>/i);
-  if (!m) return null;
-  const attrs: Record<string, string> = {};
-  for (const a of (m[1] ?? "").matchAll(/([\w-]+)\s*=\s*["']([^"']*)["']/g))
-    if (a[1] && a[2] !== undefined) attrs[a[1].toLowerCase()] = a[2];
-  if (!attrs.src) return null;
-  try { new URL(attrs.src, location.href); } catch { return null; }
-  return { kind: "script", src: attrs.src, attrs };
-}
-let clickAdsConfig: ClickAdsConfig = parseClickAdsCode(clickAdsCode);
-const CLICK_ADS_SCRIPT_ID = "tapone-click-ads-popunder";
-const CLICK_ADS_BUTTON_ATTR = "data-tapone-click-ads-button";
-
-// Script isolation (fix #13): the pop-under script never runs in
-// this page. It runs in a sandboxed frame (server /click-ads-frame,
-// sandbox WITHOUT allow-same-origin = opaque origin), so it cannot
-// read the user/admin tokens in localStorage or the session cookie
-// mirror, nor touch this DOM. The frame is transparent and sized
-// exactly over the Click Ad button while the section is clickable,
-// so the tap lands inside the frame and the script's own handlers /
-// overlay anchor receive the real trusted tap; the frame wrapper
-// reports tap/pop/ready back via postMessage. Smartlink mode loads
-// no frame and is unchanged.
-let clickAdsFrameEl: HTMLIFrameElement | null = null;
-let clickAdsFrameHoldUntilMs = 0;
-let clickAdsMessageInstalled = false;
-
-function removeClickAdsScript() {
-  document.getElementById(CLICK_ADS_SCRIPT_ID)?.remove();
-  clickAdsFrameEl = null;
-  clickAdsFrameHoldUntilMs = 0;
-}
-
-function hideClickAdsFrame() {
-  if (!clickAdsFrameEl) return;
-  const el = clickAdsFrameEl.style;
-  el.left = "0px";
-  el.top = "0px";
-  el.width = "1px";
-  el.height = "1px";
-  el.opacity = "0";
-  el.pointerEvents = "none";
-}
-
-// Module-level pop-under controller (reliability fix 2026-12-12).
-// The script is armed once when the signed-in dashboard mounts
-// (preloaded long before the user reaches Click Ads), the guard
-// stays installed for the whole signed-in session, and the Click
-// Ads section only registers/unregisters its tap handler.
-// After every finished click the script is re-injected fresh so
-// the next tap always has a newly loaded script ready (a script
-// that spent itself on the previous pop, or failed to load, used
-// to leave later taps dead). A failed load retries on its own.
-let clickAdsScriptStatus: "idle" | "loading" | "ready" | "failed" = "idle";
-// True once a Click Ad tap has been let through to the current
-// script load — that load may have spent itself on the pop.
-let clickAdsScriptSpent = false;
-let clickAdsRetryTimer: number | null = null;
-
-
-let clickAdsPopSignalAtMs = 0;
-// The frame wrapper reports the pop (window.open result, overlay
-// anchor click, or Monetag's transient iframe) via postMessage.
-function noteClickAdsPopSignal() {
-  clickAdsPopSignalAtMs = Date.now();
-}
-
-// Set by the Click Ads section while open: a tap reported by the
-// isolated frame starts the same countdown/mint flow.
-let clickAdsOverlayTapHandler: (() => boolean) | null = null;
-
-function hideClickAdsOverlay() {
-  hideClickAdsFrame();
-}
-
-// Position the isolated ad frame exactly over the Click Ad button,
-// or hide it. `wantVisible` is the section's clickable-state
-// decision; a short hold after the tap keeps the frame in place
-// until the full tap sequence (pointerdown -> click) has landed
-// inside it, so the script/anchor can open the ad. In every other
-// state the frame is 1x1 with pointer-events none and can neither
-// intercept taps nor fire.
-function syncClickAdsOverlay(wantVisible: boolean) {
-  const frame = clickAdsFrameEl;
-  if (!frame || clickAdsConfig?.kind !== "script") return;
-  const held = Date.now() < clickAdsFrameHoldUntilMs;
-  const button = document.querySelector<HTMLElement>(
-    `[${CLICK_ADS_BUTTON_ATTR}]`,
-  );
-  if ((!wantVisible && !held) || !button) {
-    hideClickAdsFrame();
-    return;
-  }
-  const rect = button.getBoundingClientRect();
-  if (rect.width === 0 || rect.height === 0) {
-    hideClickAdsFrame();
-    return;
-  }
-  const el = frame.style;
-  el.position = "fixed";
-  el.left = `${rect.left}px`;
-  el.top = `${rect.top}px`;
-  el.width = `${rect.width}px`;
-  el.height = `${rect.height}px`;
-  el.margin = "0";
-  el.padding = "0";
-  el.display = "block";
-  el.visibility = "visible";
-  el.opacity = "0";
-  el.overflow = "hidden";
-  el.border = "0";
-  el.borderRadius = "9999px";
-  el.pointerEvents = "auto";
-  el.cursor = "pointer";
-  el.background = "transparent";
-  el.zIndex = "2147483647";
-}
-
-
-function installClickAdsGate() {
-  // The script is isolated in the sandboxed frame (fix #13), so
-  // there is no same-origin handler gating to do in this page any
-  // more. All that crosses the boundary is the frame wrapper's
-  // postMessage reports, accepted only from our own frame window.
-  if (clickAdsMessageInstalled) return;
-  clickAdsMessageInstalled = true;
-  window.addEventListener("message", (event: MessageEvent) => {
-    if (!clickAdsFrameEl || event.source !== clickAdsFrameEl.contentWindow)
-      return;
-    const data = event.data as
-      | { taponeClickAds?: unknown; eventType?: unknown }
-      | null;
-    if (!data || typeof data !== "object") return;
-    if (data.taponeClickAds === "tap") {
-      // Keep the frame over the button until the tap sequence
-      // finishes inside it, then start the same countdown/mint
-      // flow the button tap used to start.
-      clickAdsFrameHoldUntilMs = Date.now() + 1200;
-      clickAdsOverlayTapHandler?.();
-    } else if (data.taponeClickAds === "pop") {
-      noteClickAdsPopSignal();
-    } else if (data.taponeClickAds === "ready") {
-      clickAdsScriptStatus = "ready";
-    } else if (data.taponeClickAds === "failed") {
-      clickAdsScriptStatus = "failed";
-      if (clickAdsRetryTimer !== null)
-        window.clearTimeout(clickAdsRetryTimer);
-      clickAdsRetryTimer = window.setTimeout(() => {
-        clickAdsRetryTimer = null;
-        if (clickAdsFrameEl && clickAdsConfig?.kind === "script")
-          injectClickAdsScript();
-      }, 4000);
-    }
-  });
-}
-
-function injectClickAdsScript() {
-  installClickAdsGate();
-  removeClickAdsScript();
-  if (clickAdsConfig?.kind !== "script") {
-    clickAdsScriptStatus = "idle";
-    return;
-  }
-  clickAdsScriptStatus = "loading";
-  clickAdsScriptSpent = false;
-  const frame = document.createElement("iframe");
-  frame.id = CLICK_ADS_SCRIPT_ID;
-  frame.title = "";
-  frame.setAttribute("aria-hidden", "true");
-  frame.tabIndex = -1;
-  // No allow-same-origin: opaque origin, so the ad script cannot
-  // read this page's localStorage/cookies/DOM (fix #13). Popups
-  // are allowed so its tap can open the advertiser tab, escaping
-  // the sandbox like a normal link target=_blank.
-  frame.setAttribute(
-    "sandbox",
-    "allow-scripts allow-popups allow-popups-to-escape-sandbox",
-  );
-  frame.setAttribute("referrerpolicy", "origin");
-  // Fresh load every arm/re-arm so a spent script is replaced;
-  // the server reads the current Admin code for the frame.
-  frame.src = `/click-ads-frame?r=${Date.now()}`;
-  frame.style.cssText =
-    "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;" +
-    "border:0;pointer-events:none;background:transparent;z-index:2147483647";
-  document.body.appendChild(frame);
-  clickAdsFrameEl = frame;
-}
-
-export function ensureClickAdsArmed(code?: string) {
-  installClickAdsGate();
-  if (code !== undefined && code !== clickAdsCode) {
-    clickAdsCode = code;
-    clickAdsConfig = parseClickAdsCode(code);
-    removeClickAdsScript();
-    clickAdsScriptStatus = "idle";
-    if (clickAdsConfig?.kind !== "script") {
-      // Smartlink / empty code: no frame, nothing in the way of
-      // ordinary click/scroll anywhere.
-      return;
-    }
-    injectClickAdsScript();
-    return;
-  }
-  if (clickAdsConfig?.kind !== "script") {
-    return;
-  }
-  if (
-    clickAdsScriptStatus === "idle" ||
-    clickAdsScriptStatus === "failed" ||
-    !document.getElementById(CLICK_ADS_SCRIPT_ID)
-  )
-    injectClickAdsScript();
-}
-
-// Fresh script for the next tap, injected right after a click
-// finishes so it has the whole idle time to load.
-function rearmClickAdsScript() {
-  if (clickAdsConfig?.kind === "script") injectClickAdsScript();
-}
-
-function disarmClickAds() {
-  // Removing the frame removes the script with it — nothing of
-  // the ad network stays alive in this page.
-  clickAdsOverlayTapHandler = null;
-  if (clickAdsRetryTimer !== null) {
-    window.clearTimeout(clickAdsRetryTimer);
-    clickAdsRetryTimer = null;
-  }
-  removeClickAdsScript();
-  clickAdsScriptStatus = "idle";
-}
-
 type ClickAdsPhase = "entry" | "waiting" | "won" | "early" | "empty";
 
 function ClickAdsSection({ token }: { token: string }) {
@@ -2652,7 +2462,7 @@ function ClickAdsSection({ token }: { token: string }) {
     // readiness on a slow connection), and a still-loading one
     // must not be restarted (re-injecting the same URL mid-load
     // can coalesce with the in-flight request).
-    if (clickAdsScriptSpent && clickAdsScriptStatus === "ready")
+    if (isClickAdsScriptSpent() && getClickAdsScriptStatus() === "ready")
       rearmClickAdsScript();
     // The isolated frame clipped over the button is the ad
     // opener; its reported taps start the same flow. Re-sync its
@@ -2660,7 +2470,7 @@ function ClickAdsSection({ token }: { token: string }) {
     // scroll/resize/layout shifts can never leave it covering
     // anything but the button, and hide it in every non-clickable
     // state (counting past the tap hold, limit, rewards off).
-    clickAdsOverlayTapHandler = () => startClickRef.current("click");
+    setClickAdsOverlayTapHandler(() => startClickRef.current("click"));
     let raf = 0;
     const syncLoop = () => {
       const p = phaseRef.current;
@@ -2674,7 +2484,7 @@ function ClickAdsSection({ token }: { token: string }) {
     raf = requestAnimationFrame(syncLoop);
     return () => {
       cancelAnimationFrame(raf);
-      clickAdsOverlayTapHandler = null;
+      setClickAdsOverlayTapHandler(null);
       hideClickAdsOverlay();
     };
   }, [status.data?.adCode]);
@@ -2708,7 +2518,7 @@ function ClickAdsSection({ token }: { token: string }) {
       // re-armed script still loading, spent, or refused. Show
       // the redo state, credit nothing, and let the finally
       // re-arm a fresh script so the next tap opens the ad.
-      if (clickAdsPopSignalAtMs < active.startedAtMs - 250) {
+      if (getClickAdsPopSignalAtMs() < active.startedAtMs - 250) {
         activeClickRef.current = null;
         setWaitEndsAtMs(null);
         setPhase("early");
@@ -2738,8 +2548,8 @@ function ClickAdsSection({ token }: { token: string }) {
         if (active.mintError) {
           setError(
             active.mintError instanceof Error
-              ? active.mintError.message
-              : "Something went wrong.",
+              ? t(active.mintError.message)
+              : t("Something went wrong."),
           );
           setPhase("entry");
         } else {
@@ -2787,7 +2597,7 @@ function ClickAdsSection({ token }: { token: string }) {
       if (activeClickRef.current === active) {
         activeClickRef.current = null;
         setWaitEndsAtMs(null);
-        setError(e instanceof Error ? e.message : "Something went wrong.");
+        setError(t(e instanceof Error ? e.message : "Something went wrong."));
         setPhase("entry");
         refresh();
       }
@@ -2922,11 +2732,12 @@ function ClickAdsSection({ token }: { token: string }) {
     // gesture); the countdown below starts in the same handler,
     // so seconds run alongside the ad with no delay. Script mode
     // keeps starting on pointerdown so its tap sequence is ready.
-    if (clickAdsConfig?.kind === "link" && eventType === "pointerdown")
+    if (getClickAdsConfig()?.kind === "link" && eventType === "pointerdown")
       return false;
     const startedAtMs = Date.now();
-    if (clickAdsConfig?.kind === "link") {
-      const opened = window.open(clickAdsConfig.url, "_blank");
+    const clickAdsCfg = getClickAdsConfig();
+    if (clickAdsCfg?.kind === "link") {
+      const opened = window.open(clickAdsCfg.url, "_blank");
       if (opened) {
         try { opened.opener = null; } catch { /* cross-origin */ }
         noteClickAdsPopSignal();
@@ -2947,7 +2758,7 @@ function ClickAdsSection({ token }: { token: string }) {
       mintError: null,
     };
     activeClickRef.current = active;
-    clickAdsScriptSpent = true;
+    markClickAdsScriptSpent();
     passedButtonEventsRef.current = new Set();
     amountRef.current = perClickMillicents;
     setWaitEndsAtMs(startedAtMs + 10000);
@@ -2976,7 +2787,7 @@ function ClickAdsSection({ token }: { token: string }) {
     noPopTimerRef.current = window.setTimeout(() => {
       if (
         activeClickRef.current === active &&
-        clickAdsPopSignalAtMs < active.startedAtMs - 250
+        getClickAdsPopSignalAtMs() < active.startedAtMs - 250
       )
         void finishRef.current();
     }, 2500);
@@ -3026,7 +2837,7 @@ function ClickAdsSection({ token }: { token: string }) {
       {clicksLeftToday !== undefined && (
         <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
           {clicksLeftToday > 0
-            ? tf("{0} clicks left today", clicksLeftToday)
+            ? tf(clicksLeftToday === 1 ? "{0} click left today" : "{0} clicks left today", clicksLeftToday)
             : resetAtMs !== null
               ? `⏳ ${t("Come back in")} ${formatCountdown(limitMsLeft)}`
               : t("No clicks left today")}
@@ -3162,7 +2973,7 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
         <>
           <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
             <p className="font-display text-lg font-bold sm:text-xl">
-              {tf("{0} Available Surveys", surveys.length)}
+              {tf(surveys.length === 1 ? "{0} Available Survey" : "{0} Available Surveys", surveys.length)}
             </p>
             <p className="text-sm font-normal text-[var(--dim)]">
               {t("Total Potential Earnings")}{" "}
@@ -3200,7 +3011,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
       href={survey.url}
       target="_blank"
       rel="noreferrer"
-      aria-label={tf("Survey from {0} paying {1}", survey.provider, fmt(survey.payoutCents)) + (survey.minutes != null ? tf(", about {0} minutes", survey.minutes) : "")}
+      aria-label={tf("Survey from {0} paying {1}", survey.provider, fmt(survey.payoutCents)) + (survey.minutes != null ? tf(survey.minutes === 1 ? ", about {0} minute" : ", about {0} minutes", survey.minutes) : "")}
       className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
     >
       <span className="flex items-start justify-between gap-2">
@@ -3353,7 +3164,7 @@ function fmtCardPrice(cents: number): string {
   const { currency, rate } = getDisplayMoney();
   const value = (cents / 100) * rate;
   try {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(getDisplayLocale(), {
       style: "currency",
       currency,
       minimumFractionDigits: 0,
@@ -3453,6 +3264,8 @@ function GameCard({
         {item.imageUrl && imgOk ? (
           <img
             src={cleanedGameImageUrl(item.imageUrl, item.title)}
+            srcSet={responsiveSrcSet(cleanedGameImageUrl(item.imageUrl, item.title) ?? "", [144, 288, 432])}
+            sizes="(max-width: 639px) 144px, 176px"
             alt={item.title}
             // Fix round 2 (2026-11-29, owner order — final): the
             // whole picture sits INSIDE its box — object-contain
@@ -3472,6 +3285,7 @@ function GameCard({
             // every game spilling outside. The backdrop is gone.
             className="h-full w-full object-contain p-2.5 rounded-[20px] sm:p-3 sm:rounded-[22px]"
             loading="lazy"
+            decoding="async"
             onError={() => setImgOk(false)}
           />
         ) : (
@@ -3526,6 +3340,8 @@ function FeedGameCard({
         {art && imgOk ? (
           <img
             src={art}
+            srcSet={responsiveSrcSet(art, [144, 288, 432])}
+            sizes="(max-width: 639px) 144px, 176px"
             alt={title}
             // Fix round 2 (2026-11-29): same as GameCard — the
             // whole picture sits INSIDE its box, object-contain
@@ -3537,6 +3353,7 @@ function FeedGameCard({
             // cropped.
             className="h-full w-full object-contain p-2.5 rounded-[20px] sm:p-3 sm:rounded-[22px]"
             loading="lazy"
+            decoding="async"
             onError={() => setImgOk(false)}
           />
         ) : (
@@ -3597,6 +3414,7 @@ function GamePopup({
               src={cleanedGameImageUrl(item.imageUrl, item.title)}
               alt={item.title}
               className="h-24 w-24 flex-none rounded-xl object-cover"
+              sizes="96px"
             />
           )}
           <div className="min-w-0 flex-1">
@@ -3774,6 +3592,7 @@ function FeedGamePopup({
               src={art}
               alt={title}
               className="h-24 w-24 flex-none rounded-xl object-cover"
+              sizes="96px"
             />
           )}
           <div className="min-w-0 flex-1">
@@ -4406,10 +4225,20 @@ function HistoryTab({ token }: { token: string }) {
   const PAGE_SIZE = 100;
   const history = useInfiniteQuery({
     queryKey: ["history", token],
-    queryFn: ({ pageParam }) => api.getHistory({ token, limit: PAGE_SIZE, offset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.entries.length < PAGE_SIZE ? undefined : allPages.length * PAGE_SIZE,
+    // Retest #62: keyset cursor paging (last entry seen), not OFFSET.
+    queryFn: ({ pageParam }) =>
+      api.getHistory({
+        token,
+        limit: PAGE_SIZE,
+        ...(pageParam
+          ? { cursorCreatedAt: pageParam.createdAt, cursorId: pageParam.id }
+          : {}),
+      }),
+    initialPageParam: null as { createdAt: string; id: number } | null,
+    getNextPageParam: (lastPage) =>
+      lastPage.entries.length < PAGE_SIZE
+        ? undefined
+        : lastPage.entries[lastPage.entries.length - 1],
   });
   const entries = useMemo(
     () => (history.data?.pages ?? []).flatMap((p) => p.entries),
@@ -4437,7 +4266,7 @@ function HistoryTab({ token }: { token: string }) {
             ? "Today"
             : key === yesterday
               ? "Yesterday"
-              : new Date(e.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+              : new Date(e.createdAt).toLocaleDateString(getDisplayLocale(), { month: "short", day: "numeric" });
         g = { key, label, entries: [] };
         byDay.set(key, g);
       }
@@ -4740,6 +4569,29 @@ function ContestBoardRow({
   );
 }
 
+// Retest #19: the 1-second tick lives in this tiny component, so
+// only the countdown text re-renders each second — not the whole
+// contest tab with its standings list. Tick pauses while the tab
+// is hidden; on return it shows the correct time immediately.
+function ContestCountdown({ endsAt, weekly }: { endsAt: string; weekly?: boolean }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) setNowMs(Date.now());
+    }, 1000);
+    const onVis = () => { if (!document.hidden) setNowMs(Date.now()); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+  const leftMs = Math.max(0, new Date(endsAt).getTime() - nowMs);
+  const dd = Math.floor(leftMs / 86400000);
+  const hh = Math.floor((leftMs % 86400000) / 3600000);
+  const mm = Math.floor((leftMs % 3600000) / 60000);
+  const ss = Math.floor((leftMs % 60000) / 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return <>{weekly ? `${dd}d ${pad(hh)}:${pad(mm)}:${pad(ss)}` : `${pad(hh)}:${pad(mm)}:${pad(ss)}`}</>;
+}
+
 function DailyContestTab({ token, user }: { token: string; user: User }) {
   const t = useT();
   const tf = useTf();
@@ -4748,25 +4600,15 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
     queryFn: () => api.getDailyContest({ token }),
     // Standings move as users earn, so refresh every minute.
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
   const d = contest.data;
-  const endsMs = d ? new Date(d.endsAt).getTime() : 0;
-  const leftMs = Math.max(0, endsMs - nowMs);
-  const hh = Math.floor(leftMs / 3600000);
-  const mm = Math.floor((leftMs % 3600000) / 60000);
-  const ss = Math.floor((leftMs % 60000) / 1000);
-  const countdown = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   return (
     <div>
       {contest.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
+        <ErrorRetry message="Could not load the contest." onRetry={() => void contest.refetch()} fetching={contest.isFetching} />
       ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Daily Contest" />
       ) : (
@@ -4774,7 +4616,7 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
           <ContestBanner totalCents={d.totalCents} period="DAILY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
-            {countdown}
+            <ContestCountdown endsAt={d.endsAt} />
           </p>
 
           {d.standings.length > 0 ? (
@@ -4848,26 +4690,15 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
     queryFn: () => api.getAffiliateContest({ token }),
     // Standings move as invitees take their first withdrawal, so refresh every minute.
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
   const d = contest.data;
-  const endsMs = d ? new Date(d.endsAt).getTime() : 0;
-  const leftMs = Math.max(0, endsMs - nowMs);
-  const dd = Math.floor(leftMs / 86400000);
-  const hh = Math.floor((leftMs % 86400000) / 3600000);
-  const mm = Math.floor((leftMs % 3600000) / 60000);
-  const ss = Math.floor((leftMs % 60000) / 1000);
-  const countdown = `${dd}d ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   return (
     <div>
       {contest.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : contest.isError || !d ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">{t("Could not load the contest — pull to retry.")}</p>
+        <ErrorRetry message="Could not load the contest." onRetry={() => void contest.refetch()} fetching={contest.isFetching} />
       ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
         <ContestLockedCard earnedCents={d.myLifetimeEarnedCents} unlockCents={d.unlockCents} contestName="Affiliate Contest" />
       ) : (
@@ -4875,7 +4706,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
           <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
           <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
-            {countdown}
+            <ContestCountdown endsAt={d.endsAt} weekly />
           </p>
 
           {d.standings.length > 0 ? (
@@ -5167,7 +4998,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
       <h1 className="font-display text-[30px] font-bold">{t("Level & Privileges")}</h1>
       {d && d.titles.length > 0 && (
         <p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
-          {tf("Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
+          {tf(d.titles.length === 1 ? "Together the {0} title pays {1}." : "Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
         </p>
       )}
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
@@ -5207,10 +5038,10 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <span className="font-display text-lg font-semibold">Lv.{d.level}</span>
                 )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
-                  {tf("Unlocks at Level {0}", shown.level.toLocaleString())}
+                  {tf("Unlocks at Level {0}", fmtNumber(shown.level))}
                 </span>
               </p>
-              <div className="mt-3 flex items-center justify-center gap-2">
+              <div className="mt-3 flex items-center justify-center gap-3">
                 {titles.map((t, i) => (
                   <button
                     key={t.name}
@@ -5242,7 +5073,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                   <p className="mt-2 flex items-center justify-between gap-3 text-sm font-normal text-[var(--dim)]">
                     <span>
                       {shown.reached
-                        ? tf("Level {0} reached", shown.level.toLocaleString())
+                        ? tf("Level {0} reached", fmtNumber(shown.level))
                         : `Lv.${d.level}`}
                     </span>
                     <span>{shownPct}%</span>
@@ -5309,7 +5140,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             {(() => {
               const first = d?.titles.find((t) => t.rewardCents > 0);
               return first
-                ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), first.name, first.level.toLocaleString())
+                ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), first.name, fmtNumber(first.level))
                 : t("No Level Rewards yet — rewards are credited the moment you reach a title.");
             })()}
           </p>
@@ -5324,12 +5155,30 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
 function AffiliateTab({ token }: { token: string }) {
   const t = useT();
   const tf = useTf();
-  const aff = useQuery({
+  // Retest #61: referrals one server page (50) at a time; every
+  // referral stays reachable via Show more, totals stay exact.
+  const affQuery = useInfiniteQuery({
     queryKey: ["affiliate", token],
-    queryFn: () => api.getAffiliate({ token }),
+    queryFn: ({ pageParam }) =>
+      api.getAffiliate({ token, limit: 50, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.referrals.length < 50 ? undefined : allPages.length * 50,
   });
+  const affFirst = affQuery.data?.pages[0];
+  const aff = {
+    ...affQuery,
+    data: affFirst
+      ? {
+          ...affFirst,
+          referrals: (affQuery.data?.pages ?? []).flatMap((p) => p.referrals),
+        }
+      : undefined,
+  };
   const { copyState, copy } = useCopyFeedback();
-  const link = aff.data ? `https://www.tapone.store/?r=${aff.data.referralCode}` : "";
+  // Retest #70: referral link follows the address the user is
+  // actually on — no hard-coded domain to go stale.
+  const link = aff.data ? `${window.location.origin}/?r=${aff.data.referralCode}` : "";
   // Demo 5 Big Cards (owner pick 2026-12-08, Invite Friends only): soft peach
   // white page background, 30px plain heading (no underline bar),
   // orange stat numbers (same --brand as the sibling Demo 5 patches).
@@ -5387,7 +5236,7 @@ function AffiliateTab({ token }: { token: string }) {
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.users("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">{aff.data?.referrals.length ?? "–"}</p>
+          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">{aff.data?.totalReferrals ?? "–"}</p>
           <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Total referrals")}</p>
         </div>
         <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
@@ -5444,6 +5293,16 @@ function AffiliateTab({ token }: { token: string }) {
                 </li>
               ))}
             </ul>
+            {aff.hasNextPage ? (
+              <button
+                type="button"
+                disabled={aff.isFetchingNextPage}
+                onClick={() => void aff.fetchNextPage()}
+                className="mt-3 w-full rounded-full bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)] disabled:opacity-60"
+              >
+                {tf("Show more ({0} more)", (aff.data?.totalReferrals ?? 0) - aff.data.referrals.length)}
+              </button>
+            ) : null}
           </>
         ) : (
           <p className="mt-3 text-sm text-[var(--dim)]">
@@ -6162,7 +6021,7 @@ const REDEEM_BLURBS: Record<string, string> = {
 // tapone.store", 0 reviews yet. Clean link on purpose: the link the
 // owner sent carried long _gl/_ga tracking parameters, which are
 // stripped here. The Trustpilot task below opens this page.
-const TRUSTPILOT_REVIEW_URL = "https://www.trustpilot.com/review/tapone.store";
+const TRUSTPILOT_REVIEW_URL = `https://www.trustpilot.com/review/${window.location.hostname.replace(/^www\./, "")}`;
 
 // A link's logo image, with a first-letter fallback when the image
 // link is empty or fails to load — a card never shows a broken image.
@@ -6178,8 +6037,12 @@ function SocialLogo({ imageUrl, label }: { imageUrl: string; label: string }) {
   return (
     <img
       src={imageUrl}
+      srcSet={responsiveSrcSet(imageUrl, [44, 88])}
+      sizes="44px"
       alt=""
       className="h-11 w-11 shrink-0 rounded-full bg-white object-contain p-1.5 ring-1 ring-[var(--border)]"
+      loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
     />
   );
@@ -7146,10 +7009,24 @@ function LiveChatPanel({ token }: { token: string }) {
     (chat.data?.blocked ?? []).map((b) => [b.userId, b.expiresAt]),
   );
 
+  // Retest #9: only follow new messages when the reader is already
+  // near the bottom (or just opened the chat / sent the message
+  // themselves) — never yank someone reading older messages down.
+  const nearBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, open]);
+    if (!el || !open) return;
+    const last = messages[messages.length - 1];
+    const mine = last !== undefined && last.userId === chat.data?.myUserId;
+    const firstLoad = prevMsgCountRef.current === 0 && messages.length > 0;
+    const grew = messages.length > prevMsgCountRef.current;
+    if (firstLoad || (grew && (nearBottomRef.current || mine))) {
+      el.scrollTop = el.scrollHeight;
+      nearBottomRef.current = true;
+    }
+    prevMsgCountRef.current = messages.length;
+  }, [messages, open, chat.data?.myUserId]);
 
   const send = useMutation({
     mutationFn: async () => api.sendChatMessage({ token, body: draft.trim() }),
@@ -7247,6 +7124,15 @@ function LiveChatPanel({ token }: { token: string }) {
             <>
               <div
                 ref={listRef}
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions"
+                aria-label={t("Live Chat")}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  nearBottomRef.current =
+                    el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                }}
                 className="max-h-96 space-y-3 overflow-y-auto rounded-xl border border-[#f6e7d6] bg-[#fffaf4] p-2.5"
               >
                 {messages.length === 0 ? (
