@@ -55,3 +55,227 @@ export function clickAdAwaySatisfied(
     awayStartedMs !== null && nowMs - awayStartedMs >= CLICK_ADS_MIN_AWAY_MS
   );
 }
+
+/**
+ * Proportional ancillary clawback (#20, owner order 2026-12-18):
+ * a chargeback takes back the reversed credit itself in full, but
+ * anything that credit additionally generated (contest prize,
+ * check-in bonus, level reward) is clawed only in the same
+ * proportion the reversed amount bore to the earnings base that
+ * generated it. A $0.10 reversal against a $50 earning day claws
+ * 0.2% of a $10 prize (2 cents), never the whole $10. No base
+ * (the reversed credit did not generate the item) = no claw.
+ */
+export function proportionalClawCents(
+  itemCents: number,
+  reversedCents: number,
+  baseCents: number,
+): number {
+  if (itemCents <= 0 || reversedCents <= 0 || baseCents <= 0) return 0;
+  const share = Math.min(reversedCents, baseCents) / baseCents;
+  return Math.min(itemCents, Math.round(itemCents * share));
+}
+
+/**
+ * PubScale signature binding (#23, owner order 2026-12-18): credit
+ * and chargeback signatures are DIFFERENT. PubScale signs
+ * MD5("<secret>.<user_id>.<int(value)>.<token>"); the amount sign
+ * is part of the signed string. A credit must carry the signature
+ * over the POSITIVE integer Coin value; a chargeback must carry
+ * the signature over the NEGATIVE integer value (the reversal
+ * status bound into the signature through the sign). A leaked
+ * credit link replayed at the chargeback endpoint therefore fails
+ * signature verification and deducts nothing, and a chargeback
+ * signature replayed at the credit endpoint credits nothing.
+ */
+export function pubscaleSignedValue(
+  kind: "credit" | "chargeback",
+  valueNumber: number,
+): number {
+  const abs = Math.abs(Math.trunc(valueNumber));
+  return kind === "credit" ? abs : -abs;
+}
+export function pubscaleSignatureInput(
+  secret: string,
+  userId: string,
+  kind: "credit" | "chargeback",
+  valueNumber: number,
+  token: string,
+): string {
+  return `${secret}.${userId}.${pubscaleSignedValue(kind, valueNumber)}.${token}`;
+}
+
+/**
+ * GemiAd trust (#24, owner order 2026-12-18): IP alone never
+ * trusts a postback, and a private/unknown source (direct visitor
+ * behind a proxy, no forwarded IP) is NOT trusted either. Only
+ * GemiAd's documented server IP may auto-credit/auto-reverse, and
+ * only together with a valid secret signature (enforced in the
+ * handler; no secret or bad signature = held for Admin review,
+ * never a direct credit). Amount/status are not covered by
+ * GemiAd's hash, so the handler additionally caps payout at
+ * GemiAd's listed amount and accepts only exact documented
+ * statuses.
+ */
+export const GEMIAD_SERVER_IP = "64.226.92.208";
+export function gemiadSourceTrusted(ip: string | null | undefined): boolean {
+  return typeof ip === "string" && ip.trim() === GEMIAD_SERVER_IP;
+}
+
+/** Private blob owner access (#29): valid non-idle session, not blocked, own photo only. */
+export function privateBlobOwnerAllowed(args: {
+  ownerId: number | null;
+  sessionUserId: number;
+  blocked: boolean;
+  emailVerified: boolean;
+  lastSeenMs: number;
+  nowMs: number;
+}): boolean {
+  return (
+    args.ownerId !== null &&
+    args.ownerId === args.sessionUserId &&
+    args.sessionUserId > 0 &&
+    !args.blocked &&
+    args.emailVerified &&
+    !sessionIdleExpired(args.lastSeenMs, args.nowMs)
+  );
+}
+
+/** Admin money-back reasons (#32): short choices, History shows label translated. */
+export const MONEY_BACK_REASONS = [
+  "illegal_activity",
+  "multiple_accounts",
+  "partner_refund",
+  "wrong_credit",
+  "duplicate_credit",
+  "fake_activity",
+  "policy_violation",
+  "other_reason",
+] as const;
+export type MoneyBackReason = (typeof MONEY_BACK_REASONS)[number];
+export const MONEY_BACK_REASON_LABELS: Record<MoneyBackReason, string> = {
+  illegal_activity: "Illegal activity",
+  multiple_accounts: "Multiple accounts",
+  partner_refund: "Partner refund",
+  wrong_credit: "Wrong credit",
+  duplicate_credit: "Duplicate credit",
+  fake_activity: "Fake activity",
+  policy_violation: "Policy violation",
+  other_reason: "Other reason",
+};
+export function moneyBackReasonFromNote(note: string): MoneyBackReason | null {
+  const m = /reason:([a-z_]+)/.exec(note);
+  return m && (MONEY_BACK_REASONS as readonly string[]).includes(m[1]!)
+    ? (m[1] as MoneyBackReason)
+    : null;
+}
+
+// #33/#34 shared cache + single-flight: concurrent callers share ONE
+// in-flight load; fresh cached value serves without touching DB/provider.
+export function createTtlSingleFlightCache() {
+  const entries = new Map<string, { at: number; value: unknown; promise: Promise<unknown> | null }>();
+  return {
+    async get<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+      const hit = entries.get(key);
+      if (hit && hit.value !== undefined && Date.now() - hit.at < ttlMs)
+        return hit.value as T;
+      if (hit?.promise) return hit.promise as Promise<T>;
+      const promise = (async () => {
+        const value = await loader();
+        entries.set(key, { at: Date.now(), value, promise: null });
+        return value;
+      })();
+      entries.set(key, { at: hit?.at ?? 0, value: hit?.value, promise });
+      try { return await promise; }
+      catch (e) { entries.delete(key); throw e; }
+    },
+    clear() { entries.clear(); },
+  };
+}
+export function createSingleFlight() {
+  const inflight = new Map<string, Promise<unknown>>();
+  return async function singleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const existing = inflight.get(key);
+    if (existing) return existing as Promise<T>;
+    const promise = fn();
+    inflight.set(key, promise);
+    try { return await promise; } finally { inflight.delete(key); }
+  };
+}
+
+// #60 email free quota (100/day): priority + dedupe + queue decision.
+export const EMAIL_DAILY_QUOTA_DEFAULT = 100;
+export const EMAIL_QUOTA_RESERVE = 20;
+export function emailPriority(kind: string): number {
+  const k = (kind || "other").toLowerCase();
+  if (k.startsWith("code") || k.startsWith("withdrawal") || k === "admin_alert" || k.includes("security")) return 0;
+  if (k.includes("help") || k.includes("face") || k.includes("reply")) return 1;
+  return 2;
+}
+export function emailQueueDecision(args: {
+  kind: string; sentToday: number; quota?: number;
+}): "send" | "queue" {
+  const quota = args.quota ?? EMAIL_DAILY_QUOTA_DEFAULT;
+  const priority = emailPriority(args.kind);
+  if (args.sentToday >= quota) return "queue";
+  if (priority >= 2 && args.sentToday >= quota - EMAIL_QUOTA_RESERVE) return "queue";
+  if (priority === 1 && args.sentToday >= quota - 5) return "queue";
+  return "send";
+}
+export function emailQuotaWarning(sentToday: number, quota = EMAIL_DAILY_QUOTA_DEFAULT): "ok" | "near" | "full" {
+  if (sentToday >= quota) return "full";
+  if (sentToday >= quota - EMAIL_QUOTA_RESERVE) return "near";
+  return "ok";
+}
+
+// #62 face hash bands: 13 bands, distance <=12 => kam az kam ek band exact.
+export const FACE_HASH_BAND_SIZES=[2,2,2,1,1,1,1,1,1,1,1,1,1];
+export function faceHashBands(phash:string|null|undefined):string[]{
+  if(!phash||!/^[0-9a-f]{16}$/.test(phash)) return Array(13).fill("");
+  const out:string[]=[]; let i=0;
+  for(const s of FACE_HASH_BAND_SIZES){out.push(phash.slice(i,i+s));i+=s;}
+  return out;
+}
+// #63 busy retry
+export function isDbBusyError(e:unknown):boolean{
+  const m=e instanceof Error?e.message:String(e);
+  const c=(e as {code?:unknown})?.code;
+  return /database is locked|database table is locked|SQLITE_BUSY/i.test(m)||c==="SQLITE_BUSY";
+}
+export async function withBusyRetry<T>(run:()=>Promise<T>,attempts=4,delayMs=120):Promise<T>{
+  let last:unknown;
+  for(let i=0;i<attempts;i++){
+    try{return await run();}catch(e){last=e;if(!isDbBusyError(e)||i===attempts-1)throw e;
+      await new Promise(r=>setTimeout(r,delayMs*(i+1)*(i+1)));}
+  }
+  throw last;
+}
+// #65 bulk approve eligibility
+export const BULK_APPROVE_MAX_CENTS=1000;
+export function bulkApproveEligible(w:{status:string;amountCents:number},u:{faceVerified:number;faceVerificationStatus:string}|null|undefined):boolean{
+  return w.status==="pending"&&w.amountCents<=BULK_APPROVE_MAX_CENTS&&!!u&&(u.faceVerified===1||u.faceVerificationStatus!=="required");
+}
+
+// #72 ek company par nahi: email doosra rasta + partner band = section chhupay
+export function emailProviderChoice(setting:string|undefined,fallbackConfigured:boolean):"resend"|"fallback"{
+  return setting==="fallback"&&fallbackConfigured?"fallback":"resend";
+}
+export function partnerSectionVisible(provider:string,title:string,inactiveKeys:Set<string>):boolean{
+  const norm=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]/g,"");
+  return !inactiveKeys.has(norm(provider))&&!inactiveKeys.has(norm(title));
+}
+export function backupReminderDue(lastDownloadMs:number,nowMs:number):boolean{
+  return nowMs-lastDownloadMs>7*24*60*60*1000;
+}
+
+// #77 currency rate purana warning
+export function keepAliveStale(lastVisitMs: number | null, nowMs: number): boolean {
+  return !lastVisitMs || nowMs - lastVisitMs > 15 * 60 * 1000;
+}
+export function maintenanceBlocksAction(actionName: string): boolean {
+  if (/^(get|admin|detect|search|check|resolve|settleDueContests)/.test(actionName)) return false;
+  return true;
+}
+export function fxRateStale(fetchedAtMs:number,nowMs:number):boolean{
+  return !fetchedAtMs||nowMs-fetchedAtMs>24*60*60*1000;
+}

@@ -43,6 +43,22 @@ import {
 const PREFIX = "enc:v1:";
 
 let cachedKey: Buffer | null | undefined;
+let cachedOldKey: Buffer | null | undefined;
+function parseKeyRaw(raw: string): Buffer | null {
+  if (!raw) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  try { const d = Buffer.from(raw, "base64"); if (d.length === 32) return d; } catch {}
+  if (raw.length >= 32) return createHash("sha256").update(`tapone-secret-encryption-v1:${raw}`).digest();
+  return null;
+}
+/** #71 rotation: purani key TAPONE_SECRET_ENCRYPTION_KEY_OLD mein rakho,
+ * nayi key main mein — purana backup/secret bhi khulta hai. */
+function oldEncryptionKey(): Buffer | null {
+  if (cachedOldKey !== undefined) return cachedOldKey;
+  cachedOldKey = parseKeyRaw(process.env.TAPONE_SECRET_ENCRYPTION_KEY_OLD?.trim() ?? "");
+  return cachedOldKey;
+}
+export function __resetEncryptionKeysForTests(): void { cachedKey = undefined; cachedOldKey = undefined; }
 let warnedInvalid = false;
 
 function encryptionKey(): Buffer | null {
@@ -128,16 +144,18 @@ export function decryptSecretValue(stored: string): string {
   const parts = stored.slice(PREFIX.length).split(":");
   if (parts.length !== 3)
     throw new Error("A stored partner secret is damaged (bad format).");
+  const [iv, tag, ciphertext] = parts.map((p) =>
+    Buffer.from(p, "base64url"),
+  ) as [Buffer, Buffer, Buffer];
+  for (const k of [key, oldEncryptionKey()].filter(Boolean) as Buffer[]) {
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", k, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+    } catch { /* purani key try karo */ }
+  }
   try {
-    const [iv, tag, ciphertext] = parts.map((p) =>
-      Buffer.from(p, "base64url"),
-    ) as [Buffer, Buffer, Buffer];
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([
-      decipher.update(ciphertext),
-      decipher.final(),
-    ]).toString("utf8");
+    throw new Error("decrypt failed");
   } catch {
     throw new Error(
       "A stored partner secret cannot be decrypted — TAPONE_SECRET_ENCRYPTION_KEY does not match the key it was encrypted with.",
@@ -262,7 +280,8 @@ export function encryptBackupStream(
 
 /** Decrypt an encrypted backup back to the plain ZIP bytes. */
 export function decryptBackupBytes(bytes: Uint8Array): Uint8Array {
-  const key = encryptionKey();
+  const keys = [encryptionKey(), oldEncryptionKey()].filter(Boolean) as Buffer[];
+  const key = keys[0];
   if (!key)
     throw new Error(
       "This backup is encrypted. Set TAPONE_SECRET_ENCRYPTION_KEY to the same key it was downloaded with, then restore again.",
@@ -287,8 +306,9 @@ export function decryptBackupBytes(bytes: Uint8Array): Uint8Array {
     const isLast = at + 32 + len === bytes.length;
     let plain: Buffer | null = null;
     for (const final of isLast ? [true, false] : [false]) {
+      for (const tryKey of keys) {
       try {
-        const decipher = createDecipheriv("aes-256-gcm", key, iv);
+        const decipher = createDecipheriv("aes-256-gcm", tryKey, iv);
         decipher.setAAD(
           Buffer.from(
             `tapone-backup-v1:${index}:${final ? "final" : "data"}`,
@@ -315,6 +335,8 @@ export function decryptBackupBytes(bytes: Uint8Array): Uint8Array {
         if (err instanceof Error && err.message.includes("damaged"))
           throw err;
         plain = null;
+      }
+      if (plain) break;
       }
     }
     if (!plain)
