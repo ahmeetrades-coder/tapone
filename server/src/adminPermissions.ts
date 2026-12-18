@@ -20,12 +20,18 @@
 
 export const ADMIN_PERMISSIONS = [
   "inbox",
+  "live_chat",
   "users_view",
   "users_manage",
   "withdrawals_view",
   "withdrawals_approve",
-  "content",
-  "reports",
+  "announcements",
+  "notifications",
+  "catalogue",
+  "overview",
+  "contests",
+  "postbacks",
+  "click_ads",
   "face_verify",
 ] as const;
 
@@ -33,13 +39,19 @@ export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
 /** Plain labels for the Admin -> Team tick boxes. */
 export const ADMIN_PERMISSION_LABELS: Record<AdminPermission, string> = {
-  inbox: "Inbox + Live Chat (read, reply, moderate)",
+  inbox: "Inbox (read + reply)",
+  live_chat: "Live Chat (read, reply, moderate)",
   users_view: "Users — view only",
   users_manage: "Users — block / unblock (no balance change)",
   withdrawals_view: "Withdrawals — view only",
   withdrawals_approve: "Withdrawals — approve / reject",
-  content: "Announcements, notifications + offerwalls/games catalogue (no secrets)",
-  reports: "Overview, contests, postbacks + Click Ads reports (view only)",
+  announcements: "Announcements",
+  notifications: "Notifications",
+  catalogue: "Offerwalls / Surveys / Games catalogue (no secrets)",
+  overview: "Overview (view only)",
+  contests: "Contests (view only)",
+  postbacks: "Postbacks (view only)",
+  click_ads: "Click Ads (view only)",
   face_verify: "Face verification (photos + approve / reject)",
 };
 
@@ -50,15 +62,48 @@ export function isAdminPermission(v: unknown): v is AdminPermission {
   );
 }
 
+// Split ticks (owner order 2026-12-18): every section has its own
+// tick. Rows saved before the split hold bundled keys
+// (inbox = Inbox+Live Chat, content, reports); those expand to the
+// equivalent individual keys so nobody loses access silently. Rows
+// saved after the split carry a "__v2" marker so a literal new
+// "inbox" tick is never mistaken for the old bundled one.
+const PERMISSIONS_V2_MARKER = "__v2";
+const LEGACY_PERMISSION_EXPANSION: Record<string, AdminPermission[]> = {
+  inbox: ["inbox", "live_chat"],
+  content: ["announcements", "notifications", "catalogue"],
+  reports: ["overview", "contests", "postbacks", "click_ads"],
+};
+
 /** Stored permissions JSON -> clean list (unknown entries dropped). */
 export function parseAdminPermissions(json: string | null | undefined): AdminPermission[] {
   try {
     const v = JSON.parse(json ?? "[]") as unknown;
     if (!Array.isArray(v)) return [];
-    return [...new Set(v.filter(isAdminPermission))];
+    const isV2 = v.includes(PERMISSIONS_V2_MARKER);
+    const out = new Set<AdminPermission>();
+    for (const entry of v) {
+      if (typeof entry !== "string") continue;
+      if (!isV2 && LEGACY_PERMISSION_EXPANSION[entry]) {
+        for (const p of LEGACY_PERMISSION_EXPANSION[entry]) out.add(p);
+      } else if (isAdminPermission(entry)) {
+        out.add(entry);
+      }
+    }
+    return ADMIN_PERMISSIONS.filter((p) => out.has(p));
   } catch {
     return [];
   }
+}
+
+/** Individual ticks -> stored JSON (v2 marker + deduped keys). */
+export function serializeAdminPermissions(
+  permissions: readonly AdminPermission[],
+): string {
+  return JSON.stringify([
+    PERMISSIONS_V2_MARKER,
+    ...ADMIN_PERMISSIONS.filter((p) => permissions.includes(p)),
+  ]);
 }
 
 /**
@@ -110,31 +155,31 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminResetHelperPassword: null,
   adminDeleteHelper: null,
 
-  // Reports (view only).
-  adminGetOverview: "reports",
-  adminGetDailyContest: "reports",
-  adminGetAffiliateContest: "reports",
-  adminListClickAds: "reports",
-  adminListPostbacks: "reports",
-  adminMarkPostbacksReviewed: "reports",
+  // Overview / contests / postbacks / Click Ads (view only, own ticks).
+  adminGetOverview: "overview",
+  adminGetDailyContest: "contests",
+  adminGetAffiliateContest: "contests",
+  adminListClickAds: "click_ads",
+  adminListPostbacks: "postbacks",
+  adminMarkPostbacksReviewed: "postbacks",
 
   // Click Ads network codes + money reconcile: owner-only.
   adminUpdateClickAdsCodes: null,
   adminSaveClickAdsReconcile: null,
 
-  // Catalogue content (secrets redacted/preserved server-side).
-  adminListManyWaysGames: "content",
-  adminListInventory: "content",
-  adminListContent: "content",
-  adminUpsertContent: "content",
-  adminSetContentActive: "content",
-  adminDeleteContent: "content",
-  adminListAnnouncements: "content",
-  adminCreateAnnouncement: "content",
-  adminUpdateAnnouncement: "content",
-  adminDeleteAnnouncement: "content",
-  adminListNotifications: "content",
-  adminMarkNotificationsRead: "content",
+  // Catalogue / announcements / notifications (own ticks; secrets redacted/preserved server-side).
+  adminListManyWaysGames: "catalogue",
+  adminListInventory: "catalogue",
+  adminListContent: "catalogue",
+  adminUpsertContent: "catalogue",
+  adminSetContentActive: "catalogue",
+  adminDeleteContent: "catalogue",
+  adminListAnnouncements: "announcements",
+  adminCreateAnnouncement: "announcements",
+  adminUpdateAnnouncement: "announcements",
+  adminDeleteAnnouncement: "announcements",
+  adminListNotifications: "notifications",
+  adminMarkNotificationsRead: "notifications",
 
   // Users.
   adminListUsers: "users_view",
@@ -162,7 +207,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminUpdateWithdrawMethod: null,
   adminRemoveWithdrawMethod: null,
 
-  // Inbox + Live Chat.
+  // Inbox and Live Chat (own ticks).
   adminListSupportMessages: "inbox",
   adminMarkSupportRead: "inbox",
   adminListThreads: "inbox",
@@ -170,12 +215,12 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminReply: "inbox",
   adminMessageUser: "inbox",
   adminApproveHelpMessage: "inbox",
-  adminGetLiveChat: "inbox",
-  adminMarkLiveChatRead: "inbox",
-  adminSendChatMessage: "inbox",
-  adminBlockChatUser: "inbox",
-  adminUnblockChatUser: "inbox",
-  adminDeleteChatMessage: "inbox",
+  adminGetLiveChat: "live_chat",
+  adminMarkLiveChatRead: "live_chat",
+  adminSendChatMessage: "live_chat",
+  adminBlockChatUser: "live_chat",
+  adminUnblockChatUser: "live_chat",
+  adminDeleteChatMessage: "live_chat",
   adminSetChatManager: null,
 
   // Postback money moves: owner-only.

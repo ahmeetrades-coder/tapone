@@ -8,10 +8,14 @@ import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import * as schema from "../server/src/schema";
 import {
   ADMIN_ACTION_PERMISSIONS,
+  ADMIN_PERMISSIONS,
   helperMayRunAction,
+  parseAdminPermissions,
+  serializeAdminPermissions,
 } from "../server/src/adminPermissions";
 
 process.env.ADMIN_PASSWORD = "OwnerPass123!";
@@ -184,6 +188,10 @@ describe("helper lifecycle (#24)", () => {
       search: "",
     })) as { total: number };
     expect(threads.total).toBe(0);
+    // Split ticks: inbox alone does not open Live Chat.
+    await expect(
+      call("adminGetLiveChat", { adminToken: helperToken }),
+    ).rejects.toThrow(/permission/);
     // Owner-only: settings, balance, team, withdrawal approve.
     await expect(
       call("adminUpdateSettings", { adminToken: helperToken, minWithdrawCents: 500 }),
@@ -309,7 +317,7 @@ describe("helper lifecycle (#24)", () => {
       permissions: string[];
     };
     expect(me.role).toBe("owner");
-    expect(me.permissions.length).toBe(8);
+    expect(me.permissions.length).toBe(14);
     const team = (await call("adminListTeam", {
       adminToken: ownerToken,
     })) as { helpers: unknown[] };
@@ -319,4 +327,164 @@ describe("helper lifecycle (#24)", () => {
     })) as { stats: { users: number } };
     expect(overview.stats.users).toBe(1);
   });
+});
+
+describe("split ticks (owner order 2026-12-18)", () => {
+  test("14 individual ticks, each section enforced on its own", () => {
+    expect(ADMIN_PERMISSIONS.length).toBe(14);
+    // Overview only: no postbacks/contests/click-ads/content/inbox.
+    expect(helperMayRunAction(["overview"], "adminGetOverview")).toBe(true);
+    for (const action of [
+      "adminListPostbacks",
+      "adminGetDailyContest",
+      "adminGetAffiliateContest",
+      "adminListClickAds",
+      "adminListContent",
+      "adminListAnnouncements",
+      "adminListNotifications",
+      "adminListThreads",
+      "adminGetLiveChat",
+    ])
+      expect(helperMayRunAction(["overview"], action), action).toBe(false);
+    // Inbox and Live Chat are separate both ways.
+    expect(helperMayRunAction(["inbox"], "adminReply")).toBe(true);
+    expect(helperMayRunAction(["inbox"], "adminSendChatMessage")).toBe(false);
+    expect(helperMayRunAction(["live_chat"], "adminSendChatMessage")).toBe(true);
+    expect(helperMayRunAction(["live_chat"], "adminReply")).toBe(false);
+    // Announcements / notifications / catalogue are separate.
+    expect(helperMayRunAction(["announcements"], "adminCreateAnnouncement")).toBe(true);
+    expect(helperMayRunAction(["announcements"], "adminListNotifications")).toBe(false);
+    expect(helperMayRunAction(["announcements"], "adminListContent")).toBe(false);
+    expect(helperMayRunAction(["notifications"], "adminMarkNotificationsRead")).toBe(true);
+    expect(helperMayRunAction(["notifications"], "adminListAnnouncements")).toBe(false);
+    expect(helperMayRunAction(["catalogue"], "adminListContent")).toBe(true);
+    expect(helperMayRunAction(["catalogue"], "adminListInventory")).toBe(true);
+    expect(helperMayRunAction(["catalogue"], "adminCreateAnnouncement")).toBe(false);
+    // Contests / postbacks / Click Ads are separate.
+    expect(helperMayRunAction(["contests"], "adminGetDailyContest")).toBe(true);
+    expect(helperMayRunAction(["contests"], "adminGetOverview")).toBe(false);
+    expect(helperMayRunAction(["postbacks"], "adminListPostbacks")).toBe(true);
+    expect(helperMayRunAction(["postbacks"], "adminListClickAds")).toBe(false);
+    expect(helperMayRunAction(["click_ads"], "adminListClickAds")).toBe(true);
+    expect(helperMayRunAction(["click_ads"], "adminListPostbacks")).toBe(false);
+  });
+
+  test("old bundled keys expand; new saves stay literal", () => {
+    expect(parseAdminPermissions('["inbox","content","reports"]')).toEqual([
+      "inbox",
+      "live_chat",
+      "announcements",
+      "notifications",
+      "catalogue",
+      "overview",
+      "contests",
+      "postbacks",
+      "click_ads",
+    ]);
+    // A new inbox-only save must NOT expand into Live Chat.
+    expect(parseAdminPermissions(serializeAdminPermissions(["inbox"]))).toEqual([
+      "inbox",
+    ]);
+    expect(parseAdminPermissions(serializeAdminPermissions([]))).toEqual([]);
+    expect(parseAdminPermissions('["bogus"]')).toEqual([]);
+  });
+
+  test("legacy helper row keeps access after split; re-save stores new keys", async () => {
+    const created = (await call("adminCreateHelper", {
+      adminToken: ownerToken,
+      username: "legacy-helper",
+      password: "LegacyPass123!",
+      permissions: ["overview"],
+    })) as { id: number };
+    // Simulate a pre-split row with bundled keys.
+    sqlite.exec(
+      `UPDATE admin_helpers SET permissions_json = '["inbox","reports"]' WHERE id = ${created.id}`,
+    );
+    const login = (await call("adminLogin", {
+      username: "legacy-helper",
+      password: "LegacyPass123!",
+    })) as { token: string; permissions: string[] };
+    expect(login.permissions).toEqual([
+      "inbox",
+      "live_chat",
+      "overview",
+      "contests",
+      "postbacks",
+      "click_ads",
+    ]);
+    const postbacks = (await call("adminListPostbacks", {
+      adminToken: login.token,
+      status: "all",
+      limit: 10,
+      offset: 0,
+      search: "",
+    })) as { total: number };
+    expect(postbacks.total).toBe(0);
+    // Owner re-saves with individual ticks only: access narrows.
+    await call("adminUpdateHelper", {
+      adminToken: ownerToken,
+      helperId: created.id,
+      permissions: ["overview"],
+      active: true,
+    });
+    await expect(
+      call("adminListPostbacks", {
+        adminToken: login.token,
+        status: "all",
+        limit: 10,
+        offset: 0,
+        search: "",
+      }),
+    ).rejects.toThrow(/permission/);
+    const overview = (await call("adminGetOverview", {
+      adminToken: login.token,
+    })) as { stats: { users: number } };
+    expect(overview.stats.users).toBe(1);
+    await call("adminDeleteHelper", {
+      adminToken: ownerToken,
+      helperId: created.id,
+    });
+  });
+});
+
+describe("step-up lasts the sign-in session (owner order 2026-12-18)", () => {
+  test("mark older than 10 minutes passes; no mark refused", async () => {
+    const stepUpKey =
+      "admin_stepup_" +
+      createHash("sha256").update(ownerToken).digest("hex").slice(0, 24);
+    const setSetting = (key: string, value: string) =>
+      sqlite.exec(
+        `INSERT INTO settings (key, value) VALUES ('${key}', '${value}')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      );
+    // 2FA on + step-up marked 2 hours ago (same live session).
+    setSetting("admin_totp_secret", "JBSWY3DPEHPK3PXP");
+    setSetting(stepUpKey, String(Date.now() - 2 * 60 * 60 * 1000));
+    await Bun.sleep(2100); // settings cache TTL
+    const created = (await call("adminCreateHelper", {
+      adminToken: ownerToken,
+      username: "stepup-helper",
+      password: "StepupPass123!",
+      permissions: ["overview"],
+    })) as { id: number };
+    expect(created.id).toBeGreaterThan(0);
+    // No mark at all: sensitive action refused.
+    sqlite.exec(`DELETE FROM settings WHERE key = '${stepUpKey}'`);
+    await Bun.sleep(2100);
+    await expect(
+      call("adminCreateHelper", {
+        adminToken: ownerToken,
+        username: "stepup-helper-2",
+        password: "StepupPass123!",
+        permissions: [],
+      }),
+    ).rejects.toThrow(/Step-up verification required/);
+    // Cleanup: 2FA off again, remove the helper.
+    sqlite.exec(`DELETE FROM settings WHERE key = 'admin_totp_secret'`);
+    await Bun.sleep(2100);
+    await call("adminDeleteHelper", {
+      adminToken: ownerToken,
+      helperId: created.id,
+    });
+  }, 20000);
 });
