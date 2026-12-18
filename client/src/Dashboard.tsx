@@ -1102,19 +1102,19 @@ export function Dashboard({
 
       <div className={`flex min-w-0 flex-1 flex-col${effectiveTab === "dashboard" ? " tapone-dashboard-tab" : ""}`}>
         {/* top bar — white on mobile and desktop */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 pb-3 pt-safe lg:py-3">
-          <span className="lg:hidden">
-            <Wordmark />
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-safe min-[400px]:gap-3 min-[400px]:px-4 lg:py-3">
+          <span className="shrink-0 lg:hidden">
+            <Wordmark compactOnSmall />
           </span>
           <span className="hidden font-display text-base font-semibold lg:block">
             {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
           </span>
-          <span className="flex min-w-0 items-center gap-2.5">
+          <span className="flex min-w-0 items-center gap-2 min-[400px]:gap-2.5">
             {user && (
               <span
                 title={headerBalance}
-                className={`min-w-0 max-w-[46vw] truncate rounded-full bg-[var(--pill)] py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-[40vw] ${
-                  headerBalance.length > 26 ? "px-2 text-[10px]" : headerBalance.length > 18 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-3.5 text-xs" : "px-3.5 text-sm"
+                className={`min-w-0 max-w-[38vw] truncate min-[400px]:max-w-[46vw] rounded-full bg-[var(--pill)] py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-[40vw] ${
+                  headerBalance.length > 26 ? "px-2 text-[10px]" : headerBalance.length > 18 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-2.5 text-[11px] min-[400px]:px-3.5 min-[400px]:text-xs" : "px-3.5 text-sm"
                 }`}
               >
                 {headerBalance.length + 8 > 16
@@ -5742,13 +5742,13 @@ function ProfileTab({
             </form>
           )}
           <p className="mt-2 text-xs leading-[1.5] text-[#666]">
-            {t("You can change your username 3 times in total —")}{" "}
+            {t("You can change your username 3 times a year —")}{" "}
             <strong className="text-[#1a1a1a]">
               {user.nameChangesLeft}{" "}
               {t(user.nameChangesLeft === 1 ? "change" : "changes")} {t("left")}
             </strong>
             {user.nameChangesLeft === 0
-              ? t(", so your username is now locked.")
+              ? t(", try again next year.")
               : "."}
           </p>
         </div>

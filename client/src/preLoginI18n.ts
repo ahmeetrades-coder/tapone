@@ -143,6 +143,13 @@ const DICT: Partial<Record<Exclude<PreLoginLang, "en">, Record<string, string>>>
     "Open dashboard": "ড্যাশবোর্ড খুলুন",
   },
 };
+// Full pre-login dictionary (owner order 2026-12-18): the whole
+// signup/login page incl. footer + static pages in the chosen
+// language. Loaded lazily per language so the homepage stays light.
+const loadedFull: Partial<Record<string, Record<string, string>>> = {};
+export function setPreLoginFullDict(lang: string, dict: Record<string, string>): void {
+  loadedFull[lang] = dict;
+}
 export function tp(lang: PreLoginLang, s: string): string {
-  return lang === "en" ? s : (DICT[lang]?.[s] ?? WORLD_DICT[lang]?.[s] ?? s);
+  return lang === "en" ? s : (loadedFull[lang]?.[s] ?? DICT[lang]?.[s] ?? WORLD_DICT[lang]?.[s] ?? s);
 }

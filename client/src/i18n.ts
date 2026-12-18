@@ -306,8 +306,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     change: "dafa",
     changes: "dafa",
     left: "baaki hain",
-    ", so your username is now locked.":
-      ", is liye aap ka username ab lock hai.",
+    ", try again next year.":
+      ", agle saal dobara koshish karein.",
     "Main Balance": "Main Balance",
     Cashout: "Cashout",
     "Total Cashout": "Kul Cashout",
@@ -519,7 +519,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "Aap ka face scan TapOne team ke paas hai. Manzoor hote hi withdrawal aage barhegi, aam tor par 24 ghante mein.",
     "Amount": "Raqam",
     "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "Har $1 kamane par aap ek level upar jate hain. Naye title par pahunchein to us ka Level Reward khud ba khud balance mein aa jata hai.",
-    "You can change your username 3 times in total —": "Aap apna username kul 3 baar badal sakte hain —",
+    "You can change your username 3 times a year —": "Aap apna username saal mein 3 baar badal sakte hain —",
     "Type the code exactly as it was shared.": "Code bilkul waisa hi likhein jaisa share kiya gaya tha.",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB se kam",
     "Bring your face closer": "Apna chehra qareeb layein",
@@ -908,8 +908,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     change: "बार",
     changes: "बार",
     left: "बाकी हैं",
-    ", so your username is now locked.":
-      ", इसलिए आपका उपयोगकर्ता नाम अब लॉक है।",
+    ", try again next year.":
+      ", अगले साल फिर कोशिश करें।",
     "Main Balance": "मुख्य बैलेंस",
     Cashout: "कैशआउट",
     "Total Cashout": "कुल कैशआउट",
@@ -1121,7 +1121,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "आपका फेस स्कैन TapOne टीम के पास है। मंज़ूर होते ही निकासी आगे बढ़ेगी, आमतौर पर 24 घंटे में।",
     "Amount": "राशि",
     "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हर $1 कमाने पर आप एक लेवल ऊपर जाते हैं। नए टाइटल पर पहुँचें तो उसका लेवल इनाम अपने आप बैलेंस में आ जाता है।",
-    "You can change your username 3 times in total —": "आप अपना यूज़रनेम कुल 3 बार बदल सकते हैं —",
+    "You can change your username 3 times a year —": "आप अपना यूज़रनेम साल में 3 बार बदल सकते हैं —",
     "Type the code exactly as it was shared.": "कोड बिल्कुल वैसा ही लिखें जैसा साझा किया गया था।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB से कम",
     "Bring your face closer": "अपना चेहरा करीब लाएँ",
@@ -1510,8 +1510,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     change: "पटक",
     changes: "पटक",
     left: "बाँकी छन्",
-    ", so your username is now locked.":
-      ", त्यसैले तपाईंको प्रयोगकर्ता नाम अहिले लक छ।",
+    ", try again next year.":
+      ", अर्को वर्ष फेरि प्रयास गर्नुहोस्।",
     "Main Balance": "मुख्य ब्यालेन्स",
     Cashout: "क्यासआउट",
     "Total Cashout": "कुल क्यासआउट",
@@ -1723,7 +1723,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "तपाईंको फेस स्क्यान TapOne टोलीसँग छ। स्वीकृत भएपछि निकासी अगाडि बढ्नेछ, सामान्यतया २४ घण्टामा।",
     "Amount": "रकम",
     "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हरेक $1 कमाउँदा तपाईं एक लेभल माथि जानुहुन्छ। नयाँ उपाधिमा पुग्नुहोस् र त्यसको लेभल पुरस्कार आफैँ ब्यालेन्समा आउँछ।",
-    "You can change your username 3 times in total —": "तपाईं आफ्नो प्रयोगकर्ता नाम जम्मा ३ पटक बदल्न सक्नुहुन्छ —",
+    "You can change your username 3 times a year —": "तपाईं आफ्नो प्रयोगकर्ता नाम वर्षमा ३ पटक बदल्न सक्नुहुन्छ —",
     "Type the code exactly as it was shared.": "कोड ठ्याक्कै साझा गरिएको जस्तै लेख्नुहोस्।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB भन्दा कम",
     "Bring your face closer": "आफ्नो अनुहार नजिक ल्याउनुहोस्",
@@ -2112,8 +2112,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     change: "বার",
     changes: "বার",
     left: "বাকি আছে",
-    ", so your username is now locked.":
-      ", তাই আপনার ব্যবহারকারীর নাম এখন লক আছে।",
+    ", try again next year.":
+      ", আগামী বছর আবার চেষ্টা করুন।",
     "Main Balance": "প্রধান ব্যালেন্স",
     Cashout: "ক্যাশআউট",
     "Total Cashout": "মোট ক্যাশআউট",
@@ -2325,7 +2325,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "আপনার ফেস স্ক্যান TapOne টিমের কাছে আছে। অনুমোদিত হলেই উত্তোলন এগিয়ে যাবে, সাধারণত ২৪ ঘণ্টার মধ্যে।",
     "Amount": "পরিমাণ",
     "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "প্রতি $1 আয় করলে আপনি এক লেভেল উপরে যান। নতুন উপাধিতে পৌঁছালে তার লেভেল পুরস্কার স্বয়ংক্রিয়ভাবে ব্যালেন্সে যোগ হয়।",
-    "You can change your username 3 times in total —": "আপনি মোট ৩ বার আপনার ব্যবহারকারীর নাম বদলাতে পারবেন —",
+    "You can change your username 3 times a year —": "আপনি বছরে ৩ বার আপনার ব্যবহারকারীর নাম বদলাতে পারবেন —",
     "Type the code exactly as it was shared.": "কোডটি ঠিক যেভাবে শেয়ার করা হয়েছিল সেভাবেই লিখুন।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB-এর কম",
     "Bring your face closer": "আপনার মুখ কাছে আনুন",
