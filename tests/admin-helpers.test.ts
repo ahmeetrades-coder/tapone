@@ -81,6 +81,7 @@ let helperId = 0;
 let helperToken = "";
 
 beforeAll(async () => {
+  process.env.ADMIN_PASSWORD = "OwnerPass123!";
   const owner = (await call("adminLogin", {
     username: "admin",
     password: "OwnerPass123!",

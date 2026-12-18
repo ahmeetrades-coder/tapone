@@ -138,7 +138,7 @@ describe("lookupGeo strong-check semantics", () => {
   test("quota exhausted = pending, never checked-clean", async () => {
     const ip = freshIp();
     const geo = await lookupGeo(ip, {
-      fetchFn: mockFetch({ ip, proxycheck: "quota" }),
+      fetchFn: mockFetch({ ip, org: "Mystery Networks", proxycheck: "quota" }),
       resolveFn,
     });
     expect(geo.vpnSuspected).toBe(false);
@@ -179,7 +179,7 @@ describe("lookupGeo strong-check semantics", () => {
   test("degraded verdict is not long-cached: next lookup retries", async () => {
     const ip = freshIp();
     const first = await lookupGeo(ip, {
-      fetchFn: mockFetch({ ip, proxycheck: "down" }),
+      fetchFn: mockFetch({ ip, org: "Mystery Networks", proxycheck: "down" }),
       resolveFn,
     });
     expect(first.vpnStrongChecked).toBe(false);
