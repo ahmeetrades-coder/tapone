@@ -375,10 +375,3 @@ export async function checkProxycheckDetailed(
     return { suspected: false, degraded: true };
   }
 }
-
-export async function checkProxycheck(
-  ip: string,
-  fetchFn?: FetchFn,
-): Promise<boolean> {
-  return (await checkProxycheckDetailed(ip, fetchFn)).suspected;
-}

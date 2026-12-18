@@ -41,7 +41,9 @@ import {
 } from "./vpnDetect";
 import {
   clickAdAwaySatisfied,
-  containsChatLink,
+  containsChatContact,
+  MAX_WITHDRAW_CENTS,
+  normalizeNameForReserved,
   nameChangesLeftInWindow,
   nameChangesUsedInWindow,
   proportionalClawCents,
@@ -234,20 +236,161 @@ function detectImageMime(bytes: Buffer): UploadImageMime | null {
     return "image/webp";
   return null;
 }
+// Nayi15: har upload (avatar/help/proof/face) isi ek jagah se
+// guzarta hai — EXIF/XMP metadata (GPS, device, waqt) store honay
+// se pehle nikal jata hai, aur dimension cap (side <= 8000,
+// total <= 40MP) decompression-bomb wali tasveer ko rokta hai.
+// originalSha256 face-scan binding ke liye hai: client ne jo
+// bytes record kiye thay un ka hash, strip se pehle wala.
+function imageDimensions(
+  bytes: Buffer,
+  mime: UploadImageMime,
+): { width: number; height: number } | null {
+  try {
+    if (mime === "image/png") {
+      if (bytes.length < 24) return null;
+      return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+    }
+    if (mime === "image/jpeg") {
+      let i = 2;
+      while (i + 4 <= bytes.length) {
+        if (bytes[i] !== 0xff) return null;
+        let marker = bytes[i + 1]!;
+        while (marker === 0xff && i + 2 < bytes.length) { i++; marker = bytes[i + 1]!; }
+        if (marker === 0xd9 || marker === 0xda) return null; // EOI/SOS se pehle SOF lazmi
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { i += 2; continue; }
+        const len = bytes.readUInt16BE(i + 2);
+        if (len < 2 || i + 2 + len > bytes.length) return null;
+        const isSof = marker >= 0xc0 && marker <= 0xcf &&
+          marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+        if (isSof) {
+          if (len < 7) return null;
+          return { height: bytes.readUInt16BE(i + 5), width: bytes.readUInt16BE(i + 7) };
+        }
+        i += 2 + len;
+      }
+      return null;
+    }
+    // WebP
+    const chunk = bytes.toString("ascii", 12, 16);
+    if (chunk === "VP8X" && bytes.length >= 30) {
+      const w = bytes.readUIntLE(24, 3) + 1;
+      const h = bytes.readUIntLE(27, 3) + 1;
+      return { width: w, height: h };
+    }
+    if (chunk === "VP8L" && bytes.length >= 25) {
+      const bits = bytes.readUInt32LE(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8 " && bytes.length >= 30) {
+      // frame tag (3) + magic 9d 01 2a (3), phir 14-bit dims
+      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+      return {
+        width: bytes.readUInt16LE(26) & 0x3fff,
+        height: bytes.readUInt16LE(28) & 0x3fff,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+function stripImageMetadata(bytes: Buffer, mime: UploadImageMime): Buffer {
+  if (mime === "image/jpeg") {
+    const parts: Buffer[] = [bytes.subarray(0, 2)];
+    let i = 2;
+    while (i + 4 <= bytes.length) {
+      if (bytes[i] !== 0xff) throw new Error("Please choose a PNG, JPG or WebP image.");
+      let marker = bytes[i + 1]!;
+      let start = i;
+      while (marker === 0xff && i + 2 < bytes.length) { i++; marker = bytes[i + 1]!; }
+      if (marker === 0xda) { // SOS: baaki scan data jaisa hai waisa
+        parts.push(bytes.subarray(start));
+        return Buffer.concat(parts);
+      }
+      if (marker === 0xd9) { parts.push(bytes.subarray(start, i + 2)); return Buffer.concat(parts); }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        parts.push(bytes.subarray(start, i + 2)); i += 2; continue;
+      }
+      const len = bytes.readUInt16BE(i + 2);
+      if (len < 2 || i + 2 + len > bytes.length)
+        throw new Error("Please choose a PNG, JPG or WebP image.");
+      // APP1 = EXIF + XMP dono; APP0 (JFIF) rehta hai.
+      if (marker !== 0xe1) parts.push(bytes.subarray(start, i + 2 + len));
+      i += 2 + len;
+    }
+    throw new Error("Please choose a PNG, JPG or WebP image.");
+  }
+  if (mime === "image/png") {
+    const parts: Buffer[] = [bytes.subarray(0, 8)];
+    let i = 8;
+    while (i + 12 <= bytes.length) {
+      const len = bytes.readUInt32BE(i);
+      const type = bytes.toString("ascii", i + 4, i + 8);
+      if (i + 12 + len > bytes.length)
+        throw new Error("Please choose a PNG, JPG or WebP image.");
+      if (!["eXIf", "tEXt", "iTXt", "zTXt"].includes(type))
+        parts.push(bytes.subarray(i, i + 12 + len));
+      i += 12 + len;
+      if (type === "IEND") break;
+    }
+    return Buffer.concat(parts);
+  }
+  // WebP: EXIF / "XMP " chunks nikalo, RIFF size theek karo,
+  // VP8X flags mein EXIF/XMP bit saaf karo.
+  const parts: Buffer[] = [];
+  let i = 12;
+  let first = true;
+  while (i + 8 <= bytes.length) {
+    const type = bytes.toString("ascii", i, i + 4);
+    const len = bytes.readUInt32LE(i + 4);
+    const total = 8 + len + (len % 2);
+    if (i + total > bytes.length)
+      throw new Error("Please choose a PNG, JPG or WebP image.");
+    if (type !== "EXIF" && type !== "XMP ") {
+      const chunkBuf = Buffer.from(bytes.subarray(i, i + total));
+      if (first && type === "VP8X" && chunkBuf.length >= 9)
+        chunkBuf[8] = chunkBuf[8]! & ~0x0c;
+      parts.push(chunkBuf);
+    }
+    first = false;
+    i += total;
+  }
+  const body = Buffer.concat(parts);
+  const head = Buffer.alloc(12);
+  head.write("RIFF", 0, "ascii");
+  head.writeUInt32LE(body.length + 4, 4);
+  head.write("WEBP", 8, "ascii");
+  return Buffer.concat([head, body]);
+}
 function decodeImageUpload(
   dataBase64: string,
   claimedMimeType: string,
-): { bytes: Buffer; mimeType: UploadImageMime } {
+): { bytes: Buffer; mimeType: UploadImageMime; originalSha256: string } {
   if (
     !["image/png", "image/jpeg", "image/webp"].includes(claimedMimeType) ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)
   )
     throw new Error("Please choose a PNG, JPG or WebP image.");
-  const bytes = Buffer.from(dataBase64, "base64");
-  const detected = detectImageMime(bytes);
+  const raw = Buffer.from(dataBase64, "base64");
+  const detected = detectImageMime(raw);
   if (!detected || detected !== claimedMimeType)
     throw new Error("Please choose a PNG, JPG or WebP image.");
-  return { bytes, mimeType: detected };
+  const dims = imageDimensions(raw, detected);
+  if (
+    !dims || dims.width <= 0 || dims.height <= 0 ||
+    dims.width > 8000 || dims.height > 8000 ||
+    dims.width * dims.height > 40_000_000
+  )
+    throw new Error("That image is too large — please pick a smaller photo.");
+  const bytes = stripImageMetadata(raw, detected);
+  if (detectImageMime(bytes) !== detected)
+    throw new Error("Please choose a PNG, JPG or WebP image.");
+  return {
+    bytes,
+    mimeType: detected,
+    originalSha256: createHash("sha256").update(raw).digest("hex"),
+  };
 }
 
 // ------------------------------------------- persistent abuse-limit store
@@ -711,6 +854,49 @@ async function pruneRetention(db: DB): Promise<void> {
       sql`action = 'adminLogin' AND created_at < ${beforeMs(180)}`); } catch {}
     deleted += await deleteChunked(db, "messages",
       sql`status = 'approved' AND read_by_admin = 1 AND created_at < ${beforeMs(retentionDays("TAPONE_HELP_RETENTION_DAYS", 365, 90))}`);
+    // Nayi17: sessions prune — Admin/helper 7 din idle, user aur
+    // promoter 30 din idle. (Session ki umar wali policy nahi
+    // chhedi; sirf purani idle rows saaf hoti hain.)
+    try {
+      deleted += await deleteChunked(db, "sessions",
+        sql`user_id = -1 AND coalesce(last_seen_at, created_at) < ${beforeMs(7)}`, 500, 40, "token");
+      deleted += await deleteChunked(db, "sessions",
+        sql`user_id > 0 AND coalesce(last_seen_at, created_at) < ${beforeMs(30)}`, 500, 40, "token");
+      deleted += await deleteChunked(db, "promoter_panel_sessions",
+        sql`coalesce(last_seen_at, created_at) < ${beforeMs(30)}`, 500, 40, "token");
+    } catch {}
+    // Nayi17: Admin login/logout audit + retention log 180 din.
+    try { deleted += await deleteChunked(db, "admin_audit_log",
+      sql`action IN ('adminLogin', 'adminLogout') AND created_at < ${beforeMs(180)}`); } catch {}
+    try { deleted += await deleteChunked(db, "retention_archive_log",
+      sql`created_at < ${beforeMs(180)}`); } catch {}
+    // Nayi7: email verify na karnay walay puranay account (7 din+,
+    // koi paisa row nahi) chunked delete — username dobara mil
+    // jata hai. Balance/lifetime zero lazmi, aur transactions/
+    // withdrawals/postbacks/checkins/click-ads/proof mein se koi
+    // row ho to account rehta hai.
+    try {
+      const unverifiedCond = sql`users.email_verified = 0 AND users.created_at < ${beforeMs(7)}
+        AND users.balance_cents = 0 AND users.total_earned_cents = 0
+        AND NOT EXISTS (SELECT 1 FROM transactions WHERE transactions.user_id = users.id)
+        AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE withdrawals.user_id = users.id)
+        AND NOT EXISTS (SELECT 1 FROM postbacks WHERE postbacks.user_id = users.id)
+        AND NOT EXISTS (SELECT 1 FROM checkins WHERE checkins.user_id = users.id)
+        AND NOT EXISTS (SELECT 1 FROM click_ad_clicks WHERE click_ad_clicks.user_id = users.id AND click_ad_clicks.status = 'credited')
+        AND NOT EXISTS (SELECT 1 FROM proof_submissions WHERE proof_submissions.user_id = users.id)`;
+      // In ke invite se aaye logon ka referred_by saaf, warna
+      // commission ek ghayab account ki taraf ishara karti rahegi.
+      await updateChunked(db, "users", sql`referred_by_id = NULL`,
+        sql`referred_by_id IN (SELECT id FROM users WHERE ${unverifiedCond})`);
+      const goneUsers = await deleteChunked(db, "users", unverifiedCond);
+      deleted += goneUsers;
+      if (goneUsers > 0) {
+        // Orphan sessions (deleted unverified accounts ki).
+        await deleteChunked(db, "sessions",
+          sql`user_id > 0 AND NOT EXISTS (SELECT 1 FROM users WHERE users.id = sessions.user_id)`,
+          500, 40, "token");
+      }
+    } catch {}
     if (deleted > 0) await shrinkDatabaseIfNeeded(db);
   } catch {
     // Retention is housekeeping; never fail a dashboard load over it.
@@ -1789,24 +1975,44 @@ function userSharePctFrom(settings: Record<string, string>): number {
 // (for example "1.005"), so parse that decimal with BigInt instead
 // of multiplying binary floats. The result is whole cents, rounded
 // half-up. A 0% share therefore stays exactly 0 cents.
-function payoutShareCents(payoutUsd: number, sharePct: number): number {
-  if (!Number.isFinite(payoutUsd) || payoutUsd <= 0) return 0;
-  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0;
+// Nayi2 subcent: share ka EXACT hisaab microcents mein
+// (1 cent = 1,000,000 microcents), BigInt decimal parsing se —
+// koi min-1-cent nahi, koi half-up rounding nahi. $0.005 ka 70%
+// = 350,000 microcents; teen dafa = 1,050,000 = 1 cent + baqi.
+// Whole-cent walay puranay helper ab sirf floor dete hain
+// (display/cap ke liye), asal credit accumulator se jata hai.
+export const MICROCENTS_PER_CENT = 1_000_000n;
+export function payoutShareMicrocents(payoutUsd: number, sharePct: number): bigint {
+  if (!Number.isFinite(payoutUsd) || payoutUsd <= 0) return 0n;
+  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0n;
   const pct = Math.min(100, Math.trunc(sharePct));
   const text = String(payoutUsd).toLowerCase();
   const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
-  if (!match) return 0;
+  if (!match) return 0n;
   const digits = BigInt(`${match[1]}${match[2] ?? ""}`);
   const exponent = Number.parseInt(match[3] ?? "0", 10) - (match[2]?.length ?? 0);
-  // cents = dollars * 100 * pct / 100 = dollars * pct.
-  let numerator = digits * BigInt(pct);
+  // microcents = dollars * pct * 1e6  (cents = dollars*pct)
+  let numerator = digits * BigInt(pct) * MICROCENTS_PER_CENT;
   let denominator = 1n;
   if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
   else denominator = 10n ** BigInt(-exponent);
-  const rounded = (numerator * 2n + denominator) / (denominator * 2n);
-  return rounded > BigInt(Number.MAX_SAFE_INTEGER)
+  return numerator / denominator; // floor: kabhi zyada nahi
+}
+export function shareOfGrossMicrocents(grossCents: number, sharePct: number): bigint {
+  if (!Number.isFinite(grossCents) || grossCents <= 0) return 0n;
+  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0n;
+  const pct = Math.min(100, Math.trunc(sharePct));
+  // microcents = grossCents * pct/100 * 1e6 = grossCents*pct*10000
+  return BigInt(Math.trunc(grossCents)) * BigInt(pct) * 10_000n;
+}
+function microToWholeCents(micro: bigint): number {
+  const whole = micro / MICROCENTS_PER_CENT;
+  return whole > BigInt(Number.MAX_SAFE_INTEGER)
     ? Number.MAX_SAFE_INTEGER
-    : Number(rounded);
+    : Number(whole);
+}
+function payoutShareCents(payoutUsd: number, sharePct: number): number {
+  return microToWholeCents(payoutShareMicrocents(payoutUsd, sharePct));
 }
 
 function grossCentsFromUsd(payoutUsd: number): number {
@@ -1814,10 +2020,7 @@ function grossCentsFromUsd(payoutUsd: number): number {
 }
 
 function shareOfGrossCents(grossCents: number, sharePct: number): number {
-  if (!Number.isFinite(grossCents) || grossCents <= 0) return 0;
-  if (!Number.isFinite(sharePct) || sharePct <= 0) return 0;
-  const pct = Math.min(100, Math.trunc(sharePct));
-  return Math.floor((Math.trunc(grossCents) * pct + 50) / 100);
+  return microToWholeCents(shareOfGrossMicrocents(grossCents, sharePct));
 }
 
 // Welcome bonus amount in force (owner order 2026-12-02): the Admin
@@ -1950,18 +2153,29 @@ const RESERVED_USERNAMES = new Set([
   "admin", "admins", "administrator", "administrators",
   "owner", "owners", "tapone", "support", "moderator", "moderators",
   "mod", "mods", "staff", "official", "system", "root", "helpdesk",
-  "help", "team", "ceo", "founder",
+  "help", "team", "ceo", "founder", "manager", "managers",
+  "verified", "verification",
 ]);
 
 export function isReservedUsername(name: string): boolean {
-  const clean = normalizeUsername(name);
-  // Any word of the name being reserved counts ("admin ahmed",
-  // "tapone.support"), and so does the whole name with separators
-  // and trailing numbers removed ("a.d.m.i.n", "admin123").
-  const words = clean.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  if (words.some((w) => RESERVED_USERNAMES.has(w))) return true;
-  const squashed = clean.replace(/[^\p{L}\p{N}]+/gu, "").replace(/\d+$/, "");
-  return RESERVED_USERNAMES.has(squashed);
+  // Nayi11: leet/homoglyph normalize pehle (adm1n, tap0ne, Cyrillic
+  // аdmin), phir word / squashed / shuru-ya-aakhir check
+  // (taponeofficial, realadmin rukenge; badminton chalega).
+  const clean = normalizeNameForReserved(normalizeUsername(name));
+  const words = clean.split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some((w) => RESERVED_USERNAMES.has(w.replace(/\d+$/, "")))) return true;
+  const squashed = clean.replace(/[^a-z0-9]+/g, "").replace(/\d+$/, "");
+  const collapsed = squashed.replace(/(.)\1+/g, "$1");
+  for (const r of RESERVED_USERNAMES) {
+    if (squashed === r || collapsed === r) return true;
+  }
+  // Shuru/aakhir sirf mazboot jarr par — "helper", "supporter",
+  // "teamwork" jaisay aam naam na rukein.
+  for (const r of ["tapone", "admin", "official"]) {
+    if (squashed.startsWith(r) || squashed.endsWith(r)) return true;
+    if (collapsed.startsWith(r) || collapsed.endsWith(r)) return true;
+  }
+  return false;
 }
 
 // Throws a plain error when a NEW username may not be used. Callers
@@ -1989,7 +2203,7 @@ function sanitizeUsernameBase(name: string): string {
     .slice(0, 40)
     .trim();
   if (!clean || !/[\p{L}\p{N}]/u.test(clean) || isReservedUsername(clean))
-    return "tapone user";
+    return "member";
   return clean;
 }
 
@@ -2085,7 +2299,9 @@ function perceptualHashDistance(a: string | null, b: string | null): number | nu
 // Same picture re-encoded/resized lands near 0-5; the same person
 // in a fresh photo from the same guided framing usually lands
 // under ~12. Above that it is noise — no flag.
-const FACE_SIMILAR_MAX_DISTANCE = 12;
+// Nayi3: warning sirf jab EK hi doosra account kam az kam 2
+// directions mein same-direction distance <= 8 match kare.
+const FACE_SIMILAR_MAX_DISTANCE = 8;
 
 // Canonical direction order for a submission: left, right, up, down.
 // The "bring face closer" step takes no photo.
@@ -2351,6 +2567,55 @@ async function requireAdminPermission(
   if (!helperMayRunAction(actor.permissions, action))
     throw new Error("You do not have permission for this section.");
   return actor;
+}
+
+// Nayi5 helper taqat bandish: helper ko email/IP masked milta
+// hai, mark-read sirf wohi notification jo us ne list mein dekhi,
+// aur approve ki roz ki cap hai (apni khud ki approve kabhi nahi
+// jab helper ka username us ke TapOne account se milta ho).
+function maskEmailForHelper(email: string): string {
+  const at = email.indexOf("@");
+  if (at <= 0) return email ? "***" : "";
+  return `${email.slice(0, 1)}***@${email.slice(at + 1)}`;
+}
+function maskIpForHelper(ip: string | null): string | null {
+  if (!ip) return null;
+  if (ip.includes(":")) return `${ip.split(":")[0]}:***`;
+  const parts = ip.split(".");
+  return parts.length === 4 ? `${parts[0]}.***.***.***` : "***";
+}
+const helperSeenNotifications = new Map<number, Set<number>>();
+function rememberHelperSeenNotifications(helperId: number, ids: number[]): void {
+  let set = helperSeenNotifications.get(helperId);
+  if (!set) { set = new Set(); helperSeenNotifications.set(helperId, set); }
+  for (const id of ids) set.add(id);
+  // Bounded: puranay ids nikalte rahen.
+  while (set.size > 2000) {
+    const first = set.values().next().value as number;
+    set.delete(first);
+  }
+}
+function helperIsSameUser(
+  actor: AdminActor,
+  u: { name: string; userCode: string; offerToken: string | null; email: string } | null | undefined,
+): boolean {
+  if (actor.role !== "helper" || !u) return false;
+  const uname = actor.username.trim().toLowerCase();
+  if (!uname) return false;
+  return [u.name, u.userCode, u.offerToken, u.email, u.email.split("@")[0]]
+    .filter(Boolean)
+    .some((v) => String(v).trim().toLowerCase() === uname);
+}
+const HELPER_APPROVE_DAILY_CAP = 20;
+function checkHelperApproveCap(actor: AdminActor): void {
+  if (actor.role !== "helper") return;
+  checkRateLimit(
+    "helper-approve-day",
+    String(actor.helperId),
+    HELPER_APPROVE_DAILY_CAP,
+    24 * HOUR_MS,
+    "Daily helper approval limit reached — ask the owner to approve the rest.",
+  );
 }
 
 // Audit fix #19: one resolver for manual credit — the confirm
@@ -2903,7 +3168,10 @@ export async function flushEmailQueue(db: DB): Promise<number> {
       .limit(50);
     for (const row of queued) {
       if (today >= quota) break;
-      if (!row.bodyText) continue;
+      if (!row.bodyText) {
+        await db.update(schema.emailDeliveries).set({ status: "failed", error: "Queued email ka body nahi hai — dobara bhejna hoga.", updatedAt: new Date() }).where(eq(schema.emailDeliveries.id, row.id));
+        continue;
+      }
       const ok = await sendResendEmail({ to: row.toEmail, subject: row.subject, text: row.bodyText, html: row.bodyHtml || row.bodyText, kind: row.kind, bypassQueue: true });
       await db.update(schema.emailDeliveries).set({
         status: ok ? "sent" : "failed", attempts: row.attempts + 1, updatedAt: new Date(),
@@ -2952,6 +3220,18 @@ async function sendResendEmail(args: {
       }
       if (emailQueueDecision({ kind, sentToday, quota }) === "queue") {
         const isCode = kind.startsWith("code");
+        // Nayi1: code email queue mein kabhi nahi — body store
+        // nahi hota, queued code hamesha phansa rehta tha aur
+        // website jhoot "bhej diya" kehti thi. Quota full = false.
+        if (isCode) {
+          await args.db.insert(schema.emailDeliveries).values({
+            kind, toEmail: args.to, subject: args.subject, status: "failed",
+            error: "Email quota full hai — code nahi gaya, kal dobara try karein.",
+            attempts: 0, priority: emailPriority(kind), dedupeHash,
+            bodyText: "", bodyHtml: "",
+          });
+          return false;
+        }
         await args.db.insert(schema.emailDeliveries).values({
           kind, toEmail: args.to, subject: args.subject, status: "queued",
           error: "Email quota qareeb/full hai — queue mein hai, quota khulnay par jayegi.",
@@ -3136,7 +3416,7 @@ export function brandUserEmail(args: {
  *  removed completely by owner order 2026-11-27, so no code is ever
  *  issued or checked for it any more. One live code per (email,
  *  purpose), so the two flows never overwrite each other's codes. */
-type EmailCodePurpose = "signup" | "reset";
+type EmailCodePurpose = "signup" | "reset" | "email_change";
 
 // Face verification emails (owner order 2026-12-02): the user is told
 // by email AND by bell notification at each step — when the scan is
@@ -3187,11 +3467,15 @@ function sendVerificationCodeEmail(
   const subject =
     purpose === "reset"
       ? "Your TapOne password reset code"
-      : "Your TapOne verification code";
+      : purpose === "email_change"
+        ? "Your TapOne email change code"
+        : "Your TapOne verification code";
   const line =
     purpose === "reset"
       ? "You asked to reset your TapOne password. Use this code to set a new password:"
-      : "Use this code to verify your email and activate your TapOne account:";
+      : purpose === "email_change"
+        ? "You asked to change your TapOne email to this address. Use this code to confirm:"
+        : "Use this code to verify your email and activate your TapOne account:";
   const branded = brandUserEmail({
     firstName,
     bodyText:
@@ -3274,7 +3558,7 @@ async function issueEmailCodeInner(
     .where(
       and(
         eq(schema.emailVerifications.email, email),
-        eq(schema.emailVerifications.purpose, purpose),
+        eq(schema.emailVerifications.purpose, purpose as "signup"),
       ),
     )
     .orderBy(desc(schema.emailVerifications.id))
@@ -3293,13 +3577,13 @@ async function issueEmailCodeInner(
     .where(
       and(
         eq(schema.emailVerifications.email, email),
-        eq(schema.emailVerifications.purpose, purpose),
+        eq(schema.emailVerifications.purpose, purpose as "signup"),
       ),
     );
   await db.insert(schema.emailVerifications).values({
     email,
     codeHash: await hashPassword(`${email}:${purpose}:${code}`),
-    purpose,
+    purpose: purpose as "signup",
     attempts: 0,
     // A plain resend carries the pending re-signup credentials
     // forward instead of dropping them with the old code row.
@@ -3357,7 +3641,7 @@ async function deleteCodes(
     .where(
       and(
         eq(schema.emailVerifications.email, email),
-        eq(schema.emailVerifications.purpose, purpose),
+        eq(schema.emailVerifications.purpose, purpose as "signup"),
       ),
     );
 }
@@ -3390,7 +3674,7 @@ async function checkEmailCode(
     .where(
       and(
         eq(schema.emailVerifications.email, email),
-        eq(schema.emailVerifications.purpose, purpose),
+        eq(schema.emailVerifications.purpose, purpose as "signup"),
       ),
     )
     .orderBy(desc(schema.emailVerifications.id))
@@ -3737,7 +4021,6 @@ interface GeoResult {
 export const PUBLIC_FEED_LIVE_TTL_MS = 15_000;
 export const PUBLIC_FEED_TOP_TTL_MS = 60_000;
 const overviewStatsCache = new Map<string, { at: number; value: Record<string, number> }>();
-export function clearOverviewStatsCacheForTests(): void { overviewStatsCache.clear(); }
 const publicFeedCache = createTtlSingleFlightCache();
 export function clearPublicFeedCacheForTests(): void { publicFeedCache.clear(); }
 const geoCache = new Map<string, { at: number; result: GeoResult; ttl: number }>();
@@ -4621,22 +4904,23 @@ function nextTitleForLevel(
 
 /** Chargeback rate for a user, in percent. No chargebacks are recorded yet. */
 async function chargebackRatePct(db: DB, userId: number): Promise<number> {
-  const rows = await db
-    .select()
+  // Nayi9: SQL aggregate — limit(1000) hata, saari history gini
+  // jati hai bina rows load kiye.
+  const [agg] = await db
+    .select({
+      reversed: sql<number>`coalesce(sum(case when ${schema.transactions.amountCents} < 0 and lower(${schema.transactions.note}) like '%chargeback%' then -${schema.transactions.amountCents} else 0 end), 0)`,
+    })
     .from(schema.transactions)
     .where(
       and(
         eq(schema.transactions.userId, userId),
         eq(schema.transactions.kind, "admin_adjust"),
       ),
-    )
-    .limit(1000);
-  const reversed = rows
-    .filter((r) => r.amountCents < 0 && r.note.toLowerCase().includes("chargeback"))
-    .reduce((s, r) => s - r.amountCents, 0);
+    );
+  const reversed = Number(agg?.reversed ?? 0);
   if (reversed <= 0) return 0;
   const userRows = await db
-    .select()
+    .select({ totalEarnedCents: schema.users.totalEarnedCents })
     .from(schema.users)
     .where(eq(schema.users.id, userId))
     .limit(1);
@@ -5991,40 +6275,6 @@ export async function dailyContestTotals(
  * on every call — a new earning (or an admin lifetime add) unlocks
  * a user immediately. Empty input → empty set, no query.
  */
-export async function unlockedUserIds(
-  db: DB,
-  ids: number[],
-  unlockCents: number,
-): Promise<Set<number>> {
-  if (ids.length === 0) return new Set<number>();
-  // Fresh audit #39: chunk the IN list — a contest day with lakhs
-  // of earners would otherwise exceed SQLite's bound-variable
-  // limit and settlement would fail instead of paying.
-  const unlocked = new Set<number>();
-  for (let i = 0; i < ids.length; i += 500) {
-    const rows = await db
-      .select({
-        id: schema.users.id,
-        totalEarnedCents: schema.users.totalEarnedCents,
-        contestUnlocked: schema.users.contestUnlocked,
-        blocked: schema.users.blocked,
-        emailVerified: schema.users.emailVerified,
-      })
-      .from(schema.users)
-      .where(inArray(schema.users.id, ids.slice(i, i + 500)));
-    for (const r of rows) {
-      // #48: blocked/unverified never appear in contest standings
-      // and can never win a prize (settlement uses these standings).
-      if (
-        canReceiveMoney(r) &&
-        (r.contestUnlocked === 1 || r.totalEarnedCents >= unlockCents)
-      )
-        unlocked.add(r.id);
-    }
-  }
-  return unlocked;
-}
-
 /**
  * Lazy unlock for one viewer (owner order 2026-12-04): if the
  * user's lifetime already reaches the gate amount in force, set
@@ -6798,26 +7048,6 @@ async function affiliateContestRealTotals(
  * invites. NOTE: no top-30 cut here — a manual boost can lift a user
  * with zero real invites into the top 30.
  */
-export async function affiliateContestTotals(
-  db: DB,
-  weekKey: string,
-): Promise<Map<number, { validInvites: number; reachedAtMs: number }>> {
-  const totals = await affiliateContestRealTotals(db, weekKey);
-  const manual = await adminAdjustmentSumsWithTime(
-    db,
-    "affiliate_invites",
-    weekKey,
-  );
-  for (const [userId, m] of manual) {
-    const prev = totals.get(userId);
-    totals.set(userId, {
-      validInvites: (prev?.validInvites ?? 0) + m.delta,
-      reachedAtMs: Math.max(prev?.reachedAtMs ?? 0, m.lastAtMs),
-    });
-  }
-  return totals;
-}
-
 /**
  * Top-30 standings for one UTC week: userId + VALID invites in
  * [week Monday 00:00 UTC, next Monday 00:00 UTC), highest first.
@@ -7670,50 +7900,6 @@ function defaultShowIn(
  * listContent — so surveys and the wall keep working exactly as
  * before; only the unauthenticated copy loses the credential.
  */
-export function stripCredentialParams(url: string): string {
-  if (!url) return url;
-  // URL userinfo (https://user:pass@host) is a credential too.
-  url = url.replace(/^(https?:\/\/)[^/@\s]+@/i, "$1");
-  if (!url.includes("?")) return url;
-  const hashAt = url.indexOf("#");
-  const hash = hashAt >= 0 ? url.slice(hashAt) : "";
-  const main = hashAt >= 0 ? url.slice(0, hashAt) : url;
-  const qAt = main.indexOf("?");
-  if (qAt < 0) return url;
-  const sensitive = new Set([
-    "api_key",
-    "apikey",
-    "secret",
-    "secret_key",
-    "access_token",
-    "auth_token",
-    "private_key",
-    "password",
-    "passwd",
-    "auth",
-    "token",
-    "signature",
-    "secure_hash",
-    "key",
-  ]);
-  const kept = main
-    .slice(qAt + 1)
-    .split("&")
-    .filter((part) => {
-      if (!part) return false;
-      let key = part.split("=")[0] ?? "";
-      try {
-        key = decodeURIComponent(key);
-      } catch {
-        /* keep raw key */
-      }
-      return !sensitive.has(key.trim().toLowerCase().replace(/-/g, "_"));
-    });
-  return (
-    main.slice(0, qAt) + (kept.length ? `?${kept.join("&")}` : "") + hash
-  );
-}
-
 function publicContent(row: typeof schema.contentItems.$inferSelect) {
   return {
     id: row.id,
@@ -9667,6 +9853,90 @@ function publicPartnerCallback(
  * row, pays the referrer's earning commission, then settles level-ups
  * and the weekly check-in for both. Returns the credited cents.
  */
+// Nayi2 settle/reconcile: credited postbacks ke subcent
+// microcents ka floor(sum/1e6) jitna whole-cent banta hai, us
+// mein se jo users.subcent_paid_cents marker pehle de chuka hai
+// wo ghata kar baqi due hai. Due > 0: balance+history+marker
+// ek CAS batch mein (marker purani value par guard, duplicate/
+// race par doosra kuch nahi karta). Due < 0 (reversal ke baad
+// marker zyada): zyada diya hua cent wapas, marker reconcile.
+// Blocked/unverified ko naya paisa nahi milta (due>0 rukta hai),
+// lekin wapsi (due<0) hamesha hoti hai.
+async function settleSubcent(
+  db: DB,
+  userId: number,
+  note = "Sub-cent rewards settled",
+): Promise<number> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [u] = await db
+      .select({
+        paid: schema.users.subcentPaidCents,
+        blocked: schema.users.blocked,
+        emailVerified: schema.users.emailVerified,
+      })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .limit(1);
+    if (!u) return 0;
+    const [agg] = await db
+      .select({
+        micro: sql<number>`coalesce(sum(${schema.postbacks.subcentMicrocents}), 0)`,
+      })
+      .from(schema.postbacks)
+      .where(
+        and(
+          eq(schema.postbacks.userId, userId),
+          eq(schema.postbacks.status, "credited"),
+        ),
+      );
+    const entitled = Math.floor(Number(agg?.micro ?? 0) / 1_000_000);
+    const due = entitled - u.paid;
+    if (due === 0) return 0;
+    if (due > 0 && !canReceiveMoney(u)) return 0;
+    const nowMs = Date.now();
+    const results = await db.batch([
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${due}`,
+          totalEarnedCents:
+            due > 0
+              ? sql`${schema.users.totalEarnedCents} + ${due}`
+              : sql`max(0, ${schema.users.totalEarnedCents} + ${due})`,
+          subcentPaidCents: entitled,
+        })
+        .where(
+          and(
+            eq(schema.users.id, userId),
+            eq(schema.users.subcentPaidCents, u.paid),
+            ...(due > 0
+              ? [eq(schema.users.blocked, 0), eq(schema.users.emailVerified, 1)]
+              : []),
+          ),
+        )
+        .returning({ id: schema.users.id }),
+      db.insert(schema.transactions).select(
+        db
+          .select({
+            id: sql<number>`NULL`.as("id"),
+            userId: sql<number>`${userId}`.as("user_id"),
+            kind: sql<"offer_credit" | "admin_adjust">`${due > 0 ? "offer_credit" : "admin_adjust"}`.as("kind"),
+            amountCents: sql<number>`${due}`.as("amount_cents"),
+            note: sql<string>`${note}`.as("note"),
+            refId: sql<number | null>`NULL`.as("ref_id"),
+            createdAt: sql<Date>`${nowMs}`.as("created_at"),
+          })
+          .from(schema.users)
+          .where(and(eq(schema.users.id, userId), sql`changes() = 1`)),
+      ),
+    ]);
+    if ((results[0] as { id: number }[] | undefined)?.[0]) return due;
+    // CAS haara: kisi aur ne settle kar diya — dobara hisaab,
+    // aam tor par due ab 0 hoga (duplicate par kuch nahi).
+  }
+  return 0;
+}
+
 async function applyRewardCredit(
   db: DB,
   settings: Record<string, string>,
@@ -9678,19 +9948,21 @@ async function applyRewardCredit(
     note: string;
     rawJson: string;
   },
-): Promise<number> {
+): Promise<{ creditedCents: number; subcentMicrocents: number; held: boolean }> {
   const sharePct = userSharePctFrom(settings);
-  const creditedCents = payoutShareCents(opts.payout, sharePct);
-  if (creditedCents <= 0) return 0;
+  // Nayi2: exact microcents; whole cents abhi, baqi accumulator.
+  const micro = payoutShareMicrocents(opts.payout, sharePct);
+  if (micro <= 0n) return { creditedCents: 0, subcentMicrocents: 0, held: false };
+  const creditedCents = microToWholeCents(micro);
+  const subcentMicrocents = Number(micro % MICROCENTS_PER_CENT);
   const offerInfo = offerInfoFromRaw(opts.rawJson);
   const kind = isSurveyNetwork(opts.network) ? "survey" : "offer";
   // #48: blocked/unverified accounts receive no callback money.
-  // The postback is recorded HELD (Admin → Postbacks, Credit
-  // manually after unblock/verify) — never credited, never lost.
-  // Eligibility is re-read fresh here, and the credit update below
-  // is guarded on it too, so a block landing mid-callback cannot
-  // slip money through.
-  const holdForIneligible = async (): Promise<number> => {
+  // The postback is recorded HELD (Admin manual credit after
+  // unblock/verify) with its subcent microcents kept on the row.
+  const holdForIneligible = async (): Promise<{
+    creditedCents: number; subcentMicrocents: number; held: boolean;
+  }> => {
     let rawJson = opts.rawJson;
     try {
       const v = JSON.parse(rawJson) as Record<string, unknown>;
@@ -9706,6 +9978,7 @@ async function applyRewardCredit(
         userId: user.id,
         payout: opts.payout,
         creditedCents: 0,
+        subcentMicrocents,
         status: "held",
         rawJson,
         offerTitle: offerInfo.title,
@@ -9713,7 +9986,7 @@ async function applyRewardCredit(
         kind,
       });
     } catch { /* already recorded */ }
-    return 0;
+    return { creditedCents: 0, subcentMicrocents, held: true };
   };
   const freshRows = await db
     .select({
@@ -9726,13 +9999,13 @@ async function applyRewardCredit(
   const fresh = freshRows[0];
   if (!fresh || !canReceiveMoney(fresh)) return holdForIneligible();
   // Guarded credit FIRST, postback + History chained on
-  // changes()=1: if the account was blocked between the read above
-  // and this batch, nothing credits and no "credited" record is
-  // left behind — the held row below records it instead. A
-  // concurrent duplicate txn still loses on the postback UNIQUE
-  // index and its whole batch (credit included) rolls back.
+  // changes()=1 (see purana scene): block race par held row,
+  // duplicate txn par UNIQUE se poora batch rollback. Zero
+  // whole-cent par bhi postback row credited status mein
+  // credited_cents=0 + subcent_microcents ke saath banti hai —
+  // ye rejected nahi, accumulator mein jama hai.
   const nowMs = Date.now();
-  const results = await db.batch([
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(schema.users)
       .set({
@@ -9746,7 +10019,7 @@ async function applyRewardCredit(
           eq(schema.users.emailVerified, 1),
         ),
       )
-      .returning({ id: schema.users.id }),
+      .returning({ id: schema.users.id }) as never,
     db.insert(schema.postbacks).select(
       db
         .select({
@@ -9756,6 +10029,7 @@ async function applyRewardCredit(
           userId: sql<number>`${user.id}`.as("user_id"),
           payout: sql<number>`${opts.payout}`.as("payout"),
           creditedCents: sql<number>`${creditedCents}`.as("credited_cents"),
+          subcentMicrocents: sql<number>`${subcentMicrocents}`.as("subcent_microcents"),
           status: sql<"credited">`'credited'`.as("status"),
           rawJson: sql<string>`${opts.rawJson}`.as("raw_json"),
           offerTitle: sql<string | null>`${offerInfo.title}`.as("offer_title"),
@@ -9765,38 +10039,39 @@ async function applyRewardCredit(
         })
         .from(schema.users)
         .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
-    ),
-    db.insert(schema.transactions).select(
-      db
-        .select({
-          id: sql<number>`NULL`.as("id"),
-          userId: sql<number>`${user.id}`.as("user_id"),
-          kind: sql<"offer_credit">`'offer_credit'`.as("kind"),
-          amountCents: sql<number>`${creditedCents}`.as("amount_cents"),
-          note: sql<string>`${opts.note}`.as("note"),
-          refId: sql<number | null>`NULL`.as("ref_id"),
-          createdAt: sql<Date>`${nowMs}`.as("created_at"),
-        })
-        .from(schema.users)
-        .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
-    ),
-  ]);
+    ) as never,
+  ];
+  if (creditedCents > 0) {
+    statements.push(
+      db.insert(schema.transactions).select(
+        db
+          .select({
+            id: sql<number>`NULL`.as("id"),
+            userId: sql<number>`${user.id}`.as("user_id"),
+            kind: sql<"offer_credit">`'offer_credit'`.as("kind"),
+            amountCents: sql<number>`${creditedCents}`.as("amount_cents"),
+            note: sql<string>`${opts.note}`.as("note"),
+            refId: sql<number | null>`NULL`.as("ref_id"),
+            createdAt: sql<Date>`${nowMs}`.as("created_at"),
+          })
+          .from(schema.users)
+          .where(and(eq(schema.users.id, user.id), sql`changes() = 1`)),
+      ) as never,
+    );
+  }
+  const [firstStmt, ...restStmts] = statements;
+  const results = await db.batch([firstStmt!, ...restStmts]);
   if (!(results[0] as { id: number }[] | undefined)?.[0])
     return holdForIneligible();
-  // NO affiliate commission here any more (owner order 2026-11-28):
-  // the inviter no longer earns a % of the invitee's earnings. The
-  // commission is now withdrawal-based — 8% of the invitee's FIRST
-  // approved withdrawal, 5% of every later one, for life — and is
-  // paid by creditReferralWithdrawalCommission when the admin
-  // approves a withdrawal (adminDecideWithdrawal). Removing it here
-  // is what stops the inviter being paid twice.
-  // Level-ups are real: pay any level rewards this credit unlocked
-  // for the earner.
-  await checkLevelUps(db, user.id);
-  // Weekly check-in: this credit may have crossed the earner's $1
-  // daily goal — if so, that day's check-in bonus lands right now.
-  await syncWeeklyCheckin(db, user.id);
-  return creditedCents;
+  // Accumulator settle: jama microcents se whole cent banta ho
+  // to abhi balance mein (teesri $0.005 @70% par 1 cent).
+  const settled = await settleSubcent(db, user.id);
+  const totalCredited = creditedCents + Math.max(0, settled);
+  if (totalCredited > 0) {
+    await checkLevelUps(db, user.id);
+    await syncWeeklyCheckin(db, user.id);
+  }
+  return { creditedCents: totalCredited, subcentMicrocents, held: false };
 }
 
 // ------------------------------------------------- postback txn lifecycle
@@ -10300,8 +10575,11 @@ async function reversePostbackCredit(
       ]);
     }
     await clawbackAncillary(db, row, user);
+    // Nayi2: row reversed honay se micro sum gira — marker zyada
+    // ho to settle hua cent wapas (reconcile).
+    const reconciled = await settleSubcent(db, user.id, `${note} — sub-cent settled amount taken back`);
     return {
-      deductedCents: -prior[0].amountCents + Math.max(0, shortfall),
+      deductedCents: -prior[0].amountCents + Math.max(0, shortfall) + Math.max(0, -reconciled),
       duplicate: true,
     };
   }
@@ -10363,13 +10641,17 @@ async function reversePostbackCredit(
   // (the partner would retry and hear "duplicate" while the
   // deduction stands — correct, but a needless error).
   await clawbackAncillary(db, row, user);
+  // Nayi2: micro-only credit (credited_cents=0) bhi yahan reverse
+  // hota hai — flip ke baad accumulator reconcile settle hua
+  // cent wapas le leta hai, marker theek ho jata hai.
+  const reconciled = await settleSubcent(db, user.id, `${note} — sub-cent settled amount taken back`);
   try {
     await checkLevelUps(db, user.id);
   } catch (err) {
     console.error("[chargeback] level sync failed after deduction", err);
   }
   return {
-    deductedCents: recorded ? -recorded.amountCents : 0,
+    deductedCents: (recorded ? -recorded.amountCents : 0) + Math.max(0, -reconciled),
     duplicate: false,
   };
 }
@@ -15134,6 +15416,7 @@ export const Actions = {
     response: z.object({
       balanceCents: z.number(),
       minWithdrawCents: z.number(),
+      maxWithdrawCents: z.number(),
       // The user's chosen display currency + its per-USD rate, so the
       // Withdraw tab shows the minimum, the balance and past requests
       // in that currency — and converts an amount typed in that
@@ -15167,6 +15450,7 @@ export const Actions = {
       return {
         balanceCents: user.balanceCents,
         minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+        maxWithdrawCents: MAX_WITHDRAW_CENTS,
         currency: normalizeCurrency(user.currency),
         currencyRate: rateForCurrency(fxRates, normalizeCurrency(user.currency)),
         methods: await methodsForCountryWithCustom(db, user.countryCode),
@@ -15200,6 +15484,9 @@ export const Actions = {
         throw new Error(
           `Minimum withdrawal is $${(min / 100).toFixed(2)}.`,
         );
+      // 46: ek request zyada se zyada $100 (owner design).
+      if (args.amountCents > MAX_WITHDRAW_CENTS)
+        throw new Error("Maximum withdrawal is $100.00 per request.");
       if (args.amountCents > user.balanceCents)
         throw new Error("Amount is more than your available balance.");
       const allowed = await methodsForCountryWithCustom(db, user.countryCode);
@@ -15903,8 +16190,8 @@ export const Actions = {
       const user = await requireUser(ctx, args.token);
       // Owner order 2026-12-18: Live Chat is message only — links
       // (scam/spam) never reach the room, manager included.
-      if (containsChatLink(args.body))
-        throw new Error("Links are not allowed in Live Chat — message only.");
+      if (containsChatContact(args.body))
+        throw new Error("Links, phone numbers and @handles are not allowed in Live Chat — message only.");
       const block = await activeChatBlock(db, user.id);
       if (block) {
         throw new Error(
@@ -15944,6 +16231,41 @@ export const Actions = {
         .returning({ id: schema.chatMessages.id });
       ctx.invalidateQueries();
       return { ok: true, id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  reportChatMessage: defineAction({
+    description: "Nayi10: Live Chat message report — snapshot (body + sender name) save hota hai taake chat 24 ghantay baad delete honay par bhi Admin report dekh sakay. Apna ya Official TapOne message report nahi hota; duplicate report chup chaap ok.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      messageId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true), alreadyReported: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      checkRateLimit("chat-report-user", String(user.id), 10, HOUR_MS, RATE_LIMIT_MESSAGE);
+      const reportIp = clientIpFromCtx(ctx);
+      if (reportIp)
+        checkRateLimit("chat-report-ip", reportIp, 30, HOUR_MS, RATE_LIMIT_MESSAGE);
+      const [msg] = await db.select().from(schema.chatMessages)
+        .where(eq(schema.chatMessages.id, args.messageId)).limit(1);
+      if (!msg) throw new Error("That message no longer exists.");
+      if (msg.role === "owner")
+        throw new Error("Official TapOne messages cannot be reported.");
+      if (msg.userId === user.id)
+        throw new Error("You cannot report your own message.");
+      const [sender] = await db.select({ name: schema.users.name })
+        .from(schema.users).where(eq(schema.users.id, msg.userId)).limit(1);
+      const inserted = await db.insert(schema.chatReports).values({
+        messageId: msg.id,
+        reporterId: user.id,
+        reportedUserId: msg.userId,
+        bodySnapshot: msg.body.slice(0, 1000),
+        senderNameSnapshot: sender?.name ?? "User",
+      }).onConflictDoNothing().returning({ id: schema.chatReports.id });
+      ctx.invalidateQueries();
+      return { ok: true as const, alreadyReported: inserted.length === 0 };
     },
   }),
 
@@ -16602,43 +16924,46 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      const credited = await db
-        .select()
-        .from(schema.postbacks)
-        .where(
-          and(
-            eq(schema.postbacks.userId, user.id),
-            eq(schema.postbacks.status, "credited"),
-          ),
-        )
-        .limit(10000);
+      // Nayi9: SQL hisaab — 10,000 se zyada kaam par bhi total
+      // sahi, rows load nahi hoti.
+      const statRows = await db.all(sql`
+        SELECT network, COUNT(*) AS n, COALESCE(SUM(credited_cents),0) AS cents
+        FROM postbacks
+        WHERE user_id = ${user.id} AND status = 'credited' AND (credited_cents > 0 OR subcent_microcents > 0)
+        GROUP BY network`) as Array<{ network: string; n: number; cents: number }>;
       let offersCompleted = 0;
       let offerEarningsCents = 0;
       let surveysCompleted = 0;
       let surveyEarningsCents = 0;
-      for (const pb of credited) { if (pb.creditedCents <= 0) continue;
+      for (const pb of statRows) {
         if (isSurveyNetwork(pb.network)) {
-          surveysCompleted += 1;
-          surveyEarningsCents += pb.creditedCents;
+          surveysCompleted += Number(pb.n);
+          surveyEarningsCents += Number(pb.cents);
         } else {
-          offersCompleted += 1;
-          offerEarningsCents += pb.creditedCents;
+          offersCompleted += Number(pb.n);
+          offerEarningsCents += Number(pb.cents);
         }
       }
       const myCheckins = await db
-        .select()
+        .select({ n: sql<number>`count(*)`, cents: sql<number>`coalesce(sum(${schema.checkins.amountCents}),0)` })
         .from(schema.checkins)
-        .where(eq(schema.checkins.userId, user.id))
-        .limit(1000);
-      const pending = await db
-        .select()
+        .where(eq(schema.checkins.userId, user.id));
+      // Nayi9 baaki: pending/approved withdrawals SQL aggregate.
+      const withdrawalAgg = await db
+        .select({
+          status: schema.withdrawals.status,
+          cents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
+        })
         .from(schema.withdrawals)
         .where(
           and(
             eq(schema.withdrawals.userId, user.id),
-            eq(schema.withdrawals.status, "pending"),
+            inArray(schema.withdrawals.status, ["pending", "approved"]),
           ),
-        );
+        )
+        .groupBy(schema.withdrawals.status);
+      const withdrawalCents = (status: string) =>
+        Number(withdrawalAgg.find((r) => r.status === status)?.cents ?? 0);
       return {
         offersCompleted,
         offerEarningsCents,
@@ -16646,20 +16971,10 @@ export const Actions = {
         surveyEarningsCents,
         challengesCompleted: offersCompleted,
         challengeEarningsCents: offerEarningsCents,
-        checkins: myCheckins.length,
-        checkinCents: myCheckins.reduce((s, c) => s + c.amountCents, 0),
-        pendingCents: pending.reduce((s, w) => s + w.amountCents, 0),
-        totalCashoutCents: (
-          await db
-            .select()
-            .from(schema.withdrawals)
-            .where(
-              and(
-                eq(schema.withdrawals.userId, user.id),
-                eq(schema.withdrawals.status, "approved"),
-              ),
-            )
-        ).reduce((s, w) => s + w.amountCents, 0),
+        checkins: Number(myCheckins[0]?.n ?? 0),
+        checkinCents: Number(myCheckins[0]?.cents ?? 0),
+        pendingCents: withdrawalCents("pending"),
+        totalCashoutCents: withdrawalCents("approved"),
         chargebackRatePct: await chargebackRatePct(db, user.id),
         totalEarnedCents: user.totalEarnedCents,
       };
@@ -16917,7 +17232,7 @@ export const Actions = {
   }),
 
   adminDecideDeleteRequest: defineAction({
-    description: "#44 owner control: after one month owner may suspend or permanently delete (anonymise + block + sessions killed; balance/history rows kept for hisaab), or cancel/unsuspend anytime. Before the month, suspend/delete refused.",
+    description: "#44 owner control: after one month owner may suspend or permanently delete (anonymise + block + sessions killed; balance/history rows kept for hisaab), or cancel/unsuspend anytime. Before the month, suspend/delete refused. Nayi6: delete par payout detail, face/proof/help photos, avatar, notifications/support aur duplicate pointers saaf; amount/status hisaab rehta hai.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       requestId: z.number().int().positive(),
@@ -16932,37 +17247,160 @@ export const Actions = {
         .where(eq(schema.accountDeleteRequests.id, args.requestId)).limit(1);
       const req = rows[0];
       if (!req) throw new Error("Delete request not found.");
+      // Nayi6: deleted/cancelled request dobara decide nahi hogi.
+      if (req.status === "deleted" || req.status === "cancelled")
+        throw new Error("This delete request was already decided.");
+      if (args.decision === "suspend" && req.status === "suspended")
+        throw new Error("This account is already suspended.");
       const now = Date.now();
       if (args.decision !== "cancel" && now < req.deleteAfter.getTime())
         throw new Error("One month is not complete yet — suspend/delete only after the month. Cancel is allowed anytime.");
       const status = args.decision === "cancel" ? "cancelled" : args.decision === "suspend" ? "suspended" : "deleted";
+      const [target] = await db.select().from(schema.users)
+        .where(eq(schema.users.id, req.userId)).limit(1);
       const statements: BatchItem<"sqlite">[] = [
         db.update(schema.accountDeleteRequests)
-          .set({ status, decidedAt: new Date(now), adminNote: `Owner decision: ${args.decision}` })
-          .where(eq(schema.accountDeleteRequests.id, req.id)),
+          .set({
+            status, decidedAt: new Date(now),
+            adminNote: `Owner decision: ${args.decision}`,
+            // Delete ke baad reason (personal text) bhi saaf.
+            ...(args.decision === "delete" ? { reason: "" } : {}),
+          })
+          .where(and(
+            eq(schema.accountDeleteRequests.id, req.id),
+            eq(schema.accountDeleteRequests.status, req.status),
+          ))
+          .returning({ id: schema.accountDeleteRequests.id }) as never,
       ];
       if (args.decision === "cancel") {
-        statements.push(db.update(schema.users).set({ blocked: 0 }).where(eq(schema.users.id, req.userId)));
+        // Nayi6: unblock sirf jab request suspended thi — pending
+        // cancel par kisi aur wajah se laga block nahi khulta.
+        if (req.status === "suspended")
+          statements.push(db.update(schema.users).set({ blocked: 0 }).where(eq(schema.users.id, req.userId)) as never);
       } else if (args.decision === "suspend") {
         statements.push(
-          db.update(schema.users).set({ blocked: 1 }).where(eq(schema.users.id, req.userId)),
-          db.delete(schema.sessions).where(eq(schema.sessions.userId, req.userId)),
+          db.update(schema.users).set({ blocked: 1 }).where(eq(schema.users.id, req.userId)) as never,
+          db.delete(schema.sessions).where(eq(schema.sessions.userId, req.userId)) as never,
         );
       } else {
+        // Nayi6 scrub: pehle blob keys jama karo (avatar, face,
+        // proof, help photos), phir rows saaf. Amount/status/
+        // balance/history hisaab bilkul rehta hai.
+        const blobKeys = new Set<string>();
+        const collectBlob = (url: string | null | undefined) => {
+          if (!url) return;
+          const at = url.indexOf("/blobs/");
+          if (at < 0) return;
+          try {
+            const key = decodeURIComponent(url.slice(at + "/blobs/".length).split(/[?#]/)[0] ?? "");
+            if (/^(avatars|face-verification|proof|help)\//.test(key)) blobKeys.add(key);
+          } catch { /* external URL */ }
+        };
+        collectBlob(target?.pictureUrl);
+        const faceRows = await db.select().from(schema.faceVerifications)
+          .where(eq(schema.faceVerifications.userId, req.userId));
+        for (const f of faceRows) {
+          collectBlob(f.imageUrl);
+          for (const p of parseFacePhotosJson(f.photosJson)) collectBlob(p.imageUrl);
+        }
+        const proofRows = await db.select({ imageUrl: schema.proofSubmissions.imageUrl })
+          .from(schema.proofSubmissions)
+          .where(eq(schema.proofSubmissions.userId, req.userId));
+        for (const p of proofRows) collectBlob(p.imageUrl);
+        const helpRows = await db.select({ imageUrl: schema.messages.imageUrl })
+          .from(schema.messages)
+          .where(eq(schema.messages.userId, req.userId));
+        for (const m of helpRows) collectBlob(m.imageUrl);
+        // Duplicate/similar pointers doosri rows mein saaf.
+        const pointerRows = await db.select()
+          .from(schema.faceVerifications)
+          .where(and(
+            ne(schema.faceVerifications.userId, req.userId),
+            or(
+              eq(schema.faceVerifications.duplicateOfUserId, req.userId),
+              sql`${schema.faceVerifications.photosJson} LIKE ${`%"duplicateOfUserId":${req.userId}%`}`,
+              sql`${schema.faceVerifications.photosJson} LIKE ${`%"similarOfUserId":${req.userId}%`}`,
+            ),
+          ));
+        for (const other of pointerRows) {
+          const photos = parseFacePhotosJson(other.photosJson);
+          const scrubbed = photos.map((p) => ({
+            ...p,
+            ...(p.duplicateOfUserId === req.userId
+              ? { duplicateOfUserId: null, duplicateOfUsername: null, duplicateOfEmail: null, duplicateOfImageUrl: null }
+              : {}),
+            ...(p.similarOfUserId === req.userId
+              ? { similarOfUserId: null, similarOfUsername: null, similarOfEmail: null, similarOfImageUrl: null, similarDistance: null }
+              : {}),
+          }));
+          statements.push(
+            db.update(schema.faceVerifications).set({
+              ...(other.photosJson ? { photosJson: JSON.stringify(scrubbed) } : {}),
+              ...(other.duplicateOfUserId === req.userId
+                ? { duplicateOfUserId: null, duplicateOfUsername: null, duplicateOfEmail: null, duplicateOfImageUrl: null }
+                : {}),
+            }).where(eq(schema.faceVerifications.id, other.id)) as never,
+          );
+        }
         statements.push(
           db.update(schema.users).set({
             name: "deleteduser", email: `deleted-${req.userId}@deleted.tapone.store`,
             pictureUrl: null, passwordHash: null, googleSub: null, blocked: 1, emailVerified: 0,
-            // N3: pehchan wali baaki detail bhi saaf — token, invite
-            // code, IP/ISP. Paisa/hisaab rows rehtay hain.
             offerToken: `deleted-${req.userId}`, referralCode: `DELETED${req.userId}`,
             ip: null, isp: null, isChatManager: 0,
-          }).where(eq(schema.users.id, req.userId)),
-          db.delete(schema.sessions).where(eq(schema.sessions.userId, req.userId)),
+            // Nayi6: country bhi saaf.
+            countryCode: null, countryName: null, flagEmoji: null,
+            faceVerified: 0, faceVerificationStatus: "none",
+          }).where(eq(schema.users.id, req.userId)) as never,
+          db.delete(schema.sessions).where(eq(schema.sessions.userId, req.userId)) as never,
+          // Payout detail saaf, amount/status/method hisaab rehta hai.
+          db.update(schema.withdrawals)
+            .set({ detailsJson: "{}", paymentReference: "" })
+            .where(eq(schema.withdrawals.userId, req.userId)) as never,
+          db.delete(schema.facePhotoHashes).where(eq(schema.facePhotoHashes.userId, req.userId)) as never,
+          db.delete(schema.faceVerifications).where(eq(schema.faceVerifications.userId, req.userId)) as never,
+          db.delete(schema.faceScanChallenges).where(eq(schema.faceScanChallenges.userId, req.userId)) as never,
+          db.delete(schema.proofSubmissions).where(eq(schema.proofSubmissions.userId, req.userId)) as never,
+          // Help photo/body/subject/token scrub (row hisaab rehta hai).
+          db.update(schema.messages)
+            .set({ body: "", subject: "", imageUrl: null, offerToken: null })
+            .where(eq(schema.messages.userId, req.userId)) as never,
+          db.update(schema.supportMessages)
+            .set({ body: "", email: `deleted-${req.userId}@deleted.tapone.store` })
+            .where(eq(schema.supportMessages.userId, req.userId)) as never,
+          db.delete(schema.adminNotifications)
+            .where(or(
+              eq(schema.adminNotifications.userId, req.userId),
+              ...(target ? [eq(schema.adminNotifications.userEmail, target.email)] : []),
+            )) as never,
+          db.delete(schema.announcements).where(eq(schema.announcements.userId, req.userId)) as never,
+          db.delete(schema.announcementReads).where(eq(schema.announcementReads.userId, req.userId)) as never,
+          db.delete(schema.chatMessages).where(eq(schema.chatMessages.userId, req.userId)) as never,
+          db.delete(schema.chatBlocks).where(eq(schema.chatBlocks.userId, req.userId)) as never,
+          db.update(schema.chatReports)
+            .set({ bodySnapshot: "", senderNameSnapshot: "" })
+            .where(eq(schema.chatReports.reportedUserId, req.userId)) as never,
+          db.delete(schema.chatReports).where(eq(schema.chatReports.reporterId, req.userId)) as never,
+          ...(target
+            ? [
+                db.delete(schema.emailVerifications)
+                  .where(eq(schema.emailVerifications.email, target.email)) as never,
+                db.update(schema.emailDeliveries)
+                  .set({ toEmail: `deleted-${req.userId}@deleted.tapone.store`, bodyText: "", bodyHtml: "" })
+                  .where(eq(schema.emailDeliveries.toEmail, target.email)) as never,
+              ]
+            : []),
+          db.run(sql`DELETE FROM promoter_panel_sessions WHERE panel_id IN (SELECT id FROM promoter_panels WHERE user_id = ${req.userId})`) as never,
+          db.delete(schema.promoterPanels).where(eq(schema.promoterPanels.userId, req.userId)) as never,
         );
+        // Blobs pehle (idempotent): batch fail ho to dobara press
+        // par bhi koi photo peeche nahi rehti.
+        for (const key of blobKeys) await ctx.blobs.delete(key).catch(() => {});
       }
       const [first, ...rest] = statements;
-      await db.batch([first!, ...rest]);
+      const results = await db.batch([first!, ...rest]);
+      if (!(results[0] as { id: number }[] | undefined)?.[0])
+        throw new Error("This delete request was already decided.");
       ctx.invalidateQueries();
       return { ok: true as const, status };
     },
@@ -17040,6 +17478,49 @@ export const Actions = {
   // NOTE: sign-in is Google-only, so Profile/Settings carries no
   // extra account-verification preference — the owner removed that
   // option entirely on 2026-11-19.
+
+  changePassword: defineAction({
+    description: "51: email-login account ka password badlo — current password verify (rate-limited), naya strong password, doosri sessions khatam, ye session zinda. Google account refuse.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      currentPassword: z.string().min(1).max(200),
+      newPassword: z.string().min(1).max(200),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      if (user.loginMethod === "google" || !user.passwordHash)
+        throw new Error("Google accounts have no TapOne password to change.");
+      const ip = clientIpFromCtx(ctx);
+      const identity = `change-password:${user.id}`;
+      checkLoginLockout(identity, ip);
+      if (!(await verifyPassword(args.currentPassword, user.passwordHash))) {
+        recordLoginFailure(identity, ip);
+        throw new Error("Current password is wrong.");
+      }
+      clearLoginFailures(identity, ip);
+      assertStrongPassword(args.newPassword, [user.email, user.name]);
+      if (await verifyPassword(args.newPassword, user.passwordHash))
+        throw new Error("New password must be different from the current password.");
+      const updated = await db.update(schema.users)
+        .set({ passwordHash: await hashPassword(args.newPassword) })
+        .where(and(
+          eq(schema.users.id, user.id),
+          eq(schema.users.passwordHash, user.passwordHash),
+        ))
+        .returning({ id: schema.users.id });
+      if (!updated[0]) throw new Error("Password changed elsewhere — sign in again and retry.");
+      // Doosri sessions khatam, ye wali zinda.
+      await db.delete(schema.sessions).where(and(
+        eq(schema.sessions.userId, user.id),
+        ne(schema.sessions.token, sessionTokenHash(args.token)),
+        ne(schema.sessions.token, args.token),
+      ));
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
 
   setThemePreference: defineAction({
     description: "Saves the signed-in user's dark/light choice on their account so it persists across devices and reloads.",
@@ -17311,7 +17792,7 @@ export const Actions = {
             : [];
           return { status: "duplicate" as const, creditedCents: 0, deductedCents: prior ? -prior.amountCents : 0 };
         }
-        if (originalRow.status !== "credited" || originalRow.creditedCents <= 0) {
+        if (originalRow.status !== "credited" || (originalRow.creditedCents <= 0 && originalRow.subcentMicrocents <= 0)) {
           // unknown_user / rejected original: nothing was paid, so
           // nothing is taken — flip the record to reversed.
           await db.update(schema.postbacks)
@@ -17424,7 +17905,7 @@ export const Actions = {
         };
       }
 
-      const creditedCents = await applyRewardCredit(db, settings, user, {
+      const creditedResult = await applyRewardCredit(db, settings, user, {
         network: "TheoremReach",
         txnId: txnKey,
         payout,
@@ -17432,7 +17913,7 @@ export const Actions = {
         rawJson,
       });
       ctx.invalidateQueries();
-      return { status: "credited" as const, creditedCents, deductedCents: 0 };
+      return { status: "credited" as const, creditedCents: creditedResult.creditedCents, deductedCents: 0 };
     },
   }),
 
@@ -17586,7 +18067,7 @@ export const Actions = {
         };
       }
 
-      const creditedCents = await applyRewardCredit(db, settings, user, {
+      const creditedResult = await applyRewardCredit(db, settings, user, {
         network: "PubScale",
         txnId: txnKey,
         payout,
@@ -17594,7 +18075,7 @@ export const Actions = {
         rawJson,
       });
       ctx.invalidateQueries();
-      return { status: "credited" as const, creditedCents };
+      return { status: creditedResult.held ? ("held" as const) : ("credited" as const), creditedCents: creditedResult.creditedCents };
     },
   }),
 
@@ -17692,7 +18173,7 @@ export const Actions = {
           : [];
         return { status: "duplicate" as const, deductedCents: prior ? -prior.amountCents : 0 };
       }
-      if (originalRow.status !== "credited" || originalRow.creditedCents <= 0) {
+      if (originalRow.status !== "credited" || (originalRow.creditedCents <= 0 && originalRow.subcentMicrocents <= 0)) {
         return { status: "no_original_credit" as const, deductedCents: 0 };
       }
 
@@ -17932,7 +18413,7 @@ export const Actions = {
             deductedCents: prior ? -prior.amountCents : 0,
           };
         }
-        if (originalRow.status !== "credited" || originalRow.creditedCents <= 0) {
+        if (originalRow.status !== "credited" || (originalRow.creditedCents <= 0 && originalRow.subcentMicrocents <= 0)) {
           return {
             status: "no_original_credit" as const,
             creditedCents: 0,
@@ -18258,7 +18739,7 @@ export const Actions = {
           deductedCents: 0,
         };
       }
-      const creditedCents = await applyRewardCredit(db, settings, user, {
+      const creditedResult = await applyRewardCredit(db, settings, user, {
         network: "GemiAd",
         txnId: txnKey,
         payout: effectivePayout,
@@ -18266,7 +18747,12 @@ export const Actions = {
         rawJson,
       });
       ctx.invalidateQueries();
-      if (creditedCents <= 0) {
+      // Nayi2: subcent bhi credited hai (accumulator mein jama),
+      // rejected sirf jab share bilkul 0 ho; held alag status.
+      if (creditedResult.held) {
+        return { status: "held" as const, creditedCents: 0, deductedCents: 0 };
+      }
+      if (creditedResult.creditedCents <= 0 && creditedResult.subcentMicrocents <= 0) {
         return {
           status: "rejected" as const,
           creditedCents: 0,
@@ -18275,7 +18761,7 @@ export const Actions = {
       }
       return {
         status: "credited" as const,
-        creditedCents,
+        creditedCents: creditedResult.creditedCents,
         deductedCents: 0,
       };
     },
@@ -18596,7 +19082,7 @@ export const Actions = {
             deductedCents: prior ? -prior.amountCents : 0,
           };
         }
-        if (existing.creditedCents <= 0)
+        if (existing.creditedCents <= 0 && existing.subcentMicrocents <= 0)
           return {
             status: "no_original_credit" as const,
             creditedCents: 0,
@@ -18713,7 +19199,7 @@ export const Actions = {
         };
       }
 
-      const creditedCents = await applyRewardCredit(db, settings, user, {
+      const creditedResult = await applyRewardCredit(db, settings, user, {
         network: config.name,
         txnId: txnKey,
         payout,
@@ -18722,8 +19208,8 @@ export const Actions = {
       });
       ctx.invalidateQueries();
       return {
-        status: "credited" as const,
-        creditedCents,
+        status: creditedResult.held ? ("held" as const) : ("credited" as const),
+        creditedCents: creditedResult.creditedCents,
         deductedCents: 0,
       };
     },
@@ -21701,8 +22187,18 @@ export const Actions = {
       const maskDetail = actor.role === "helper" && !actor.permissions.includes("withdrawals_approve");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
+      // Nayi5: view-only helper ki search masked fields (email,
+      // payout details, payment reference) par nahi chalti —
+      // warna search se asal detail ka andaza lag jata (oracle).
       const phrase = adminFtsPhrase(args.search);
-      const searchWhere = pattern
+      const searchWhere = pattern && maskDetail
+        ? or(
+            likeEscaped(schema.users.name, pattern),
+            likeEscaped(schema.users.userCode, pattern),
+            likeEscaped(schema.withdrawals.method, pattern),
+            likeEscaped(schema.withdrawals.status, pattern),
+          )
+        : pattern
         ? and(
             phrase
               ? sql`${schema.withdrawals.id} IN (
@@ -21795,11 +22291,10 @@ export const Actions = {
         if (w.amountCents > 1000)
           throw new Error("Deciding above $10 is owner-only.");
         const wu = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
-        const uname = actor.username.trim().toLowerCase();
-        const identities = [wu?.name, wu?.userCode, wu?.offerToken, wu?.email?.split("@")[0]]
-          .filter(Boolean).map((v) => String(v).trim().toLowerCase());
-        if (uname && identities.includes(uname))
+        if (helperIsSameUser(actor, wu))
           throw new Error("You cannot decide your own withdrawal.");
+        // Nayi5: roz approve cap (reject par nahi).
+        if (args.decision === "approved") checkHelperApproveCap(actor);
       }
       // Missing D / #46: approval without the external payment
       // reference is refused — pay first, write the transaction /
@@ -22476,7 +22971,12 @@ export const Actions = {
       if (actor.role === "helper") {
         args = { ...args, url: "", feedUrl: null, feedSecret: undefined, clearFeedSecret: false, feedAuthKind: "none" };
         // #21 bari raqam owner-only: helper reward/milestone cap $10.
-        if ((args.rewardCents ?? 0) > 1000 || args.milestones.some((m) => m.amountCents > 1000))
+        // Nayi5: naya item banana helper ke liye band, milestones
+        // ka TOTAL bhi $10 se zyada nahi.
+        if (!args.id)
+          throw new Error("Helpers cannot create new catalogue items — ask the owner.");
+        if ((args.rewardCents ?? 0) > 1000 ||
+            args.milestones.reduce((sum, m) => sum + m.amountCents, 0) > 1000)
           throw new Error("Reward above $10 is owner-only — ask the owner to save this item.");
       }
       // Audit #30: the Items feed URL is fetched BY THE SERVER, so
@@ -22507,6 +23007,14 @@ export const Actions = {
           .from(schema.contentItems)
           .where(eq(schema.contentItems.id, args.id))
           .limit(1);
+        // Nayi5: kind badalna aur active ON/OFF karna helper ke
+        // liye band (setActive bhi owner-only hai neeche).
+        if (actor.role === "helper" && existing[0]) {
+          if (existing[0].kind !== args.kind)
+            throw new Error("Helpers cannot change an item's kind — ask the owner.");
+          if ((existing[0].active === 1) !== args.active)
+            throw new Error("Helpers cannot switch an item on or off — ask the owner.");
+        }
         const parsed = parseFeedSecret(
           decryptSecretOrEmpty(existing[0]?.feedSecret ?? ""),
         );
@@ -22631,7 +23139,8 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminSetContentActive");
+      // Nayi5: ON/OFF sirf owner.
+      await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const switched = await db
         .update(schema.contentItems)
@@ -23078,7 +23587,7 @@ export const Actions = {
       quota: z.object({ sentToday: z.number(), limit: z.number(), queued: z.number(), warning: z.string() }),
     }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminEmailDeliveries");
+      await requireAdmin(ctx, args.adminToken); // Nayi5: deliveries owner-only
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.emailDeliveries).orderBy(desc(schema.emailDeliveries.id)).limit(100);
       return {
@@ -23105,7 +23614,7 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200), deliveryId: z.number().int().positive() }),
     response: z.object({ ok: z.boolean(), status: z.string() }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminResendEmail");
+      await requireAdmin(ctx, args.adminToken); // Nayi5: resend owner-only
       const db = ctx.db<typeof schema>();
       const row = (await db.select().from(schema.emailDeliveries).where(eq(schema.emailDeliveries.id, args.deliveryId)).limit(1))[0];
       if (!row) throw new Error("That email record no longer exists.");
@@ -23208,6 +23717,16 @@ export const Actions = {
           blockedUntil: z.string().nullable(),
         }),
       ),
+      // Nayi10: chat reports (snapshot ke saath).
+      reports: z.array(z.object({
+        id: z.number(),
+        messageId: z.number(),
+        reporterId: z.number(),
+        reportedUserId: z.number(),
+        bodySnapshot: z.string(),
+        senderNameSnapshot: z.string(),
+        createdAt: z.string(),
+      })),
     }),
     async handler(ctx, args) {
       await requireAdminPermission(ctx, args.adminToken, "adminGetLiveChat");
@@ -23242,7 +23761,20 @@ export const Actions = {
           isManager: u.isChatManager === 1,
           blockedUntil: blockedByUser.get(u.id) ?? null,
         }));
-      return { messages, blocked, people };
+      const reportRows = await db.select().from(schema.chatReports)
+        .orderBy(desc(schema.chatReports.id)).limit(100);
+      return {
+        messages, blocked, people,
+        reports: reportRows.map((r) => ({
+          id: r.id,
+          messageId: r.messageId,
+          reporterId: r.reporterId,
+          reportedUserId: r.reportedUserId,
+          bodySnapshot: r.bodySnapshot,
+          senderNameSnapshot: r.senderNameSnapshot,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
     },
   }),
 
@@ -23413,14 +23945,20 @@ export const Actions = {
           COALESCE(SUM(CASE WHEN status='credited' THEN credited_cents ELSE 0 END),0) AS credited,
           COALESCE(SUM(CASE WHEN status='held' THEN 1 ELSE 0 END),0) AS held
         FROM postbacks WHERE network <> '' GROUP BY network`) as Array<any>;
+      // Nayi8: total SQL se — 500 entry ke baad purani raqam
+      // total se nahi giregi. List sirf dikhanay ke liye hai.
+      const receiptTotals = await db.all(sql`SELECT partner, COALESCE(SUM(amount_cents),0) AS total FROM partner_receipts GROUP BY partner`) as Array<{ partner: string; total: number }>;
       const receipts = await db.select().from(schema.partnerReceipts).orderBy(desc(schema.partnerReceipts.id)).limit(500);
       const byPartner = new Map<string, any>();
       for (const r of earned) byPartner.set(r.partner, { partner: r.partner, earnedCents: Math.round(Number(r.gross)*100), userCreditedCents: Number(r.credited), receivedCents: 0, heldCount: Number(r.held), receipts: [] });
       for (const r of receipts) {
         if (!byPartner.has(r.partner)) byPartner.set(r.partner, { partner: r.partner, earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
         const p = byPartner.get(r.partner);
-        p.receivedCents += r.amountCents;
         if (p.receipts.length < 20) p.receipts.push({ id: r.id, amountCents: r.amountCents, note: r.note, createdAt: new Date(r.createdAt).toISOString() });
+      }
+      for (const t of receiptTotals) {
+        if (!byPartner.has(t.partner)) byPartner.set(t.partner, { partner: t.partner, earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
+        byPartner.get(t.partner).receivedCents = Number(t.total);
       }
       const partners = [...byPartner.values()].map((p) => ({ ...p, remainingCents: p.earnedCents - p.receivedCents })).sort((a,b)=>b.remainingCents-a.remainingCents);
       return { partners };
@@ -23588,7 +24126,7 @@ export const Actions = {
       adminToken: z.string().min(1).max(200),
       postbackId: z.number().int().positive(),
       userRef: z.string().trim().min(1).max(200),
-      amountCents: z.number().int().positive().max(10_000_000),
+      amountCents: z.number().int().nonnegative().max(10_000_000),
       // Audit fix #19: the user the owner saw on the confirm step.
       // If the ref now resolves to anyone else, refuse — the money
       // must go to the person whose name/email was confirmed.
@@ -23647,10 +24185,14 @@ export const Actions = {
       // money unrelated to this postback, Admin → Users balance
       // adjustment is the tool for that, not manual credit.
       const payoutCents = grossCentsFromUsd(postback.payout);
-      if (payoutCents <= 0)
+      // Nayi2: subcent held row amount 0 se credited flip ho sakti
+      // hai — us ke microcents accumulator mein settle honge.
+      if (payoutCents <= 0 && !(args.amountCents === 0 && postback.subcentMicrocents > 0))
         throw new Error(
           "This postback paid $0.00, so it cannot be manually credited. Nothing was credited.",
         );
+      if (args.amountCents === 0 && postback.subcentMicrocents <= 0)
+        throw new Error("Write an amount to credit — this postback has no sub-cent amount waiting.");
       if (args.amountCents > payoutCents)
         throw new Error(
           `That is more than this postback paid ($${(payoutCents / 100).toFixed(2)}). Credit at most the payout.`,
@@ -23705,6 +24247,8 @@ export const Actions = {
       ]);
       if (!(results[0] as { id: number }[] | undefined)?.[0])
         throw new Error("This postback was already credited.");
+      // Nayi2: held row ke microcents ab credited hain — settle.
+      const settledSubcent = await settleSubcent(db, user.id);
       await checkLevelUps(db, user.id);
       await syncWeeklyCheckin(db, user.id);
       const fresh = await db
@@ -23715,7 +24259,7 @@ export const Actions = {
       ctx.invalidateQueries();
       return {
         ok: true as const,
-        creditedCents: args.amountCents,
+        creditedCents: args.amountCents + Math.max(0, settledSubcent),
         userCode: user.userCode,
         userName: user.name,
         balanceCents: fresh[0]?.balanceCents ?? user.balanceCents + args.amountCents,
@@ -23753,7 +24297,7 @@ export const Actions = {
       if (!postback) throw new Error("That postback no longer exists.");
       if (postback.status === "reversed")
         throw new Error("This postback was already reversed.");
-      if (postback.status !== "credited" || postback.creditedCents <= 0)
+      if (postback.status !== "credited" || (postback.creditedCents <= 0 && postback.subcentMicrocents <= 0))
         throw new Error("Only a credited postback can be reversed.");
       if (postback.userId == null)
         throw new Error("This postback has no user to take the money back from.");
@@ -23814,6 +24358,9 @@ export const Actions = {
       ]);
       if (!(results[0] as { id: number }[] | undefined)?.[0])
         throw new Error("This postback was already reversed.");
+      // Nayi2: micro-only row bhi reverse hoti hai; settle hua
+      // cent accumulator reconcile se wapas.
+      const reconciledSubcent = await settleSubcent(db, user.id, `${note} — sub-cent settled amount taken back`);
       await clawbackAncillary(db, postback, user);
       await checkLevelUps(db, user.id);
       const fresh = await db
@@ -23824,9 +24371,9 @@ export const Actions = {
       ctx.invalidateQueries();
       return {
         ok: true as const,
-        deductedCents: deductCents,
+        deductedCents: deductCents + Math.max(0, -reconciledSubcent),
         creditedCents: postback.creditedCents,
-        shortfallCents,
+        shortfallCents: shortfallCents + Math.max(0, -reconciledSubcent),
         userCode: user.userCode,
         balanceCents: fresh[0]?.balanceCents ?? user.balanceCents - deductCents,
       };
@@ -24532,19 +25079,29 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminListNotifications");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminListNotifications");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
+      // Nayi5: helper search email/IP par nahi chalti (masked
+      // field se oracle band), aur jawab mein email/IP masked.
       const where = pattern
-        ? or(
-            likeEscaped(schema.adminNotifications.userName, pattern),
-            likeEscaped(schema.adminNotifications.userEmail, pattern),
-            likeEscaped(schema.adminNotifications.userCode, pattern),
-            likeEscaped(schema.adminNotifications.countryName, pattern),
-            likeEscaped(schema.adminNotifications.countryCode, pattern),
-            likeEscaped(schema.adminNotifications.ip, pattern),
-            likeEscaped(schema.adminNotifications.type, pattern),
-          )
+        ? actor.role === "helper"
+          ? or(
+              likeEscaped(schema.adminNotifications.userName, pattern),
+              likeEscaped(schema.adminNotifications.userCode, pattern),
+              likeEscaped(schema.adminNotifications.countryName, pattern),
+              likeEscaped(schema.adminNotifications.countryCode, pattern),
+              likeEscaped(schema.adminNotifications.type, pattern),
+            )
+          : or(
+              likeEscaped(schema.adminNotifications.userName, pattern),
+              likeEscaped(schema.adminNotifications.userEmail, pattern),
+              likeEscaped(schema.adminNotifications.userCode, pattern),
+              likeEscaped(schema.adminNotifications.countryName, pattern),
+              likeEscaped(schema.adminNotifications.countryCode, pattern),
+              likeEscaped(schema.adminNotifications.ip, pattern),
+              likeEscaped(schema.adminNotifications.type, pattern),
+            )
         : undefined;
       const [totalRows] = await db
         .select({ n: sql<number>`count(*)` })
@@ -24562,6 +25119,8 @@ export const Actions = {
         .select({ n: sql<number>`count(*)` })
         .from(schema.adminNotifications)
         .where(eq(schema.adminNotifications.read, 0));
+      if (actor.role === "helper")
+        rememberHelperSeenNotifications(actor.helperId, rows.map((n) => n.id));
       return {
         unreadCount: Number(unreadAgg?.n ?? 0),
         total,
@@ -24570,12 +25129,12 @@ export const Actions = {
           type: n.type,
           userId: n.userId ?? null,
           userName: n.userName,
-          userEmail: n.userEmail,
+          userEmail: actor.role === "helper" ? maskEmailForHelper(n.userEmail) : n.userEmail,
           userCode: n.userCode,
           countryCode: n.countryCode ?? null,
           countryName: n.countryName ?? null,
           flagEmoji: n.flagEmoji ?? null,
-          ip: n.ip ?? null,
+          ip: actor.role === "helper" ? maskIpForHelper(n.ip) : n.ip,
           read: n.read === 1,
           createdAt: n.createdAt.toISOString(),
         })),
@@ -24591,7 +25150,15 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminMarkNotificationsRead");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminMarkNotificationsRead");
+      // Nayi5: helper mark-all nahi kar sakta, aur sirf wohi
+      // notification read kare jo us ne apni list mein dekhi ho.
+      if (actor.role === "helper") {
+        if (!args.notificationId)
+          throw new Error("Helpers can only mark one notification read at a time.");
+        if (!helperSeenNotifications.get(actor.helperId)?.has(args.notificationId))
+          throw new Error("Open the notifications list first, then mark the one you saw as read.");
+      }
       const db = ctx.db<typeof schema>();
       if (args.notificationId) {
         await db
@@ -24851,7 +25418,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminUpdateAnnouncement");
+      await requireAdmin(ctx, args.adminToken); // Nayi5: edit owner-only
       const db = ctx.db<typeof schema>();
       const updated = await db
         .update(schema.announcements)
@@ -24891,7 +25458,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminDeleteAnnouncement");
+      await requireAdmin(ctx, args.adminToken); // Nayi5: delete owner-only
       const db = ctx.db<typeof schema>();
       const deleted = await db
         .delete(schema.announcements)
@@ -25473,6 +26040,9 @@ export const Actions = {
       if (!row) throw new Error("That code is not valid. Check it and try again.");
       if (row.active !== 1)
         throw new Error("This code is no longer active.");
+      // Nayi16: expiry guzar gayi to code band.
+      if (row.expiresAt && row.expiresAt.getTime() <= Date.now())
+        throw new Error("This code is no longer active.");
       if (row.usedCount >= row.maxUses)
         throw new Error("This code has already been used up.");
       const already = await db
@@ -25520,6 +26090,7 @@ export const Actions = {
                 eq(schema.redeemCodes.code, row.code),
                 eq(schema.redeemCodes.amountCents, row.amountCents),
                 lt(schema.redeemCodes.usedCount, schema.redeemCodes.maxUses),
+                sql`(${schema.redeemCodes.expiresAt} IS NULL OR ${schema.redeemCodes.expiresAt} > ${nowMs})`,
               ),
             )
             .returning({ id: schema.redeemCodes.id }),
@@ -25573,7 +26144,7 @@ export const Actions = {
           .where(eq(schema.redeemCodes.id, row.id))
           .limit(1);
         if (!fresh[0]) throw new Error("That code is not valid. Check it and try again.");
-        if (fresh[0].active !== 1)
+        if (fresh[0].active !== 1 || (fresh[0].expiresAt && fresh[0].expiresAt.getTime() <= Date.now()))
           throw new Error("This code is no longer active.");
         throw new Error("This code has already been used up.");
       }
@@ -25723,6 +26294,7 @@ export const Actions = {
           usedCount: z.number(),
           active: z.number(),
           createdAt: z.string(),
+          expiresAt: z.string().nullable(),
         }),
       ),
       redemptions: z.array(
@@ -25802,6 +26374,7 @@ export const Actions = {
           usedCount: c.usedCount,
           active: c.active,
           createdAt: c.createdAt.toISOString(),
+          expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
         })),
         redemptions: reds.map((r) => ({
           id: r.id,
@@ -25822,6 +26395,7 @@ export const Actions = {
       code: z.string().trim().max(32).optional(),
       amountCents: z.number().int().min(1).max(1_000_000),
       maxUses: z.number().int().min(1).max(10000),
+      expiresInDays: z.number().int().min(1).max(365).optional(),
     }),
     response: z.object({ ok: z.literal(true), id: z.number(), code: z.string() }),
     async handler(ctx, args) {
@@ -25848,6 +26422,7 @@ export const Actions = {
           code: codeText,
           amountCents: args.amountCents,
           maxUses: args.maxUses,
+          expiresAt: args.expiresInDays ? new Date(Date.now() + args.expiresInDays * 24 * 60 * 60 * 1000) : null,
         })
         .returning({ id: schema.redeemCodes.id });
       const id = inserted[0]?.id;
@@ -26600,9 +27175,9 @@ export const Actions = {
       );
       // Decode + validate every photo first, so a bad 4th photo fails
       // before anything is stored.
-      const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string; perceptualHash: string | null }[] = [];
+      const decoded: { direction: string; bytes: Buffer; mimeType: string; imageHash: string; bindingHash: string; perceptualHash: string | null }[] = [];
       for (const photo of ordered) {
-        const { bytes, mimeType } = decodeImageUpload(
+        const { bytes, mimeType, originalSha256 } = decodeImageUpload(
           photo.imageDataBase64,
           photo.imageMimeType,
         );
@@ -26613,13 +27188,16 @@ export const Actions = {
           bytes,
           mimeType,
           imageHash: createHash("sha256").update(bytes).digest("hex"),
+          // Nayi15: challenge binding asal (strip se pehle) bytes
+          // par thi; stored/duplicate hash stripped bytes ka hai.
+          bindingHash: originalSha256,
           perceptualHash: photo.perceptualHash ?? null,
         });
       }
       // #19 submitted photos must be the exact recorded ones.
       for (const photo of decoded) {
         const rec = recordedSteps.find((st) => st.direction === photo.direction);
-        if (!rec || rec.photoHash !== photo.imageHash || rec.perceptualHash !== photo.perceptualHash)
+        if (!rec || (rec.photoHash !== photo.bindingHash && rec.photoHash !== photo.imageHash) || rec.perceptualHash !== photo.perceptualHash)
           throw new Error("This scan could not be verified — please do a fresh face scan.");
       }
       // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST,
@@ -26643,17 +27221,20 @@ export const Actions = {
         .where(inArray(schema.facePhotoHashes.imageHash, decoded.map((d) => d.imageHash)))
         .orderBy(asc(schema.facePhotoHashes.createdAt), asc(schema.facePhotoHashes.id));
       const bandCols = [schema.facePhotoHashes.b0,schema.facePhotoHashes.b1,schema.facePhotoHashes.b2,schema.facePhotoHashes.b3,schema.facePhotoHashes.b4,schema.facePhotoHashes.b5,schema.facePhotoHashes.b6,schema.facePhotoHashes.b7,schema.facePhotoHashes.b8,schema.facePhotoHashes.b9,schema.facePhotoHashes.b10,schema.facePhotoHashes.b11,schema.facePhotoHashes.b12];
-      const candidateMap = new Map<string, typeof exactRows[number]>();
+      const candidateMap = new Map<string, typeof exactRows[number] & { direction: string }>();
       for (const photo of decoded) {
         const bands = faceHashBands(photo.perceptualHash);
         const rows = await db
-          .select({ userId: schema.facePhotoHashes.userId, userName: schema.users.name, email: schema.users.email, imageUrl: schema.facePhotoHashes.imageUrl, imageHash: schema.facePhotoHashes.imageHash, perceptualHash: schema.facePhotoHashes.perceptualHash, createdAt: schema.facePhotoHashes.createdAt })
+          .select({ userId: schema.facePhotoHashes.userId, userName: schema.users.name, email: schema.users.email, imageUrl: schema.facePhotoHashes.imageUrl, imageHash: schema.facePhotoHashes.imageHash, perceptualHash: schema.facePhotoHashes.perceptualHash, direction: schema.facePhotoHashes.direction, createdAt: schema.facePhotoHashes.createdAt })
           .from(schema.facePhotoHashes)
           .innerJoin(schema.users, eq(schema.users.id, schema.facePhotoHashes.userId))
-          .where(or(...bandCols.map((c, i) => eq(c, bands[i]!))))
+          .where(and(
+            eq(schema.facePhotoHashes.direction, photo.direction),
+            or(...bandCols.map((c, i) => eq(c, bands[i]!))),
+          ))
           .orderBy(asc(schema.facePhotoHashes.createdAt), asc(schema.facePhotoHashes.id))
           .limit(500);
-        for (const r of rows) candidateMap.set(`${r.userId}|${r.imageUrl}|${r.imageHash}`, r);
+        for (const r of rows) candidateMap.set(`${r.userId}|${r.direction}|${r.imageUrl}|${r.imageHash}`, r);
       }
       const candidates = [...candidateMap.values()];
       for (const photo of decoded) {
@@ -26672,15 +27253,47 @@ export const Actions = {
         const row = exactRows.find((r) => r.userId !== user.id && r.imageHash === hash);
         return row ? { userId: row.userId, userName: row.userName, email: row.email, imageUrl: row.imageUrl } : null;
       };
-      const findSimilar = (phash: string | null) => {
-        if (!phash) return null;
-        let best: { userId: number; userName: string; email: string; imageUrl: string; distance: number } | null = null;
+      // Nayi3: pehle har doosray account ke liye ginno kitni
+      // directions mein same-direction distance <= 8 hai. Sirf
+      // 2+ directions wala account warning ban sakta hai — ek
+      // akeli milti-julti tasveer par Admin ko pareshan nahi
+      // karna. Exact SHA duplicate upar wala rasta hi rehta hai.
+      type SimilarHit = { userId: number; userName: string; email: string; imageUrl: string; distance: number };
+      const similarByUserDirection = new Map<string, SimilarHit>();
+      for (const photo of decoded) {
         for (const row of candidates) {
           if (row.userId === user.id) continue;
-          const d = perceptualHashDistance(phash, row.perceptualHash);
+          if (row.direction !== photo.direction) continue;
+          const d = perceptualHashDistance(photo.perceptualHash, row.perceptualHash);
           if (d === null || d > FACE_SIMILAR_MAX_DISTANCE) continue;
-          if (!best || d < best.distance)
-            best = { userId: row.userId, userName: row.userName, email: row.email, imageUrl: row.imageUrl, distance: d };
+          const key = `${row.userId}|${photo.direction}`;
+          const prev = similarByUserDirection.get(key);
+          if (!prev || d < prev.distance)
+            similarByUserDirection.set(key, {
+              userId: row.userId, userName: row.userName, email: row.email,
+              imageUrl: row.imageUrl, distance: d,
+            });
+        }
+      }
+      const qualifiedSimilarUsers = new Set<number>();
+      {
+        const dirsByUser = new Map<number, Set<string>>();
+        for (const key of similarByUserDirection.keys()) {
+          const [uid, dir] = key.split("|");
+          const set = dirsByUser.get(Number(uid)) ?? new Set<string>();
+          set.add(dir!);
+          dirsByUser.set(Number(uid), set);
+        }
+        for (const [uid, dirs] of dirsByUser)
+          if (dirs.size >= 2) qualifiedSimilarUsers.add(uid);
+      }
+      const findSimilar = (photo: { direction: string; perceptualHash: string | null }): SimilarHit | null => {
+        if (!photo.perceptualHash) return null;
+        let best: SimilarHit | null = null;
+        for (const [key, hit] of similarByUserDirection) {
+          if (!key.endsWith(`|${photo.direction}`)) continue;
+          if (!qualifiedSimilarUsers.has(hit.userId)) continue;
+          if (!best || hit.distance < best.distance) best = hit;
         }
         return best;
       };
@@ -26704,7 +27317,7 @@ export const Actions = {
       try {
       for (const photo of decoded) {
         const dup = findDuplicate(photo.imageHash);
-        const sim = dup ? null : findSimilar(photo.perceptualHash);
+        const sim = dup ? null : findSimilar(photo);
         const key = `face-verification/user-${user.id}-${randomBytes(16).toString("hex")}-${photo.direction}`;
         storedKeys.push(key);
         await ctx.blobs.put(key, photo.bytes, { contentType: photo.mimeType });
@@ -26855,6 +27468,9 @@ export const Actions = {
               similarOfEmail: z.string().nullable(),
               similarOfImageUrl: z.string().nullable(),
               similarDistance: z.number().nullable(),
+              // Nayi3 Admin wording: ye chehra-match ka dawa nahi,
+              // sirf milti-julti picture ki warning hai.
+              similarWarning: z.string().nullable(),
             }),
           ),
           withdrawalAmountCents: z.number().nullable(),
@@ -26957,7 +27573,36 @@ export const Actions = {
             duplicateOfUsername: r.duplicateOfUsername ?? null,
             duplicateOfEmail: r.duplicateOfEmail ?? null,
             duplicateOfImageUrl: r.duplicateOfImageUrl ?? null,
-            photos,
+            // Nayi3: purani rows par bhi wohi rule — similar
+            // warning sirf jab ek hi account 2+ directions mein
+            // match ho; akeli direction wali purani warning chhupti hai.
+            photos: (() => {
+              const dirsBySimilar = new Map<number, Set<string>>();
+              for (const p of photos) {
+                if (p.similarOfUserId === null) continue;
+                const set = dirsBySimilar.get(p.similarOfUserId) ?? new Set<string>();
+                set.add(p.direction);
+                dirsBySimilar.set(p.similarOfUserId, set);
+              }
+              return photos.map((p) => {
+                const qualified =
+                  p.similarOfUserId !== null &&
+                  (dirsBySimilar.get(p.similarOfUserId)?.size ?? 0) >= 2;
+                return {
+                  ...p,
+                  ...(qualified
+                    ? {}
+                    : {
+                        similarOfUserId: null, similarOfUsername: null,
+                        similarOfEmail: null, similarOfImageUrl: null,
+                        similarDistance: null,
+                      }),
+                  similarWarning: qualified
+                    ? "Picture milti-julti lagti hai — chehra khud compare karein."
+                    : null,
+                };
+              });
+            })(),
             withdrawalAmountCents:
               r.withdrawalId != null
                 ? (wById.get(r.withdrawalId)?.amountCents ?? null)
@@ -26979,7 +27624,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminDecideFaceVerification");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminDecideFaceVerification");
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .select()
@@ -26995,6 +27640,11 @@ export const Actions = {
         .where(eq(schema.users.id, row.userId))
         .limit(1);
       if (!target) throw new Error("That user was not found.");
+      // Nayi5: helper apni khud ki face approve nahi kar sakta,
+      // aur roz approve cap bhi hai.
+      if (helperIsSameUser(actor, target))
+        throw new Error("You cannot decide your own face verification.");
+      if (args.decision === "approved") checkHelperApproveCap(actor);
       const [held] =
         row.withdrawalId != null
           ? await db

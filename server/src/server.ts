@@ -138,7 +138,7 @@ import {
 } from "./adminPermissions";
 import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
 import { INFO_PAGES, renderInfoPage } from "./infoPages";
-import { maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
+import { isReadLaneAction, maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
 function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -908,9 +908,16 @@ const publicBoardInFlight = new Map<string, Promise<unknown>>();
 
 // #63 one writer: mutating actions queue serially, reads parallel;
 // SQLITE_BUSY par short retry. WAL + busy_timeout upar set hai.
+// Nayi4: read lane policy.ts ke isReadLaneAction se — slow partner
+// feed reads (listContent/listSurveyFeed/listGameFeed) aur
+// get/adminList/adminGet/detect/search/check/resolve wali reads
+// write queue se bahar parallel chalti hain, taake ek slow feed
+// paisay wali serial queue ko na rokay. Baaki sab (money actions)
+// serial queue mein hi rehtay hain. adminOverview pehlay se read
+// lane mein tha, wo waisa hi rakha hai.
 let writeQueue: Promise<unknown> = Promise.resolve();
 function isReadAction(name: string): boolean {
-  return /^(get|adminList|adminGet|detect|search|check|resolve)/.test(name) || name === "adminOverview";
+  return isReadLaneAction(name) || name === "adminOverview";
 }
 async function dispatchQueued(actionName: string, rawArgs: unknown, clientIp: string | null): Promise<unknown> {
   const run = async () => {

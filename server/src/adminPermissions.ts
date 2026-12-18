@@ -37,24 +37,6 @@ export const ADMIN_PERMISSIONS = [
 
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
-/** Plain labels for the Admin -> Team tick boxes. */
-export const ADMIN_PERMISSION_LABELS: Record<AdminPermission, string> = {
-  inbox: "Inbox (read + reply in existing thread only)",
-  live_chat: "Live Chat (read, reply, moderate)",
-  users_view: "Users — view only (email / Offer Token / IP hidden)",
-  users_manage: "Users — block / unblock (no balance change)",
-  withdrawals_view: "Withdrawals — view only",
-  withdrawals_approve: "Withdrawals — approve / reject (up to $10, never own)",
-  announcements: "Announcements",
-  notifications: "Notifications",
-  catalogue: "Offerwalls / Surveys / Games catalogue (no secrets, no delete, reward up to $10)",
-  overview: "Overview (view only, security info hidden)",
-  contests: "Contests (view only)",
-  postbacks: "Postbacks (view only)",
-  click_ads: "Click Ads (view only)",
-  face_verify: "Face verification (photos + approve / reject, no delete)",
-};
-
 export function isAdminPermission(v: unknown): v is AdminPermission {
   return (
     typeof v === "string" &&
