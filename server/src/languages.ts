@@ -235,3 +235,24 @@ export function allowedLanguagesForCountry(
   const second = languageForCountry(countryCode);
   return second === "en" ? ["en"] : ["en", second];
 }
+
+/** Country name in the user's chosen language (fix 29), for the
+ *  Profile Country row. Computed server-side from the locked
+ *  country code so the code itself still never reaches the client.
+ *  Roman Urdu keeps Latin letters (en-PK), never Urdu script.
+ *  Null when Intl has no name — caller keeps the stored name. */
+export function countryNameInLanguage(
+  countryCode: string | null | undefined,
+  lang: string,
+): string | null {
+  if (!countryCode) return null;
+  const locale = lang === "ur-Latn" ? "en-PK" : lang;
+  try {
+    const name = new Intl.DisplayNames([locale], { type: "region" }).of(
+      countryCode.toUpperCase(),
+    );
+    return name && name !== countryCode.toUpperCase() ? name : null;
+  } catch {
+    return null;
+  }
+}

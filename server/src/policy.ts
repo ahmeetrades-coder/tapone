@@ -85,6 +85,40 @@ export function proportionalClawCents(
 }
 
 /**
+ * Cumulative clawback cap (#12): across MANY chargebacks, the total
+ * taken from one reward/bonus/prize can never exceed that item
+ * itself. Each new claw is capped at what is still left of it.
+ */
+export function cappedClawCents(
+  itemCents: number,
+  priorClawedCents: number,
+  proposedCents: number,
+): number {
+  return Math.max(
+    0,
+    Math.min(proposedCents, itemCents - Math.max(0, priorClawedCents)),
+  );
+}
+
+/**
+ * Level-reward shortfall (#12): the clawed part of a title reward
+ * the user has earned back by reaching the title again. Never more
+ * than was actually clawed, never more than the reward still owes
+ * (reward minus what the user currently holds of it).
+ */
+export function levelRewardShortfallCents(
+  rewardCents: number,
+  netHeldCents: number,
+  totalClawedCents: number,
+): number {
+  if (rewardCents <= 0) return 0;
+  return Math.max(
+    0,
+    Math.min(rewardCents - netHeldCents, Math.max(0, totalClawedCents)),
+  );
+}
+
+/**
  * PubScale signature binding (#23, owner order 2026-12-18): credit
  * and chargeback signatures are DIFFERENT. PubScale signs
  * MD5("<secret>.<user_id>.<int(value)>.<token>"); the amount sign
@@ -260,10 +294,13 @@ export async function withBusyRetry<T>(run:()=>Promise<T>,attempts=4,delayMs=120
 }
 // #65 bulk approve eligibility
 export const BULK_APPROVE_MAX_CENTS=1000;
-export function bulkApproveEligible(w:{status:string;amountCents:number},u:{faceVerified:number;faceVerificationStatus:string;blocked?:number;emailVerified?:number}|null|undefined):boolean{
+export function bulkApproveEligible(w:{status:string;amountCents:number},u:{faceVerified:number;faceVerificationStatus:string;blocked?:number;emailVerified?:number}|null|undefined,faceVerificationEnabled=true):boolean{
   // N4: band (blocked) ya unverified banday ki withdrawal bulk
   // mein kabhi approve nahi hogi.
-  return w.status==="pending"&&w.amountCents<=BULK_APPROVE_MAX_CENTS&&!!u&&u.blocked!==1&&u.emailVerified!==0&&(u.faceVerified===1||u.faceVerificationStatus!=="required");
+  // #10: face verification band ho to awaiting_verification wali
+  // phansi withdrawal bhi aam pending ki tarah approve ho sakti hai.
+  const statusOk=w.status==="pending"||(w.status==="awaiting_verification"&&!faceVerificationEnabled);
+  return statusOk&&w.amountCents<=BULK_APPROVE_MAX_CENTS&&!!u&&u.blocked!==1&&u.emailVerified!==0&&(u.faceVerified===1||!faceVerificationEnabled||u.faceVerificationStatus!=="required");
 }
 
 // #72 ek company par nahi: email doosra rasta + partner band = section chhupay
@@ -301,7 +338,12 @@ export function fxRateStale(fetchedAtMs:number,nowMs:number):boolean{
 // nahi). 9+ digits ki musalsal sequence phone hai; amount/date/
 // level (10000) false-positive nahi. Sirf lafz telegram/whatsapp
 // band nahi — TapOne ke apne channel ki baat chalegi.
-export function containsChatContact(body: string): boolean {
+export function containsChatContact(rawBody: string): boolean {
+  // Fix1031b #16: Arabic-Indic (٠-٩) aur Extended Arabic-Indic
+  // (۰-۹) hindse pehle ASCII mein badlo, warna un mein likha
+  // phone number digit filter se nikal jata tha.
+  const body = rawBody.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (c) =>
+    String(c.charCodeAt(0) - (c.charCodeAt(0) >= 0x06f0 ? 0x06f0 : 0x0660)));
   if (containsChatLink(body)) return true;
   if (/(^|[\s(])@[a-z0-9_]{3,}/i.test(body)) return true;
   for (const run of body.match(/\+?[\d][\d\s().-]{7,}\d/g) ?? []) {

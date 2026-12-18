@@ -29,7 +29,6 @@
 //   SUPPORTED_LANGUAGES in server/src/languages.ts. The server only
 //   ever offers a language that has a dictionary.
 import { createContext, useContext, useEffect, useState } from "react";
-import { WORLD_DICT } from "./worldDict";
 import { FULL_DICT_LOADERS } from "./worldFull/index";
 
 export type Lang = "en" | "ur-Latn" | "hi" | "ne" | "bn" | "es" | "ar" | "fr" | "pt" | "zh" | "de" | "nl" | "it" | "fa" | "ms" | "ko" | "el" | "ro" | "sv" | "ru" | "ja" | "tr" | "id" | "vi" | "th" | "uk" | "pl" | "cs" | "da" | "fi" | "hu" | "no" | "sk" | "sl" | "hr" | "bs" | "sr" | "bg" | "mk" | "sq" | "ca" | "be" | "et" | "lv" | "lt" | "lb" | "mt" | "cnr" | "is" | "fo" | "hy" | "az" | "ka" | "kk" | "ky" | "tg" | "tk" | "uz" | "mn" | "he" | "fil" | "si" | "dv" | "dz" | "km" | "lo" | "my" | "am" | "ti" | "rn" | "rw" | "so" | "sw" | "mh" | "na" | "sm" | "to" | "bi" | "kl";
@@ -795,7 +794,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Policy violation": "Policy ki khilaf warzi",
     "Other reason": "Koi aur wajah",
     "Change my country": "Mera mulk tabdeel karein",
-    "Change my email": "Meri email tabdeel karein",
     "Face verification issue": "Face verification ka masla",
     "Referral issue": "Referral ka masla",
     "Delete account": "Account delete karein",
@@ -814,7 +812,52 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Reported — thank you.": "Report kar diya — shukriya.",
     "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat mein links, phone numbers aur @handles ki ijazat nahi hai — sirf message likhein.",
     "Maximum withdrawal is {0} per request.": "Har request mein zyada se zyada {0} nikale ja sakte hain.",
-    "For Google accounts, change email and password in your Google account.": "Google accounts ke liye email aur password apne Google account mein tabdeel karein.",
+  "Bronze": "Kansi",
+  "Silver": "Chandi",
+  "Gold": "Sona",
+  "Diamond": "Heera",
+  "Champion": "Champion",
+  "Master": "Master",
+  "All amounts in {0}.": "Tamam raqam {0} mein hain.",
+  "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.": "© 2026 TapOne. Tamam huqooq mehfooz hain. · 19 November 2026 ko launch hua.",
+    "Account holder name": "Account holder ka naam",
+    "Easypaisa mobile number": "Easypaisa ka mobile number",
+    "JazzCash mobile number": "JazzCash ka mobile number",
+    "Bank name": "Bank ka naam",
+    "Account number / IBAN": "Account number / IBAN number",
+    "Routing number": "Routing number (bank code)",
+    "Account number": "Account ka number",
+    "PayPal email": "PayPal email address",
+    "Binance USDT address / UID": "Binance USDT ka address / UID",
+    "Wise email": "Wise email address",
+    "Payoneer email": "Payoneer email address",
+    "UPI ID": "UPI ID number",
+    "Account details": "Account ki tafseel",
+    "Bank Transfer": "Bank transfer",
+    "Bank Transfer (ACH)": "Bank transfer (ACH)",
+    "Current password is wrong.": "Current password galat hai.",
+    "New password must be different from the current password.": "Naya password current password se alag hona chahiye.",
+    "Google accounts have no TapOne password to change.": "Google accounts ka koi TapOne password nahi hota jo badla jaye.",
+    "Password changed elsewhere — sign in again and retry.": "Password kahin aur se badal gaya — dobara sign in karke koshish karein.",
+    "Enter your current password.": "Apna current password likhein.",
+    "Face detection could not load. Please check your connection and try again.": "Face detection load nahi ho saka. Apna connection check karke dobara koshish karein.",
+    "Camera is not available on this device or browser. Please allow camera access and try again.": "Is device ya browser par camera available nahi. Camera ki ijazat de kar dobara koshish karein.",
+    "This scan has expired — please do a fresh face scan.": "Ye scan purana ho gaya hai — naya face scan karein.",
+    "This scan has expired — please start the face scan again.": "Ye scan purana ho gaya hai — face scan dobara shuru karein.",
+    "Could not verify this step — please try again.": "Ye step verify nahi ho saka — dobara koshish karein.",
+    "Please follow the scan steps in order.": "Scan ke steps tartib se karein.",
+    "Please do each movement slowly.": "Har movement aahista karein.",
+    "Face not found clearly — centre your face in the circle.": "Chehra saaf nazar nahi aaya — chehra circle ke darmiyan rakhein.",
+    "Bring your face closer to the camera.": "Apna chehra camera ke qareeb layein.",
+    "Please do the movement fully, then hold still.": "Movement pura karein, phir rukay rahein.",
+    "Photo could not be captured — please try this step again.": "Photo nahi li ja saki — ye step dobara karein.",
+    "Please do a fresh movement for this step.": "Is step ke liye nayi movement karein.",
+    "The face changed during the scan — please start again.": "Scan ke darmiyan chehra badal gaya — dobara shuru karein.",
+    "This scan could not be verified — please do a fresh face scan.": "Ye scan verify nahi ho saka — naya face scan karein.",
+    "This photo was already used — please do a fresh face scan.": "Ye photo pehle use ho chuki hai — naya face scan karein.",
+    "That image is too large — please pick a smaller photo.": "Ye image bohat bari hai — choti photo chunein.",
+    "This username is already taken — please choose another.": "Ye username pehle se liya hua hai — koi aur chunein.",
+    "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "Username mein sirf letters, numbers, spaces, dots, dashes aur underscores ho sakte hain — emoji ya symbols nahi.",
   },
   hi: {
     // ---- shell / navigation ----
@@ -1474,7 +1517,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Policy violation": "नीति उल्लंघन",
     "Other reason": "अन्य कारण",
     "Change my country": "मेरा देश बदलें",
-    "Change my email": "मेरा ईमेल बदलें",
     "Face verification issue": "चेहरे के सत्यापन की समस्या",
     "Referral issue": "रेफ़रल समस्या",
     "Delete account": "खाता हटाएँ",
@@ -1493,7 +1535,52 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Reported — thank you.": "रिपोर्ट कर दी — धन्यवाद।",
     "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat में लिंक, फ़ोन नंबर और @हैंडल की अनुमति नहीं है — केवल संदेश लिखें।",
     "Maximum withdrawal is {0} per request.": "हर अनुरोध में अधिकतम निकासी {0} है।",
-    "For Google accounts, change email and password in your Google account.": "Google खातों के लिए ईमेल और पासवर्ड अपने Google खाते में बदलें।",
+  "Bronze": "कांस्य",
+  "Silver": "चाँदी",
+  "Gold": "सोना",
+  "Diamond": "हीरा",
+  "Champion": "चैंपियन",
+  "Master": "मास्टर",
+  "All amounts in {0}.": "सभी राशियाँ {0} में हैं।",
+  "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.": "© 2026 TapOne. सर्वाधिकार सुरक्षित। · 19 November 2026 को शुरू हुआ।",
+    "Account holder name": "खाताधारक का नाम",
+    "Easypaisa mobile number": "Easypaisa मोबाइल नंबर",
+    "JazzCash mobile number": "JazzCash मोबाइल नंबर",
+    "Bank name": "बैंक का नाम",
+    "Account number / IBAN": "खाता नंबर / IBAN",
+    "Routing number": "रूटिंग नंबर",
+    "Account number": "खाता नंबर",
+    "PayPal email": "PayPal ईमेल पता",
+    "Binance USDT address / UID": "Binance USDT पता / UID",
+    "Wise email": "Wise ईमेल पता",
+    "Payoneer email": "Payoneer ईमेल पता",
+    "UPI ID": "UPI आईडी",
+    "Account details": "खाते का विवरण",
+    "Bank Transfer": "बैंक ट्रांसफ़र",
+    "Bank Transfer (ACH)": "बैंक ट्रांसफ़र (ACH)",
+    "Current password is wrong.": "मौजूदा पासवर्ड गलत है।",
+    "New password must be different from the current password.": "नया पासवर्ड मौजूदा पासवर्ड से अलग होना चाहिए।",
+    "Google accounts have no TapOne password to change.": "Google खातों का कोई TapOne पासवर्ड नहीं होता जो बदला जाए।",
+    "Password changed elsewhere — sign in again and retry.": "पासवर्ड कहीं और से बदल गया — दोबारा साइन इन करके कोशिश करें।",
+    "Enter your current password.": "अपना मौजूदा पासवर्ड डालें।",
+    "Face detection could not load. Please check your connection and try again.": "चेहरा पहचान लोड नहीं हो सकी। अपना कनेक्शन देखकर फिर कोशिश करें।",
+    "Camera is not available on this device or browser. Please allow camera access and try again.": "इस डिवाइस या ब्राउज़र पर कैमरा उपलब्ध नहीं है। कैमरे की अनुमति देकर फिर कोशिश करें।",
+    "This scan has expired — please do a fresh face scan.": "यह स्कैन पुराना हो गया है — नया चेहरा स्कैन करें।",
+    "This scan has expired — please start the face scan again.": "यह स्कैन पुराना हो गया है — चेहरा स्कैन फिर शुरू करें।",
+    "Could not verify this step — please try again.": "यह चरण सत्यापित नहीं हो सका — फिर कोशिश करें।",
+    "Please follow the scan steps in order.": "स्कैन के चरण क्रम से करें।",
+    "Please do each movement slowly.": "हर हरकत धीरे-धीरे करें।",
+    "Face not found clearly — centre your face in the circle.": "चेहरा साफ़ नज़र नहीं आया — चेहरा घेरे के बीच में रखें।",
+    "Bring your face closer to the camera.": "अपना चेहरा कैमरे के पास लाएँ।",
+    "Please do the movement fully, then hold still.": "हरकत पूरी करें, फिर रुके रहें।",
+    "Photo could not be captured — please try this step again.": "फ़ोटो नहीं ली जा सकी — यह चरण फिर करें।",
+    "Please do a fresh movement for this step.": "इस चरण के लिए नई हरकत करें।",
+    "The face changed during the scan — please start again.": "स्कैन के दौरान चेहरा बदल गया — फिर शुरू करें।",
+    "This scan could not be verified — please do a fresh face scan.": "यह स्कैन सत्यापित नहीं हो सका — नया चेहरा स्कैन करें।",
+    "This photo was already used — please do a fresh face scan.": "यह फ़ोटो पहले इस्तेमाल हो चुकी है — नया चेहरा स्कैन करें।",
+    "That image is too large — please pick a smaller photo.": "यह तस्वीर बहुत बड़ी है — छोटी फ़ोटो चुनें।",
+    "This username is already taken — please choose another.": "यह यूज़रनेम पहले से लिया हुआ है — कोई और चुनें।",
+    "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "यूज़रनेम में सिर्फ़ अक्षर, नंबर, स्पेस, डॉट, डैश और अंडरस्कोर हो सकते हैं — इमोजी या चिह्न नहीं।",
   },
   ne: {
     // ---- shell / navigation ----
@@ -2153,7 +2240,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Policy violation": "नीति उल्लङ्घन",
     "Other reason": "अन्य कारण",
     "Change my country": "मेरो देश परिवर्तन गर्नुहोस्",
-    "Change my email": "मेरो इमेल परिवर्तन गर्नुहोस्",
     "Face verification issue": "अनुहार प्रमाणीकरण समस्या",
     "Referral issue": "रेफरल समस्या",
     "Delete account": "खाता मेटाउनुहोस्",
@@ -2172,7 +2258,52 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Reported — thank you.": "रिपोर्ट गरियो — धन्यवाद।",
     "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat मा लिङ्क, फोन नम्बर र @ह्यान्डल अनुमति छैन — सन्देश मात्र लेख्नुहोस्।",
     "Maximum withdrawal is {0} per request.": "प्रति अनुरोध अधिकतम निकासी {0} हो।",
-    "For Google accounts, change email and password in your Google account.": "Google खाताहरूका लागि इमेल र पासवर्ड आफ्नो Google खातामा परिवर्तन गर्नुहोस्।",
+  "Bronze": "कांस्य",
+  "Silver": "चाँदी",
+  "Gold": "सुन",
+  "Diamond": "हिरा",
+  "Champion": "च्याम्पियन",
+  "Master": "मास्टर",
+  "All amounts in {0}.": "सबै रकम {0} मा छन्।",
+  "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.": "© 2026 TapOne. सबै अधिकार सुरक्षित। · 19 November 2026 मा सुरु।",
+    "Account holder name": "खाताधारकको नाम",
+    "Easypaisa mobile number": "Easypaisa मोबाइल नम्बर",
+    "JazzCash mobile number": "JazzCash मोबाइल नम्बर",
+    "Bank name": "बैंकको नाम",
+    "Account number / IBAN": "खाता नम्बर / IBAN",
+    "Routing number": "राउटिङ नम्बर",
+    "Account number": "खाता नम्बर",
+    "PayPal email": "PayPal इमेल ठेगाना",
+    "Binance USDT address / UID": "Binance USDT ठेगाना / UID",
+    "Wise email": "Wise इमेल ठेगाना",
+    "Payoneer email": "Payoneer इमेल ठेगाना",
+    "UPI ID": "UPI आईडी",
+    "Account details": "खाताको विवरण",
+    "Bank Transfer": "बैंक स्थानान्तरण",
+    "Bank Transfer (ACH)": "बैंक स्थानान्तरण (ACH)",
+    "Current password is wrong.": "हालको पासवर्ड गलत छ।",
+    "New password must be different from the current password.": "नयाँ पासवर्ड हालको पासवर्डभन्दा फरक हुनुपर्छ।",
+    "Google accounts have no TapOne password to change.": "Google खाताहरूको बदल्न मिल्ने TapOne पासवर्ड हुँदैन।",
+    "Password changed elsewhere — sign in again and retry.": "पासवर्ड अन्त कतैबाट बदलियो — फेरि साइन इन गरेर प्रयास गर्नुहोस्।",
+    "Enter your current password.": "आफ्नो हालको पासवर्ड हाल्नुहोस्।",
+    "Face detection could not load. Please check your connection and try again.": "अनुहार पहिचान लोड हुन सकेन। आफ्नो जडान हेरेर फेरि प्रयास गर्नुहोस्।",
+    "Camera is not available on this device or browser. Please allow camera access and try again.": "यो उपकरण वा ब्राउजरमा क्यामेरा उपलब्ध छैन। क्यामेराको अनुमति दिएर फेरि प्रयास गर्नुहोस्।",
+    "This scan has expired — please do a fresh face scan.": "यो स्क्यान पुरानो भयो — नयाँ अनुहार स्क्यान गर्नुहोस्।",
+    "This scan has expired — please start the face scan again.": "यो स्क्यान पुरानो भयो — अनुहार स्क्यान फेरि सुरु गर्नुहोस्।",
+    "Could not verify this step — please try again.": "यो चरण प्रमाणित हुन सकेन — फेरि प्रयास गर्नुहोस्।",
+    "Please follow the scan steps in order.": "स्क्यानका चरणहरू क्रमैसँग गर्नुहोस्।",
+    "Please do each movement slowly.": "हरेक चाल बिस्तारै गर्नुहोस्।",
+    "Face not found clearly — centre your face in the circle.": "अनुहार स्पष्ट देखिएन — अनुहार घेराको बीचमा राख्नुहोस्।",
+    "Bring your face closer to the camera.": "आफ्नो अनुहार क्यामेराको नजिक ल्याउनुहोस्।",
+    "Please do the movement fully, then hold still.": "चाल पूरा गर्नुहोस्, अनि स्थिर रहनुहोस्।",
+    "Photo could not be captured — please try this step again.": "फोटो खिच्न सकिएन — यो चरण फेरि गर्नुहोस्।",
+    "Please do a fresh movement for this step.": "यो चरणका लागि नयाँ चाल गर्नुहोस्।",
+    "The face changed during the scan — please start again.": "स्क्यानका बेला अनुहार बदलियो — फेरि सुरु गर्नुहोस्।",
+    "This scan could not be verified — please do a fresh face scan.": "यो स्क्यान प्रमाणित हुन सकेन — नयाँ अनुहार स्क्यान गर्नुहोस्।",
+    "This photo was already used — please do a fresh face scan.": "यो फोटो पहिले प्रयोग भइसकेको छ — नयाँ अनुहार स्क्यान गर्नुहोस्।",
+    "That image is too large — please pick a smaller photo.": "यो तस्बिर धेरै ठूलो छ — सानो फोटो छान्नुहोस्।",
+    "This username is already taken — please choose another.": "यो प्रयोगकर्ता नाम पहिले नै लिइसकिएको छ — अर्को छान्नुहोस्।",
+    "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "प्रयोगकर्ता नाममा अक्षर, अंक, स्पेस, डट, ड्यास र अन्डरस्कोर मात्र हुन सक्छन् — इमोजी वा चिन्ह होइन।",
   },
   bn: {
     // ---- shell / navigation ----
@@ -2832,7 +2963,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Policy violation": "নীতি লঙ্ঘন",
     "Other reason": "অন্য কারণ",
     "Change my country": "আমার দেশ পরিবর্তন করুন",
-    "Change my email": "আমার ইমেল পরিবর্তন করুন",
     "Face verification issue": "মুখ যাচাইয়ের সমস্যা",
     "Referral issue": "রেফারেল সমস্যা",
     "Delete account": "অ্যাকাউন্ট মুছুন",
@@ -2851,18 +2981,64 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Reported — thank you.": "রিপোর্ট করা হয়েছে — ধন্যবাদ।",
     "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat-এ লিঙ্ক, ফোন নম্বর ও @হ্যান্ডেল অনুমোদিত নয় — শুধু বার্তা লিখুন।",
     "Maximum withdrawal is {0} per request.": "প্রতি অনুরোধে সর্বোচ্চ উত্তোলন {0}।",
-    "For Google accounts, change email and password in your Google account.": "Google অ্যাকাউন্টের জন্য ইমেল ও পাসওয়ার্ড আপনার Google অ্যাকাউন্টে পরিবর্তন করুন।",
+  "Bronze": "ব্রোঞ্জ",
+  "Silver": "রুপা",
+  "Gold": "সোনা",
+  "Diamond": "হীরা",
+  "Champion": "চ্যাম্পিয়ন",
+  "Master": "মাস্টার",
+  "All amounts in {0}.": "সব পরিমাণ {0}-তে।",
+  "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.": "© 2026 TapOne. সর্বস্বত্ব সংরক্ষিত। · চালু হয়েছে 19 November 2026.",
+    "Account holder name": "অ্যাকাউন্টধারীর নাম",
+    "Easypaisa mobile number": "Easypaisa মোবাইল নম্বর",
+    "JazzCash mobile number": "JazzCash মোবাইল নম্বর",
+    "Bank name": "ব্যাংকের নাম",
+    "Account number / IBAN": "অ্যাকাউন্ট নম্বর / IBAN",
+    "Routing number": "রাউটিং নম্বর",
+    "Account number": "অ্যাকাউন্ট নম্বর",
+    "PayPal email": "PayPal ইমেল ঠিকানা",
+    "Binance USDT address / UID": "Binance USDT ঠিকানা / UID",
+    "Wise email": "Wise ইমেল ঠিকানা",
+    "Payoneer email": "Payoneer ইমেল ঠিকানা",
+    "UPI ID": "UPI আইডি",
+    "Account details": "অ্যাকাউন্টের বিবরণ",
+    "Bank Transfer": "ব্যাংক ট্রান্সফার",
+    "Bank Transfer (ACH)": "ব্যাংক ট্রান্সফার (ACH)",
+    "Current password is wrong.": "বর্তমান পাসওয়ার্ড ভুল।",
+    "New password must be different from the current password.": "নতুন পাসওয়ার্ড বর্তমান পাসওয়ার্ড থেকে আলাদা হতে হবে।",
+    "Google accounts have no TapOne password to change.": "Google অ্যাকাউন্টের বদলানোর মতো TapOne পাসওয়ার্ড নেই।",
+    "Password changed elsewhere — sign in again and retry.": "পাসওয়ার্ড অন্য কোথাও থেকে বদলে গেছে — আবার সাইন ইন করে চেষ্টা করুন।",
+    "Enter your current password.": "আপনার বর্তমান পাসওয়ার্ড দিন।",
+    "Face detection could not load. Please check your connection and try again.": "মুখ শনাক্তকরণ লোড করা যায়নি। আপনার সংযোগ দেখে আবার চেষ্টা করুন।",
+    "Camera is not available on this device or browser. Please allow camera access and try again.": "এই ডিভাইস বা ব্রাউজারে ক্যামেরা নেই। ক্যামেরার অনুমতি দিয়ে আবার চেষ্টা করুন।",
+    "This scan has expired — please do a fresh face scan.": "এই স্ক্যান পুরনো হয়ে গেছে — নতুন মুখ স্ক্যান করুন।",
+    "This scan has expired — please start the face scan again.": "এই স্ক্যান পুরনো হয়ে গেছে — মুখ স্ক্যান আবার শুরু করুন।",
+    "Could not verify this step — please try again.": "এই ধাপ যাচাই করা যায়নি — আবার চেষ্টা করুন।",
+    "Please follow the scan steps in order.": "স্ক্যানের ধাপগুলো ক্রম অনুযায়ী করুন।",
+    "Please do each movement slowly.": "প্রতিটি নড়াচড়া ধীরে করুন।",
+    "Face not found clearly — centre your face in the circle.": "মুখ স্পষ্ট দেখা যায়নি — মুখ বৃত্তের মাঝখানে রাখুন।",
+    "Bring your face closer to the camera.": "আপনার মুখ ক্যামেরার কাছে আনুন।",
+    "Please do the movement fully, then hold still.": "নড়াচড়া পুরো করুন, তারপর স্থির থাকুন।",
+    "Photo could not be captured — please try this step again.": "ছবি তোলা যায়নি — এই ধাপ আবার করুন।",
+    "Please do a fresh movement for this step.": "এই ধাপের জন্য নতুন নড়াচড়া করুন।",
+    "The face changed during the scan — please start again.": "স্ক্যানের মধ্যে মুখ বদলে গেছে — আবার শুরু করুন।",
+    "This scan could not be verified — please do a fresh face scan.": "এই স্ক্যান যাচাই করা যায়নি — নতুন মুখ স্ক্যান করুন।",
+    "This photo was already used — please do a fresh face scan.": "এই ছবি আগে ব্যবহার হয়েছে — নতুন মুখ স্ক্যান করুন।",
+    "That image is too large — please pick a smaller photo.": "এই ছবি খুব বড় — ছোট ছবি বেছে নিন।",
+    "This username is already taken — please choose another.": "এই ব্যবহারকারীর নাম আগেই নেওয়া হয়েছে — অন্য একটি বেছে নিন।",
+    "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "ব্যবহারকারীর নামে শুধু অক্ষর, সংখ্যা, স্পেস, ডট, ড্যাশ ও আন্ডারস্কোর থাকতে পারে — ইমোজি বা চিহ্ন নয়।",
   },
 };
 
 // Full world dictionaries (owner order 2026-12-18): the 74 world
-// languages carry the SAME full 608-key set as ur-Latn/hi/ne/bn,
+// languages carry the SAME full 652-key set as ur-Latn/hi/ne/bn,
 // one lazy-loaded file per language (client/src/worldFull/), so a
 // language change shows the whole signed-in website in that
 // language — no English lines left inside. Until the chosen
-// language's file arrives (one small chunk), the core dictionary
-// covers the main chrome and the rest falls back to English for
-// that moment only; useFullDict re-renders when it lands.
+// language's file arrives (one small chunk), English shows for
+// that moment only; useFullDict re-renders when it lands. (Fix 31:
+// the old bundled 74-language core dictionary is gone from the
+// runtime — it duplicated strings these full files already carry.)
 const loadedFull: Partial<Record<Lang, Record<string, string>>> = {};
 const loadingFull: Partial<Record<Lang, Promise<void>>> = {};
 
@@ -2877,7 +3053,7 @@ export function ensureFullDict(lang: Lang): Promise<void> {
       loadedFull[lang] = m.default;
     })
     .catch(() => {
-      // Chunk failed (offline): core dictionary still applies;
+      // Chunk failed (offline): English fallback still applies;
       // allow a later retry instead of caching the failure.
       delete loadingFull[lang];
     });
@@ -2903,8 +3079,10 @@ export function useFullDict(lang: Lang): void {
  *  English, so a dictionary gap can never blank the UI. */
 export function t(lang: Lang, s: string): string {
   if (lang === "en") return s;
-  const exact =
-    DICT[lang]?.[s] ?? loadedFull[lang]?.[s] ?? WORLD_DICT[lang]?.[s];
+  // Fix 31: no core-dictionary fallback bundled here — the chosen
+  // language's full dictionary (lazy chunk, contains every core
+  // string) is the source; until it lands, English shows briefly.
+  const exact = DICT[lang]?.[s] ?? loadedFull[lang]?.[s];
   if (exact) return exact;
   // Server texts written in English at creation time (History
   // notes, bell notifications, errors — owner order 2026-12-18
@@ -2940,7 +3118,22 @@ export function t(lang: Lang, s: string): string {
   ];
   for (const [re, template] of patterns) {
     const m = re.exec(s);
-    if (m) return tf(lang, template, ...m.slice(1));
+    if (m) {
+      const args = m.slice(1).map((a) =>
+        // Fix 28/29: pure numbers in the language's digits, and a
+        // level title name through the dictionary (Bronze -> …).
+        /^\d+$/.test(a)
+          ? new Intl.NumberFormat(
+              lang === "ur-Latn" ? "en-PK" : lang,
+            ).format(Number(a))
+          : a,
+      );
+      if (template.startsWith("Level Reward —") && args[0])
+        args[0] = t(lang, args[0]);
+      if (template === "Please fill in: {0}." && args[0])
+        args[0] = t(lang, args[0]);
+      return tf(lang, template, ...args);
+    }
   }
   if (/^Withdrawal refunded — face verification rejected/.test(s))
     return t(lang, "Withdrawal refunded — face verification rejected");

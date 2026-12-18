@@ -24,7 +24,7 @@ import {
 
 process.env.TAPONE_SECRET_ENCRYPTION_KEY = "b".repeat(64);
 process.env.ADMIN_PASSWORD = "OwnerPass123!";
-const { Actions } = await import("../server/src/actions");
+const { Actions, clearSettingsCacheForTests } = await import("../server/src/actions");
 
 const migrationFiles = readdirSync("drizzle")
   .filter((f) => f.endsWith(".sql"))
@@ -131,9 +131,9 @@ const balanceOf = (id: number) =>
 
 beforeAll(async () => {
   process.env.ADMIN_PASSWORD = "OwnerPass123!";
-  // Settings cache (2s TTL) is process-wide; another test file's
-  // DB may have warmed it. Wait it out so this DB's settings load.
-  await new Promise((r) => setTimeout(r, 2100));
+  // Settings cache process-wide hai; doosri test file ki DB garam
+  // kar sakti hai. Fix1031 #20: TTL 30s hai, sleep ke bajaye clear.
+  clearSettingsCacheForTests();
   const owner = (await call("adminLogin", {
     username: "admin",
     password: "OwnerPass123!",

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagImg, Icons, fmt, fmtDate, resetDisplayMoney, setDisplayLocale } from "./lib";
+import { FlagImg, Icons, fmt, fmtDate, languageNameFor, localeForLang, resetDisplayMoney, setDisplayLocale } from "./lib";
 import { Wordmark } from "./App";
 import {
   LANGUAGE_META,
@@ -9,6 +9,7 @@ import {
   normalizeLang,
   dirForLang,
   useFullDict,
+  useLang,
   useT,
   useTf,
   type Lang,
@@ -41,6 +42,22 @@ function getPanelLang(): Lang {
   }
 }
 
+// Fix 29: the PROMOTER PANEL badge in the chosen language (same
+// dictionary line as the heading), uppercased like before. On very
+// small screens the last word hides, exactly as "PANEL" did.
+function PromoterBadge({ className }: { className: string }) {
+  const t = useT();
+  const lang = useLang();
+  const words = t("Promoter Panel").toLocaleUpperCase(localeForLang(lang)).split(/\s+/).filter(Boolean);
+  const head = words.slice(0, -1).join(" ");
+  const tail = words[words.length - 1] ?? "";
+  return (
+    <span className={className}>
+      {head ? <>{head}<span className="hidden min-[340px]:inline"> {tail}</span></> : tail}
+    </span>
+  );
+}
+
 function LanguageSelect({
   lang,
   onChange,
@@ -63,7 +80,7 @@ function LanguageSelect({
         className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)]"
       >
         <FlagImg flagEmoji={LANGUAGE_META[lang].flag} />
-        {LANGUAGE_META[lang].name}
+        {languageNameFor(lang, lang, LANGUAGE_META[lang].name)}
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
@@ -84,7 +101,7 @@ function LanguageSelect({
               className={`flex w-full items-center gap-2 px-3 py-2 text-start text-xs font-semibold ${lang === code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
             >
               <FlagImg flagEmoji={LANGUAGE_META[code].flag} />
-              {LANGUAGE_META[code].name}
+              {languageNameFor(code, lang, LANGUAGE_META[code].name)}
               {lang === code && <span className="ms-auto" aria-hidden="true">✓</span>}
             </button>
           ))}
@@ -200,9 +217,7 @@ function PanelLogin({
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
           <Wordmark compactOnSmall />
-          <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-xs font-semibold text-[var(--ink)] sm:px-2.5">
-            PROMOTER<span className="hidden min-[340px]:inline"> PANEL</span>
-          </span>
+          <PromoterBadge className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-xs font-semibold text-[var(--ink)] sm:px-2.5" />
           <span className="ms-auto">
             <LanguageSelect lang={lang} onChange={onLangChange} />
           </span>
@@ -499,9 +514,7 @@ function PanelDashboard({
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
           <span className="flex min-w-0 items-center gap-1.5 min-[400px]:gap-2 sm:gap-3">
             <Wordmark compactOnSmall />
-            <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-1.5 py-1 text-[11px] font-semibold text-[var(--ink)] min-[400px]:px-2 min-[400px]:text-xs sm:px-2.5">
-              PROMOTER<span className="hidden min-[340px]:inline"> PANEL</span>
-            </span>
+            <PromoterBadge className="whitespace-nowrap rounded-full bg-[var(--gold)] px-1.5 py-1 text-[11px] font-semibold text-[var(--ink)] min-[400px]:px-2 min-[400px]:text-xs sm:px-2.5" />
           </span>
           <LanguageSelect lang={lang} onChange={onLangChange} />
           <button

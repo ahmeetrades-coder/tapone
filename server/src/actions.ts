@@ -12,11 +12,13 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
+import { serverPerceptualHash } from "./imageHash";
 import {
   allowedLanguagesForCountry,
+  countryNameInLanguage,
   languageOptionsForUser,
   normalizeLanguage,
   type LanguageCode,
@@ -34,7 +36,6 @@ import { promisify } from "node:util";
 import {
   checkProxycheckDetailed,
   proxycheckUsageToday,
-  vpnProxycheckNeeded,
   isVpnOrg,
   normalizeIpForCheck,
   VPN_CHECK_VERSION,
@@ -47,6 +48,8 @@ import {
   nameChangesLeftInWindow,
   nameChangesUsedInWindow,
   proportionalClawCents,
+  cappedClawCents,
+  levelRewardShortfallCents,
   pubscaleSignatureInput,
   gemiadSourceTrusted,
   MONEY_BACK_REASONS,
@@ -67,6 +70,7 @@ import {
   backupReminderDue,
   fxRateStale,
   keepAliveStale,
+  isReadLaneAction,
 } from "./policy";
 import { assertPublicUrl, safeFetch } from "./safeFetch";
 import {
@@ -107,6 +111,10 @@ import {
   type FaceDirection,
   type GeometrySignature,
 } from "./faceProof";
+import {
+  alertDayUtc,
+  alertDedupeSettingKey,
+} from "./alertDedupe";
 
 const scryptAsync = promisify(scrypt);
 
@@ -836,6 +844,13 @@ async function pruneRetention(db: DB): Promise<void> {
     if (chatDeleted > 0) {
       try { await db.run(sql`INSERT INTO retention_archive_log (kind, rows_deleted, created_at) VALUES ('chat_messages_24h', ${chatDeleted}, ${now})`); } catch {}
     }
+    // Fix1031b #15/#16: puranay email record (90 din, sirf
+    // sent/failed — queued/sending kabhi nahi) aur purani chat
+    // reports (180 din) saaf.
+    try { deleted += await deleteChunked(db, "email_deliveries",
+      sql`status IN ('sent', 'failed') AND updated_at < ${beforeMs(retentionDays("TAPONE_EMAIL_RECORD_RETENTION_DAYS", 90, 30))}`); } catch {}
+    try { deleted += await deleteChunked(db, "chat_reports",
+      sql`created_at < ${beforeMs(retentionDays("TAPONE_CHAT_REPORT_RETENTION_DAYS", 180, 30))}`); } catch {}
     deleted += await deleteChunked(db, "chat_blocks",
       sql`expires_at IS NOT NULL AND expires_at < ${beforeMs(30)}`, 500, 40, "user_id");
     deleted += await deleteChunked(db, "admin_notifications",
@@ -870,6 +885,20 @@ async function pruneRetention(db: DB): Promise<void> {
       sql`action IN ('adminLogin', 'adminLogout') AND created_at < ${beforeMs(180)}`); } catch {}
     try { deleted += await deleteChunked(db, "retention_archive_log",
       sql`created_at < ${beforeMs(180)}`); } catch {}
+    // Fix1031 #20/#21: purane login (step-up) record settings mein
+    // jama na hon — jis session ki row hi nahi rahi, uska step-up
+    // record bekaar hai (1 din grace taake login ke beech na ude).
+    // Alert-dedupe rows 7 din se purani bhi saaf (value = UTC din).
+    try {
+      deleted += await deleteChunked(db, "settings",
+        sql`key LIKE 'admin_stepup_%' AND CAST(value AS INTEGER) < ${beforeMs(1)}
+          AND NOT EXISTS (SELECT 1 FROM sessions WHERE substr(sessions.token, 1, 24) = substr(settings.key, 14))`,
+        500, 40, "key");
+      const dedupeCutoff = new Date(now - 7 * RETENTION_DAY_MS).toISOString().slice(0, 10);
+      deleted += await deleteChunked(db, "settings",
+        sql`key LIKE 'admin_alert_dedupe_%' AND value < ${dedupeCutoff}`,
+        500, 40, "key");
+    } catch {}
     // Nayi7: email verify na karnay walay puranay account (7 din+,
     // koi paisa row nahi) chunked delete — username dobara mil
     // jata hai. Balance/lifetime zero lazmi, aur transactions/
@@ -1421,7 +1450,7 @@ function storedSettingValue(key: string, value: string): string {
 // the process, so it can never serve pre-restore settings. The
 // generation counter stops a load that started before a write from
 // caching its stale result after the write invalidated.
-const SETTINGS_CACHE_TTL_MS = 2_000;
+export const SETTINGS_CACHE_TTL_MS = 30_000; // Fix1031 #20: 2s par saari settings dobara parhna band; har in-process write invalidate karta hai, TTL sirf bahar ki direct-DB tabdeeli ki hadd hai
 let settingsCache: { at: number; value: Record<string, string> } | null = null;
 let settingsCacheInFlight: Promise<Record<string, string>> | null = null;
 let settingsCacheGeneration = 0;
@@ -1449,7 +1478,7 @@ function invalidatePublicHomeCache(): void {
   publicHomeGeneration++;
   siteVersion++;
 }
-export function clearSettingsCacheForTests(): void { invalidateSettingsCache(); }
+export function clearSettingsCacheForTests(): void { invalidateSettingsCache(); overviewHeavyCache.clear(); }
 function invalidateSettingsCache(): void {
   settingsCache = null;
   settingsCacheInFlight = null;
@@ -1477,7 +1506,24 @@ async function getSettings(db: DB): Promise<Record<string, string>> {
   }
 }
 async function loadSettings(db: DB): Promise<Record<string, string>> {
-  const rows = await db.select().from(schema.settings);
+  // Fix1031 #20: per-login step-up rows, alert-dedupe rows aur
+  // settle leases settings nahi hain — ye har login/alert ke
+  // saath barhte hain, inhein har settings load mein uthana
+  // scale ki deewar tha. Step-up apni ek row seedha parhta hai
+  // (requireAdminStepUp), baaki ko settings map chahiye hi nahi.
+  const rows = await db
+    .select()
+    .from(schema.settings)
+    .where(
+      and(
+        notLike(schema.settings.key, "admin_stepup_%"),
+        notLike(schema.settings.key, "admin_alert_dedupe_%"),
+        notInArray(schema.settings.key, [
+          "contest_settle_lease_daily",
+          "contest_settle_lease_affiliate",
+        ]),
+      ),
+    );
   const out: Record<string, string> = { ...DEFAULT_SETTINGS };
   for (const row of rows)
     out[row.key] = ENCRYPTED_SETTING_KEYS.has(row.key)
@@ -1535,6 +1581,217 @@ async function saveSetting(db: DB, key: string, value: string): Promise<void> {
       set: { value: stored },
     });
   invalidateSettingsCache();
+}
+
+// Fix19 #5 maintenance: switch ON ho to read-path par bhi paisa
+// nahi bantay ga. Contest prize, check-in bonus, Click Ads jama
+// sub-cent aur level reward dashboard/home/contest/level read par
+// lazily bantay thay — maintenanceBlocksAction sirf action ka
+// naam rokta tha, get* read ke andar wala credit chal jata tha.
+// Ab har credit function khud switch parhta hai (cache bypass —
+// switch band/on hotay hi agli read par asar, 2s purani cache
+// nahi). Paisa gum nahi hota: koi marker/claim aagay nahi barhta,
+// switch band honay par agli read/credit wahi paisa de deti hai.
+export async function isMaintenanceModeOn(db: DB): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ value: schema.settings.value })
+      .from(schema.settings)
+      .where(eq(schema.settings.key, "maintenance_mode"))
+      .limit(1);
+    return rows[0]?.value === "1";
+  } catch {
+    // Switch parhna fail ho to paisa rokna mehfooz hai — agli
+    // read phir try karegi, paisa kahin nahi jata.
+    return true;
+  }
+}
+
+// Fix19 #6 lanes: pehle har non-read action ek hi serial line
+// mein tha — ek slow email (Resend 10s x2 retry) withdrawal,
+// postback aur login sab ko rok deta tha. Ab alag lanes:
+//   read  — parallel (pehle jaisa; slow partner feed paisa line
+//           nahi rokti, read-path credits idempotent/CAS hain)
+//   email — bounded parallel (4): code/help/resend email walay
+//           action; atki email sirf email lane rokay gi
+//   auth  — serial: user login/code-verify/reset (attempt gate
+//           aur session race mehfooz)
+//   admin — serial: Admin login/step-up/maintenance switch/helper
+//           security (TOTP fail-count race mehfooz; switch band
+//           karna money line ke peechay nahi phansta)
+//   money — serial, default: withdrawal/postback/redeem/Admin
+//           paisa faislay — double paisa wala race nahi. Jo
+//           action kisi list mein nahi, wo money lane mein hai
+//           (mehfooz default).
+export type ActionLane = "read" | "email" | "auth" | "admin" | "money";
+const EMAIL_LANE_ACTIONS = new Set([
+  "signUpWithEmail",
+  "requestPasswordReset",
+  "resendEmailCode",
+  "sendHelpMessage",
+  "sendSupportMessage",
+  "adminResendEmail",
+  "adminReply",
+  "adminMessageUser",
+  // Slow network kaam bhi isi lane mein: VPN flag backfill har
+  // user ka geo lookup karta hai — money line nahi rokay ga.
+  "adminBackfillVpnFlags",
+]);
+const AUTH_LANE_ACTIONS = new Set([
+  "signInWithEmail",
+  "signInWithGoogle",
+  "verifyEmailCode",
+  "resetPasswordWithCode",
+  "changePassword",
+  "promoterPanelLogin",
+  "promoterPanelLogout",
+  "signOut",
+]);
+const ADMIN_LANE_ACTIONS = new Set([
+  "adminLogin",
+  "adminLogout",
+  "adminStepUpVerify",
+  "adminSetMaintenance",
+  "adminBeginTotpSetup",
+  "adminConfirmTotpSetup",
+  "adminDisableTotp",
+  "adminRegenerateTotpRecovery",
+  "adminSetHelperTotp",
+  "adminCreateHelper",
+  "adminUpdateHelper",
+  "adminResetHelperPassword",
+  "adminDeleteHelper",
+  "adminSetSecurityQuestion",
+  "adminRemoveSecurityQuestion",
+]);
+export function actionLaneFor(actionName: string): ActionLane {
+  if (EMAIL_LANE_ACTIONS.has(actionName)) return "email";
+  if (AUTH_LANE_ACTIONS.has(actionName)) return "auth";
+  if (ADMIN_LANE_ACTIONS.has(actionName)) return "admin";
+  if (isReadLaneAction(actionName) || actionName === "adminOverview")
+    return "read";
+  return "money";
+}
+
+export interface ActionLaneRunner {
+  run<T>(
+    lane: ActionLane,
+    task: () => Promise<T>,
+    opts?: { timeoutMs?: number },
+  ): Promise<T>;
+}
+/** Lane runner: har lane ki apni line + concurrency had.
+ *  timeoutMs sirf caller ko jawab deta hai — chal raha kaam
+ *  apni lane ki jagah mukammal honay tak rakhta hai (jagah
+ *  pehle chhorna double-paisa race banata), aur jo kaam abhi
+ *  line mein khara tha wo timeout par line se nikal jata hai,
+ *  chalta hi nahi. Isi liye timeout sirf read/email lane par
+ *  lagta hai (server.ts), money/auth/admin par nahi. */
+export function createActionLaneRunner(
+  concurrency: Partial<Record<ActionLane, number>> = {},
+): ActionLaneRunner {
+  const limits: Record<ActionLane, number> = {
+    read: Number.POSITIVE_INFINITY,
+    email: 4,
+    auth: 1,
+    admin: 1,
+    money: 1,
+    ...concurrency,
+  };
+  interface Queued {
+    start: () => void;
+    cancelled: boolean;
+  }
+  const state = new Map<ActionLane, { active: number; queue: Queued[] }>();
+  const laneState = (lane: ActionLane) => {
+    let st = state.get(lane);
+    if (!st) {
+      st = { active: 0, queue: [] };
+      state.set(lane, st);
+    }
+    return st;
+  };
+  const pump = (lane: ActionLane) => {
+    const st = laneState(lane);
+    while (st.active < limits[lane] && st.queue.length > 0) {
+      const next = st.queue.shift()!;
+      if (next.cancelled) continue;
+      st.active += 1;
+      next.start();
+    }
+  };
+  return {
+    run<T>(lane: ActionLane, task: () => Promise<T>, opts?: { timeoutMs?: number }): Promise<T> {
+      const st = laneState(lane);
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        let started = false;
+        const entry: Queued = {
+          cancelled: false,
+          start: () => {
+            started = true;
+            void (async () => {
+              try {
+                const value = await task();
+                if (!settled) { settled = true; resolve(value); }
+              } catch (err) {
+                if (!settled) { settled = true; reject(err); }
+              } finally {
+                if (timer) clearTimeout(timer);
+                st.active -= 1;
+                pump(lane);
+              }
+            })();
+          },
+        };
+        const timer = opts?.timeoutMs
+          ? setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              if (!started) entry.cancelled = true;
+              reject(
+                Object.assign(
+                  new Error("That request took too long. Please try again."),
+                  { status: 503 },
+                ),
+              );
+            }, opts.timeoutMs)
+          : undefined;
+        st.queue.push(entry);
+        pump(lane);
+      });
+    },
+  };
+}
+
+// Fix19 #6 notification email: paisa faisla ho janay ke BAAD
+// janay wali khabar-email (withdrawal faisla, face verification)
+// money lane mein await nahi hogi — pehle ek atki email aglay
+// withdrawal/postback ko 20s tak rok deti thi. Bell/History
+// pehle hi save hai; email peechay bounded lane (4 parallel,
+// zyada se zyada 500 khari) mein jati hai, delivery record aur
+// "Email nahi gayi" alert waisa hi banta hai. Code email is
+// raste se NAHI jati (wo email lane action mein await hoti hai,
+// taake "bhej diya" jhoot na ho).
+const notificationEmailRunner = createActionLaneRunner({ email: 4 });
+let notificationEmailsWaiting = 0;
+export function queueNotificationEmail(
+  send: () => Promise<unknown>,
+): void {
+  if (notificationEmailsWaiting >= 500) {
+    console.warn("[tapone] notification email queue full — ek khabar-email chhor di gayi (bell/History save hai).");
+    return;
+  }
+  notificationEmailsWaiting += 1;
+  void notificationEmailRunner
+    .run("email", async () => {
+      notificationEmailsWaiting -= 1;
+      await send();
+    })
+    .catch(() => {
+      // sendResendEmail khud false deta hai, throw nahi karta;
+      // phir bhi background email kabhi process na giraye.
+    });
 }
 
 // Fresh audit #43/#44: multi-row credential changes commit in ONE
@@ -2359,8 +2616,14 @@ function publicUser(
     loginMethod: u.loginMethod,
     letterAvatar: letterAvatarFor(u),
     // Country name + flag are sent to the user's own client so Profile
-    // can show them (owner order 2026-11-30, display only).
-    countryName: u.countryName ?? null,
+    // can show them (owner order 2026-11-30, display only). Fix 29:
+    // the name is in the user's chosen language (Intl region name,
+    // made here from the code so the code itself stays server-side);
+    // Admin list overrides this with the stored English name.
+    countryName:
+      countryNameInLanguage(u.countryCode, normalizeLanguage(u.language)) ??
+      u.countryName ??
+      null,
     flagEmoji: u.flagEmoji ?? null,
     // NOTE: no `ip` and no `countryCode` here on purpose — a user's IP
     // and country code are visible ONLY to the admin (adminListUsers
@@ -2396,7 +2659,7 @@ function publicUser(
     // getWithdrawInfo return it as a top-level currencyRate, and the
     // client falls back to 1 (USD) anywhere else.
     currency: normalizeCurrency(u.currency),
-    currencyOptions: currencyOptionsForUser(u.countryCode, u.flagEmoji),
+    currencyOptions: currencyOptionsForUser(u.countryCode, u.flagEmoji, normalizeLanguage(u.language)),
     referralCode: u.referralCode,
     blocked: u.blocked === 1,
     // Welcome bonus popup (owner order 2026-12-02, corrected
@@ -2470,12 +2733,10 @@ async function requireUser(ctx: Ctx, token: string): Promise<UserRow> {
   if (sessionNeedsTouch(lastSeenMs, Date.now())) {
     await db.update(schema.sessions).set({ lastSeenAt: new Date() })
       .where(eq(schema.sessions.token, sessionTokenHash(token)));
-    // N3: roz website kholna = delete request cancel. Request ke
-    // 24 ghantay baad ki activity par pending request cancel ho
-    // jati hai (request walay din ki aam activity cancel nahi karti).
-    try {
-      await db.run(sql`UPDATE account_delete_requests SET status = 'cancelled', decided_at = ${Date.now()}, admin_note = 'Cancelled — user kept using the account' WHERE user_id = ${session.userId} AND status = 'pending' AND delete_after > ${Date.now()} AND requested_at < ${Date.now() - 24 * 60 * 60 * 1000}`);
-    } catch { /* table may lag in old test DBs */ }
+    // Fix 30: a pending delete request is NOT auto-cancelled by
+    // activity any more (that was N3). It stays visible in Profile
+    // when the user returns, with a Cancel button — only the user
+    // cancelling, the owner deciding, or the month ending closes it.
   }
   const userRows = await db
     .select()
@@ -2600,11 +2861,16 @@ function helperIsSameUser(
   u: { name: string; userCode: string; offerToken: string | null; email: string } | null | undefined,
 ): boolean {
   if (actor.role !== "helper" || !u) return false;
-  const uname = actor.username.trim().toLowerCase();
+  // Fix19 #7: doosri pehchan bhi pakro — dots/dashes/underscores/
+  // spaces hata kar compare karo, taake helper "ali.helper" apne
+  // "alihelper@…" / "Ali Helper" account ki face/withdrawal khud
+  // decide na kar sakay.
+  const norm = (v: unknown): string =>
+    String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const uname = norm(actor.username);
   if (!uname) return false;
   return [u.name, u.userCode, u.offerToken, u.email, u.email.split("@")[0]]
-    .filter(Boolean)
-    .some((v) => String(v).trim().toLowerCase() === uname);
+    .some((v) => norm(v) === uname);
 }
 const HELPER_APPROVE_DAILY_CAP = 20;
 function checkHelperApproveCap(actor: AdminActor): void {
@@ -2615,6 +2881,20 @@ function checkHelperApproveCap(actor: AdminActor): void {
     HELPER_APPROVE_DAILY_CAP,
     24 * HOUR_MS,
     "Daily helper approval limit reached — ask the owner to approve the rest.",
+  );
+}
+// Fix19 #7: reject bhi roz had mein — helper ek din mein saari
+// withdrawals/face scans reject karke users ko tang na kar sakay
+// (amount cap $10 pehle se dono taraf hai).
+const HELPER_REJECT_DAILY_CAP = 20;
+function checkHelperRejectCap(actor: AdminActor): void {
+  if (actor.role !== "helper") return;
+  checkRateLimit(
+    "helper-reject-day",
+    String(actor.helperId),
+    HELPER_REJECT_DAILY_CAP,
+    24 * HOUR_MS,
+    "Daily helper rejection limit reached — ask the owner to decide the rest.",
   );
 }
 
@@ -3042,7 +3322,15 @@ function stepUpKey(token: string): string {
   return "admin_stepup_" + createHash("sha256").update(token).digest("hex").slice(0, 24);
 }
 async function markAdminStepUp(db: DB, token: string): Promise<void> {
-  await saveSetting(db, stepUpKey(token), String(Date.now()));
+  // Fix1031 #20: seedha upsert, saveSetting nahi — step-up row
+  // settings cache ka hissa nahi, is par poora cache invalidate
+  // karna har login par saari settings dobara parhwata tha.
+  const key = stepUpKey(token);
+  const value = String(Date.now());
+  await db
+    .insert(schema.settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
 }
 async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
   // Helper roles (#24): step-up is the OWNER's authenticator. A
@@ -3054,7 +3342,14 @@ async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
   const db = ctx.db<typeof schema>();
   const settings = await getSettings(db);
   if (!adminTotpSecret(settings)) return; // 2FA off: optional
-  const at = Number.parseInt(settings[stepUpKey(token)] ?? "0", 10);
+  // Fix1031 #20: step-up row settings map mein nahi aati; sirf
+  // is login ki ek row parho.
+  const [stepRow] = await db
+    .select({ value: schema.settings.value })
+    .from(schema.settings)
+    .where(eq(schema.settings.key, stepUpKey(token)))
+    .limit(1);
+  const at = Number.parseInt(stepRow?.value ?? "0", 10);
   if (!Number.isFinite(at) || at <= 0)
     throw new Error("Step-up verification required: enter your authenticator code in Admin → Settings → Two-factor authentication, then try again.");
 }
@@ -3114,31 +3409,207 @@ export function nextTotpFailureState(
     return { count: 0, lockedUntil: nowMs + TOTP_LOCK_MS, justLocked: true };
   return { count, lockedUntil: 0, justLocked: false };
 }
-function assertTotpNotLocked(settings: Record<string, string>): void {
-  if (totpLockActive(settings, Date.now()))
-    throw new Error("Too many wrong authenticator codes — code entry is locked for 15 minutes. Try again later.");
+const TOTP_LOCK_MESSAGE =
+  "Too many wrong authenticator codes — code entry is locked for 15 minutes. Try again later.";
+// Fix19 #8: TOTP guess race band. Pehle har concurrent try purana
+// settings snapshot parh kar count likhta tha — 20 parallel galat
+// code bhi count 1 par ruk sakte thay, lock kabhi nahi lagta tha.
+// Ab har actor (owner / har helper alag) ki poori code-check —
+// lock parhna, code verify, fail count / clear — ek serial queue
+// mein chalti hai aur count hamesha DB se fresh parha jata hai:
+// 5 galat = 15 minute lock pakka, parallel try par bhi, aur 6th
+// try code check hi nahi hoti. Helper par bhi wohi lock + owner
+// ko wohi business-email alert (alertAdmin) jata hai.
+const totpSerialChains = new Map<string, Promise<unknown>>();
+function withTotpSerial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = totpSerialChains.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  totpSerialChains.set(key, tail);
+  void tail.then(() => {
+    if (totpSerialChains.get(key) === tail) totpSerialChains.delete(key);
+  });
+  return run;
 }
-async function recordTotpFailure(db: DB, settings: Record<string, string>, ip: string | null): Promise<void> {
-  const next = nextTotpFailureState(settings, Date.now());
+type TotpFailKeys = {
+  countKey: string;
+  lockKey: string;
+  alertKey: string;
+  alertText: (ip: string | null) => string;
+};
+const OWNER_TOTP_KEYS: TotpFailKeys = {
+  countKey: "admin_totp_fail_count",
+  lockKey: "admin_totp_locked_until",
+  alertKey: "totp-lockout",
+  alertText: (ip) =>
+    `Security alert: 5 wrong Admin authenticator codes were entered${ip ? ` from ${ip}` : ""}. Code entry is locked for 15 minutes — even the correct code will not work until then. If this was not you, someone is trying to get into Admin.`,
+};
+function helperTotpKeys(helperId: number, username: string): TotpFailKeys {
+  return {
+    countKey: `helper_totp_fail_count_${helperId}`,
+    lockKey: `helper_totp_locked_until_${helperId}`,
+    alertKey: `helper-totp-lockout-${helperId}`,
+    alertText: (ip) =>
+      `Security alert: 5 wrong authenticator codes were entered for Admin helper "${username}"${ip ? ` from ${ip}` : ""}. That helper's code entry is locked for 15 minutes — even the correct code will not work until then. If this was not your helper, someone is trying to get into Admin.`,
+  };
+}
+async function readTotpFailState(
+  db: DB,
+  keys: TotpFailKeys,
+): Promise<{ count: number; lockedUntil: number }> {
+  const rows = (await db.all(sql`
+    SELECT key, value FROM settings WHERE key IN (${keys.countKey}, ${keys.lockKey})`)) as Array<{
+    key: string;
+    value: string;
+  }>;
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const count = Number.parseInt(byKey.get(keys.countKey) ?? "0", 10) || 0;
+  const lockedUntil = Number.parseInt(byKey.get(keys.lockKey) ?? "0", 10) || 0;
+  return { count, lockedUntil };
+}
+/** Serial queue ke andar hi chalana hai (withTotpSerial). */
+async function recordTotpFailureSerial(
+  db: DB,
+  keys: TotpFailKeys,
+  ip: string | null,
+): Promise<void> {
+  const state = await readTotpFailState(db, keys);
+  const next = nextTotpFailureState(
+    {
+      admin_totp_fail_count: String(state.count),
+      admin_totp_locked_until: String(state.lockedUntil),
+    },
+    Date.now(),
+  );
   await saveSettingsAtomic(db, [
-    ["admin_totp_fail_count", String(next.count)],
-    ["admin_totp_locked_until", String(next.lockedUntil)],
+    [keys.countKey, String(next.count)],
+    [keys.lockKey, String(next.lockedUntil)],
   ]);
   if (next.justLocked) {
     await alertAdmin(
       db,
-      `totp-lockout-${Math.floor(Date.now() / TOTP_LOCK_MS)}`,
+      `${keys.alertKey}-${Math.floor(Date.now() / TOTP_LOCK_MS)}`,
       "health_alert", // security alert bell type
-      `Security alert: 5 wrong Admin authenticator codes were entered${ip ? ` from ${ip}` : ""}. Code entry is locked for 15 minutes — even the correct code will not work until then. If this was not you, someone is trying to get into Admin.`,
+      keys.alertText(ip),
     );
   }
 }
-async function clearTotpFailures(db: DB, settings: Record<string, string>): Promise<void> {
-  if ((settings["admin_totp_fail_count"] ?? "0") !== "0" || totpLockedUntilMs(settings) !== 0)
+/** Serial queue ke andar hi chalana hai (withTotpSerial). */
+async function clearTotpFailuresSerial(db: DB, keys: TotpFailKeys): Promise<void> {
+  const state = await readTotpFailState(db, keys);
+  if (state.count !== 0 || state.lockedUntil !== 0)
     await saveSettingsAtomic(db, [
-      ["admin_totp_fail_count", "0"],
-      ["admin_totp_locked_until", "0"],
+      [keys.countKey, "0"],
+      [keys.lockKey, "0"],
     ]);
+}
+/** Serial queue ke andar hi chalana hai (withTotpSerial). */
+async function assertTotpNotLockedFresh(db: DB, keys: TotpFailKeys): Promise<void> {
+  const state = await readTotpFailState(db, keys);
+  if (state.lockedUntil > Date.now()) throw new Error(TOTP_LOCK_MESSAGE);
+}
+
+type TotpAttempt = {
+  status: "ok" | "missing" | "wrong";
+  recoveryJson: string;
+};
+/**
+ * Owner code-check, serial + fresh state. "missing" = code abhi
+ * manga hi nahi gaya (prompt dikhao, count nahi). Locked ho to
+ * TOTP_LOCK_MESSAGE throw hota hai — sahi code bhi nahi chalta.
+ * claim=false sirf disable ke liye hai (wahan code consume nahi
+ * hota tha; login par istemal shuda code se disable bhi ho sakay).
+ */
+async function verifyOwnerTotpAttempt(
+  db: DB,
+  totpCode: string,
+  recoveryCode: string,
+  ip: string | null,
+  opts: { allowRecovery?: boolean; claim?: boolean } = {},
+): Promise<TotpAttempt> {
+  const allowRecovery = opts.allowRecovery ?? true;
+  const claim = opts.claim ?? true;
+  return withTotpSerial("owner", async () => {
+    await assertTotpNotLockedFresh(db, OWNER_TOTP_KEYS);
+    const settings = await getSettings(db);
+    const secret = adminTotpSecret(settings);
+    if (!secret)
+      return { status: "ok" as const, recoveryJson: settings["admin_totp_recovery"] ?? "" };
+    const step = verifyTotp(secret, totpCode);
+    const recIdx =
+      step < 0 && allowRecovery
+        ? await matchTotpRecovery(settings, recoveryCode)
+        : -1;
+    if (step < 0 && recIdx < 0) {
+      if (!totpCode.trim() && !(allowRecovery && recoveryCode.trim()))
+        return {
+          status: "missing" as const,
+          recoveryJson: settings["admin_totp_recovery"] ?? "",
+        };
+      await recordTotpFailureSerial(db, OWNER_TOTP_KEYS, ip);
+      return { status: "wrong" as const, recoveryJson: settings["admin_totp_recovery"] ?? "" };
+    }
+    if (claim && step >= 0 && !(await claimTotpStep(db, settings, step))) {
+      await recordTotpFailureSerial(db, OWNER_TOTP_KEYS, ip);
+      return { status: "wrong" as const, recoveryJson: settings["admin_totp_recovery"] ?? "" };
+    }
+    if (claim && recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) {
+      await recordTotpFailureSerial(db, OWNER_TOTP_KEYS, ip);
+      return { status: "wrong" as const, recoveryJson: settings["admin_totp_recovery"] ?? "" };
+    }
+    await clearTotpFailuresSerial(db, OWNER_TOTP_KEYS);
+    const fresh = await getSettings(db);
+    return { status: "ok" as const, recoveryJson: fresh["admin_totp_recovery"] ?? "" };
+  });
+}
+
+/**
+ * Helper code-check, serial + fresh helper row. "stale" = helper
+ * band/reset/delete ho gaya ya code badal gaya beech mein — login
+ * nahi milega. Replay step claim atomic hai (totp_last_step guard).
+ */
+async function verifyHelperTotpAttempt(
+  db: DB,
+  snapshot: { id: number; username: string; passwordHash: string; totpSecret: string },
+  code: string,
+  ip: string | null,
+): Promise<"ok" | "missing" | "wrong" | "stale"> {
+  const keys = helperTotpKeys(snapshot.id, snapshot.username);
+  return withTotpSerial(`helper:${snapshot.id}`, async () => {
+    await assertTotpNotLockedFresh(db, keys);
+    const [fresh] = await db
+      .select()
+      .from(schema.adminHelpers)
+      .where(eq(schema.adminHelpers.id, snapshot.id))
+      .limit(1);
+    if (
+      !fresh ||
+      fresh.active !== 1 ||
+      fresh.totpEnabled !== 1 ||
+      fresh.totpSecret !== snapshot.totpSecret ||
+      fresh.passwordHash !== snapshot.passwordHash
+    )
+      return "stale" as const;
+    if (!code.trim()) return "missing" as const;
+    const step = verifyTotp(decryptSecretOrEmpty(fresh.totpSecret), code);
+    if (step >= 0) {
+      const claimed = (await db.all(sql`
+        UPDATE admin_helpers SET totp_last_step = ${step}
+        WHERE id = ${fresh.id} AND totp_enabled = 1
+          AND totp_secret = ${fresh.totpSecret}
+          AND totp_last_step < ${step}
+        RETURNING id`)) as unknown[];
+      if (claimed.length === 1) {
+        await clearTotpFailuresSerial(db, keys);
+        return "ok" as const;
+      }
+    }
+    await recordTotpFailureSerial(db, keys, ip);
+    return "wrong" as const;
+  });
 }
 
 // #60 email quota/queue: free 100/day, code/withdrawal pehle.
@@ -3152,13 +3623,43 @@ export function emailDedupeHash(kind: string, to: string, subject: string, text:
 async function emailSentToday(db: DB): Promise<number> {
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
   const rows = await db.select({ n: sql<number>`count(*)` }).from(schema.emailDeliveries)
-    .where(and(eq(schema.emailDeliveries.status, "sent"), gte(schema.emailDeliveries.createdAt, start)));
+    .where(and(eq(schema.emailDeliveries.status, "sent"), gte(schema.emailDeliveries.updatedAt, start)));
   return Number(rows[0]?.n ?? 0);
 }
+/** Fix1031b #15: ek queued/failed email ko atomically claim karo
+ *  (status -> "sending"). Flush aur Admin resend ek saath chalein
+ *  to sirf claim jeetne wala bhejta hai — dohri email nahi jati.
+ *  Crash se "sending" mein atki row 10 minute baad queue mein
+ *  wapas aati hai (flush ke shuru mein). */
+export async function claimEmailDelivery(db: DB, id: number, from: string[]): Promise<boolean> {
+  const rows = (await db.all(sql`
+    UPDATE email_deliveries SET status = 'sending', updated_at = ${Date.now()}
+    WHERE id = ${id} AND status IN (${sql.join(from.map((f) => sql`${f}`), sql`, `)})
+    RETURNING id`)) as unknown[];
+  return rows.length === 1;
+}
 /** Queued emails priority order mein bhejo jab quota mein jagah ho. */
+let emailQueueFlushInFlight: Promise<number> | null = null;
 export async function flushEmailQueue(db: DB): Promise<number> {
+  // Fix19 #6: ek waqt mein ek hi flush — pehle do parallel
+  // flush ek hi queued email do dafa bhej saktay thay, aur
+  // har sendResendEmail peechay ek aur flush khara kar deta tha.
+  if (emailQueueFlushInFlight) return emailQueueFlushInFlight;
+  const run = flushEmailQueueInner(db);
+  emailQueueFlushInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (emailQueueFlushInFlight === run) emailQueueFlushInFlight = null;
+  }
+}
+async function flushEmailQueueInner(db: DB): Promise<number> {
   let sent = 0;
   try {
+    // Crash recovery: "sending" mein 10+ minute atki row dobara queue.
+    await db.update(schema.emailDeliveries).set({ status: "queued", updatedAt: new Date() })
+      .where(and(eq(schema.emailDeliveries.status, "sending"),
+        lt(schema.emailDeliveries.updatedAt, new Date(Date.now() - 10 * 60 * 1000))));
     const quota = emailDailyQuota();
     let today = await emailSentToday(db);
     if (today >= quota) return 0;
@@ -3168,15 +3669,16 @@ export async function flushEmailQueue(db: DB): Promise<number> {
       .limit(50);
     for (const row of queued) {
       if (today >= quota) break;
+      if (!(await claimEmailDelivery(db, row.id, ["queued"]))) continue; // kisi aur ne claim kar li
       if (!row.bodyText) {
-        await db.update(schema.emailDeliveries).set({ status: "failed", error: "Queued email ka body nahi hai — dobara bhejna hoga.", updatedAt: new Date() }).where(eq(schema.emailDeliveries.id, row.id));
+        await db.update(schema.emailDeliveries).set({ status: "failed", error: "Queued email ka body nahi hai — dobara bhejna hoga.", updatedAt: new Date() }).where(and(eq(schema.emailDeliveries.id, row.id), eq(schema.emailDeliveries.status, "sending")));
         continue;
       }
       const ok = await sendResendEmail({ to: row.toEmail, subject: row.subject, text: row.bodyText, html: row.bodyHtml || row.bodyText, kind: row.kind, bypassQueue: true });
       await db.update(schema.emailDeliveries).set({
         status: ok ? "sent" : "failed", attempts: row.attempts + 1, updatedAt: new Date(),
         error: ok ? "" : "Queued email send failed — Admin se resend karein.",
-      }).where(eq(schema.emailDeliveries.id, row.id));
+      }).where(and(eq(schema.emailDeliveries.id, row.id), eq(schema.emailDeliveries.status, "sending")));
       if (ok) { sent++; today++; }
     }
   } catch { /* queue flush kabhi main flow na tore */ }
@@ -3187,7 +3689,7 @@ export async function flushEmailQueue(db: DB): Promise<number> {
  *  passed (owner order 2026-12-18 #13) and raises ONE unread Admin
  *  alert per failed recipient+subject: "Email nahi gayi". Code
  *  emails record no body, so a code can never leak from Admin. */
-async function sendResendEmail(args: {
+type EmailSendArgs = {
   to: string;
   subject: string;
   text: string;
@@ -3196,18 +3698,33 @@ async function sendResendEmail(args: {
   kind?: string;
   replyTo?: string;
   bypassQueue?: boolean;
-}): Promise<boolean> {
+};
+// Fix1031b #15: ek hi lamhay mein aayi bilkul waisi hi do call
+// (double-click / retry) ek hi email bhejti hain; pehli khatam
+// honay ke baad aayi waisi email asal doosri email hai, jayegi.
+const emailInFlight = new Map<string, Promise<boolean>>();
+export function runEmailOnce(key: string, run: () => Promise<boolean>): Promise<boolean> {
+  const existing = emailInFlight.get(key);
+  if (existing) return existing;
+  const p = run().finally(() => { if (emailInFlight.get(key) === p) emailInFlight.delete(key); });
+  emailInFlight.set(key, p);
+  return p;
+}
+async function sendResendEmail(args: EmailSendArgs): Promise<boolean> {
+  if (!args.db || args.bypassQueue) return sendResendEmailInner(args);
+  const key = emailDedupeHash(args.kind ?? "other", args.to, args.subject, args.text);
+  return runEmailOnce(key, () => sendResendEmailInner(args));
+}
+async function sendResendEmailInner(args: EmailSendArgs): Promise<boolean> {
   // #60 dedupe + queue (db walay important emails par).
   if (args.db && !args.bypassQueue) {
     try {
       const kind = args.kind ?? "other";
       const dedupeHash = emailDedupeHash(kind, args.to, args.subject, args.text);
-      const recent = await args.db.select({ id: schema.emailDeliveries.id }).from(schema.emailDeliveries)
-        .where(and(eq(schema.emailDeliveries.dedupeHash, dedupeHash),
-          inArray(schema.emailDeliveries.status, ["sent", "queued"]),
-          gte(schema.emailDeliveries.createdAt, new Date(Date.now() - 10 * 60 * 1000))))
-        .limit(1);
-      if (recent[0]) return true; // duplicate email nahi jayegi
+      // Fix1031b #15: purana 10-minute dedupe ek jaisi do ASAL
+      // emailon mein doosri gira deta tha. Ab dedupe sirf ek hi
+      // lamhay ki dohri call par hai (neechay in-flight map);
+      // baad mein aayi waisi hi email asal hai, jayegi.
       const sentToday = await emailSentToday(args.db);
       const quota = emailDailyQuota();
       if (emailQuotaWarning(sentToday, quota) !== "ok") {
@@ -4020,7 +4537,18 @@ interface GeoResult {
 // #33 Live Cashout / Top Earners cache: har request DB nahi marti.
 export const PUBLIC_FEED_LIVE_TTL_MS = 15_000;
 export const PUBLIC_FEED_TOP_TTL_MS = 60_000;
-const overviewStatsCache = new Map<string, { at: number; value: Record<string, number> }>();
+// Fix1031 #20: Admin overview poori history har poll par na ginay.
+// Lifetime totals (users, paidOut, credited, totalNotifications,
+// content, banned) 5 minute single-flight cache mein — ye sirf
+// maloomati hain. Action walay live counts (pending withdrawal/
+// proof, unread message/chat/notification, held postback) har
+// poll par fresh, status-indexed queries se — badge kabhi purana
+// nahi dikhta. Pehle 25s cache 30s poll se chhota tha, yani har
+// poll poora hisaab dobara, aur cache Map read-marker keys ke
+// saath bina hadd barhta tha.
+export const OVERVIEW_HEAVY_TTL_MS = 5 * 60_000;
+const overviewHeavyCache = createTtlSingleFlightCache();
+export function clearOverviewCacheForTests(): void { overviewHeavyCache.clear(); }
 const publicFeedCache = createTtlSingleFlightCache();
 export function clearPublicFeedCacheForTests(): void { publicFeedCache.clear(); }
 const geoCache = new Map<string, { at: number; result: GeoResult; ttl: number }>();
@@ -4205,12 +4733,10 @@ async function lookupGeoInner(
   // (free, no key needed) before answering "No VPN". Skipped
   // for country-only lookups to save the free daily quota, and
   // run once after any retry so the quota is not burned twice.
-  if (!result.vpnSuspected && vpnCheck && result.ip && !vpnProxycheckNeeded(result.isp ?? "", result.asn ?? null) && result.isp) {
-    // #61 known home/mobile ISP, keyword/ASN clean: quota nahi
-    // jalti, verdict final clean. Residual: residential-proxy
-    // exit known-ISP org ke peeche chhup sakta hai.
-    result = { ...result, vpnStrongChecked: true };
-  } else if (!result.vpnSuspected && vpnCheck && result.ip) {
+  // Fix1031b #18: ISP ka naam dekh kar "saaf" nahi likha jata —
+  // known home/mobile ISP par bhi asal proxycheck chalta hai;
+  // quota/down ho to user PENDING rehta hai, jhoot "No VPN" nahi.
+  if (!result.vpnSuspected && vpnCheck && result.ip) {
     // Runs even when ipwho.is failed: proxycheck alone can still
     // flag (or strongly clear) the address. Degraded (quota/down)
     // leaves vpnStrongChecked false — pending, not "No VPN".
@@ -4382,20 +4908,31 @@ export async function maybeLockMissingCountry(
 // geo degradation alerted (bell only); held postbacks, dead feeds
 // and boot/health failure were silent outside server logs.
 type AdminAlertType = "geo_alert" | "partner_alert" | "feed_alert" | "health_alert";
-const adminAlertDay = new Map<string, string>();
+// Fix1031 #21: dedupe DB claim hai (alertDedupe.ts), memory Map
+// nahi — restart/redeploy par wohi alert dobara nahi jata.
 const pendingAdminAlerts: Array<{ key: string; type: AdminAlertType; message: string }> = [];
 let adminAlertFlushAt = 0;
 let adminAlertFlushing = false;
 
-async function alertAdmin(
+export async function alertAdmin(
   db: DB,
   key: string,
   type: AdminAlertType,
   message: string,
-): Promise<void> {
-  const day = new Date().toISOString().slice(0, 10);
-  if (adminAlertDay.get(key) === day) return;
-  adminAlertDay.set(key, day);
+): Promise<boolean> {
+  const day = alertDayUtc();
+  const dedupeKey = alertDedupeSettingKey(key);
+  let claimed: unknown[];
+  try {
+    claimed = (await db.all(sql`
+      INSERT INTO settings (key, value) VALUES (${dedupeKey}, ${day})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      WHERE settings.value <> ${day}
+      RETURNING key`)) as unknown[];
+  } catch {
+    return false; // claim hi na ho to dobara-bhejne ka risk nahi lena
+  }
+  if (claimed.length !== 1) return false; // aaj ye alert ja chuka
   try {
     await db.insert(schema.adminNotifications).values({
       type,
@@ -4403,18 +4940,24 @@ async function alertAdmin(
       read: 0,
     });
   } catch {
-    adminAlertDay.delete(key);
-    return;
+    // Bell nahi laga to claim wapis — agli koshish phir ho sake.
+    try {
+      await db.run(sql`DELETE FROM settings WHERE key = ${dedupeKey} AND value = ${day}`);
+    } catch { /* best-effort */ }
+    return false;
   }
   // Email is best-effort: no Resend key -> bell still landed.
-  void sendResendEmail({
+  // Fix19 #6: bounded background lane — atki alert email
+  // paisa/login line nahi rokegi.
+  queueNotificationEmail(() => sendResendEmail({
     db,
     kind: "admin_alert",
     to: HELP_EMAIL_TO,
     subject: "TapOne alert — " + message.slice(0, 80),
     text: message + "\n\nOpen Admin to check. This alert repeats at most once a day.",
     html: "<p>" + escapeHtml(message) + "</p><p>Open Admin to check. This alert repeats at most once a day.</p>",
-  });
+  }));
+  return true;
 }
 
 /** Feed fetches have no db handle; they queue here and the next
@@ -4461,20 +5004,38 @@ async function flushAdminAlerts(db: DB): Promise<void> {
 
 // Retest #23: one Admin alert per provider per UTC day when a free
 // geo/VPN quota is exhausted or the provider is down.
-export async function recheckPendingVpnUsers(db: DB, limit = 25): Promise<{checked:number;flagged:number;pending:number;remaining:number}> {
-  // #61 pending queue aglay din khud check (server timer hourly;
-  // quota khatam ho to pending rehte hain, agla din khud uthte hain).
+export async function recheckPendingVpnUsers(db: DB, limit = 100): Promise<{checked:number;flagged:number;pending:number;remaining:number;quotaUsed:number;quotaLimit:number}> {
+  // Fix1031b #18: batch bara (100) magar mehfooz — ek waqt mein
+  // 5 parallel, ek hi IP walay users ek hi check share karte hain
+  // (quota dohri nahi jalti), quota khatam ho to nayi chunk shuru
+  // nahi hoti (baaki pending rehte hain, agla din khud uthte hain).
   const pendingWhere = and(lt(schema.users.vpnChecked, VPN_CHECK_VERSION), eq(schema.users.vpnSuspected, 0), isNotNull(schema.users.ip));
   const rows = await db.select().from(schema.users).where(pendingWhere).orderBy(asc(schema.users.id)).limit(limit);
-  let checked=0, flagged=0, pending=0;
+  const byIp = new Map<string, typeof rows>();
   for (const u of rows) {
-    const geo = await lookupGeo(u.ip);
-    const fields = vpnFieldsForObservation(u, geo, true);
-    if (fields.vpnChecked >= VPN_CHECK_VERSION) { checked++; if (fields.vpnSuspected===1) flagged++; } else pending++;
-    await db.update(schema.users).set(fields).where(eq(schema.users.id, u.id));
+    const k = normalizeIpForCheck(u.ip ?? "");
+    byIp.set(k, [...(byIp.get(k) ?? []), u]);
+  }
+  const groups = [...byIp.values()];
+  let checked=0, flagged=0, pending=0;
+  for (let i = 0; i < groups.length; i += 5) {
+    const usage = proxycheckUsageToday();
+    if (usage.used >= usage.limit) { pending += groups.slice(i).reduce((n, g) => n + g.length, 0); break; }
+    const chunk = groups.slice(i, i + 5);
+    const results = await Promise.all(chunk.map(async (g) => ({ group: g, geo: await lookupGeo(g[0]!.ip) })));
+    for (const { group, geo } of results) {
+      for (const u of group) {
+        const fields = vpnFieldsForObservation(u, geo, true);
+        if (fields.vpnChecked >= VPN_CHECK_VERSION) { checked++; if (fields.vpnSuspected===1) flagged++; } else pending++;
+        // Guard: beech mein sticky flag lag gaya ho to overwrite nahi.
+        await db.update(schema.users).set(fields)
+          .where(and(eq(schema.users.id, u.id), lt(schema.users.vpnChecked, VPN_CHECK_VERSION), eq(schema.users.vpnSuspected, 0)));
+      }
+    }
   }
   const rem = await db.select({n: sql<number>`count(*)`}).from(schema.users).where(pendingWhere);
-  return { checked, flagged, pending, remaining: Number(rem[0]?.n ?? 0) };
+  const usage = proxycheckUsageToday();
+  return { checked, flagged, pending, remaining: Number(rem[0]?.n ?? 0), quotaUsed: usage.used, quotaLimit: usage.limit };
 }
 async function alertGeoDegraded(
   ctx: Ctx,
@@ -4964,6 +5525,10 @@ function paidTitleRewards(user: UserRow): Set<string> {
  * because a reward can itself carry the user into the next title.
  */
 async function checkLevelUps(db: DB, userId: number): Promise<void> {
+  // Fix19 #5: maintenance ON = level reward nahi bantay ga
+  // (getLevel read par bhi nahi). Paid set/claim chhua nahi
+  // jata, switch band honay par agli read/credit de degi.
+  if (await isMaintenanceModeOn(db)) return;
   // Fix #26 (level reward double-pay race): two credits landing at the
   // same moment both used to read the same unpaid title and both pay
   // it. The claim below is a compare-and-swap on the paid set: the
@@ -5019,36 +5584,56 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
       .where(eq(schema.levelRewardClaims.userId, userId));
     const claimedTitles = new Set(claimRows.map((r) => r.titleName));
     for (const t of claimedTitles) paid.add(t);
+    // #12: chargeback ne inaam ka jo hissa kata tha, title dobara
+    // kama kar wohi hissa wapis milta hai (shortfall) — poora inaam
+    // dobara nahi, kata hua hissa bhi gum nahi.
+    const shortfallByTitle = new Map<string, number>();
     for (const title of levelCfg.titles) {
       let net = 0;
+      let clawed = 0;
       for (const row of ledger) {
-        if (
-          row.note.startsWith(`Level Reward — ${title.name} `) ||
-          row.note.startsWith(`Level Reward chargeback clawback — ${title.name} `)
-        )
+        if (row.note.startsWith(`Level Reward — ${title.name} `))
           net += row.amountCents;
+        else if (
+          row.note.startsWith(`Level Reward chargeback clawback — ${title.name} `)
+        ) {
+          net += row.amountCents;
+          clawed += Math.max(0, -row.amountCents);
+        }
       }
       if (net > 0 || claimedTitles.has(title.name)) paid.add(title.name);
       else paid.delete(title.name);
+      const shortfall = levelRewardShortfallCents(title.rewardCents, net, clawed);
+      if (shortfall > 0 && (net > 0 || claimedTitles.has(title.name)))
+        shortfallByTitle.set(title.name, shortfall);
     }
     let totalEarned = user.totalEarnedCents;
     let balance = user.balanceCents;
-    const rewardRows: { amountCents: number; note: string; titleName: string; titleLevel: number }[] = [];
+    const rewardRows: { amountCents: number; note: string; titleName: string; titleLevel: number; alreadyClaimed: boolean }[] = [];
     for (let guard = 0; guard < 20; guard++) {
       const levelNow = levelForEarned(totalEarned, levelCfg.centsPerLevel);
       const due = levelCfg.titles.find(
-        (t) => levelNow >= t.level && t.rewardCents > 0 && !paid.has(t.name),
+        (t) =>
+          levelNow >= t.level &&
+          t.rewardCents > 0 &&
+          (!paid.has(t.name) || (shortfallByTitle.get(t.name) ?? 0) > 0),
       );
       if (!due) break;
-      paid.add(due.name);
+      const amountCents = paid.has(due.name)
+        ? (shortfallByTitle.get(due.name) ?? 0)
+        : due.rewardCents;
+      if (amountCents <= 0) break;
+      shortfallByTitle.delete(due.name);
       rewardRows.push({
-        amountCents: due.rewardCents,
+        amountCents,
         note: `Level Reward — ${due.name} (Level ${due.level})`,
         titleName: due.name,
         titleLevel: due.level,
+        alreadyClaimed: claimedTitles.has(due.name),
       });
-      balance += due.rewardCents;
-      totalEarned += due.rewardCents;
+      paid.add(due.name);
+      balance += amountCents;
+      totalEarned += amountCents;
     }
     const newLevel = levelForEarned(totalEarned, levelCfg.centsPerLevel);
     const paidJson = JSON.stringify([...paid]);
@@ -5088,14 +5673,20 @@ async function checkLevelUps(db: DB, userId: number): Promise<void> {
           total_earned_cents = total_earned_cents + ${totalEarned - user.totalEarnedCents},
           contest_unlocked = max(contest_unlocked, ${contestUnlocked})
         WHERE id = ${user.id}
-          AND title_rewards_paid_json = ${user.titleRewardsPaidJson ?? "[]"}`) as never,
+          AND title_rewards_paid_json = ${user.titleRewardsPaidJson ?? "[]"}
+          AND (${rewardRows.length > 0 ? 1 : 0} = 0 OR (balance_cents = ${user.balanceCents} AND total_earned_cents = ${user.totalEarnedCents}))`) as never,
     ];
     for (const r of rewardRows) {
+      // #12 shortfall wapis: claim row pehle se hai, dobara nahi —
+      // sirf ledger + balance. Pehli payment par claim lazmi hai.
+      if (!r.alreadyClaimed)
+        statements.push(
+          db.run(sql`
+            INSERT INTO level_reward_claims (user_id, title_name, title_level, amount_cents, created_at)
+            SELECT ${user.id}, ${r.titleName}, ${r.titleLevel}, ${r.amountCents}, ${nowMs}
+            WHERE changes() = 1`) as never,
+        );
       statements.push(
-        db.run(sql`
-          INSERT INTO level_reward_claims (user_id, title_name, title_level, amount_cents, created_at)
-          SELECT ${user.id}, ${r.titleName}, ${r.titleLevel}, ${r.amountCents}, ${nowMs}
-          WHERE changes() = 1`) as never,
         db.run(sql`
           INSERT INTO transactions (user_id, kind, amount_cents, note, created_at)
           SELECT ${user.id}, 'level_reward', ${r.amountCents}, ${r.note}, ${nowMs}
@@ -5332,11 +5923,10 @@ const CHECKIN_WINDOW_MS = 24 * 60 * 60 * 1000;
  *  every day of the current run. 400 days bounds the scan; the site is
  *  10 days old, so no real run can approach it. */
 const CHECKIN_LOOKBACK_DAYS = 400;
-/** How far back sync pays unpaid completed days. Completions older
- *  than this that are somehow unpaid are left alone — in practice
- *  sync runs on every credit and every check-in read, so a completion
- *  is paid within a day of happening. */
-const CHECKIN_PAY_WINDOW_DAYS = 14;
+/** #13: koi pay-window cutoff nahi — block ke doran mukammal hua
+ *  din 14 din se purana ho jaye to bhi bonus mehfooz rehta hai aur
+ *  unblock ke baad pehli sync par milta hai. paidByDay + unique
+ *  checkins row dobara payment roktay hain. */
 
 /** One completed streak day, found by replaying the user's earnings. */
 interface RollingCompletion {
@@ -5718,6 +6308,10 @@ async function loadRollingCheckinState(
  * so on — so a day after a missed window pays Day 1 again.
  */
 async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
+  // Fix19 #5: maintenance ON = check-in bonus nahi bantay ga
+  // (getCheckin read par bhi nahi). Completion waisi ki waisi
+  // rehti hai, switch band honay par agli read de degi.
+  if (await isMaintenanceModeOn(db)) return;
   // Goal + ladder are the owner's live settings (Admin → Settings).
   const settings = await getSettings(db);
   const goalCents = checkinGoalFrom(settings);
@@ -5737,7 +6331,6 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
     new Date(),
     user.createdAt.getTime(),
   );
-  const cutoffMs = Date.now() - CHECKIN_PAY_WINDOW_DAYS * CHECKIN_WINDOW_MS;
   // #27 exactly once, calmly: each day pays in its own atomic
   // batch — INSERT OR IGNORE the unique checkins row, ledger and
   // balance chained on changes()=1. A concurrent double-run or a
@@ -5746,7 +6339,6 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
   // paisa.
   let paidAny = false;
   for (const c of state.completions) {
-    if (c.completedAt.getTime() < cutoffMs) continue;
     const key = dayKeyOf(c.completedAt);
     if (state.paidByDay.has(key)) continue;
     const reward = c.rewardCents;
@@ -5757,7 +6349,8 @@ async function syncWeeklyCheckin(db: DB, userId: number): Promise<void> {
       const results = await db.batch([
         db.run(sql`
           INSERT OR IGNORE INTO checkins (user_id, day_key, amount_cents, created_at)
-          VALUES (${userId}, ${key}, ${reward}, ${nowMs})`) as never,
+          SELECT ${userId}, ${key}, ${reward}, ${nowMs}
+          WHERE EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND blocked = 0 AND email_verified = 1)`) as never,
         db.run(sql`
           INSERT INTO transactions (user_id, kind, amount_cents, note, created_at)
           SELECT ${userId}, 'checkin_bonus', ${reward}, ${note}, ${nowMs}
@@ -6809,6 +7402,12 @@ async function settleDueDailyContestsRun(
 async function settleDueDailyContests(
   db: DB,
 ): Promise<{ settledDays: string[]; caughtUp: boolean; processed: number }> {
+  // Fix19 #5: maintenance ON = contest prize settle nahi hoga
+  // (dashboard/contest read par bhi nahi). Throttle gate ko
+  // haath nahi lagta, is liye switch band hotay hi agli read
+  // settle kar degi — din "caught up" mark nahi hota.
+  if (await isMaintenanceModeOn(db))
+    return { settledDays: [], caughtUp: false, processed: 0 };
   return runSettleGated(
     dailySettleGate,
     utcDayKeyOf(new Date()),
@@ -7321,6 +7920,11 @@ async function settleDueAffiliateContestsRun(
 async function settleDueAffiliateContests(
   db: DB,
 ): Promise<{ settledWeeks: string[]; caughtUp: boolean; processed: number }> {
+  // Fix19 #5: maintenance ON = affiliate contest prize settle
+  // nahi hoga; gate state chhua nahi jata (upar daily wali
+  // wajah), switch band honay par agli read settle karegi.
+  if (await isMaintenanceModeOn(db))
+    return { settledWeeks: [], caughtUp: false, processed: 0 };
   return runSettleGated(
     affiliateSettleGate,
     utcWeekKeyOf(new Date()),
@@ -7644,6 +8248,78 @@ async function creditReferralWithdrawalCommission(
   }
   await checkLevelUps(db, referrer.id);
   await syncWeeklyCheckin(db, referrer.id);
+}
+
+/** #11/#13: unblock par ruka paisa khud mile — block ke doran
+ *  approve hui invitee withdrawals ka commission (marker nahi bana
+ *  tha, is liye gum nahi hua) aur mukammal check-in bonus dono
+ *  yahin settle hotay hain. Har payment apni idempotent guard se
+ *  guzarti hai, dobara unblock par dohra paisa nahi banta. */
+async function releaseHeldMoneyAfterUnblock(db: DB, userId: number): Promise<void> {
+  const held = await db
+    .select({ w: schema.withdrawals })
+    .from(schema.withdrawals)
+    .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+    .where(
+      and(
+        eq(schema.users.referredById, userId),
+        eq(schema.withdrawals.status, "approved"),
+        sql`NOT EXISTS (SELECT 1 FROM affiliate_withdrawal_commissions c WHERE c.withdrawal_id = ${schema.withdrawals.id})`,
+      ),
+    )
+    .orderBy(asc(schema.withdrawals.id));
+  for (const row of held) await creditReferralWithdrawalCommission(db, row.w);
+  await syncWeeklyCheckin(db, userId);
+}
+
+/** #11: Admin ko dikhane ke liye ruka commission — approved invitee
+ *  withdrawals jin ka commission marker abhi nahi bana (promoter
+ *  block/unverified tha). Wahi hisaab jo payment par lagta hai:
+ *  pehli withdrawal 8% ($5 cap), baad wali 5%. */
+async function heldCommissionCentsFor(
+  db: DB,
+  ownerIds: number[],
+): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (!ownerIds.length) return out;
+  const settings = await getSettings(db);
+  const firstPct = settingInt(settings, "affiliate_earning_pct");
+  const lifetimePct = settingInt(settings, "affiliate_spending_pct");
+  const rows = await db
+    .select({
+      id: schema.withdrawals.id,
+      inviteeId: schema.withdrawals.userId,
+      ownerId: schema.users.referredById,
+      amountCents: schema.withdrawals.amountCents,
+      decidedAt: schema.withdrawals.decidedAt,
+      createdAt: schema.withdrawals.createdAt,
+      paid: sql<number>`EXISTS (SELECT 1 FROM affiliate_withdrawal_commissions c WHERE c.withdrawal_id = ${schema.withdrawals.id})`,
+    })
+    .from(schema.withdrawals)
+    .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+    .where(
+      and(
+        inArray(schema.users.referredById, ownerIds),
+        eq(schema.withdrawals.status, "approved"),
+      ),
+    )
+    .orderBy(
+      sql`coalesce(${schema.withdrawals.decidedAt}, ${schema.withdrawals.createdAt}) asc`,
+      asc(schema.withdrawals.id),
+    );
+  const seenInvitee = new Set<number>();
+  for (const r of rows) {
+    const isFirst = !seenInvitee.has(r.inviteeId);
+    seenInvitee.add(r.inviteeId);
+    if (Number(r.paid) === 1 || r.ownerId == null) continue;
+    const pct = isFirst ? firstPct : lifetimePct;
+    if (pct <= 0) continue;
+    const base = isFirst ? Math.min(r.amountCents, 500) : r.amountCents;
+    const commission = Math.round((base * pct) / 100);
+    if (commission > 0)
+      out.set(r.ownerId, (out.get(r.ownerId) ?? 0) + commission);
+  }
+  return out;
 }
 
 const SURVEY_NETWORK_HINTS = ["survey", "cpx", "bitlabs", "theorem", "cherries", "prime opinion", "prime"];
@@ -9893,6 +10569,11 @@ async function settleSubcent(
     const due = entitled - u.paid;
     if (due === 0) return 0;
     if (due > 0 && !canReceiveMoney(u)) return 0;
+    // Fix19 #5: maintenance ON par jama sub-cent ka whole cent
+    // balance mein nahi jayega (switch band honay par agla
+    // credit settle kar dega). Ulta hisaab (chargeback takeback,
+    // due < 0) nahi rukta — wo paisa bantna nahi, wapas lena hai.
+    if (due > 0 && (await isMaintenanceModeOn(db))) return 0;
     const nowMs = Date.now();
     const results = await db.batch([
       db
@@ -10265,6 +10946,20 @@ async function clawbackAncillary(
       }),
     ]);
   };
+  // #12: is item se pehle kul kitna kat chuka — kul kata inaam se
+  // zyada kabhi nahi hoga, chahe chargeback kitni dafa aaye.
+  const priorClawed = async (userId: number, notePrefix: string) => {
+    const r = await db
+      .select({ amountCents: schema.transactions.amountCents })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.userId, userId),
+          sql`substr(${schema.transactions.note}, 1, ${notePrefix.length}) = ${notePrefix}`,
+        ),
+      );
+    return r.reduce((a, x) => a + Math.max(0, -x.amountCents), 0);
+  };
   try {
     // --- referral commission on withdrawals of the reversed money
     if (user.referredById != null) {
@@ -10353,12 +11048,35 @@ async function clawbackAncillary(
         if (await already(user.id, note)) continue;
         // #20 proportional: only the reversed share of the
         // lifetime earnings that qualified for this title.
-        const claw = proportionalClawCents(
-          title.rewardCents,
-          row.creditedCents,
-          fresh.totalEarnedCents + row.creditedCents,
+        // #12 cap: user ke paas is inaam ka jo hissa bacha hai,
+        // us se zyada kabhi nahi katega (dobara kama kar wapis
+        // mila hissa phir kat sakta hai, kul hamesha inaam tak).
+        const ledgerRows = await db
+          .select({ amountCents: schema.transactions.amountCents, note: schema.transactions.note })
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.userId, user.id),
+              eq(schema.transactions.kind, "level_reward"),
+            ),
+          );
+        let netHeld = 0;
+        for (const lr of ledgerRows)
+          if (
+            lr.note.startsWith(`Level Reward — ${title.name} `) ||
+            lr.note.startsWith(`Level Reward chargeback clawback — ${title.name} `)
+          )
+            netHeld += lr.amountCents;
+        const claw = cappedClawCents(
+          Math.max(0, netHeld),
+          0,
+          proportionalClawCents(
+            title.rewardCents,
+            row.creditedCents,
+            fresh.totalEarnedCents + row.creditedCents,
+          ),
         );
-        if (claw >= title.rewardCents) {
+        if (claw > 0 && claw >= netHeld) {
           paid.delete(title.name);
           changed = true;
           // #26 full clawback releases the unique claim, so the
@@ -10415,14 +11133,18 @@ async function clawbackAncillary(
         if (total >= goalCents && total - row.creditedCents < goalCents) {
           // #20 proportional: bonus clawed in the reversed share
           // of the window earnings, never the whole bonus for a
-          // small reversal.
-          const claw = proportionalClawCents(
+          // small reversal. #12: kul kata bonus se zyada kabhi nahi.
+          const prior = await priorClawed(
+            user.id,
+            `Check-in bonus chargeback clawback (bonus ${b.id}) `,
+          );
+          const claw = cappedClawCents(
             b.amountCents,
-            row.creditedCents,
-            total,
+            prior,
+            proportionalClawCents(b.amountCents, row.creditedCents, total),
           );
           await deduct(user.id, claw, "admin_adjust", note, row.id);
-          if (claw < b.amountCents) continue;
+          if (prior + claw < b.amountCents) continue;
           await db
             .delete(schema.checkins)
             .where(
@@ -10477,10 +11199,14 @@ async function clawbackAncillary(
     for (const pz of prizes) {
       if (pz.kind !== "contest_prize") continue;
       if (!pz.note.includes(creditDay)) continue;
-      const claw = proportionalClawCents(
+      // #12: kul kata prize se zyada kabhi nahi.
+      const claw = cappedClawCents(
         pz.amountCents,
-        row.creditedCents,
-        dayEarningsCents,
+        await priorClawed(
+          user.id,
+          `Contest prize chargeback clawback (prize ${pz.id}) `,
+        ),
+        proportionalClawCents(pz.amountCents, row.creditedCents, dayEarningsCents),
       );
       await deduct(
         user.id,
@@ -10796,6 +11522,7 @@ async function blockChatUser(
   userId: number,
   blockedBy: number,
   days?: number | null,
+  protectOwnerBlock = false,
 ): Promise<void> {
   if (days != null && !(CHAT_BLOCK_DAYS as readonly number[]).includes(days))
     throw new Error("Block length must be 1, 7 or 30 days, or permanent.");
@@ -10807,6 +11534,20 @@ async function blockChatUser(
   if (!target[0]) throw new Error("That user no longer exists.");
   const expiresAt =
     days != null ? new Date(Date.now() + days * 24 * 60 * 60 * 1000) : null;
+  if (protectOwnerBlock) {
+    // Fix1031b #16: manager owner (-1) ke block ko timed block se
+    // nahi palat sakta — guard UPDATE ke andar hai (race-safe).
+    const rows = (await db.all(sql`
+      INSERT INTO chat_blocks (user_id, blocked_by, expires_at, created_at)
+      VALUES (${userId}, ${blockedBy}, ${expiresAt ? expiresAt.getTime() : null}, ${Date.now()})
+      ON CONFLICT(user_id) DO UPDATE SET blocked_by = excluded.blocked_by,
+        expires_at = excluded.expires_at, created_at = excluded.created_at
+        WHERE chat_blocks.blocked_by <> -1
+      RETURNING user_id`)) as unknown[];
+    if (rows.length !== 1)
+      throw new Error("This block was set by TapOne — a manager cannot change it.");
+    return;
+  }
   await db
     .insert(schema.chatBlocks)
     .values({ userId, blockedBy, expiresAt, createdAt: new Date() })
@@ -12196,6 +12937,11 @@ async function getClickAdsDailyUsage(
 // pays it. Concurrent completions: exactly one claim wins each
 // cent; losers' batches change nothing and they re-read.
 async function settleClickAdsCents(db: DB, userId: number): Promise<number> {
+  // Fix19 #5: maintenance ON = jama Click Ads sub-cent whole
+  // cent ban kar balance mein nahi jayega (getClickAdsStatus/
+  // Stats read par bhi nahi). Millicents jamay rehtay hain,
+  // switch band honay par agli read/complete de dega.
+  if (await isMaintenanceModeOn(db)) return 0;
   for (let attempt = 0; attempt < 8; attempt++) {
     const fresh = await db
       .select({ paid: schema.users.clickAdsPaidCents })
@@ -15730,7 +16476,12 @@ export const Actions = {
         .where(eq(schema.withdrawals.id, createdId)).limit(1);
       if (!created) throw new Error("Withdrawal could not be saved.");
       if (needsFaceVerification)
-        await sendFaceVerificationEmail(user, "required", db);
+        // Fix19 #6: khabar-email peechay wali lane mein —
+        // withdrawal hold save ho chuka, atki email aglay
+        // paisa kaam ko nahi rokegi.
+        queueNotificationEmail(() =>
+          sendFaceVerificationEmail(user, "required", db),
+        );
       ctx.invalidateQueries();
       return {
         withdrawal: publicWithdrawal(created, await customMethodLabels(db)),
@@ -15980,7 +16731,7 @@ export const Actions = {
       subject: z.enum([
         "Withdrawal not received", "Withdrawal issue", "Withdrawal method",
         "Reward not received", "Offer or survey not credited",
-        "Account or login issue", "Change my country", "Change my email",
+        "Account or login issue", "Change my country",
         "Face verification issue", "Referral issue",
         "Game not working", "Offerwall not working", "Other question",
       ]),
@@ -16167,7 +16918,9 @@ export const Actions = {
       return {
         messages,
         hasMore: messages.length >= args.limit,
-        blocked,
+        // Fix1031b #16: block list har user ko nahi jati. Manager
+        // ko controls ke liye poori, baaki ko sirf apni entry.
+        blocked: user.isChatManager === 1 ? blocked : blocked.filter((b) => b.userId === user.id),
         myUserId: user.id,
         myRole:
           user.isChatManager === 1 ? ("manager" as const) : ("user" as const),
@@ -16285,7 +17038,7 @@ export const Actions = {
         throw new Error("Only a chat manager can do this.");
       if (args.userId === manager.id)
         throw new Error("You cannot block yourself.");
-      await blockChatUser(db, args.userId, manager.id, args.days);
+      await blockChatUser(db, args.userId, manager.id, args.days, true);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -16304,9 +17057,13 @@ export const Actions = {
       const manager = await requireUser(ctx, args.token);
       if (manager.isChatManager !== 1)
         throw new Error("Only a chat manager can do this.");
+      // Fix1031b #16: owner (-1) ka block manager nahi khol sakta.
+      const existing = await activeChatBlock(db, args.userId);
+      if (existing?.blockedBy === -1)
+        throw new Error("This block was set by TapOne — a manager cannot change it.");
       await db
         .delete(schema.chatBlocks)
-        .where(eq(schema.chatBlocks.userId, args.userId));
+        .where(and(eq(schema.chatBlocks.userId, args.userId), ne(schema.chatBlocks.blockedBy, -1)));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -17182,28 +17939,67 @@ export const Actions = {
   }),
 
   requestAccountDeletion: defineAction({
-    description: "#44 Profile delete account: user shares reason/problem; request saved, one month wait, owner decides in Admin. Login within the month cancels it. Balance/history untouched.",
+    description: "#44 Profile delete account: user shares reason/problem; request saved, one month wait, owner decides in Admin. Fix 30: pressing again while a request is pending only updates the reason — the one-month clock never restarts. Balance/history untouched.",
     request: z.object({ token: z.string().min(1).max(200), reason: z.string().trim().min(1).max(1000) }),
     response: z.object({ ok: z.literal(true), deleteAfter: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       const now = Date.now();
-      const deleteAfter = now + 30 * 24 * 60 * 60 * 1000;
       const existing = await db.select().from(schema.accountDeleteRequests)
         .where(and(eq(schema.accountDeleteRequests.userId, user.id), eq(schema.accountDeleteRequests.status, "pending"))).limit(1);
       if (existing[0]) {
+        // Fix 30: dobara dabane se mahine ki ghari dobara shuru
+        // nahi hoti — requestedAt/deleteAfter pehle walay hi rehte
+        // hain, sirf wajah update hoti hai.
         await db.update(schema.accountDeleteRequests)
-          .set({ reason: args.reason, requestedAt: new Date(now), deleteAfter: new Date(deleteAfter) })
+          .set({ reason: args.reason })
           .where(eq(schema.accountDeleteRequests.id, existing[0].id));
-      } else {
-        await db.insert(schema.accountDeleteRequests).values({
-          userId: user.id, reason: args.reason, status: "pending",
-          requestedAt: new Date(now), deleteAfter: new Date(deleteAfter),
-        });
+        ctx.invalidateQueries();
+        return { ok: true as const, deleteAfter: existing[0].deleteAfter.toISOString() };
       }
+      const deleteAfter = now + 30 * 24 * 60 * 60 * 1000;
+      await db.insert(schema.accountDeleteRequests).values({
+        userId: user.id, reason: args.reason, status: "pending",
+        requestedAt: new Date(now), deleteAfter: new Date(deleteAfter),
+      });
       ctx.invalidateQueries();
       return { ok: true as const, deleteAfter: new Date(deleteAfter).toISOString() };
+    },
+  }),
+
+  getMyDeleteRequest: defineAction({
+    description: "Fix 30: the signed-in user's own pending delete request (dates only), so Profile shows it again when they return. Null when none is pending.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({
+      request: z.object({ requestedAt: z.string(), deleteAfter: z.string() }).nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const rows = await db.select().from(schema.accountDeleteRequests)
+        .where(and(eq(schema.accountDeleteRequests.userId, user.id), eq(schema.accountDeleteRequests.status, "pending"))).limit(1);
+      const row = rows[0];
+      return {
+        request: row
+          ? { requestedAt: row.requestedAt.toISOString(), deleteAfter: row.deleteAfter.toISOString() }
+          : null,
+      };
+    },
+  }),
+
+  cancelAccountDeletion: defineAction({
+    description: "Fix 30: the user cancels their own pending delete request from Profile. Only their own pending request; balance/history untouched.",
+    request: z.object({ token: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      await db.update(schema.accountDeleteRequests)
+        .set({ status: "cancelled", decidedAt: new Date(), adminNote: "Cancelled by user" })
+        .where(and(eq(schema.accountDeleteRequests.userId, user.id), eq(schema.accountDeleteRequests.status, "pending")));
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 
@@ -19275,15 +20071,25 @@ export const Actions = {
             throw new Error("Wrong username or password.");
           }
           // #73 helper authenticator (owner Team se on/off).
+          // Fix19 #8: serial check + 5 galat = 15min lock + owner
+          // alert, bilkul owner jaisa; replay step atomic claim.
           if (helper.totpEnabled === 1 && helper.totpSecret) {
-            const step = verifyTotp(decryptSecretOrEmpty(helper.totpSecret), args.totpCode ?? "");
-            if (!(args.totpCode ?? "").trim())
+            const attempt = await verifyHelperTotpAttempt(
+              db,
+              helper,
+              args.totpCode ?? "",
+              loginIp,
+            );
+            if (attempt === "missing")
               return { token: null, securityQuestion: null, totpRequired: true, role: "helper" as const, username: helper.username, permissions: parseAdminPermissions(helper.permissionsJson) };
-            if (step < 0 || step <= helper.totpLastStep) {
+            if (attempt !== "ok") {
               recordLoginFailure(lockKey, loginIp);
-              throw new Error("Wrong authenticator code.");
+              throw new Error(
+                attempt === "stale"
+                  ? "Wrong username or password."
+                  : "Wrong authenticator code.",
+              );
             }
-            await db.update(schema.adminHelpers).set({ totpLastStep: step }).where(eq(schema.adminHelpers.id, helper.id));
           }
           const token = newToken("adm");
           // Issue only while the helper is still active with the
@@ -19296,6 +20102,8 @@ export const Actions = {
               SELECT 1 FROM admin_helpers
               WHERE id = ${helper.id} AND active = 1
                 AND password_hash = ${helper.passwordHash}
+                AND totp_enabled = ${helper.totpEnabled}
+                AND totp_secret = ${helper.totpSecret}
             )
             RETURNING token`)) as unknown[];
           if (issued.length !== 1) {
@@ -19366,30 +20174,22 @@ export const Actions = {
           }
           const totpSecretQ = adminTotpSecret(settings);
           if (totpSecretQ) {
-            assertTotpNotLocked(settings); // #22 correct code also refused while locked
-            const stepQ = verifyTotp(totpSecretQ, args.totpCode ?? "");
-            const recIdxQ = stepQ < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
-            if (stepQ < 0 && recIdxQ < 0) {
-              if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
-                return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
+            // Fix19 #8: serial + fresh lock state (#22 lock par
+            // sahi code bhi mana hai).
+            const attemptQ = await verifyOwnerTotpAttempt(
+              db,
+              args.totpCode ?? "",
+              args.totpRecoveryCode ?? "",
+              loginIp,
+            );
+            if (attemptQ.status === "missing")
+              return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
+            if (attemptQ.status !== "ok") {
               recordLoginFailure(lockKey, loginIp);
-              await recordTotpFailure(db, settings, loginIp);
               throw new Error("Wrong authenticator code.");
             }
-            if (stepQ >= 0 && !(await claimTotpStep(db, settings, stepQ))) {
-              recordLoginFailure(lockKey, loginIp);
-              await recordTotpFailure(db, settings, loginIp);
-              throw new Error("Wrong authenticator code.");
-            }
-            if (recIdxQ >= 0 && !(await claimTotpRecovery(db, settings, recIdxQ))) {
-              recordLoginFailure(lockKey, loginIp);
-              await recordTotpFailure(db, settings, loginIp);
-              throw new Error("Wrong authenticator code.");
-            }
-            await clearTotpFailures(db, settings);
             // Recovery claim changed the snapshot guard value.
-            const freshQ = await getSettings(db);
-            snap.totpRecovery = freshQ["admin_totp_recovery"] ?? "";
+            snap.totpRecovery = attemptQ.recoveryJson;
           }
           // One-time code, claimed atomically (#44): clearing the
           // question/answer/recovery AND issuing the session is one
@@ -19444,29 +20244,20 @@ export const Actions = {
       }
       const totpSecret = adminTotpSecret(settings);
       if (totpSecret) {
-        assertTotpNotLocked(settings); // #22
-        const step = verifyTotp(totpSecret, args.totpCode ?? "");
-        const recIdx = step < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
-        if (step < 0 && recIdx < 0) {
-          if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
-            return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
+        // Fix19 #8: serial + fresh lock state.
+        const attempt = await verifyOwnerTotpAttempt(
+          db,
+          args.totpCode ?? "",
+          args.totpRecoveryCode ?? "",
+          loginIp,
+        );
+        if (attempt.status === "missing")
+          return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
+        if (attempt.status !== "ok") {
           recordLoginFailure(lockKey, loginIp);
-          await recordTotpFailure(db, settings, loginIp);
           throw new Error("Wrong authenticator code.");
         }
-        if (step >= 0 && !(await claimTotpStep(db, settings, step))) {
-          recordLoginFailure(lockKey, loginIp);
-          await recordTotpFailure(db, settings, loginIp);
-          throw new Error("Wrong authenticator code.");
-        }
-        if (recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) {
-          recordLoginFailure(lockKey, loginIp);
-          await recordTotpFailure(db, settings, loginIp);
-          throw new Error("Wrong authenticator code.");
-        }
-        await clearTotpFailures(db, settings);
-        const freshT = await getSettings(db);
-        snap.totpRecovery = freshT["admin_totp_recovery"] ?? "";
+        snap.totpRecovery = attempt.recoveryJson;
       }
       const token = newToken("adm");
       if (!(await insertAdminSessionIfCurrent(db, token, snap))) {
@@ -19526,6 +20317,12 @@ export const Actions = {
             eq(schema.sessions.token, sessionTokenHash(args.adminToken)),
           ),
         );
+      // Fix1031 #20: is login ka step-up record bhi saath saaf.
+      try {
+        await db
+          .delete(schema.settings)
+          .where(eq(schema.settings.key, stepUpKey(args.adminToken)));
+      } catch { /* best-effort */ }
       return { ok: true };
     },
   }),
@@ -19611,13 +20408,30 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const helper = (await db.select().from(schema.adminHelpers).where(eq(schema.adminHelpers.id, args.helperId)).limit(1))[0];
       if (!helper) throw new Error("That helper no longer exists — refresh and try again.");
+      // Fix19 #8: code band ho ya reset (naya secret) — helper ka
+      // khula login usi waqt band, aur purana fail-lock bhi saaf,
+      // sab ek batch mein (login race guard totp snapshot dekhta hai).
+      const lockKeys = helperTotpKeys(args.helperId, helper.username);
+      const revoke = [
+        db.delete(schema.sessions).where(eq(schema.sessions.helperId, args.helperId)),
+        db.delete(schema.settings).where(
+          inArray(schema.settings.key, [lockKeys.countKey, lockKeys.lockKey]),
+        ),
+      ];
       if (!args.enabled) {
-        await db.update(schema.adminHelpers).set({ totpEnabled: 0, totpSecret: "", totpLastStep: -1 }).where(eq(schema.adminHelpers.id, args.helperId));
+        await db.batch([
+          db.update(schema.adminHelpers).set({ totpEnabled: 0, totpSecret: "", totpLastStep: -1 }).where(eq(schema.adminHelpers.id, args.helperId)),
+          ...revoke,
+        ] as never);
+        invalidateSettingsCache();
         return { ok: true as const, secret: null };
       }
       const secret = base32Encode(randomBytes(20));
-      await db.update(schema.adminHelpers).set({ totpEnabled: 1, totpSecret: encryptSecretValue(secret), totpLastStep: -1 }).where(eq(schema.adminHelpers.id, args.helperId));
-      await db.delete(schema.sessions).where(eq(schema.sessions.helperId, args.helperId));
+      await db.batch([
+        db.update(schema.adminHelpers).set({ totpEnabled: 1, totpSecret: encryptSecretValue(secret), totpLastStep: -1 }).where(eq(schema.adminHelpers.id, args.helperId)),
+        ...revoke,
+      ] as never);
+      invalidateSettingsCache();
       return { ok: true as const, secret };
     },
   }),
@@ -19912,10 +20726,10 @@ export const Actions = {
       if (!ok) throw new Error("Current admin password is wrong.");
       const secret = adminTotpSecret(settings);
       if (!secret) throw new Error("Two-factor authentication is already off.");
-      assertTotpNotLocked(settings); // #22
-      const step = verifyTotp(secret, args.code);
-      const recIdx = step < 0 ? await matchTotpRecovery(settings, args.code) : -1;
-      if (step < 0 && recIdx < 0) { await recordTotpFailure(db, settings, clientIpFromCtx(ctx)); throw new Error("Wrong authenticator code."); }
+      // Fix19 #8 serial check; claim=false — disable code consume
+      // nahi karta tha, wohi scene rakha hai.
+      const attempt = await verifyOwnerTotpAttempt(db, args.code, args.code, clientIpFromCtx(ctx), { claim: false });
+      if (attempt.status !== "ok") throw new Error("Wrong authenticator code.");
       await saveSettingsAtomic(db, [
         ["admin_totp_secret", ""], ["admin_totp_secret_hash", ""],
         ["admin_totp_pending_secret", ""], ["admin_totp_recovery", ""],
@@ -19938,10 +20752,8 @@ export const Actions = {
       if (!ok) throw new Error("Current admin password is wrong.");
       const secret = adminTotpSecret(settings);
       if (!secret) throw new Error("Two-factor authentication is off.");
-      assertTotpNotLocked(settings); // #22
-      const step = verifyTotp(secret, args.code);
-      if (step < 0 || !(await claimTotpStep(db, settings, step))) { await recordTotpFailure(db, settings, clientIpFromCtx(ctx)); throw new Error("Wrong authenticator code."); }
-      await clearTotpFailures(db, settings);
+      const attempt = await verifyOwnerTotpAttempt(db, args.code, "", clientIpFromCtx(ctx), { allowRecovery: false });
+      if (attempt.status !== "ok") throw new Error("Wrong authenticator code.");
       const { codes, hashes } = await makeTotpRecoveryCodes();
       await saveSetting(db, "admin_totp_recovery", JSON.stringify(hashes));
       await markAdminStepUp(db, args.adminToken);
@@ -19959,13 +20771,8 @@ export const Actions = {
       const settings = await getSettings(db);
       const secret = adminTotpSecret(settings);
       if (!secret) throw new Error("Two-factor authentication is off.");
-      assertTotpNotLocked(settings); // #22
-      const step = verifyTotp(secret, args.code);
-      const recIdx = step < 0 ? await matchTotpRecovery(settings, args.code) : -1;
-      if (step < 0 && recIdx < 0) { await recordTotpFailure(db, settings, clientIpFromCtx(ctx)); throw new Error("Wrong authenticator code."); }
-      if (step >= 0 && !(await claimTotpStep(db, settings, step))) { await recordTotpFailure(db, settings, clientIpFromCtx(ctx)); throw new Error("Wrong authenticator code."); }
-      if (recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) { await recordTotpFailure(db, settings, clientIpFromCtx(ctx)); throw new Error("Wrong authenticator code."); }
-      await clearTotpFailures(db, settings);
+      const attempt = await verifyOwnerTotpAttempt(db, args.code, args.code, clientIpFromCtx(ctx));
+      if (attempt.status !== "ok") throw new Error("Wrong authenticator code.");
       await markAdminStepUp(db, args.adminToken);
       return { ok: true };
     },
@@ -20081,6 +20888,8 @@ export const Actions = {
         lastHealthVisitAt: z.string().nullable(),
         keepAliveStale: z.boolean(),
         maintenanceMode: z.boolean(),
+        // Fix1031b #19: purani Admin tab ka overwrite rokne ke liye.
+        settingsVersion: z.number(),
       }),
     }),
     async handler(ctx, args) {
@@ -20106,37 +20915,71 @@ export const Actions = {
       // 30s, so it must never load whole tables into memory. Each
       // query returns ONE row of counts/sums, however many users.
       const num = (v: unknown) => Number(v ?? 0);
-      // #68 cached totals: 30s poll har dafa poora hisaab nahi;
-      // 25s TTL single-flight, settings hamesha fresh.
-      const statsCacheKey = `${settingInt(settings, "admin_postbacks_last_reviewed_id")}:${settingInt(settings, "admin_livechat_last_read_id")}`;
-      const cachedStats = overviewStatsCache.get(statsCacheKey);
-      if (cachedStats && Date.now() - cachedStats.at < 25_000) {
-        var overviewStats = cachedStats.value as { users:number;blockedUsers:number;pendingWithdrawals:number;pendingCents:number;paidOutCents:number;creditedCents:number;unreadMessages:number;contentItems:number;bannedCountries:number;unreadNotifications:number;totalNotifications:number;pendingProofs:number;unreadChatMessages:number;unreviewedUnknownPostbacks:number };
-      } else {
-      const [userAgg] = await db
+      const heavy = await overviewHeavyCache.get(
+        "overview-heavy",
+        OVERVIEW_HEAVY_TTL_MS,
+        async () => {
+          const [userAgg] = await db
+            .select({
+              users: sql<number>`count(*)`,
+              blockedUsers: sql<number>`coalesce(sum(case when ${schema.users.blocked} = 1 then 1 else 0 end), 0)`,
+            })
+            .from(schema.users)
+            .where(eq(schema.users.emailVerified, 1));
+          const [paidAgg] = await db
+            .select({
+              paidOutCents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
+            })
+            .from(schema.withdrawals)
+            .where(eq(schema.withdrawals.status, "approved"));
+          const [creditedAgg] = await db
+            .select({
+              creditedCents: sql<number>`coalesce(sum(${schema.postbacks.creditedCents}), 0)`,
+            })
+            .from(schema.postbacks)
+            .where(eq(schema.postbacks.status, "credited"));
+          const [contentAgg] = await db
+            .select({ contentItems: sql<number>`count(*)` })
+            .from(schema.contentItems);
+          const [bannedAgg] = await db
+            .select({ bannedCountries: sql<number>`count(*)` })
+            .from(schema.bannedCountries);
+          const [notifAgg] = await db
+            .select({ totalNotifications: sql<number>`count(*)` })
+            .from(schema.adminNotifications);
+          return {
+            users: num(userAgg?.users),
+            blockedUsers: num(userAgg?.blockedUsers),
+            paidOutCents: num(paidAgg?.paidOutCents),
+            creditedCents: num(creditedAgg?.creditedCents),
+            contentItems: num(contentAgg?.contentItems),
+            bannedCountries: num(bannedAgg?.bannedCountries),
+            totalNotifications: num(notifAgg?.totalNotifications),
+          };
+        },
+      );
+      // Live counts: har poll fresh, sirf pending/unread subset
+      // (status/read indexes), poori history kabhi nahi.
+      const [pendingAgg] = await db
         .select({
-          users: sql<number>`count(*)`,
-          blockedUsers: sql<number>`coalesce(sum(case when ${schema.users.blocked} = 1 then 1 else 0 end), 0)`,
+          pendingWithdrawals: sql<number>`count(*)`,
+          pendingCents: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)`,
         })
-        .from(schema.users)
-        .where(eq(schema.users.emailVerified, 1));
-      const [withdrawalAgg] = await db
-        .select({
-          pendingWithdrawals: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'pending' then 1 else 0 end), 0)`,
-          pendingCents: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'pending' then ${schema.withdrawals.amountCents} else 0 end), 0)`,
-          paidOutCents: sql<number>`coalesce(sum(case when ${schema.withdrawals.status} = 'approved' then ${schema.withdrawals.amountCents} else 0 end), 0)`,
-        })
-        .from(schema.withdrawals);
+        .from(schema.withdrawals)
+        .where(eq(schema.withdrawals.status, "pending"));
       const postbacksLastReviewedId = settingInt(
         settings,
         "admin_postbacks_last_reviewed_id",
       );
-      const [postbackAgg] = await db
-        .select({
-          creditedCents: sql<number>`coalesce(sum(case when ${schema.postbacks.status} = 'credited' then ${schema.postbacks.creditedCents} else 0 end), 0)`,
-          unreviewedUnknownPostbacks: sql<number>`coalesce(sum(case when ${schema.postbacks.status} in ('unknown_user','held') and ${schema.postbacks.id} > ${postbacksLastReviewedId} then 1 else 0 end), 0)`,
-        })
-        .from(schema.postbacks);
+      const [heldAgg] = await db
+        .select({ unreviewedUnknownPostbacks: sql<number>`count(*)` })
+        .from(schema.postbacks)
+        .where(
+          and(
+            inArray(schema.postbacks.status, ["unknown_user", "held"]),
+            gt(schema.postbacks.id, postbacksLastReviewedId),
+          ),
+        );
       const [messageAgg] = await db
         .select({ unreadMessages: sql<number>`count(*)` })
         .from(schema.messages)
@@ -20146,27 +20989,16 @@ export const Actions = {
             eq(schema.messages.readByAdmin, 0),
           ),
         );
-      const [contentAgg] = await db
-        .select({ contentItems: sql<number>`count(*)` })
-        .from(schema.contentItems);
-      const [bannedAgg] = await db
-        .select({ bannedCountries: sql<number>`count(*)` })
-        .from(schema.bannedCountries);
-      const [notifAgg] = await db
-        .select({
-          totalNotifications: sql<number>`count(*)`,
-          unreadNotifications: sql<number>`coalesce(sum(case when ${schema.adminNotifications.read} = 0 then 1 else 0 end), 0)`,
-        })
-        .from(schema.adminNotifications);
+      const [unreadNotifAgg] = await db
+        .select({ unreadNotifications: sql<number>`count(*)` })
+        .from(schema.adminNotifications)
+        .where(eq(schema.adminNotifications.read, 0));
       const [proofAgg] = await db
         .select({ pendingProofs: sql<number>`count(*)` })
         .from(schema.proofSubmissions)
         .where(eq(schema.proofSubmissions.status, "pending"));
-      // Live Chat: only messages FROM users/managers count — the
-      // owner's own replies never do. A message counts as unread
-      // until the owner opens the Admin → Live Chat section, which
-      // records the newest message id seen (see
-      // adminMarkLiveChatRead).
+      // Live Chat unread: owner ke apne replies kabhi nahi ginte;
+      // Admin → Live Chat kholna last-read id likhta hai.
       const chatLastReadId = settingInt(settings, "admin_livechat_last_read_id");
       const [chatAgg] = await db
         .select({ unreadChatMessages: sql<number>`count(*)` })
@@ -20177,24 +21009,16 @@ export const Actions = {
             gt(schema.chatMessages.id, chatLastReadId),
           ),
         );
-      var overviewStats = {
-          users: num(userAgg?.users),
-          blockedUsers: num(userAgg?.blockedUsers),
-          pendingWithdrawals: num(withdrawalAgg?.pendingWithdrawals),
-          pendingCents: num(withdrawalAgg?.pendingCents),
-          paidOutCents: num(withdrawalAgg?.paidOutCents),
-          creditedCents: num(postbackAgg?.creditedCents),
-          unreadMessages: num(messageAgg?.unreadMessages),
-          contentItems: num(contentAgg?.contentItems),
-          bannedCountries: num(bannedAgg?.bannedCountries),
-          unreadNotifications: num(notifAgg?.unreadNotifications),
-          totalNotifications: num(notifAgg?.totalNotifications),
-          pendingProofs: num(proofAgg?.pendingProofs),
-          unreadChatMessages: num(chatAgg?.unreadChatMessages),
-          unreviewedUnknownPostbacks: num(postbackAgg?.unreviewedUnknownPostbacks),
+      const overviewStats = {
+        ...heavy,
+        pendingWithdrawals: num(pendingAgg?.pendingWithdrawals),
+        pendingCents: num(pendingAgg?.pendingCents),
+        unreadMessages: num(messageAgg?.unreadMessages),
+        unreadNotifications: num(unreadNotifAgg?.unreadNotifications),
+        pendingProofs: num(proofAgg?.pendingProofs),
+        unreadChatMessages: num(chatAgg?.unreadChatMessages),
+        unreviewedUnknownPostbacks: num(heldAgg?.unreviewedUnknownPostbacks),
       };
-      overviewStatsCache.set(statsCacheKey, { at: Date.now(), value: overviewStats });
-      }
       return {
         stats: overviewStats,
         settings: {
@@ -20245,6 +21069,7 @@ export const Actions = {
           lastHealthVisitAt: Number(settings["last_health_visit_at"] ?? 0) > 0 ? new Date(Number(settings["last_health_visit_at"])).toISOString() : null,
           keepAliveStale: keepAliveStale(Number(settings["last_health_visit_at"] ?? 0) || null, Date.now()),
           maintenanceMode: settings["maintenance_mode"] === "1",
+          settingsVersion: Number.parseInt(settings["admin_settings_version"] ?? "0", 10) || 0,
         },
       };
     },
@@ -20936,10 +21761,10 @@ export const Actions = {
   // their next sign-in observation resolves or flags them).
   adminBackfillVpnFlags: defineAction({
     description:
-      "Admin-only VPN recheck: rechecks the stored sign-up IP of every pending user (vpnChecked below the current detection version) and stores whether it looks like a VPN. Users whose strong check cannot run (quota/provider down) stay pending. Small batch per call; idempotent.",
+      "Admin-only VPN recheck: rechecks the stored sign-up IP of every pending user (vpnChecked below the current detection version) and stores whether it looks like a VPN. Users whose strong check cannot run (quota/provider down) stay pending. Batch of up to 100 per call, 5 at a time, same-IP users share one check; idempotent. Response carries today's VPN-check quota use.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
-      limit: z.number().int().positive().max(100).default(25),
+      limit: z.number().int().positive().max(100).default(100),
     }),
     response: z.object({
       checked: z.number(),
@@ -20947,47 +21772,13 @@ export const Actions = {
       pending: z.number(),
       remaining: z.number(),
       noIp: z.number(),
+      quotaUsed: z.number(),
+      quotaLimit: z.number(),
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const pendingWhere = and(
-        lt(schema.users.vpnChecked, VPN_CHECK_VERSION),
-        eq(schema.users.vpnSuspected, 0),
-        isNotNull(schema.users.ip),
-      );
-      const rows = await db
-        .select()
-        .from(schema.users)
-        .where(pendingWhere)
-        .orderBy(asc(schema.users.id))
-        .limit(args.limit);
-      let checked = 0;
-      let flagged = 0;
-      let pending = 0;
-      for (let i = 0; i < rows.length; i += 5) {
-        const chunk = rows.slice(i, i + 5);
-        const results = await Promise.all(
-          chunk.map(async (u) => ({ user: u, geo: await lookupGeo(u.ip) })),
-        );
-        for (const { user, geo } of results) {
-          const fields = vpnFieldsForObservation(user, geo, true);
-          if (fields.vpnChecked >= VPN_CHECK_VERSION) {
-            checked += 1;
-            if (fields.vpnSuspected === 1) flagged += 1;
-          } else {
-            pending += 1;
-          }
-          await db
-            .update(schema.users)
-            .set(fields)
-            .where(eq(schema.users.id, user.id));
-        }
-      }
-      const remainingRows = await db
-        .select({ n: sql<number>`count(*)` })
-        .from(schema.users)
-        .where(pendingWhere);
+      const r = await recheckPendingVpnUsers(db, args.limit);
       const noIpRows = await db
         .select({ n: sql<number>`count(*)` })
         .from(schema.users)
@@ -20998,13 +21789,7 @@ export const Actions = {
             isNull(schema.users.ip),
           ),
         );
-      return {
-        checked,
-        flagged,
-        pending,
-        remaining: Number(remainingRows[0]?.n ?? 0),
-        noIp: Number(noIpRows[0]?.n ?? 0),
-      };
+      return { ...r, noIp: Number(noIpRows[0]?.n ?? 0) };
     },
   }),
 
@@ -21036,6 +21821,9 @@ export const Actions = {
         );
       const [first, ...rest] = statements;
       await db.batch([first, ...rest] as never);
+      // #11/#13: unblock hotay hi ruka commission + check-in bonus
+      // khud settle ho — user ko dobara mangna na pare.
+      if (!args.blocked) await releaseHeldMoneyAfterUnblock(db, args.userId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -22293,8 +23081,9 @@ export const Actions = {
         const wu = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
         if (helperIsSameUser(actor, wu))
           throw new Error("You cannot decide your own withdrawal.");
-        // Nayi5: roz approve cap (reject par nahi).
+        // Nayi5 roz approve cap + fix19 #7 roz reject cap bhi.
         if (args.decision === "approved") checkHelperApproveCap(actor);
+        else checkHelperRejectCap(actor);
       }
       // Missing D / #46: approval without the external payment
       // reference is refused — pay first, write the transaction /
@@ -22325,8 +23114,16 @@ export const Actions = {
       // Audit #9: a held (awaiting_verification) withdrawal can be
       // REJECTED directly by Admin (refund lands); approving it
       // still needs face verification first.
+      // #10: lekin face verification BAND ho to phansi withdrawal
+      // aam pending ki tarah approve bhi ho sakti hai — toggle band
+      // kartay waqt release se reh gayi (race/restore) row paisa
+      // phansa kar nahi rakhegi, user ko dobara mangna nahi parega.
+      const faceOff =
+        w.status === "awaiting_verification" &&
+        !faceVerificationEnabledFrom(await getSettings(db));
       const heldReject =
-        w.status === "awaiting_verification" && args.decision === "rejected";
+        w.status === "awaiting_verification" &&
+        (args.decision === "rejected" || faceOff);
       if (w.status !== "pending" && !heldReject) {
         // #6 recovery: approve again after a crash between the
         // decision and the commission pays the commission exactly
@@ -22368,7 +23165,7 @@ export const Actions = {
       // so the loser inserts/refunds nothing.
       const statements = [
         db.run(
-          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${effectiveNote}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending')`,
+          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${effectiveNote}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending' OR ${faceOff ? 1 : 0} = 1)`,
         ),
         db.run(
           sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? "Withdrawal approved" : "Withdrawal rejected"}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
@@ -22398,6 +23195,18 @@ export const Actions = {
       const flip = results[0] as { changes?: number } | undefined;
       if (!flip || flip.changes === 0)
         throw new Error("This withdrawal was already decided.");
+      // #10: face band scene mein decide hui held withdrawal ke
+      // baad owed-scan nishan bhi saaf — koi phansa status nahi.
+      if (faceOff)
+        await db
+          .update(schema.users)
+          .set({ faceVerificationStatus: "none" })
+          .where(
+            and(
+              eq(schema.users.id, w.userId),
+              ne(schema.users.faceVerificationStatus, "none"),
+            ),
+          );
       // Approved withdrawals pay the inviter: 8% of the invitee's
       // FIRST approved withdrawal — calculated on at most $5.00
       // (owner order 2026-11-30, so at most $0.40) — and 5% of
@@ -22416,7 +23225,11 @@ export const Actions = {
           ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}`
           : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`;
         const branded = brandUserEmail({ firstName: firstNameOf(wUser.name), bodyText, bodyHtml: "<p>" + escapeHtml(bodyText) + "</p>" });
-        await sendResendEmail({ db, kind: `withdrawal_${args.decision}`, to: wUser.email, subject: args.decision === "approved" ? "Your TapOne withdrawal was approved" : "Your TapOne withdrawal was rejected", text: branded.text, html: branded.html });
+        // Fix19 #6: faisla save ho chuka — khabar-email peechay
+        // wali lane mein, money lane atki email par nahi rukegi.
+        queueNotificationEmail(() =>
+          sendResendEmail({ db, kind: `withdrawal_${args.decision}`, to: wUser.email, subject: args.decision === "approved" ? "Your TapOne withdrawal was approved" : "Your TapOne withdrawal was rejected", text: branded.text, html: branded.html }),
+        );
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -22442,17 +23255,19 @@ export const Actions = {
       if (new Set(refs).size !== refs.length) throw new Error("Har withdrawal ka payment reference alag hona chahiye.");
       let approved = 0;
       const skipped: Array<{withdrawalId:number;reason:string}> = [];
+      // #10: face band ho to awaiting wali phansi row bhi bulk mein chalegi.
+      const faceEnabled = faceVerificationEnabledFrom(await getSettings(db));
       for (const item of args.items) {
         const w = (await db.select().from(schema.withdrawals).where(eq(schema.withdrawals.id, item.withdrawalId)).limit(1))[0];
         if (!w) { skipped.push({withdrawalId:item.withdrawalId,reason:"not found"}); continue; }
         const u = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
-        if (!bulkApproveEligible(w, u)) { skipped.push({withdrawalId:item.withdrawalId,reason:"not verified / above $10 / not pending"}); continue; }
+        if (!bulkApproveEligible(w, u, faceEnabled)) { skipped.push({withdrawalId:item.withdrawalId,reason:"not verified / above $10 / not pending"}); continue; }
         const clash = await db.select({id:schema.withdrawals.id}).from(schema.withdrawals).where(eq(schema.withdrawals.paymentReference, item.paymentReference)).limit(1);
         if (clash[0]) { skipped.push({withdrawalId:item.withdrawalId,reason:"reference already used"}); continue; }
         const nowMs = Date.now();
         const amount = `$${(w.amountCents/100).toFixed(2)}`;
         const results = await db.batch([
-          db.run(sql`UPDATE withdrawals SET status='approved', payment_reference=${item.paymentReference}, decided_at=${nowMs} WHERE id=${w.id} AND status='pending'`) as BatchItem<"sqlite">,
+          db.run(sql`UPDATE withdrawals SET status='approved', payment_reference=${item.paymentReference}, decided_at=${nowMs} WHERE id=${w.id} AND (status='pending' OR (${faceEnabled ? 0 : 1} = 1 AND status='awaiting_verification'))`) as BatchItem<"sqlite">,
           db.run(sql`INSERT INTO announcements (kind,user_id,title,body,target,created_at,updated_at) SELECT 'withdrawal',${w.userId},'Withdrawal approved',${`Your withdrawal of ${amount} was approved. Payment reference: ${item.paymentReference}.`},'withdraw',${nowMs},${nowMs} WHERE changes()>0`) as BatchItem<"sqlite">,
           db.run(sql`INSERT INTO transactions (user_id,kind,amount_cents,note,created_at) SELECT ${w.userId},'withdrawal_approved',0,${`Withdrawal approved · ref ${item.paymentReference}`},${nowMs} WHERE changes()>0`) as BatchItem<"sqlite">,
         ]);
@@ -22963,7 +23778,10 @@ export const Actions = {
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
-      const actor = await requireAdminPermission(ctx, args.adminToken, "adminUpsertContent");
+      // Fix19 #7: catalogue tick sirf dekhne ka hai — live
+      // game/offerwall/survey badalna (title/countries/reward se
+      // chhupana bhi) owner-only hai.
+      const actor = await requireAdmin(ctx, args.adminToken);
       // Helper roles (#24): a helper edits catalogue fields only.
       // Partner/feed URLs and the feed secret are owner territory:
       // whatever a helper sends for them is ignored and the stored
@@ -23594,7 +24412,7 @@ export const Actions = {
         deliveries: rows.map((r) => ({
           id: r.id, kind: r.kind, toEmail: r.toEmail, subject: r.subject,
           status: r.status, error: r.error, attempts: r.attempts,
-          canResend: r.status === "failed" && r.bodyText.length > 0,
+          canResend: (r.status === "failed" || r.status === "queued") && r.bodyText.length > 0,
           createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
         })),
         failedCount: rows.filter((r) => r.status === "failed").length,
@@ -23619,6 +24437,10 @@ export const Actions = {
       const row = (await db.select().from(schema.emailDeliveries).where(eq(schema.emailDeliveries.id, args.deliveryId)).limit(1))[0];
       if (!row) throw new Error("That email record no longer exists.");
       if (!row.bodyText) throw new Error("This email cannot be resent from Admin — the user can request a fresh code.");
+      // Fix1031b #15: queued (atki) email bhi haath se jaye; claim
+      // atomically, taake flush ke saath dohri na jaye.
+      if (!(await claimEmailDelivery(db, row.id, ["failed", "queued"])))
+        throw new Error("That email record no longer exists.");
       // Send without recording a duplicate row, then update this row.
       const ok = await sendResendEmail({ to: row.toEmail, subject: row.subject, text: row.bodyText, html: row.bodyHtml || row.bodyText });
       await db.update(schema.emailDeliveries).set({
@@ -23626,7 +24448,7 @@ export const Actions = {
         error: ok ? "" : "Resend failed — check the email setup, then try again.",
         attempts: row.attempts + 1,
         updatedAt: new Date(),
-      }).where(eq(schema.emailDeliveries.id, row.id));
+      }).where(and(eq(schema.emailDeliveries.id, row.id), eq(schema.emailDeliveries.status, "sending")));
       if (ok) {
         await db.update(schema.adminNotifications).set({ read: 1 })
           .where(and(eq(schema.adminNotifications.type, "email_alert"), eq(schema.adminNotifications.userEmail, row.toEmail), eq(schema.adminNotifications.read, 0)));
@@ -23699,9 +24521,10 @@ export const Actions = {
   adminGetLiveChat: defineAction({
     description:
       "Admin Live Chat view: the newest chat messages with each sender's name, picture and role, plus every person who has chatted (or is a manager, or is blocked) with their manager / block state.",
-    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    request: z.object({ adminToken: z.string().min(1).max(200), beforeId: z.number().int().positive().nullable().default(null), limit: z.number().int().positive().max(100).default(100) }),
     response: z.object({
       messages: z.array(chatMessageShape),
+      hasMore: z.boolean(),
       blocked: z.array(
         z.object({
           userId: z.number(),
@@ -23731,7 +24554,12 @@ export const Actions = {
     async handler(ctx, args) {
       await requireAdminPermission(ctx, args.adminToken, "adminGetLiveChat");
       const db = ctx.db<typeof schema>();
-      const { messages, blocked } = await loadChatMessages(db, 100);
+      // Fix1031b #16: 100 se purane message bhi — beforeId cursor.
+      const limit = args.limit ?? 100;
+      const loaded = await loadChatMessages(db, limit + 1, args.beforeId);
+      const hasMore = loaded.messages.length > limit;
+      const messages = hasMore ? loaded.messages.slice(1) : loaded.messages;
+      const blocked = loaded.blocked;
       const blockedByUser = new Map(
         blocked.map((b) => [b.userId, b.expiresAt]),
       );
@@ -23764,7 +24592,7 @@ export const Actions = {
       const reportRows = await db.select().from(schema.chatReports)
         .orderBy(desc(schema.chatReports.id)).limit(100);
       return {
-        messages, blocked, people,
+        messages, hasMore, blocked, people,
         reports: reportRows.map((r) => ({
           id: r.id,
           messageId: r.messageId,
@@ -23784,7 +24612,7 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({ ok: z.literal(true), lastReadId: z.number() }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminMarkLiveChatRead");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminMarkLiveChatRead");
       const db = ctx.db<typeof schema>();
       const newest = await db
         .select({ id: schema.chatMessages.id })
@@ -23792,6 +24620,10 @@ export const Actions = {
         .orderBy(desc(schema.chatMessages.id))
         .limit(1);
       const lastReadId = newest[0]?.id ?? 0;
+      // Fix19 #7: read-marker owner ke badge ka hai — helper ke
+      // parhne se owner ka unread saaf nahi hoga.
+      if (actor.role === "helper")
+        return { ok: true as const, lastReadId };
       await db
         .insert(schema.settings)
         .values({ key: "admin_livechat_last_read_id", value: String(lastReadId) })
@@ -23814,7 +24646,21 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; id: number }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminSendChatMessage");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminSendChatMessage");
+      // Fix19 #7: helper "Official TapOne" ban kar link/phone/
+      // @handle nahi bhej sakta — aam user wala filter + wohi
+      // raftaar had. Owner par bandish nahi.
+      if (actor.role === "helper") {
+        if (containsChatContact(args.body))
+          throw new Error("Links, phone numbers and @handles are not allowed in Live Chat — message only.");
+        checkRateLimit(
+          "chat-helper",
+          String(actor.helperId),
+          CHAT_MAX_PER_MINUTE,
+          60 * 1000,
+          "Too many messages — please wait a moment.",
+        );
+      }
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.chatMessages)
@@ -23871,11 +24717,23 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminDeleteChatMessage");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminDeleteChatMessage");
       const db = ctx.db<typeof schema>();
-      await db
+      // Fix19 #7: helper moderation mein user/manager message ura
+      // sakta hai, "Official TapOne" wala nahi — wo owner ka hai.
+      const deleted = await db
         .delete(schema.chatMessages)
-        .where(eq(schema.chatMessages.id, args.messageId));
+        .where(
+          actor.role === "helper"
+            ? and(
+                eq(schema.chatMessages.id, args.messageId),
+                ne(schema.chatMessages.role, "owner"),
+              )
+            : eq(schema.chatMessages.id, args.messageId),
+        )
+        .returning({ id: schema.chatMessages.id });
+      if (actor.role === "helper" && deleted.length === 0)
+        throw new Error("Helpers cannot delete Official TapOne messages.");
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -23944,37 +24802,84 @@ export const Actions = {
           COALESCE(SUM(CASE WHEN status='credited' THEN payout ELSE 0 END),0) AS gross,
           COALESCE(SUM(CASE WHEN status='credited' THEN credited_cents ELSE 0 END),0) AS credited,
           COALESCE(SUM(CASE WHEN status='held' THEN 1 ELSE 0 END),0) AS held
-        FROM postbacks WHERE network <> '' GROUP BY network`) as Array<any>;
+        FROM postbacks WHERE network <> '' GROUP BY lower(trim(network))`) as Array<any>;
       // Nayi8: total SQL se — 500 entry ke baad purani raqam
       // total se nahi giregi. List sirf dikhanay ke liye hai.
-      const receiptTotals = await db.all(sql`SELECT partner, COALESCE(SUM(amount_cents),0) AS total FROM partner_receipts GROUP BY partner`) as Array<{ partner: string; total: number }>;
+      const receiptTotals = await db.all(sql`SELECT MIN(partner) AS partner, COALESCE(SUM(amount_cents),0) AS total FROM partner_receipts GROUP BY lower(trim(partner))`) as Array<{ partner: string; total: number }>;
       const receipts = await db.select().from(schema.partnerReceipts).orderBy(desc(schema.partnerReceipts.id)).limit(500);
+      // Fix1031b #17: naam case-insensitive ek hisaab —
+      // "PubScale" aur "pubscale" ek hi partner hain.
+      const keyOf = (name: string) => name.trim().toLowerCase();
       const byPartner = new Map<string, any>();
-      for (const r of earned) byPartner.set(r.partner, { partner: r.partner, earnedCents: Math.round(Number(r.gross)*100), userCreditedCents: Number(r.credited), receivedCents: 0, heldCount: Number(r.held), receipts: [] });
+      const ensure = (name: string) => {
+        const k = keyOf(name);
+        if (!byPartner.has(k)) byPartner.set(k, { partner: name.trim(), earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
+        return byPartner.get(k);
+      };
+      for (const r of earned) { const p = ensure(r.partner); p.earnedCents += Math.round(Number(r.gross)*100); p.userCreditedCents += Number(r.credited); p.heldCount += Number(r.held); }
       for (const r of receipts) {
-        if (!byPartner.has(r.partner)) byPartner.set(r.partner, { partner: r.partner, earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
-        const p = byPartner.get(r.partner);
+        const p = ensure(r.partner);
         if (p.receipts.length < 20) p.receipts.push({ id: r.id, amountCents: r.amountCents, note: r.note, createdAt: new Date(r.createdAt).toISOString() });
       }
-      for (const t of receiptTotals) {
-        if (!byPartner.has(t.partner)) byPartner.set(t.partner, { partner: t.partner, earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
-        byPartner.get(t.partner).receivedCents = Number(t.total);
-      }
+      for (const t of receiptTotals) ensure(t.partner).receivedCents += Number(t.total);
       const partners = [...byPartner.values()].map((p) => ({ ...p, remainingCents: p.earnedCents - p.receivedCents })).sort((a,b)=>b.remainingCents-a.remainingCents);
       return { partners };
     },
   }),
   adminAddPartnerReceipt: defineAction({
     description: "#69 owner received amount likhe (partner se paisa mila).",
-    request: z.object({ adminToken: z.string().min(1).max(200), partner: z.string().trim().min(1).max(80), amountCents: z.number().int().positive().max(100000000), note: z.string().trim().max(200).default("") }),
+    request: z.object({ adminToken: z.string().min(1).max(200), partner: z.string().trim().min(1).max(80), amountCents: z.number().int().positive().max(100000000), note: z.string().trim().max(200).default(""), idempotencyKey: z.string().trim().max(80).default("") }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const ins = await db.insert(schema.partnerReceipts).values({ partner: args.partner, amountCents: args.amountCents, note: args.note, createdAt: Date.now() }).returning({ id: schema.partnerReceipts.id });
+      // Fix1031b #17: dohri click / retry wohi key laye to wohi
+      // entry wapas — dohri entry nahi banti.
+      const ins = await db.insert(schema.partnerReceipts)
+        .values({ partner: args.partner, amountCents: args.amountCents, note: args.note, createdAt: Date.now(), idempotencyKey: args.idempotencyKey })
+        .onConflictDoNothing().returning({ id: schema.partnerReceipts.id });
+      let id = ins[0]?.id ?? 0;
+      if (!id && args.idempotencyKey) {
+        const existing = await db.select({ id: schema.partnerReceipts.id }).from(schema.partnerReceipts)
+          .where(eq(schema.partnerReceipts.idempotencyKey, args.idempotencyKey)).limit(1);
+        id = existing[0]?.id ?? 0;
+      }
       ctx.invalidateQueries();
-      return { ok: true as const, id: ins[0]?.id ?? 0 };
+      return { ok: true as const, id };
+    },
+  }),
+  adminUpdatePartnerReceipt: defineAction({
+    description: "#69 galat receipt entry theek karo (amount/note/partner).",
+    request: z.object({ adminToken: z.string().min(1).max(200), id: z.number().int().positive(), partner: z.string().trim().min(1).max(80), amountCents: z.number().int().positive().max(100000000), note: z.string().trim().max(200).default("") }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const updated = await db.update(schema.partnerReceipts)
+        .set({ partner: args.partner, amountCents: args.amountCents, note: args.note })
+        .where(eq(schema.partnerReceipts.id, args.id))
+        .returning({ id: schema.partnerReceipts.id });
+      if (!updated[0]) throw new Error("That entry no longer exists — refresh and try again.");
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+  adminDeletePartnerReceipt: defineAction({
+    description: "#69 galat receipt entry delete karo.",
+    request: z.object({ adminToken: z.string().min(1).max(200), id: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const deleted = await db.delete(schema.partnerReceipts)
+        .where(eq(schema.partnerReceipts.id, args.id))
+        .returning({ id: schema.partnerReceipts.id });
+      if (!deleted[0]) throw new Error("That entry no longer exists — refresh and try again.");
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 
@@ -25386,7 +26291,26 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminCreateAnnouncement");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminCreateAnnouncement");
+      // Fix19 #7: announcements tick label jitna hi — helper sirf
+      // announcement (event owner-only), link/phone/@handle nahi
+      // (aam user wala filter), 30 din ke andar expiry lazmi, aur
+      // roz 3 se zyada broadcast nahi. Owner par koi bandish nahi.
+      if (actor.role === "helper") {
+        if (args.kind !== "announcement")
+          throw new Error("Helpers can post announcements only — events are owner-only.");
+        if (containsChatContact(args.title) || containsChatContact(args.body))
+          throw new Error("Links, phone numbers and @handles are not allowed in a helper announcement — message only.");
+        if (!args.expiresInDays || args.expiresInDays > 30)
+          throw new Error("Helper announcements must expire within 30 days — pick an expiry.");
+        checkRateLimit(
+          "helper-announcement-day",
+          String(actor.helperId),
+          3,
+          24 * HOUR_MS,
+          "Daily helper announcement limit reached — ask the owner to post the rest.",
+        );
+      }
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.announcements)
@@ -25603,9 +26527,12 @@ export const Actions = {
       // confirmation (Admin confirm dialog listing old -> new).
       // Unchanged values sent by the form need no confirmation.
       confirmMoneyChanges: z.boolean().optional(),
+      // Fix1031b #19: form jis version par khula tha; beech mein
+      // doosri tab ne save kiya ho to ye save mana hoga.
+      expectedSettingsVersion: z.number().int().min(0).optional(),
     }),
-    response: z.object({ ok: z.literal(true) }),
-    async handler(ctx, args): Promise<{ ok: true }> {
+    response: z.object({ ok: z.literal(true), settingsVersion: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; settingsVersion: number }> {
       await requireAdmin(ctx, args.adminToken);
       await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
@@ -25984,11 +26911,31 @@ export const Actions = {
           );
         }
       }
+      // Fix1031b #19: version atomically claim karo — purani tab
+      // (expected version purana) save nahi kar sakti, naya data
+      // nahi udta. Expected na ho (ek-field toggle) to sirf bump.
+      let settingsVersion: number;
+      if (args.expectedSettingsVersion !== undefined) {
+        const claimed = (await db.all(sql`
+          INSERT INTO settings (key, value) VALUES ('admin_settings_version', ${String(args.expectedSettingsVersion + 1)})
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            WHERE settings.value = ${String(args.expectedSettingsVersion)}
+          RETURNING value`)) as Array<{ value: string }>;
+        if (claimed.length !== 1)
+          throw new Error("Settings were changed in another Admin tab — refresh and try again.");
+        settingsVersion = args.expectedSettingsVersion + 1;
+      } else {
+        const bumped = (await db.all(sql`
+          INSERT INTO settings (key, value) VALUES ('admin_settings_version', '1')
+          ON CONFLICT(key) DO UPDATE SET value = CAST(settings.value AS INTEGER) + 1
+          RETURNING value`)) as Array<{ value: string }>;
+        settingsVersion = Number.parseInt(bumped[0]?.value ?? "1", 10) || 1;
+      }
       const [firstStatement, ...restStatements] = statements;
       if (firstStatement) await db.batch([firstStatement, ...restStatements]);
       invalidateSettingsCache();
       invalidatePublicHomeCache(); ctx.invalidateQueries();
-      return { ok: true };
+      return { ok: true, settingsVersion };
     },
   }),
 
@@ -26616,11 +27563,14 @@ export const Actions = {
         // screenshot (no orphan blob) and gets the same message
         // as the fast-path check.
         const imageHash = createHash("sha256").update(bytes).digest("hex"); // #30
+        // #14: milti-photo number server khud photo se banata hai —
+        // phone ka bheja perceptualHash bilkul istemal nahi hota.
+        const perceptualHash = await serverPerceptualHash(bytes);
         await db.run(sql`
           INSERT INTO proof_submissions (user_id, kind, username, image_url, image_hash, perceptual_hash, status, created_at)
           SELECT ${user.id}, ${args.kind},
                  ${args.kind === "facebook_follow" ? (args.username?.trim() ?? null) : null},
-                 ${imageUrl}, ${imageHash}, ${args.perceptualHash ?? null}, 'pending', ${Date.now()}
+                 ${imageUrl}, ${imageHash}, ${perceptualHash}, 'pending', ${Date.now()}
           WHERE NOT EXISTS (
             SELECT 1 FROM proof_submissions
             WHERE user_id = ${user.id} AND kind = ${args.kind}
@@ -27191,13 +28141,17 @@ export const Actions = {
           // Nayi15: challenge binding asal (strip se pehle) bytes
           // par thi; stored/duplicate hash stripped bytes ka hai.
           bindingHash: originalSha256,
-          perceptualHash: photo.perceptualHash ?? null,
+          // #14: milti-photo number server khud photo se (centre
+          // crop) banata hai — phone ka bheja number warning ke
+          // liye bilkul istemal nahi hota.
+          perceptualHash: await serverPerceptualHash(bytes, { centreCrop: true }),
         });
       }
-      // #19 submitted photos must be the exact recorded ones.
+      // #19 submitted photos must be the exact recorded ones
+      // (photo SHA binding; perceptual number ab server ka hai).
       for (const photo of decoded) {
         const rec = recordedSteps.find((st) => st.direction === photo.direction);
-        if (!rec || (rec.photoHash !== photo.bindingHash && rec.photoHash !== photo.imageHash) || rec.perceptualHash !== photo.perceptualHash)
+        if (!rec || (rec.photoHash !== photo.bindingHash && rec.photoHash !== photo.imageHash))
           throw new Error("This scan could not be verified — please do a fresh face scan.");
       }
       // Duplicate-picture check (owner order 2026-12-02 ~01:43 PST,
@@ -27645,6 +28599,7 @@ export const Actions = {
       if (helperIsSameUser(actor, target))
         throw new Error("You cannot decide your own face verification.");
       if (args.decision === "approved") checkHelperApproveCap(actor);
+      else checkHelperRejectCap(actor); // fix19 #7
       const [held] =
         row.withdrawalId != null
           ? await db
@@ -27779,7 +28734,11 @@ export const Actions = {
       const results = first ? await db.batch([first, ...rest]) : [];
       if (!(results[0] as { id: number }[] | undefined)?.[0])
         throw new Error("That verification was already decided.");
-      await sendFaceVerificationEmail(target, args.decision, db);
+      // Fix19 #6: faisla save ho chuka — khabar-email peechay
+      // wali lane mein, money lane nahi rukegi.
+      queueNotificationEmail(() =>
+        sendFaceVerificationEmail(target, args.decision, db),
+      );
       ctx.invalidateQueries();
       return { ok: true as const };
     },
@@ -28172,6 +29131,8 @@ export const Actions = {
           totalInvites: z.number(),
           validInvites: z.number(),
           totalCommissionCents: z.number(),
+          // #11: ruka commission (block ke doran approve hua).
+          heldCommissionCents: z.number(),
         }),
       ),
     }),
@@ -28282,6 +29243,7 @@ export const Actions = {
             (commission.get(r.userId) ?? 0) + Number(r.total),
           );
       }
+      const heldCommission = await heldCommissionCentsFor(db, ownerIds);
       return {
         total,
         panels: panels.map((panel) => ({
@@ -28298,6 +29260,7 @@ export const Actions = {
             0,
             commission.get(panel.userId) ?? 0,
           ),
+          heldCommissionCents: heldCommission.get(panel.userId) ?? 0,
         })),
       };
     },

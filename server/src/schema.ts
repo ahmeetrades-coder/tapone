@@ -663,7 +663,11 @@ export const partnerReceipts = sqliteTable("partner_receipts", {
   amountCents: integer("amount_cents").notNull(),
   note: text("note").notNull().default(""),
   createdAt: integer("created_at").notNull().default(0),
-}, (table) => [index("partner_receipts_partner_idx").on(table.partner, table.createdAt)]);
+  idempotencyKey: text("idempotency_key").notNull().default(""),
+}, (table) => [
+  index("partner_receipts_partner_idx").on(table.partner, table.createdAt),
+  uniqueIndex("partner_receipts_idempotency_idx").on(table.idempotencyKey).where(sql`${table.idempotencyKey} <> ''`),
+]);
 export const postbacks = sqliteTable("postbacks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   txnId: text("txn_id").notNull().unique(),
@@ -1401,7 +1405,7 @@ export const emailDeliveries = sqliteTable("email_deliveries", {
   kind: text("kind").notNull().default("other"),
   toEmail: text("to_email").notNull(),
   subject: text("subject").notNull().default(""),
-  status: text("status", { enum: ["sent", "failed", "queued"] }).notNull().default("failed"),
+  status: text("status", { enum: ["sent", "failed", "queued", "sending"] }).notNull().default("failed"),
   error: text("error").notNull().default(""),
   attempts: integer("attempts").notNull().default(1),
   bodyText: text("body_text").notNull().default(""),

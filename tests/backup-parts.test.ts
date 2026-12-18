@@ -93,7 +93,13 @@ describe("#58 backup parts", () => {
 describe("#59 usage warning", () => {
   test("had qareeb = near, had paar = critical, normal = ok", () => {
     expect(B.usageWarning({ dataBytes: 10 * 1048576, diskFreeBytes: 10 * 1073741824, diskTotalBytes: 20 * 1073741824 }).warning).toBe("ok");
-    expect(B.usageWarning({ dataBytes: 500 * 1048576, diskFreeBytes: 10 * 1073741824, diskTotalBytes: 20 * 1073741824 }).warning).toBe("near");
+    // Fix1031 #20: 500MB data + 10GB free = near jhoot tha; ab ok.
+    // Near asal hadd par: quota ka 80% ya free < data ki ek copy.
+    expect(B.usageWarning({ dataBytes: 500 * 1048576, diskFreeBytes: 10 * 1073741824, diskTotalBytes: 20 * 1073741824 }).warning).toBe("ok");
+    expect(B.usageWarning({ dataBytes: 850 * 1048576, diskFreeBytes: 10 * 1073741824, diskTotalBytes: 20 * 1073741824, quotaBytes: 1000 * 1048576 }).warning).toBe("near");
+    expect(B.usageWarning({ dataBytes: 950 * 1048576, diskFreeBytes: 10 * 1073741824, diskTotalBytes: 20 * 1073741824, quotaBytes: 1000 * 1048576 }).warning).toBe("critical");
+    expect(B.usageWarning({ dataBytes: 900 * 1048576, diskFreeBytes: 800 * 1048576, diskTotalBytes: 20 * 1073741824 }).warning).toBe("near");
+    expect(B.usageWarning({ dataBytes: 10 * 1048576, diskFreeBytes: null, diskTotalBytes: null }).warning).toBe("near");
     expect(B.usageWarning({ dataBytes: 10 * 1048576, diskFreeBytes: 100 * 1048576, diskTotalBytes: 20 * 1073741824 }).warning).toBe("critical");
     const usage = B.serverUsage(dbPath, join(root, "blobs"));
     expect(usage.dbBytes).toBeGreaterThan(0);

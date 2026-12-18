@@ -1,4 +1,4 @@
-# Nayi17: har push + PR par sirf check — typecheck + tests.
+# Nayi17 + Fix1031 #22: har push + PR par sirf check — typecheck + tests + bundle build (client+server).
 # Deploy yahan nahi hota (FadeHost redeploy owner khud karta hai).
 name: test
 
@@ -20,3 +20,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test --isolate tests/  # har file alag global: env/state leak se admin login test fail hota tha
+      # Fix1031 #22: bundle build bhi check ho — typecheck pass honay
+      # ke bawajood client/server build toot sakta tha aur pata
+      # redeploy par chalta tha. `bun run build` = build:server +
+      # build:client (package.json).
+      - run: bun run build
+        env:
+          # client/build.mjs is gate ke baghair ruk jata hai
+          # (deploy pipeline wala driver flag).
+          HATCH_SPACES_BUILD_DRIVER: "1"

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import { searchAdmin, type AdminSearchEntry } from "./adminSearch";
+import { chatPollIntervalMs } from "./chatPoll";
 import type { Actions } from "../../server/src/actions";
 import {
 COUNTRIES,
@@ -809,8 +810,8 @@ export function Admin() {
         {activeTab === "content" && <ContentTab token={token} actor={actor} />}
         {activeTab === "inventory-surveys" && <SurveysInventoryTab token={token} />}
         {activeTab === "inventory-games" && <GamesInventoryTab token={token} />}
-        {activeTab === "inbox" && <InboxTab token={token} />}
-        {activeTab === "livechat" && <LiveChatTab token={token} />}
+        {activeTab === "inbox" && <InboxTab token={token} actor={actor} />}
+        {activeTab === "livechat" && <LiveChatTab token={token} actor={actor} />}
         {activeTab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
         {activeTab === "announcements" && <AnnouncementsTab token={token} actor={actor} />}
         {activeTab === "countries" && <CountriesTab token={token} />}
@@ -1097,7 +1098,7 @@ function BackupSection({ token }: { token: string }) {
     stale?: boolean;
     nextExpectedAt?: string | null;
     usage?: { dbBytes: number; blobsBytes: number; backupBytes: number; diskFreeBytes: number | null; warning: "ok" | "near" | "critical"; message: string };
-    backupParts?: { totalBytes: number; parts: { index: number; total: number; bytes: number }[] } | null;
+    backupParts?: { totalBytes: number; backupId?: string; createdAt?: string; wholeTooLarge?: boolean; parts: { index: number; total: number; bytes: number }[] } | null;
   } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -1125,7 +1126,14 @@ function BackupSection({ token }: { token: string }) {
     setDownloading(true);
     setMessage(null);
     try {
-      const res = await fetch(part > 0 ? `/admin-backup?part=${part}` : "/admin-backup", {
+      // Fix19 #1: saaray parts ek hi set ID ke saath — warna
+      // restore kabhi complete nahi hota. Status se mila ID wapas
+      // bhejte hain taake beech mein restart bhi set na tode.
+      const setParams =
+        part > 0 && scheduled?.backupParts?.backupId
+          ? `&backupId=${encodeURIComponent(scheduled.backupParts.backupId)}&createdAt=${encodeURIComponent(scheduled.backupParts.createdAt ?? "")}`
+          : "";
+      const res = await fetch(part > 0 ? `/admin-backup?part=${part}${setParams}` : "/admin-backup", {
         headers: { authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -1214,14 +1222,16 @@ function BackupSection({ token }: { token: string }) {
         its server encryption key, so keep that key safe too; if the site
         ever breaks, this file brings everything back.
       </p>
-      <button
-        type="button"
-        disabled={downloading}
-        onClick={() => download(0)}
-        className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
-      >
-        {downloading ? "Preparing…" : "Download backup"}
-      </button>
+      {scheduled?.backupParts?.wholeTooLarge ? null : (
+        <button
+          type="button"
+          disabled={downloading}
+          onClick={() => download(0)}
+          className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+        >
+          {downloading ? "Preparing…" : "Download backup"}
+        </button>
+      )}
       {scheduled?.backupParts && scheduled.backupParts.parts.length > 1 ? (
         <div className="mt-3 max-w-2xl rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           <p className="font-semibold">Backup bara hai — {scheduled.backupParts.parts.length} parts mein download karein (saaray parts ek saath rakhein, restore ke liye sab chahiye):</p>
@@ -2479,10 +2489,10 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
   // press it again until nothing is left to check.
   const backfillVpn = useMutation({
     mutationFn: async () =>
-      api.adminBackfillVpnFlags({ adminToken: token, limit: 25 }),
+      api.adminBackfillVpnFlags({ adminToken: token, limit: 100 }),
     onSuccess: (d) => {
       setRowOk(
-        `Checked ${d.checked} users — ${d.flagged} use VPN, ${d.remaining} left to check.` +
+        `Checked ${d.checked} users — ${d.flagged} use VPN, ${d.remaining} left to check. VPN-check quota today: ${d.quotaUsed}/${d.quotaLimit}.` +
           (d.pending > 0
             ? ` ${d.pending} could not be strongly checked (free VPN-check quota finished or provider down) — they stay pending, press again tomorrow.`
             : "") +
@@ -2504,7 +2514,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Users</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN pehle (free), quota sirf shak walay IP par. Pending users aglay din khud check ho jate hain. Free PROXYCHECK_API_KEY lagane se limit 100 se 1,000/day ho jati hai — paid key ki zaroorat nahi.</p>
+      <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN pehle (free), phir har pending IP ka asal check quota se hota hai — ISP ka naam dekh kar "saaf" nahi likha jata, quota khatam ho to user pending rehta hai. Pending users aglay din khud check ho jate hain. Free PROXYCHECK_API_KEY lagane se limit 100 se 1,000/day ho jati hai — paid key ki zaroorat nahi.</p>
         <div className="flex flex-wrap items-center gap-2">
           {isOwner && (
 <button
@@ -5141,7 +5151,7 @@ function EmailDeliveriesSection({ token }: { token: string }) {
   );
 }
 
-function InboxTab({ token }: { token: string }) {
+function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [openUserId, setOpenUserId] = useState<number | null>(null);
   const [reply, setReply] = useState("");
@@ -5316,7 +5326,7 @@ function InboxTab({ token }: { token: string }) {
   return (
     <div>
       <h1 className="font-display text-2xl font-bold">Inbox</h1>
-      <EmailDeliveriesSection token={token} />
+      {actor?.role === "owner" && <EmailDeliveriesSection token={token} />}
       <p className="mt-1 text-sm text-[var(--dim)]">Help messages from users. Open one to reply — replies are emailed to the user from info@tapone.store.</p>
       {/* Public Support (owner order 2026-12-13): footer form messages
           from anyone, no account needed. */}
@@ -5469,7 +5479,7 @@ function InboxTab({ token }: { token: string }) {
 // manager can also block / unblock users. Only the owner can appoint
 // or remove a manager.
 
-function LiveChatTab({ token }: { token: string }) {
+function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [reply, setReply] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -5477,14 +5487,45 @@ function LiveChatTab({ token }: { token: string }) {
   const [busyUser, setBusyUser] = useState<number | null>(null);
   const [deleteBusy, setDeleteBusy] = useState<number | null>(null);
 
+  // Fix1031 #20: wohi backoff jo user chat par hai (base 15s).
+  const chatIdleRef = useRef({ lastId: 0, changedAt: Date.now() });
   const chat = useQuery({
     queryKey: ["admin-live-chat", token],
     queryFn: () => api.adminGetLiveChat({ adminToken: token }),
-    refetchInterval: 15000,
+    refetchInterval: (query) =>
+      chatPollIntervalMs({
+        open: true,
+        hidden: typeof document !== "undefined" && document.hidden,
+        error: query.state.status === "error",
+        idleMs: Date.now() - chatIdleRef.current.changedAt,
+        baseMs: 15000,
+      }),
     refetchIntervalInBackground: false,
   });
+  useEffect(() => {
+    const msgs = chat.data?.messages ?? [];
+    const lastId = msgs[msgs.length - 1]?.id ?? 0;
+    if (lastId !== chatIdleRef.current.lastId)
+      chatIdleRef.current = { lastId, changedAt: Date.now() };
+  }, [chat.data]);
 
-  const messages = chat.data?.messages ?? [];
+  // Fix1031b #16: 100 se purane message "Previous" se — cursor
+  // sab se purani dikhai dene wali id hai, dohri row nahi aati.
+  const [olderMessages, setOlderMessages] = useState<NonNullable<typeof chat.data>["messages"]>([]);
+  const [olderHasMore, setOlderHasMore] = useState<boolean | null>(null);
+  const loadOlder = useMutation({
+    mutationFn: async (beforeId: number) => api.adminGetLiveChat({ adminToken: token, beforeId, limit: 100 }),
+    onSuccess: (d) => {
+      setOlderHasMore(d.hasMore);
+      setOlderMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...d.messages.filter((m) => !seen.has(m.id)), ...prev];
+      });
+    },
+    onError: (e) => setError(e.message),
+  });
+  const messages = [...olderMessages, ...(chat.data?.messages ?? []).filter((m) => !olderMessages.some((o) => o.id === m.id))];
+  const chatHasMore = olderHasMore ?? chat.data?.hasMore ?? false;
   const reports = chat.data?.reports ?? [];
   const blockedByUser = new Map(
     (chat.data?.blocked ?? []).map((b) => [b.userId, b.expiresAt]),
@@ -5697,6 +5738,11 @@ function LiveChatTab({ token }: { token: string }) {
             className="mt-5 space-y-3 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]"
             aria-label="Live Chat messages"
           >
+            {chatHasMore && messages.length > 0 && (
+              <button type="button" disabled={loadOlder.isPending} onClick={() => loadOlder.mutate(messages[0]!.id)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold disabled:opacity-60">
+                Previous
+              </button>
+            )}
             {messages.length === 0 ? (
               <p className="py-6 text-center text-sm text-[var(--dim)]">
                 No chat messages yet.
@@ -5837,7 +5883,7 @@ function LiveChatTab({ token }: { token: string }) {
                         </span>
                       </span>
                       <span className="flex flex-wrap items-center gap-2">
-                        {p.isManager ? (
+                        {actor?.role === "owner" && (p.isManager ? (
                           <button
                             type="button"
                             disabled={busyUser === p.userId}
@@ -5861,7 +5907,7 @@ function LiveChatTab({ token }: { token: string }) {
                           >
                             Make manager
                           </button>
-                        )}
+                        ))}
                         {isBlocked ? (
                           <button
                             type="button"
@@ -7172,8 +7218,26 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
   });
   const ledger = useQuery({ queryKey: ["admin-partner-ledger", token], queryFn: () => api.adminPartnerLedger({ adminToken: token }), enabled: actor?.role === "owner" });
   const [receiptAmounts, setReceiptAmounts] = useState<Record<string, string>>({});
+  // Fix1031b #17: har save-intent ki ek idempotency key — dohri
+  // click/retry wohi key bhejti hai, dohri entry nahi banti.
+  const receiptKeysRef = useRef<Record<string, string>>({});
   const addReceipt = useMutation({
-    mutationFn: async (partner: string) => api.adminAddPartnerReceipt({ adminToken: token, partner, amountCents: toCents(receiptAmounts[partner] ?? "") ?? 0, note: "" }),
+    mutationFn: async (partner: string) => {
+      receiptKeysRef.current[partner] ??= crypto.randomUUID();
+      return api.adminAddPartnerReceipt({ adminToken: token, partner, amountCents: toCents(receiptAmounts[partner] ?? "") ?? 0, note: "", idempotencyKey: receiptKeysRef.current[partner] });
+    },
+    onSuccess: (_d, partner) => { delete receiptKeysRef.current[partner]; setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+  });
+  const [receiptEdits, setReceiptEdits] = useState<Record<number, string>>({});
+  const updateReceipt = useMutation({
+    mutationFn: async (input: { id: number; partner: string; note: string }) =>
+      api.adminUpdatePartnerReceipt({ adminToken: token, id: input.id, partner: input.partner, amountCents: toCents(receiptEdits[input.id] ?? "") ?? 0, note: input.note }),
+    onSuccess: () => { setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+  });
+  const deleteReceipt = useMutation({
+    mutationFn: async (id: number) => api.adminDeletePartnerReceipt({ adminToken: token, id }),
     onSuccess: () => { setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
     onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
   });
@@ -7237,6 +7301,14 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
                 {p.heldCount > 0 && <span>Held {p.heldCount}</span>}
                 <input aria-label={`Received amount ${p.partner}`} value={receiptAmounts[p.partner] ?? ""} onChange={(e) => setReceiptAmounts((s) => ({ ...s, [p.partner]: e.target.value }))} placeholder="Received $" className="w-28 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5" />
                 <button type="button" disabled={addReceipt.isPending} onClick={() => addReceipt.mutate(p.partner)} className="rounded-full bg-[var(--brand)] px-4 py-1.5 font-semibold text-white disabled:opacity-60">Save received</button>
+                {p.receipts.map((r) => (
+                  <span key={r.id} className="flex w-full flex-wrap items-center gap-2 text-xs text-[var(--dim)]">
+                    <span>{fmtDateTime(r.createdAt)} · {fmt(r.amountCents)}{r.note ? ` · ${r.note}` : ""}</span>
+                    <input aria-label={`Received amount ${p.partner} ${r.id}`} value={receiptEdits[r.id] ?? (r.amountCents / 100).toFixed(2)} onChange={(e) => setReceiptEdits((s) => ({ ...s, [r.id]: e.target.value }))} className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1" />
+                    <button type="button" disabled={updateReceipt.isPending} onClick={() => updateReceipt.mutate({ id: r.id, partner: p.partner, note: r.note })} className="rounded-full bg-[var(--surface)] px-3 py-1 font-semibold ring-1 ring-[var(--border)] disabled:opacity-60">Save</button>
+                    <button type="button" disabled={deleteReceipt.isPending} onClick={() => deleteReceipt.mutate(r.id)} className="rounded-full bg-red-600 px-3 py-1 font-semibold text-white disabled:opacity-60">Delete</button>
+                  </span>
+                ))}
               </li>
             ))}
           </ul>
@@ -8537,6 +8609,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
   const overview = useQuery({
     queryKey: ["admin-overview", token],
     queryFn: () => api.adminGetOverview({ adminToken: token }),
+    enabled: actor?.role === "owner", // Fix1031b #19: helper tick par ye query hamesha error deti thi
   });
   const [page, setPage] = useState(0);
   const [faceStatus, setFaceStatus] = useState<"pending" | "approved" | "rejected" | "all">("all");
@@ -8622,6 +8695,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
         so compare the pictures yourself when a warning shows.
       </p>
 
+      {actor?.role === "owner" && (
       <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]" aria-label="Face verification on/off">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -8647,6 +8721,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
           </label>
         </div>
       </section>
+      )}
 
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Face verification status filter">
         {([
@@ -9404,8 +9479,9 @@ function SettingsTab({ token }: { token: string }) {
   const signupsEnabled = pendingSignupsEnabled ?? s?.signupsEnabled ?? true;
   const saveSignupsToggle = useMutation({
     mutationFn: async (next: boolean) =>
-      api.adminUpdateSettings({ adminToken: token, signupsEnabled: next }),
-    onSuccess: (_data, next) => {
+      api.adminUpdateSettings({ adminToken: token, signupsEnabled: next, expectedSettingsVersion: settingsVersionRef.current }),
+    onSuccess: (d, next) => {
+      settingsVersionRef.current = d.settingsVersion;
       setPendingSignupsEnabled(null);
       setError(null);
       setOkMsg(
@@ -9506,9 +9582,13 @@ function SettingsTab({ token }: { token: string }) {
   const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
+  // Fix1031b #19: form jis settings version par khula; purani tab
+  // ka save server mana kar dega (naya data nahi udega).
+  const settingsVersionRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (s && !hydrated) {
+      settingsVersionRef.current = s.settingsVersion;
       setGoogleClientId(s.googleClientId);
       setMinWithdraw((s.minWithdrawCents / 100).toFixed(2));
       setDailyContestTotal((s.dailyContestTotalCents / 100).toFixed(2));
@@ -9706,6 +9786,7 @@ function SettingsTab({ token }: { token: string }) {
       )
         throw new Error("Save cancelled — money settings were not changed.");
       return api.adminUpdateSettings({
+        expectedSettingsVersion: settingsVersionRef.current,
         confirmMoneyChanges: moneyChanges.length > 0 || undefined,
         adminToken: token,
         googleClientId: googleClientId.trim(),
@@ -9744,7 +9825,8 @@ function SettingsTab({ token }: { token: string }) {
           currentAdminPassword === "" ? undefined : currentAdminPassword,
       });
     },
-    onSuccess: () => {
+    onSuccess: (d) => {
+      settingsVersionRef.current = d.settingsVersion;
       setOkMsg("Settings saved — they apply across the whole site right away.");
       setTheoremReachSecret("");
       setPubscaleSecretKey("");
@@ -9781,6 +9863,7 @@ function SettingsTab({ token }: { token: string }) {
           "Type your current admin password to change the admin username or password.",
         );
       return api.adminUpdateSettings({
+        expectedSettingsVersion: settingsVersionRef.current,
         adminToken: token,
         adminUsername: u,
         adminPassword: adminPassword === "" ? undefined : adminPassword,
@@ -9788,7 +9871,8 @@ function SettingsTab({ token }: { token: string }) {
           currentAdminPassword === "" ? undefined : currentAdminPassword,
       });
     },
-    onSuccess: () => {
+    onSuccess: (d) => {
+      settingsVersionRef.current = d.settingsVersion;
       setLoginError(null);
       setLoginMsg(
         "Admin login saved on the server. Next time, sign in with the new username and password — the old ones no longer work.",
@@ -10819,9 +10903,11 @@ function SiteControlsTab({ token }: { token: string }) {
   const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
+  const settingsVersionRef = useRef<number | undefined>(undefined); // Fix1031b #19
 
   useEffect(() => {
     if (s && !hydrated) {
+      settingsVersionRef.current = s.settingsVersion;
       const c: SiteControls = normalizeSiteControls(s.siteControls);
       setTabRows(
         SITE_CONTROL_TABS.map((t) => ({
@@ -10883,9 +10969,10 @@ function SiteControlsTab({ token }: { token: string }) {
         if (!l.url.startsWith("http://") && !l.url.startsWith("https://"))
           throw new Error(`"${l.label.trim()}": the link must start with https://.`);
       }
-      return api.adminUpdateSettings({ adminToken: token, siteControlsJson: json });
+      return api.adminUpdateSettings({ adminToken: token, siteControlsJson: json, expectedSettingsVersion: settingsVersionRef.current });
     },
-    onSuccess: () => {
+    onSuccess: (d) => {
+      settingsVersionRef.current = d.settingsVersion;
       setError(null);
       setOkMsg("Site Controls saved. Every user sees the change right away — no deploy needed.");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
@@ -10898,8 +10985,9 @@ function SiteControlsTab({ token }: { token: string }) {
 
   const reset = useMutation({
     mutationFn: async () =>
-      api.adminUpdateSettings({ adminToken: token, siteControlsJson: "" }),
-    onSuccess: () => {
+      api.adminUpdateSettings({ adminToken: token, siteControlsJson: "", expectedSettingsVersion: settingsVersionRef.current }),
+    onSuccess: (res) => {
+      settingsVersionRef.current = res.settingsVersion;
       const d = defaultSiteControls();
       setTabRows(
         SITE_CONTROL_TABS.map((t) => ({
