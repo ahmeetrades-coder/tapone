@@ -7,10 +7,12 @@
 // pre-restore database + photos are kept as a safety copy.
 
 import { Database } from "bun:sqlite";
-import { createHash, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
+  createReadStream,
+  createWriteStream,
   existsSync,
   fsyncSync,
   lstatSync,
@@ -27,7 +29,9 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { inflateRawSync } from "node:zlib";
+import { createInflateRaw, inflateRawSync } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { Transform } from "node:stream";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema";
@@ -983,37 +987,95 @@ export function scheduledBackupDir(dbPath: string): string {
   return configured ? resolve(configured) : `${dbPath}.backups`;
 }
 
-const SCHEDULED_NAME = /^tapone-backup-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.zip\.enc$/;
+// Fix19 #2: a scheduled backup may be ONE file or a SET of part
+// files (tapone-backup-<stamp>.partNofM.zip.enc). Listing, pruning,
+// status and the restart timer must all count SETS — before this,
+// part files matched no pattern, so they were invisible: never
+// pruned (disk filled), status said "no backup", and every restart
+// ran a fresh backup because the latest part set was not seen.
+const SCHEDULED_SINGLE = /^tapone-backup-(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})\.zip\.enc$/;
+const SCHEDULED_PART = /^tapone-backup-(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})\.part(\d+)of(\d+)\.zip\.enc$/;
 
-function listScheduledBackups(dir: string): { path: string; size: number; mtimeMs: number }[] {
+export type ScheduledBackupSet = {
+  stamp: string;
+  files: { path: string; size: number; mtimeMs: number; index: number }[];
+  totalBytes: number;
+  mtimeMs: number;
+  expected: number;
+  complete: boolean;
+};
+
+export function listScheduledBackupSets(dir: string): ScheduledBackupSet[] {
   if (!existsSync(dir)) return [];
-  const out: { path: string; size: number; mtimeMs: number }[] = [];
+  const byStamp = new Map<string, ScheduledBackupSet>();
   for (const name of readdirSync(dir)) {
-    if (!SCHEDULED_NAME.test(name)) continue;
+    const single = SCHEDULED_SINGLE.exec(name);
+    const part = single ? null : SCHEDULED_PART.exec(name);
+    if (!single && !part) continue;
     const path = join(dir, name);
     const st = lstatSync(path);
     if (!st.isFile() || st.isSymbolicLink()) continue;
-    out.push({ path, size: st.size, mtimeMs: st.mtimeMs });
+    const stamp = (single ?? part)![1]!;
+    const index = single ? 1 : Number(part![2]);
+    const expected = single ? 1 : Number(part![3]);
+    if (!Number.isSafeInteger(index) || !Number.isSafeInteger(expected) ||
+        index < 1 || expected < 1 || index > expected || expected > MAX_BACKUP_PARTS)
+      continue;
+    let set = byStamp.get(stamp);
+    if (!set) {
+      set = { stamp, files: [], totalBytes: 0, mtimeMs: 0, expected, complete: false };
+      byStamp.set(stamp, set);
+    }
+    if (set.expected !== expected) set.expected = Math.max(set.expected, expected);
+    if (set.files.some((f) => f.index === index)) continue;
+    set.files.push({ path, size: st.size, mtimeMs: st.mtimeMs, index });
+    set.totalBytes += st.size;
+    set.mtimeMs = Math.max(set.mtimeMs, st.mtimeMs);
   }
-  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const sets = [...byStamp.values()];
+  for (const set of sets) {
+    set.files.sort((a, b) => a.index - b.index);
+    set.complete =
+      set.files.length === set.expected &&
+      set.files.every((f, i) => f.index === i + 1);
+  }
+  return sets.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+function latestCompleteScheduledSet(dir: string): ScheduledBackupSet | null {
+  return listScheduledBackupSets(dir).find((set) => set.complete) ?? null;
 }
 
 export function pruneScheduledBackups(
   dir: string,
   keep = SCHEDULED_BACKUP_KEEP,
   maxTotalBytes = SCHEDULED_BACKUP_MAX_TOTAL_BYTES,
+  nowMs = Date.now(),
 ): number {
-  const files = listScheduledBackups(dir);
+  const sets = listScheduledBackupSets(dir);
   let removed = 0;
-  let total = 0;
-  files.forEach((file, index) => {
-    total += file.size;
-    // Always keep the newest copy, even if it alone is huge.
-    if (index > 0 && (index >= keep || total > maxTotalBytes)) {
+  const dropSet = (set: ScheduledBackupSet) => {
+    for (const file of set.files) {
       rmSync(file.path, { force: true });
       removed++;
     }
+  };
+  // Incomplete sets (a run died mid-parts) can never restore: drop
+  // them once they are not the fresh newest set (a run may still be
+  // writing that one — the lock normally prevents overlap anyway).
+  sets.forEach((set, index) => {
+    if (!set.complete && (index > 0 || nowMs - set.mtimeMs > 6 * 60 * 60 * 1000))
+      dropSet(set);
   });
+  let kept = 0;
+  let total = 0;
+  for (const set of sets) {
+    if (!set.complete) continue;
+    total += set.totalBytes;
+    // Always keep the newest complete set, even if it alone is huge.
+    if (kept > 0 && (kept >= keep || total > maxTotalBytes)) dropSet(set);
+    else kept++;
+  }
   return removed;
 }
 
@@ -1032,28 +1094,36 @@ export type ScheduledBackupStatus = {
   storage: "configured-folder" | "same-server";
   stale: boolean;
   nextExpectedAt: string | null;
+  // Fix19 #2: part sets count as one copy; incomplete sets are
+  // reported separately instead of being invisible.
+  incompleteCount: number;
 };
 
 export function getScheduledBackupStatus(dbPath: string): ScheduledBackupStatus {
-  const files = listScheduledBackups(scheduledBackupDir(dbPath));
+  const sets = listScheduledBackupSets(scheduledBackupDir(dbPath));
+  const complete = sets.filter((set) => set.complete);
+  const incompleteCount = sets.length - complete.length;
   const configured = Boolean(process.env.TAPONE_BACKUP_DIR?.trim());
-  const latestMs = files[0]?.mtimeMs ?? null;
+  const latest = complete[0] ?? null;
+  const latestMs = latest?.mtimeMs ?? null;
   return {
     configuredOffsiteDir: configured,
     encryptionConfigured: secretEncryptionConfigured(),
-    count: files.length,
-    totalBytes: files.reduce((n, f) => n + f.size, 0),
+    count: complete.length,
+    totalBytes: sets.reduce((n, set) => n + set.totalBytes, 0),
     latestAt: latestMs ? new Date(latestMs).toISOString() : null,
-    latestBytes: files[0]?.size ?? 0,
+    latestBytes: latest?.totalBytes ?? 0,
     keep: SCHEDULED_BACKUP_KEEP,
     intervalHours: SCHEDULED_BACKUP_INTERVAL_MS / 3_600_000,
     storage: configured ? "configured-folder" : "same-server",
     stale:
-      latestMs !== null &&
-      Date.now() - latestMs > SCHEDULED_BACKUP_INTERVAL_MS * 2,
+      latestMs !== null
+        ? Date.now() - latestMs > SCHEDULED_BACKUP_INTERVAL_MS * 2
+        : incompleteCount > 0,
     nextExpectedAt: latestMs
       ? new Date(latestMs + SCHEDULED_BACKUP_INTERVAL_MS).toISOString()
       : null,
+    incompleteCount,
   };
 }
 
@@ -1084,6 +1154,9 @@ export async function runScheduledBackup(options: {
   backupDir?: string;
   now?: Date;
   partBytes?: number;
+  // Test seam (default = real restore ceiling): lets a small test
+  // dataset exercise the parts path without a real 512 MB site.
+  wholeLimitBytes?: number;
   onAlert?: (message: string) => void | Promise<void>;
 }): Promise<ScheduledBackupResult> {
   if (!secretEncryptionConfigured()) return { status: "skipped-no-key" };
@@ -1099,7 +1172,8 @@ export async function runScheduledBackup(options: {
     return { status: "skipped-too-large", bytes: estimated };
   }
   const partBytes = options.partBytes ?? BACKUP_PART_BYTES;
-  const needsParts = estimated > MAX_BACKUP_BYTES;
+  const wholeLimitBytes = options.wholeLimitBytes ?? MAX_BACKUP_BYTES;
+  const needsParts = estimated > wholeLimitBytes;
 
   const lockPath = join(dir, ".scheduled-backup.lock");
   try {
@@ -1133,9 +1207,10 @@ export async function runScheduledBackup(options: {
       const info = backupPartsInfo(tmpDb, options.blobsDir, partBytes);
       const backupId = newBackupId();
       const createdAt = (options.now ?? new Date()).toISOString();
-      await options.onAlert?.(`Backup is now larger than 512 MB (${estimated} bytes), so it was saved in ${info.parts.length} encrypted parts instead of stopping. Download every part from Admin -> Overview -> Database backup and keep them together; restore needs all parts.`);
+      await options.onAlert?.(`Backup is now larger than ${Math.round(wholeLimitBytes / 1048576)} MB (${estimated} bytes), so it was saved in ${info.parts.length} encrypted parts instead of stopping. Download every part from Admin -> Overview -> Database backup and keep them together; restore needs all parts.`);
       const paths: string[] = [];
       let totalWritten = 0;
+      try {
       for (const part of info.parts) {
         const partPath = join(dir, `tapone-backup-${stamp}.part${part.index}of${part.total}.zip.enc`);
         const partTmp = `${partPath}.tmp`;
@@ -1155,6 +1230,15 @@ export async function runScheduledBackup(options: {
         try { chmodSync(partPath, 0o600); } catch { /* already 600 */ }
         paths.push(partPath);
       }
+      } catch (err) {
+        // Fix19 #2: a half-written part set can never restore —
+        // remove this run's parts instead of leaving an incomplete
+        // set behind for prune/status to trip over.
+        for (const path of paths) rmSync(path, { force: true });
+        for (const part of info.parts)
+          rmSync(join(dir, `tapone-backup-${stamp}.part${part.index}of${part.total}.zip.enc.tmp`), { force: true });
+        throw err;
+      }
       const pruned = pruneScheduledBackups(dir);
       return { status: "created-parts", paths, bytes: totalWritten, parts: paths.length, pruned };
     }
@@ -1170,7 +1254,7 @@ export async function runScheduledBackup(options: {
         if (done) break;
         if (!value) continue;
         bytes += value.length;
-        if (bytes > MAX_BACKUP_BYTES + 1024 * 1024)
+        if (bytes > wholeLimitBytes + 1024 * 1024)
           throw new Error("scheduled backup exceeds the restore ceiling");
         writeSync(fd, value);
       }
@@ -1227,7 +1311,7 @@ export function startScheduledBackups(options: {
       timer.unref?.();
     }
   };
-  const latest = listScheduledBackups(scheduledBackupDir(options.dbPath))[0];
+  const latest = latestCompleteScheduledSet(scheduledBackupDir(options.dbPath));
   const age = latest ? Date.now() - latest.mtimeMs : Number.POSITIVE_INFINITY;
   const delay = Math.min(
     intervalMs,
@@ -1295,6 +1379,17 @@ const RESTORE_PRESERVED_SETTING_KEYS = [
   "admin_totp_recovery", "admin_totp_last_step",
   "admin_totp_fail_count", "admin_totp_locked_until",
 ];
+// Fix19 #3: Admin/panel route words + the health-link word are
+// current security state too — an old backup must not bring back a
+// route word the owner has since changed (the old word may be
+// known to someone). Preserve-if-present: on a brand-new server
+// (migration restore) there is no current word yet, and deleting
+// the backup's word would revive the public default instead, so
+// the backup's word stays in that one case.
+const RESTORE_PRESERVED_IF_PRESENT_SETTING_KEYS = [
+  "admin_route_word", "panel_route_word",
+  "health_link_word", "health_link_generated_at",
+];
 function tableExists(db: Database, name: string): boolean {
   return !!db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
 }
@@ -1346,14 +1441,58 @@ export function restoreRiskSummary(
       Number.isFinite(createdMs) && latest > createdMs,
   };
 }
+function tableColumns(db: Database, table: string): string[] {
+  return (db.query(`PRAGMA table_xinfo(${quoteIdent(table)})`).all() as { name: string }[])
+    .map((c) => c.name);
+}
+
+/**
+ * Fix19 #3: replace a whole security table in the staged DB with
+ * the CURRENT rows — whatever is current stays, nothing old comes
+ * back (deleted rows stay deleted, changed passwords/ticks/TOTP/
+ * suspension stay changed). Only columns present in both databases
+ * are copied, so an older backup missing a newer column still
+ * works (the boot migration adds it). If the staged DB predates
+ * the table entirely, it is created from the current schema so
+ * current rows are not lost; if there is no current table, the
+ * staged rows are cleared (nothing current = nothing survives).
+ */
+function replaceTableWithCurrent(staged: Database, cur: Database, table: string): void {
+  if (!tableExists(cur, table)) {
+    if (tableExists(staged, table)) staged.exec(`DELETE FROM ${quoteIdent(table)}`);
+    return;
+  }
+  if (!tableExists(staged, table)) {
+    const row = cur
+      .query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?")
+      .get(table) as { sql: string } | null;
+    if (!row?.sql) return;
+    staged.exec(row.sql.replace(/^CREATE TABLE/i, "CREATE TABLE IF NOT EXISTS"));
+  }
+  const stagedCols = new Set(tableColumns(staged, table));
+  const cols = tableColumns(cur, table).filter((c) => stagedCols.has(c));
+  if (!cols.length) return;
+  const rows = cur
+    .query(`SELECT ${cols.map(quoteIdent).join(", ")} FROM ${quoteIdent(table)}`)
+    .all() as Record<string, unknown>[];
+  staged.exec(`DELETE FROM ${quoteIdent(table)}`);
+  const insert = staged.query(
+    `INSERT INTO ${quoteIdent(table)} (${cols.map(quoteIdent).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+  );
+  for (const row of rows) insert.run(...(cols.map((c) => row[c] ?? null) as never[]));
+}
+
 /** Mutates the STAGED backup DB in place before it goes live. */
 export function sanitizeStagedRestore(stagedDbPath: string, currentDbPath: string): void {
   const staged = new Database(stagedDbPath);
   try {
     staged.exec("BEGIN IMMEDIATE");
     try {
-      // No session from the backup ever works after restore.
-      if (tableExists(staged, "sessions")) staged.exec("DELETE FROM sessions");
+      // No session from the backup ever works after restore —
+      // user/Admin sessions, promoter panel sessions, and pending
+      // email codes / face-scan challenges alike.
+      for (const table of ["sessions", "promoter_panel_sessions", "email_verifications", "face_scan_challenges"])
+        if (tableExists(staged, table)) staged.exec(`DELETE FROM ${quoteIdent(table)}`);
       if (existsSync(currentDbPath)) {
         const cur = new Database(currentDbPath, { readonly: true });
         try {
@@ -1367,28 +1506,60 @@ export function sanitizeStagedRestore(stagedDbPath: string, currentDbPath: strin
             for (const key of RESTORE_PRESERVED_SETTING_KEYS)
               if (!present.has(key))
                 staged.query("DELETE FROM settings WHERE key=?").run(key);
+            // Helper TOTP lock/fail rows are current security state too.
+            const helperLockRows = cur.query(
+              "SELECT key, value FROM settings WHERE key LIKE 'helper_totp_%'",
+            ).all() as { key: string; value: string }[];
+            staged.query("DELETE FROM settings WHERE key LIKE 'helper_totp_%'").run();
+            for (const r of helperLockRows)
+              staged.query(
+                "INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              ).run(r.key, r.value);
             for (const r of rows)
               staged.query(
                 "INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               ).run(r.key, r.value);
+            const presentRows = cur.query(
+              `SELECT key, value FROM settings WHERE key IN (${RESTORE_PRESERVED_IF_PRESENT_SETTING_KEYS.map(() => "?").join(",")})`,
+            ).all(...RESTORE_PRESERVED_IF_PRESENT_SETTING_KEYS) as { key: string; value: string }[];
+            for (const r of presentRows)
+              if (r.value)
+                staged.query(
+                  "INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ).run(r.key, r.value);
           }
-          // Helpers deleted/disabled since the backup stay gone.
-          if (tableExists(staged, "admin_helpers")) {
-            if (tableExists(cur, "admin_helpers")) {
-              const current = new Map(
-                (cur.query("SELECT username, active FROM admin_helpers").all() as { username: string; active: number }[])
-                  .map((r) => [r.username.toLowerCase(), r.active]),
+          // Fix19 #3: current security state wins wholesale.
+          // Admin helpers (password, ticks, TOTP, active — deleted
+          // helpers stay deleted), promoter panel logins/passwords/
+          // suspension, chat blocks, banned countries and login
+          // lockouts are exactly as they are NOW, never as the old
+          // backup remembers them. Money/user data still comes
+          // from the backup.
+          for (const table of [
+            "admin_helpers",
+            "promoter_panels",
+            "chat_blocks",
+            "banned_countries",
+            "abuse_limits",
+          ])
+            replaceTableWithCurrent(staged, cur, table);
+          // Blocked users stay blocked (and unblocked stay
+          // unblocked); chat-manager and face-verified privileges
+          // likewise follow the current state for users present in
+          // both databases. Users only in the backup keep the
+          // backup's flags — there is no current state for them.
+          if (tableExists(staged, "users") && tableExists(cur, "users")) {
+            const privilegeCols = ["blocked", "is_chat_manager", "face_verified", "face_verification_status"]
+              .filter((c) => columnExists(staged, "users", c) && columnExists(cur, "users", c));
+            if (privilegeCols.length) {
+              const current = cur
+                .query(`SELECT id, ${privilegeCols.map(quoteIdent).join(", ")} FROM users`)
+                .all() as Record<string, unknown>[];
+              const update = staged.query(
+                `UPDATE users SET ${privilegeCols.map((c) => `${quoteIdent(c)}=?`).join(", ")} WHERE id=?`,
               );
-              const stagedHelpers = staged.query("SELECT id, username FROM admin_helpers").all() as { id: number; username: string }[];
-              for (const h of stagedHelpers) {
-                const active = current.get(h.username.toLowerCase());
-                if (active === undefined)
-                  staged.query("DELETE FROM admin_helpers WHERE id=?").run(h.id);
-                else if (active !== 1)
-                  staged.query("UPDATE admin_helpers SET active=0 WHERE id=?").run(h.id);
-              }
-            } else {
-              staged.exec("DELETE FROM admin_helpers");
+              for (const row of current)
+                update.run(...([...privilegeCols.map((c) => row[c] ?? null), row.id] as never[]));
             }
           }
           // Paid withdrawals never become pending again.
@@ -1430,6 +1601,61 @@ export function sanitizeStagedRestore(stagedDbPath: string, currentDbPath: strin
   } finally { staged.close(); }
 }
 
+function countStagedPhotos(blobsDir: string): number {
+  if (!existsSync(blobsDir)) return 0;
+  return readdirSync(blobsDir).reduce((sum, name) => {
+    const full = join(blobsDir, name);
+    return sum + (lstatSync(full).isDirectory()
+      ? countStagedPhotos(full)
+      : name.endsWith(".meta.json") ? 0 : 1);
+  }, 0);
+}
+
+/** Check + risk-guard + stamp + move a fully written staging dir
+ *  into the pending slot. Throws (staging untouched) when refused. */
+function finalizeStagedDir(
+  stagingDir: string,
+  dbPath: string,
+  manifest: BackupManifest,
+  confirmOldRestore: boolean,
+): { photos: number; expiresAt: number; risk: RestoreRisk } {
+  checkDatabaseFile(join(stagingDir, "app.db"));
+  const risk = restoreRiskSummary(join(stagingDir, "app.db"), dbPath, manifest.createdAt);
+  if ((risk.paidWithdrawalsRevived > 0 || risk.backupOlderThanCurrentMoney) && !confirmOldRestore)
+    throw new Error(
+      `OLD_BACKUP_WARNING: This backup is from ${manifest.createdAt} and is older than money activity already on the site` +
+        (risk.paidWithdrawalsRevived > 0
+          ? ` — ${risk.paidWithdrawalsRevived} already-paid withdrawal(s) are pending in it and could be paid twice`
+          : "") +
+        `. Restoring keeps paid withdrawals paid and keeps the current Admin password, helpers and sessions safe, but balances/history go back to the backup date. Confirm only if you really want this old backup.`,
+    );
+  const stagedAt = Date.now();
+  writeFileSync(
+    join(stagingDir, STAGED_AT_FILE),
+    JSON.stringify({ stagedAt, expiresAt: stagedAt + RESTORE_EXPIRY_MS }),
+  );
+  const pending = `${dbPath}${RESTORE_PENDING_SUFFIX}`;
+  rmSync(pending, { recursive: true, force: true });
+  renameSync(stagingDir, pending);
+  return {
+    photos: countStagedPhotos(join(pending, "blobs")),
+    expiresAt: stagedAt + RESTORE_EXPIRY_MS,
+    risk,
+  };
+}
+
+function assertStagedDiskSpace(dbPath: string, stagedBytes: number): void {
+  try {
+    const fs = statfsSync(dirname(dbPath));
+    const free = Number(fs.bavail) * Number(fs.bsize);
+    if (Number.isFinite(free) && free < stagedBytes + 64 * 1024 * 1024)
+      throw new Error("Not enough free disk space to stage this restore.");
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("free disk")) throw err;
+    /* statfs unavailable: the byte ceilings still apply */
+  }
+}
+
 /** Validate an uploaded backup and stage it for the next boot. */
 export function stageRestore(
   uploadedBytes: Uint8Array,
@@ -1448,16 +1674,7 @@ export function stageRestore(
   // #68 disk ceiling: refuse before writing when the staged copy
   // (+ headroom) cannot fit — a half-staged restore must never be
   // what fills the disk and takes the live site down.
-  const stagedBytes = manifest.files.reduce((n, f) => n + f.size, 0);
-  try {
-    const fs = statfsSync(parent);
-    const free = Number(fs.bavail) * Number(fs.bsize);
-    if (Number.isFinite(free) && free < stagedBytes + 64 * 1024 * 1024)
-      throw new Error("Not enough free disk space to stage this restore.");
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("free disk")) throw err;
-    /* statfs unavailable: the byte ceilings above still apply */
-  }
+  assertStagedDiskSpace(dbPath, manifest.files.reduce((n, f) => n + f.size, 0));
   const staging = join(parent, `.tapone-restore-${randomBytes(6).toString("hex")}`);
   mkdirSync(join(staging, "blobs"), { recursive: true, mode: 0o700 });
   try {
@@ -1466,40 +1683,11 @@ export function stageRestore(
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, files.get(entry.path)!, { mode: 0o600 });
     }
-    checkDatabaseFile(join(staging, "app.db"));
-    // #28 double-pay / old-money warning: an old backup that
-    // would revive paid withdrawals as pending, or that predates
-    // current money activity, needs explicit owner confirmation.
-    // Even then, sanitizeStagedRestore at boot keeps paid
-    // withdrawals paid and current credentials/helpers in force.
-    const risk = restoreRiskSummary(join(staging, "app.db"), dbPath, manifest.createdAt);
-    if ((risk.paidWithdrawalsRevived > 0 || risk.backupOlderThanCurrentMoney) && !confirmOldRestore)
-      throw new Error(
-        `OLD_BACKUP_WARNING: This backup is from ${manifest.createdAt} and is older than money activity already on the site` +
-          (risk.paidWithdrawalsRevived > 0
-            ? ` — ${risk.paidWithdrawalsRevived} already-paid withdrawal(s) are pending in it and could be paid twice`
-            : "") +
-          `. Restoring keeps paid withdrawals paid and keeps the current Admin password, helpers and sessions safe, but balances/history go back to the backup date. Confirm only if you really want this old backup.`,
-      );
-    const stagedAt = Date.now();
-    writeFileSync(
-      join(staging, STAGED_AT_FILE),
-      JSON.stringify({ stagedAt, expiresAt: stagedAt + RESTORE_EXPIRY_MS }),
-    );
-    const pending = `${dbPath}${RESTORE_PENDING_SUFFIX}`;
-    rmSync(pending, { recursive: true, force: true });
-    renameSync(staging, pending);
+    return finalizeStagedDir(staging, dbPath, manifest, confirmOldRestore);
   } catch (err) {
     rmSync(staging, { recursive: true, force: true });
     throw err;
   }
-  return {
-    photos: manifest.files.filter(
-      (f) => f.path.startsWith("blobs/") && !f.path.endsWith(".meta.json"),
-    ).length,
-    expiresAt: Date.now() + RESTORE_EXPIRY_MS,
-    risk: restoreRiskSummary(join(`${dbPath}${RESTORE_PENDING_SUFFIX}`, "app.db"), dbPath, manifest.createdAt),
-  };
 }
 
 /**
@@ -1531,10 +1719,13 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
     }
     if (Date.now() - stagedAt > RESTORE_EXPIRY_MS)
       throw new Error("staged restore expired");
-    const files = new Map<string, Uint8Array>();
-    // #68 staged-folder ceilings: count/bytes/per-file are checked
-    // from stat BEFORE reading, symlinks are refused, and only the
-    // exact staged shape (app.db + blobs/) is accepted.
+    // Fix19 #4: validate the staged folder from stat + the small
+    // meta files only — photo bytes are never read into memory
+    // here (a multi-GB staged restore used to load every photo
+    // into a Map at boot). Count/bytes/per-file are checked from
+    // stat BEFORE anything is read, symlinks are refused, and
+    // only the exact staged shape (app.db + blobs/) is accepted.
+    const stagedPaths = new Set<string>();
     let stagedTotal = 0;
     const walk = (dir: string, prefix: string) => {
       for (const name of readdirSync(dir)) {
@@ -1560,25 +1751,24 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
             : MAX_BACKUP_BYTES;
         if (st.size > cap) throw new Error("staged file too large");
         stagedTotal += st.size;
-        if (stagedTotal > MAX_BACKUP_TOTAL_BYTES || files.size >= MAX_FILES)
+        if (stagedTotal > MAX_BACKUP_TOTAL_BYTES || stagedPaths.size >= MAX_FILES)
           throw new Error("staged restore too large");
-        files.set(path, new Uint8Array(readFileSync(full)));
+        stagedPaths.add(path);
       }
     };
     walk(pending, "");
-    // manifest.json is not staged; rebuild the check from the files:
-    // every blob pair + key hash, then the database itself.
-    const dbBytes = files.get("app.db");
-    if (!dbBytes) throw new Error("no database");
-    for (const [path, bytes] of files) {
+    // manifest.json is not staged; rebuild the check from the
+    // paths: every blob pair + key hash (meta files are <=4 KB),
+    // then the database itself.
+    if (!stagedPaths.has("app.db")) throw new Error("no database");
+    for (const path of stagedPaths) {
       if (path === "app.db") continue;
       if (!/^blobs\/(?:[0-9a-f]{2}\/)?[0-9a-f]{64}(\.meta\.json)?$/.test(path))
         throw new Error("unexpected file");
       if (!path.endsWith(".meta.json")) {
-        const meta = files.get(`${path}.meta.json`);
-        if (!meta) throw new Error("missing meta");
-        validateBlobMeta(meta, path);
-        void bytes;
+        const metaPath = `${path}.meta.json`;
+        if (!stagedPaths.has(metaPath)) throw new Error("missing meta");
+        validateBlobMeta(new Uint8Array(readFileSync(join(pending, metaPath))), path);
       }
     }
     checkDatabaseFile(join(pending, "app.db"));
@@ -1662,35 +1852,153 @@ export function planBackupParts(
     throw new Error(`Backup needs ${parts.length} parts — more than the ${MAX_BACKUP_PARTS}-part ceiling. Contact support before backup.`);
   return parts;
 }
-function backupEntrySizes(dbCopyPath: string, blobsDir: string) {
-  return backupEntries(dbCopyPath, blobsDir).map((e) => ({
-    path: e.path,
-    size: "bytes" in e ? e.bytes.length : statSync(e.filePath).size,
-  }));
+// Fix19 #1: one download SET = one stable backupId + createdAt.
+// Before this, every part download minted a fresh backupId, so the
+// parts on the owner's disk never shared an ID and restore could
+// never complete. The set starts when Admin asks for parts info
+// (status) or downloads the first part; every part of the set
+// carries the same ID. The fingerprint is the entry list (photo
+// path+size+mtime, database size): if the data changes — a photo
+// added/removed/changed, the database grown — the next info/
+// download starts a NEW set instead of mixing parts from two
+// snapshots. Database mtime is deliberately excluded: downloading
+// itself writes last_backup_download_at, and ordinary site writes
+// must not break a set the owner is halfway through downloading.
+// Admin also passes the ID back explicitly, so a server restart
+// between parts does not break the set either.
+export type BackupDownloadSet = {
+  backupId: string;
+  createdAt: string;
+  totalBytes: number;
+  parts: BackupPartInfo[];
+  wholeTooLarge: boolean;
+  restoreLimitBytes: number;
+};
+const BACKUP_SET_TTL_MS = 6 * 60 * 60 * 1000;
+const downloadSets = new Map<
+  string,
+  { fingerprint: string; backupId: string; createdAt: string; expiresAt: number }
+>();
+export function __resetBackupDownloadSetsForTests(): void {
+  downloadSets.clear();
 }
-export function backupPartsInfo(
-  dbCopyPath: string, blobsDir: string, partBytes = BACKUP_PART_BYTES,
-): { totalBytes: number; parts: BackupPartInfo[] } {
-  const sizes = backupEntrySizes(dbCopyPath, blobsDir);
+
+function backupSetFromEntries(
+  cacheKey: string,
+  entries: { path: string; size: number; mtimeMs: number }[],
+  walBytes: number,
+  partBytes: number,
+  restoreLimitBytes: number,
+  nowMs: number,
+): BackupDownloadSet {
+  const sizes = entries.map((e) => ({ path: e.path, size: e.size }));
   const planned = planBackupParts(sizes, partBytes);
+  const totalBytes = sizes.reduce((n, e) => n + e.size, 0);
+  const fingerprint = createHash("sha256")
+    .update(
+      entries
+        .map((e) => `${e.path}:${e.size}:${e.path === "app.db" ? 0 : Math.round(e.mtimeMs)}`)
+        .join("\n"),
+    )
+    .digest("hex");
+  const cached = downloadSets.get(cacheKey);
+  let backupId: string;
+  let createdAt: string;
+  if (cached && cached.fingerprint === fingerprint && cached.expiresAt > nowMs) {
+    backupId = cached.backupId;
+    createdAt = cached.createdAt;
+  } else {
+    backupId = newBackupId();
+    createdAt = new Date(nowMs).toISOString();
+    downloadSets.set(cacheKey, {
+      fingerprint,
+      backupId,
+      createdAt,
+      expiresAt: nowMs + BACKUP_SET_TTL_MS,
+    });
+  }
+  // Whole-file estimate: stored ZIP overhead + encryption frames on
+  // top of the raw bytes (+ WAL not yet in the main file). Past the
+  // restore ceiling the whole file could never be restored, so
+  // Admin hides that button and only parts are offered.
+  const estimatedWhole = totalBytes + walBytes + entries.length * 256 + 4096;
   return {
-    totalBytes: sizes.reduce((n, e) => n + e.size, 0),
+    backupId,
+    createdAt,
+    totalBytes,
     parts: planned.map((files, i) => ({
       index: i + 1, total: planned.length,
       bytes: files.reduce((n, e) => n + e.size, 0), files: files.length,
     })),
+    wholeTooLarge: estimatedWhole > restoreLimitBytes,
+    restoreLimitBytes,
   };
+}
+
+export function backupDownloadSet(
+  dbPath: string,
+  blobsDir: string,
+  opts?: { partBytes?: number; restoreLimitBytes?: number; nowMs?: number },
+): BackupDownloadSet {
+  const entries = backupEntries(dbPath, blobsDir).map((e) => {
+    const st = statSync("bytes" in e ? dbPath : e.filePath);
+    return {
+      path: e.path,
+      size: "bytes" in e ? e.bytes.length : st.size,
+      mtimeMs: st.mtimeMs,
+    };
+  });
+  let walBytes = 0;
+  for (const suffix of ["-wal", "-shm"]) {
+    try { walBytes += statSync(`${dbPath}${suffix}`).size; } catch { /* none */ }
+  }
+  return backupSetFromEntries(
+    `${resolve(dbPath)}|${opts?.partBytes ?? BACKUP_PART_BYTES}`,
+    entries,
+    walBytes,
+    opts?.partBytes ?? BACKUP_PART_BYTES,
+    opts?.restoreLimitBytes ?? MAX_BACKUP_BYTES,
+    opts?.nowMs ?? Date.now(),
+  );
+}
+
+export function backupPartsInfo(
+  dbCopyPath: string, blobsDir: string, partBytes = BACKUP_PART_BYTES,
+  opts?: { restoreLimitBytes?: number; nowMs?: number },
+): BackupDownloadSet {
+  return backupDownloadSet(dbCopyPath, blobsDir, {
+    partBytes,
+    restoreLimitBytes: opts?.restoreLimitBytes,
+    nowMs: opts?.nowMs,
+  });
 }
 export function newBackupId(): string {
   return `bk_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}_${randomBytes(4).toString("hex")}`;
 }
+/** Part plan (entry paths per part) for a database path — Admin
+ *  status plans from the live DB, the download builds from a
+ *  vacuum copy whose size differs; sharing one plan keeps the
+ *  part count Admin showed and the manifest total identical. */
+export function backupPartPlanPaths(
+  dbPath: string, blobsDir: string, partBytes = BACKUP_PART_BYTES,
+): string[][] {
+  const sizes = backupEntries(dbPath, blobsDir).map((e) => ({
+    path: e.path,
+    size: "bytes" in e ? e.bytes.length : statSync(e.filePath).size,
+  }));
+  return planBackupParts(sizes, partBytes).map((part) => part.map((e) => e.path));
+}
+
 function* backupPartZipChunks(
   dbCopyPath: string, blobsDir: string, partIndex: number,
   partBytes: number, backupId: string, createdAt: string,
+  planPaths?: string[][],
 ): Generator<Uint8Array> {
   const all = backupEntries(dbCopyPath, blobsDir);
   const sizes = all.map((e) => ({ path: e.path, size: "bytes" in e ? e.bytes.length : statSync(e.filePath).size }));
-  const planned = planBackupParts(sizes, partBytes);
+  const planned = planPaths
+    ? planPaths.map((paths) => paths.map((path) => ({ path, size: 0 })))
+    : planBackupParts(sizes, partBytes);
   const part = planned[partIndex - 1];
   if (!part) throw new Error("Backup part not found.");
   const wanted = new Set(part.map((e) => e.path));
@@ -1710,11 +2018,12 @@ function* backupPartZipChunks(
 }
 export function streamBackupPartZip(
   dbCopyPath: string, blobsDir: string, partIndex: number,
-  opts?: { partBytes?: number; backupId?: string; createdAt?: string; onDone?: () => void },
+  opts?: { partBytes?: number; backupId?: string; createdAt?: string; onDone?: () => void; planPaths?: string[][] },
 ): ReadableStream<Uint8Array> {
   const it = backupPartZipChunks(
     dbCopyPath, blobsDir, partIndex, opts?.partBytes ?? BACKUP_PART_BYTES,
     opts?.backupId ?? newBackupId(), opts?.createdAt ?? new Date().toISOString(),
+    opts?.planPaths,
   )[Symbol.iterator]();
   let finished = false;
   const finish = () => { if (!finished) { finished = true; opts?.onDone?.(); } };
@@ -1768,36 +2077,610 @@ export function stageRestorePart(
     return { complete: false, received: received.length, total, backupId };
   // All parts here: assemble staging from disk (bounded memory).
   const filesDir = join(root, "files");
-  const stagedDb = join(filesDir, "app.db");
-  if (!existsSync(stagedDb)) throw new Error("Backup part 1 (database) is missing.");
-  // Blob pair + meta validation on assembled set.
-  const checkBlobDir = (dir: string, prefix: string) => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (lstatSync(full).isDirectory()) { checkBlobDir(full, `${prefix}${name}/`); continue; }
-      if (name.endsWith(".meta.json")) continue;
-      const meta = join(dir, `${name}.meta.json`);
-      if (!existsSync(meta)) throw new Error("Backup file is damaged (missing photo info).");
-      validateBlobMeta(new Uint8Array(readFileSync(meta)), `blobs/${name}`);
+  if (!existsSync(join(filesDir, "app.db"))) throw new Error("Backup part 1 (database) is missing.");
+  checkAssembledBlobPairs(join(filesDir, "blobs"));
+  const done = finalizeStagedDir(filesDir, dbPath, manifest, confirmOldRestore);
+  rmSync(root, { recursive: true, force: true });
+  return { complete: true, received: total, total, backupId, ...done };
+}
+
+function checkAssembledBlobPairs(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (lstatSync(full).isDirectory()) { checkAssembledBlobPairs(full); continue; }
+    if (name.endsWith(".meta.json")) continue;
+    const meta = join(dir, `${name}.meta.json`);
+    if (!existsSync(meta)) throw new Error("Backup file is damaged (missing photo info).");
+    validateBlobMeta(new Uint8Array(readFileSync(meta)), `blobs/${name}`);
+  }
+}
+
+// ------------------------------------------- #4 streaming restore
+// A big restore used to be held in RAM several times over: the
+// whole upload, the decrypted ZIP, and a Map with a copy of every
+// photo. The Admin restore route now streams the upload to a temp
+// file, decrypts frame by frame (64 KB) to a temp ZIP, parses the
+// ZIP central directory with small reads, and extracts each entry
+// in 64 KB chunks straight to disk, hashing as it goes. Memory
+// stays bounded however large the backup is; the only whole-file
+// reads left are manifest.json (capped) and 4 KB photo metas.
+// The bytes-based stageRestore/stageRestorePart above remain for
+// tests/small callers; the server route uses this path.
+
+const RESTORE_CHUNK = 64 * 1024;
+
+/** Stream an upload body to disk with size/idle/total ceilings.
+ *  Returns bytes written, null when too large, "timeout" when the
+ *  client stalls. The partial file is removed on any refusal. */
+export async function saveUploadStreamToFile(
+  stream: ReadableStream<Uint8Array> | null,
+  destPath: string,
+  maxBytes: number,
+  opts?: { totalMs?: number; idleMs?: number; onChunk?: (bytes: number) => void },
+): Promise<number | null | "timeout"> {
+  const totalMs = opts?.totalMs ?? 15 * 60_000;
+  const idleMs = opts?.idleMs ?? 30_000;
+  const out = createWriteStream(destPath, { flags: "wx", mode: 0o600 });
+  const fail = async (result: null | "timeout") => {
+    out.destroy();
+    rmSync(destPath, { force: true });
+    return result;
+  };
+  if (!stream) {
+    out.end();
+    return 0;
+  }
+  const reader = stream.getReader();
+  let total = 0;
+  const deadline = Date.now() + totalMs;
+  try {
+    for (;;) {
+      const waitMs = Math.min(idleMs, deadline - Date.now());
+      if (waitMs <= 0) {
+        await reader.cancel().catch(() => {});
+        return fail("timeout");
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), waitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (result === "timeout") {
+        await reader.cancel().catch(() => {});
+        return fail("timeout");
+      }
+      if (result.done) break;
+      total += result.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return fail(null);
+      }
+      opts?.onChunk?.(result.value.byteLength);
+      if (!out.write(result.value))
+        await new Promise<void>((resolve) => out.once("drain", resolve));
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.once("error", reject);
+      out.end(() => resolve());
+    });
+    return total;
+  } catch (err) {
+    out.destroy();
+    rmSync(destPath, { force: true });
+    throw err;
+  }
+}
+
+// Frame decryption mirrors secretCrypto's encrypted-backup format
+// (magic + 64 KB AES-256-GCM frames, AAD binds index/final). It is
+// re-implemented here only so decryption can stream; the key
+// parsing must stay identical to secretCrypto.parseKeyRaw.
+const BACKUP_MAGIC_TEXT = "TAPONE-BACKUP-ENC-V1\n";
+const BACKUP_FRAME_BYTES = 64 * 1024;
+function backupDecryptionKeys(): Buffer[] {
+  const parse = (raw: string): Buffer | null => {
+    if (!raw) return null;
+    if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+    try {
+      const decoded = Buffer.from(raw, "base64");
+      if (decoded.length === 32) return decoded;
+    } catch { /* passphrase below */ }
+    if (raw.length >= 32)
+      return createHash("sha256")
+        .update(`tapone-secret-encryption-v1:${raw}`)
+        .digest();
+    return null;
+  };
+  return [
+    parse(process.env.TAPONE_SECRET_ENCRYPTION_KEY?.trim() ?? ""),
+    parse(process.env.TAPONE_SECRET_ENCRYPTION_KEY_OLD?.trim() ?? ""),
+  ].filter((k): k is Buffer => k !== null);
+}
+
+async function decryptBackupFileToZip(
+  uploadPath: string,
+  zipPath: string,
+  onChunk?: (bytes: number) => void,
+): Promise<void> {
+  const keys = backupDecryptionKeys();
+  if (!keys.length)
+    throw new Error(
+      "This backup is encrypted. Set TAPONE_SECRET_ENCRYPTION_KEY to the same key it was downloaded with, then restore again.",
+    );
+  const fileSize = statSync(uploadPath).size;
+  const magic = Buffer.from(BACKUP_MAGIC_TEXT, "utf8");
+  const out = createWriteStream(zipPath, { flags: "wx", mode: 0o600 });
+  const writeOut = async (bytes: Uint8Array) => {
+    onChunk?.(bytes.length);
+    if (!out.write(bytes))
+      await new Promise<void>((resolve) => out.once("drain", resolve));
+  };
+  let buffer: Buffer = Buffer.alloc(0);
+  let consumed = 0; // bytes of the upload already processed
+  let index = 0;
+  let sawFinal = false;
+  const processBuffer = async (atEof: boolean) => {
+    for (;;) {
+      if (index === 0 && consumed === 0) {
+        if (buffer.length < magic.length) {
+          if (atEof) throw new Error("Only an encrypted backup (.zip.enc) can be restored. An old unlocked backup is refused — download a fresh encrypted backup instead.");
+          return;
+        }
+        if (!buffer.subarray(0, magic.length).equals(magic))
+          throw new Error("Only an encrypted backup (.zip.enc) can be restored. An old unlocked backup is refused — download a fresh encrypted backup instead.");
+        buffer = buffer.subarray(magic.length);
+        consumed += magic.length;
+        continue;
+      }
+      if (sawFinal) {
+        if (buffer.length) throw new Error("This encrypted backup is damaged.");
+        return;
+      }
+      if (buffer.length < 32) {
+        if (atEof) throw new Error("This encrypted backup is damaged or incomplete.");
+        return;
+      }
+      const len = buffer.readUInt32LE(0);
+      if (len > BACKUP_FRAME_BYTES)
+        throw new Error("This encrypted backup is damaged or incomplete.");
+      if (buffer.length < 32 + len) {
+        if (atEof) throw new Error("This encrypted backup is damaged or incomplete.");
+        return;
+      }
+      const frameEnd = consumed + 32 + len;
+      const isLast = frameEnd === fileSize;
+      const iv = buffer.subarray(4, 16);
+      const tag = buffer.subarray(16, 32);
+      const ciphertext = buffer.subarray(32, 32 + len);
+      let plain: Buffer | null = null;
+      let final = false;
+      for (const tryFinal of isLast ? [true, false] : [false]) {
+        for (const key of keys) {
+          try {
+            const decipher = createDecipheriv("aes-256-gcm", key, iv);
+            decipher.setAAD(
+              Buffer.from(`tapone-backup-v1:${index}:${tryFinal ? "final" : "data"}`),
+            );
+            decipher.setAuthTag(tag);
+            plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+            final = tryFinal;
+            break;
+          } catch { plain = null; }
+        }
+        if (plain) break;
+      }
+      if (!plain)
+        throw new Error(
+          "This encrypted backup cannot be opened — the server key does not match, or the file is damaged.",
+        );
+      if (final && len !== 0) throw new Error("This encrypted backup is damaged.");
+      buffer = buffer.subarray(32 + len);
+      consumed = frameEnd;
+      index++;
+      if (final) sawFinal = true;
+      else if (plain.length) await writeOut(plain);
     }
   };
-  checkBlobDir(join(filesDir, "blobs"), "blobs/");
-  checkDatabaseFile(stagedDb);
-  const risk = restoreRiskSummary(stagedDb, dbPath, manifest.createdAt);
-  if ((risk.paidWithdrawalsRevived > 0 || risk.backupOlderThanCurrentMoney) && !confirmOldRestore)
-    throw new Error(`OLD_BACKUP_WARNING: This backup is from ${manifest.createdAt} and is older than money activity already on the site. Confirm only if you really want this old backup.`);
-  const stagedAt = Date.now();
-  writeFileSync(join(filesDir, STAGED_AT_FILE), JSON.stringify({ stagedAt, expiresAt: stagedAt + RESTORE_EXPIRY_MS }));
-  const pending = `${dbPath}${RESTORE_PENDING_SUFFIX}`;
-  rmSync(pending, { recursive: true, force: true });
-  renameSync(filesDir, pending);
-  rmSync(root, { recursive: true, force: true });
-  const countPhotos = (dir: string): number => !existsSync(dir) ? 0 : readdirSync(dir).reduce((s, n) => {
-    const full = join(dir, n);
-    return s + (lstatSync(full).isDirectory() ? countPhotos(full) : n.endsWith(".meta.json") ? 0 : 1);
-  }, 0);
-  const photos = countPhotos(join(pending, "blobs"));
-  return { complete: true, received: total, total, backupId, photos, expiresAt: stagedAt + RESTORE_EXPIRY_MS, risk };
+  try {
+    for await (const chunk of createReadStream(uploadPath, { highWaterMark: RESTORE_CHUNK })) {
+      buffer = buffer.length ? Buffer.concat([buffer, chunk as Buffer]) : (chunk as Buffer);
+      await processBuffer(false);
+    }
+    await processBuffer(true);
+    if (!sawFinal) throw new Error("This encrypted backup is damaged or incomplete.");
+    await new Promise<void>((resolve, reject) => {
+      out.once("error", reject);
+      out.end(() => resolve());
+    });
+  } catch (err) {
+    out.destroy();
+    rmSync(zipPath, { force: true });
+    throw err;
+  }
+}
+
+type ZipFileEntry = {
+  path: string;
+  method: number;
+  crc: number;
+  packedSize: number;
+  size: number;
+  dataAt: number;
+};
+
+/** Parse + validate a ZIP central directory from disk with small
+ *  reads (same rules as readZip, without loading entry bytes). */
+function parseZipFile(zipPath: string, maxBytes = MAX_BACKUP_BYTES): ZipFileEntry[] {
+  const fileSize = statSync(zipPath).size;
+  if (fileSize > maxBytes) throw new Error("Backup file is too large.");
+  const fd = openSync(zipPath, "r");
+  try {
+    const damaged = () => new Error("Backup file is damaged.");
+    const readAt = (at: number, len: number): Buffer => {
+      if (!Number.isSafeInteger(at) || at < 0 || at + len > fileSize) throw damaged();
+      const buf = Buffer.alloc(len);
+      let got = 0;
+      while (got < len) {
+        const n = readSync(fd, buf, got, len - got, at + got);
+        if (n === 0) throw damaged();
+        got += n;
+      }
+      return buf;
+    };
+    const tailLen = Math.min(fileSize, 65557);
+    const tail = readAt(fileSize - tailLen, tailLen);
+    let eocd = -1;
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) { eocd = fileSize - tailLen + i; break; }
+    }
+    if (eocd < 0) throw new Error("This is not a TapOne backup file.");
+    const eocdBuf = readAt(eocd, 22);
+    if (eocd + 22 + eocdBuf.readUInt16LE(20) !== fileSize) throw damaged();
+    if (eocdBuf.readUInt16LE(4) !== 0 || eocdBuf.readUInt16LE(6) !== 0) throw damaged();
+    let count = eocdBuf.readUInt16LE(10);
+    let centralSize = eocdBuf.readUInt32LE(12);
+    let at = eocdBuf.readUInt32LE(16);
+    if (count === 0xffff || centralSize === 0xffffffff || at === 0xffffffff) {
+      const locator = readAt(eocd - 20, 20);
+      if (locator.readUInt32LE(0) !== 0x07064b50) throw damaged();
+      const zip64At = Number(locator.readBigUInt64LE(8));
+      const zip64 = readAt(zip64At, 56);
+      if (zip64.readUInt32LE(0) !== 0x06064b50) throw damaged();
+      count = Number(zip64.readBigUInt64LE(32));
+      centralSize = Number(zip64.readBigUInt64LE(40));
+      at = Number(zip64.readBigUInt64LE(48));
+    }
+    if (!Number.isSafeInteger(count) || count > MAX_FILES)
+      throw new Error("Backup has too many files.");
+    if (
+      !Number.isSafeInteger(centralSize) ||
+      centralSize > count * (46 + MAX_PATH_BYTES + 64) ||
+      !Number.isSafeInteger(at) ||
+      at + centralSize > eocd
+    )
+      throw damaged();
+    const centralStart = at;
+    const entries: ZipFileEntry[] = [];
+    const seen = new Set<string>();
+    const ranges: [number, number][] = [];
+    let total = 0;
+    let totalPacked = 0;
+    for (let n = 0; n < count; n++) {
+      const head = readAt(at, 46);
+      if (head.readUInt32LE(0) !== 0x02014b50) throw damaged();
+      const flags = head.readUInt16LE(8);
+      const method = head.readUInt16LE(10);
+      const crc = head.readUInt32LE(16);
+      let packedSize = head.readUInt32LE(20);
+      let size = head.readUInt32LE(24);
+      const nameLen = head.readUInt16LE(28);
+      const extraLen = head.readUInt16LE(30);
+      const commentLen = head.readUInt16LE(32);
+      let localAt = head.readUInt32LE(42);
+      if (
+        flags & 0x0009 ||
+        nameLen === 0 || nameLen > MAX_PATH_BYTES ||
+        extraLen > 64 || commentLen > 256 ||
+        head.readUInt16LE(34) !== 0
+      )
+        throw damaged();
+      const nameExtra = readAt(at + 46, nameLen + extraLen + commentLen);
+      const path = nameExtra.subarray(0, nameLen).toString("utf8");
+      if (size === 0xffffffff || packedSize === 0xffffffff || localAt === 0xffffffff) {
+        let extraAt = nameLen;
+        const extraEnd = nameLen + extraLen;
+        let values: number[] | null = null;
+        while (extraAt + 4 <= extraEnd) {
+          const id = nameExtra.readUInt16LE(extraAt);
+          const len = nameExtra.readUInt16LE(extraAt + 2);
+          if (extraAt + 4 + len > extraEnd) throw damaged();
+          if (id === 0x0001) {
+            values = [];
+            for (let i = 0; i + 8 <= len; i += 8)
+              values.push(Number(nameExtra.readBigUInt64LE(extraAt + 4 + i)));
+          }
+          extraAt += 4 + len;
+        }
+        if (!values) throw damaged();
+        if (size === 0xffffffff) size = values.shift() ?? NaN;
+        if (packedSize === 0xffffffff) packedSize = values.shift() ?? NaN;
+        if (localAt === 0xffffffff) localAt = values.shift() ?? NaN;
+        if (![size, packedSize, localAt].every(Number.isSafeInteger)) throw damaged();
+      }
+      if (path.startsWith("/") || path.split("/").includes("..") || path.includes("\\") || seen.has(path))
+        throw damaged();
+      seen.add(path);
+      const perFileCap =
+        path === "manifest.json" ? MAX_MANIFEST_BYTES
+        : path === "README.txt" ? MAX_README_BYTES
+        : path.endsWith(".meta.json") ? 4096
+        : path.startsWith("blobs/") ? MAX_BLOB_BYTES
+        : MAX_BACKUP_BYTES;
+      if (size > perFileCap || packedSize > perFileCap)
+        throw new Error("Backup file is too large.");
+      total += size;
+      totalPacked += packedSize;
+      if (total > maxBytes || totalPacked > maxBytes)
+        throw new Error("Backup file is too large.");
+      const local = readAt(localAt, 30);
+      if (local.readUInt32LE(0) !== 0x04034b50) throw damaged();
+      const localNameLen = local.readUInt16LE(26);
+      const localExtraLen = local.readUInt16LE(28);
+      if (localExtraLen > 64) throw damaged();
+      const localName = readAt(localAt + 30, localNameLen).toString("utf8");
+      const dataAt = localAt + 30 + localNameLen + localExtraLen;
+      if (
+        localName !== path ||
+        local.readUInt16LE(6) !== flags ||
+        local.readUInt16LE(8) !== method ||
+        local.readUInt32LE(14) !== crc ||
+        dataAt + packedSize > centralStart
+      )
+        throw damaged();
+      ranges.push([localAt, dataAt + packedSize]);
+      entries.push({ path, method, crc, packedSize, size, dataAt });
+      at += 46 + nameLen + extraLen + commentLen;
+    }
+    if (at !== centralStart + centralSize) throw damaged();
+    ranges.sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < ranges.length; i++)
+      if (ranges[i]![0] < ranges[i - 1]![1]) throw damaged();
+    return entries;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Extract one entry in 64 KB chunks, verifying size/CRC/SHA-256
+ *  as it streams. destPath null = collect in memory (manifest
+ *  only, already size-capped by the central-directory check). */
+async function extractZipEntry(
+  zipPath: string,
+  entry: ZipFileEntry,
+  destPath: string | null,
+  onChunk?: (bytes: number) => void,
+): Promise<{ size: number; sha256: string; bytes?: Uint8Array }> {
+  const hash = createHash("sha256");
+  let crc = 0xffffffff;
+  let size = 0;
+  const collected: Buffer[] = [];
+  const meter = new Transform({
+    transform(chunk: Buffer, _enc, callback) {
+      size += chunk.length;
+      if (size > entry.size) {
+        callback(new Error("Backup file is damaged."));
+        return;
+      }
+      hash.update(chunk);
+      crc = crc32Update(crc, chunk);
+      onChunk?.(chunk.length);
+      if (!destPath) collected.push(chunk);
+      callback(null, chunk);
+    },
+  });
+  const source = entry.packedSize === 0
+    ? null
+    : createReadStream(zipPath, {
+        start: entry.dataAt,
+        end: entry.dataAt + entry.packedSize - 1,
+        highWaterMark: RESTORE_CHUNK,
+      });
+  const sink = destPath
+    ? createWriteStream(destPath, { flags: "wx", mode: 0o600 })
+    : new Transform({ transform(_c, _e, cb) { cb(); } });
+  try {
+    if (entry.method === 0) {
+      if (entry.packedSize !== entry.size) throw new Error("Backup file is damaged.");
+      if (source) await pipeline(source, meter, sink);
+      else await pipeline(meter, sink);
+    } else if (entry.method === 8) {
+      if (!source) throw new Error("Backup file is damaged.");
+      await pipeline(source, createInflateRaw(), meter, sink);
+    } else throw new Error("Backup file is damaged.");
+  } catch (err) {
+    if (destPath) rmSync(destPath, { force: true });
+    if (err instanceof Error && err.message.includes("damaged")) throw err;
+    throw new Error("Backup file is damaged.");
+  }
+  if (size !== entry.size || ((crc ^ 0xffffffff) >>> 0) !== entry.crc) {
+    if (destPath) rmSync(destPath, { force: true });
+    throw new Error("Backup file is damaged.");
+  }
+  return {
+    size,
+    sha256: hash.digest("hex"),
+    bytes: destPath ? undefined : new Uint8Array(Buffer.concat(collected)),
+  };
+}
+
+function validateManifestShape(
+  manifest: BackupManifest,
+  opts: { allowPartial: boolean; maxTotalBytes: number },
+): Set<string> {
+  if (
+    manifest.format !== "tapone-backup" ||
+    manifest.version !== 1 ||
+    !Array.isArray(manifest.files) ||
+    manifest.files.length === 0 ||
+    manifest.files.length > MAX_FILES ||
+    typeof manifest.createdAt !== "string" ||
+    !Number.isFinite(Date.parse(manifest.createdAt))
+  )
+    throw new Error("This is not a TapOne backup file.");
+  const listed = new Set<string>();
+  let manifestTotal = 0;
+  for (const entry of manifest.files) {
+    if (
+      !entry ||
+      typeof entry.path !== "string" ||
+      typeof entry.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(entry.sha256) ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size < 0
+    )
+      throw new Error("Backup file is damaged.");
+    manifestTotal += entry.size;
+    if (manifestTotal > opts.maxTotalBytes)
+      throw new Error("Backup file is too large.");
+    const okPath =
+      entry.path === "app.db" ||
+      /^blobs\/[0-9a-f]{64}(\.meta\.json)?$/.test(entry.path);
+    if (!okPath || listed.has(entry.path))
+      throw new Error("Backup file is damaged.");
+    listed.add(entry.path);
+  }
+  if (!listed.has("app.db") && !opts.allowPartial)
+    throw new Error("Backup file is damaged.");
+  for (const path of listed) {
+    if (!path.startsWith("blobs/")) continue;
+    if (path.endsWith(".meta.json")) {
+      if (!listed.has(path.slice(0, -".meta.json".length)))
+        throw new Error("Backup file is damaged.");
+    } else if (!listed.has(`${path}.meta.json`)) {
+      throw new Error("Backup file is damaged.");
+    }
+  }
+  return listed;
+}
+
+/**
+ * Streaming restore of one uploaded file (whole backup or one
+ * part): decrypt + validate + extract chunk by chunk, stage on
+ * disk. Same contract as stageRestorePart, bounded memory.
+ */
+export async function stageRestorePartFile(
+  uploadPath: string,
+  dbPath: string,
+  confirmOldRestore = false,
+  opts?: { onChunk?: (bytes: number) => void },
+): Promise<StagePartResult> {
+  const zipPath = `${uploadPath}.zip.tmp`;
+  rmSync(zipPath, { force: true });
+  try {
+    await decryptBackupFileToZip(uploadPath, zipPath, opts?.onChunk);
+    const entries = parseZipFile(zipPath, MAX_BACKUP_BYTES);
+    const byPath = new Map(entries.map((e) => [e.path, e]));
+    const manifestEntry = byPath.get("manifest.json");
+    if (!manifestEntry) throw new Error("This is not a TapOne backup file.");
+    const manifestBytes = (await extractZipEntry(zipPath, manifestEntry, null)).bytes!;
+    let manifest: BackupManifest;
+    try {
+      manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as BackupManifest;
+    } catch {
+      throw new Error("Backup file is damaged.");
+    }
+    const listed = validateManifestShape(manifest, {
+      allowPartial: true,
+      maxTotalBytes: MAX_BACKUP_BYTES,
+    });
+    for (const entry of entries) {
+      if (entry.path !== "manifest.json" && entry.path !== "README.txt" && !listed.has(entry.path))
+        throw new Error("Backup file is damaged.");
+    }
+    for (const path of listed)
+      if (!byPath.has(path)) throw new Error("Backup file is damaged.");
+    assertStagedDiskSpace(dbPath, manifest.files.reduce((n, f) => n + f.size, 0));
+
+    const extractAll = async (targetDir: string) => {
+      mkdirSync(join(targetDir, "blobs"), { recursive: true, mode: 0o700 });
+      for (const file of manifest.files) {
+        const target = join(targetDir, file.path);
+        mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+        // Extract to a temp name, rename only after the checksum
+        // passes — a corrupt part never leaves a half file that a
+        // later assembly could mistake for a good photo.
+        const tmpTarget = `${target}.tmp-${randomBytes(4).toString("hex")}`;
+        const got = await extractZipEntry(zipPath, byPath.get(file.path)!, tmpTarget, opts?.onChunk);
+        if (got.size !== file.size || got.sha256 !== file.sha256) {
+          rmSync(tmpTarget, { force: true });
+          throw new Error("Backup file is damaged (checksum mismatch).");
+        }
+        renameSync(tmpTarget, target);
+      }
+      // Photo metas (<=4 KB each) checked from disk.
+      for (const file of manifest.files) {
+        if (file.path.startsWith("blobs/") && !file.path.endsWith(".meta.json"))
+          validateBlobMeta(
+            new Uint8Array(readFileSync(join(targetDir, `${file.path}.meta.json`))),
+            file.path,
+          );
+      }
+    };
+
+    if (!manifest.part) {
+      if (!listed.has("app.db")) throw new Error("This is not a TapOne backup file.");
+      const staging = join(
+        dirname(dbPath),
+        `.tapone-restore-${randomBytes(6).toString("hex")}`,
+      );
+      try {
+        await extractAll(staging);
+        const done = finalizeStagedDir(staging, dbPath, manifest, confirmOldRestore);
+        return { complete: true, received: 1, total: 1, backupId: "single", ...done };
+      } catch (err) {
+        rmSync(staging, { recursive: true, force: true });
+        throw err;
+      }
+    }
+
+    const { backupId, index, total } = manifest.part;
+    if (!/^bk_[A-Za-z0-9_-]+$/.test(backupId) || index < 1 || index > total || total > MAX_BACKUP_PARTS)
+      throw new Error("Backup file is damaged.");
+    const root = join(dirname(dbPath), ".tapone-restore-parts", backupId);
+    const metaPath = join(root, "parts.json");
+    let received: number[] = [];
+    try {
+      const saved = JSON.parse(readFileSync(metaPath, "utf8")) as {
+        received?: number[]; total?: number;
+      };
+      if (saved.total !== undefined && saved.total !== total)
+        throw new Error("Backup file is damaged.");
+      received = saved.received ?? [];
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("damaged")) throw err;
+      /* first part */
+    }
+    await extractAll(join(root, "files"));
+    if (!received.includes(index)) received.push(index);
+    received.sort((a, b) => a - b);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    writeFileSync(metaPath, JSON.stringify({ backupId, total, received, createdAt: manifest.createdAt, updatedAt: Date.now() }));
+    if (received.length < total)
+      return { complete: false, received: received.length, total, backupId };
+    const filesDir = join(root, "files");
+    if (!existsSync(join(filesDir, "app.db")))
+      throw new Error("Backup part 1 (database) is missing.");
+    checkAssembledBlobPairs(join(filesDir, "blobs"));
+    const done = finalizeStagedDir(filesDir, dbPath, manifest, confirmOldRestore);
+    rmSync(root, { recursive: true, force: true });
+    return { complete: true, received: total, total, backupId, ...done };
+  } finally {
+    rmSync(zipPath, { force: true });
+  }
 }
 
 // ------------------------------------------------- #59 server usage
@@ -1809,16 +2692,69 @@ export type ServerUsage = {
   diskFreeBytes: number | null; diskTotalBytes: number | null;
   warning: "ok" | "near" | "critical"; message: string;
 };
+export function diskQuotaBytes(): number | null {
+  const n = Number(process.env.TAPONE_DISK_QUOTA_BYTES ?? "");
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
 export function usageWarning(args: {
   dataBytes: number; diskFreeBytes: number | null; diskTotalBytes: number | null;
+  quotaBytes?: number | null;
 }): { warning: "ok" | "near" | "critical"; message: string } {
-  const freePct = args.diskFreeBytes != null && args.diskTotalBytes
-    ? args.diskFreeBytes / args.diskTotalBytes : null;
-  if ((freePct != null && freePct < 0.1) || (args.diskFreeBytes != null && args.diskFreeBytes < 500 * 1024 * 1024) || args.dataBytes > 2 * 1024 * 1024 * 1024)
-    return { warning: "critical", message: "Server space is almost full. Download backup parts now and move to a bigger (paid) server soon — free plan space is ending." };
-  if ((freePct != null && freePct < 0.2) || args.dataBytes > 400 * 1024 * 1024)
-    return { warning: "near", message: "Server space is getting close to the free-plan limit. Backup now downloads in parts; plan a bigger (paid) server before space ends." };
-  return { warning: "ok", message: "Server space is fine for now." };
+  // Fix1031 #20: warning asal hadd ke qareeb sach bole. Pehle
+  // 400MB/2GB data par hi "free-plan limit qareeb" keh deta tha
+  // chahe disk par bohat jagah ho, aur host disk ke % ko app ki
+  // quota samajhta tha. Ab: quota env (TAPONE_DISK_QUOTA_BYTES)
+  // set ho to usi ka 80%/90%; warna asal free bytes — critical
+  // 500MB se kam, near jab free jagah maujooda data ki ek aur
+  // copy (backup/restore) se bhi kam reh jaye. Disk parhi hi na
+  // ja sake to "ok" jhoot nahi: near + sachhi wajah.
+  const quota = args.quotaBytes ?? null;
+  if (quota) {
+    const usedPct = args.dataBytes / quota;
+    if (usedPct >= 0.9)
+      return { warning: "critical", message: "Server space is almost full. Download backup parts now and move to a bigger (paid) server soon — the disk quota is nearly used up." };
+    if (usedPct >= 0.8)
+      return { warning: "near", message: "Server space is getting close to the disk quota. Plan a bigger (paid) server before space ends." };
+  }
+  if (args.diskFreeBytes != null) {
+    if (args.diskFreeBytes < 500 * 1024 * 1024)
+      return { warning: "critical", message: "Server space is almost full. Download backup parts now and move to a bigger (paid) server soon — free disk space is nearly gone." };
+    if (args.dataBytes > 0 && args.diskFreeBytes < args.dataBytes)
+      return { warning: "near", message: "Server space is getting close: free disk space is less than the site data itself, so a full backup copy may not fit. Plan a bigger (paid) server before space ends." };
+    return { warning: "ok", message: "Server space is fine for now." };
+  }
+  if (quota) return { warning: "ok", message: "Server space is fine for now." };
+  return { warning: "near", message: "Server space could not be checked on this host, so there is no honest ok. Check the host disk usage; set TAPONE_DISK_QUOTA_BYTES if the host gives a quota." };
+}
+// Fix1031 #21: health check ke hisse — disk/email/backup band ho
+// to degraded, "ok" jhoot nahi. Core (database/website/migration)
+// alag hai; degraded par site band nahi hoti (server.ts 200 deta
+// hai, status "degraded").
+export function healthParts(args: {
+  diskFreeBytes: number | null;
+  dataBytes: number;
+  quotaBytes?: number | null;
+  emailConfigured: boolean;
+  backupConfigured: boolean;
+  backupStale: boolean;
+}): { disk: "ok" | "degraded"; email: "ok" | "degraded"; backup: "ok" | "degraded" } {
+  const diskWarning = usageWarning({
+    dataBytes: args.dataBytes,
+    diskFreeBytes: args.diskFreeBytes,
+    diskTotalBytes: null,
+    quotaBytes: args.quotaBytes ?? null,
+  }).warning;
+  return {
+    // "near" sirf warning hai; degraded tab jab asal mein band/
+    // critical ho ya check hi na ho saka ho.
+    disk:
+      diskWarning === "critical" ||
+      (args.diskFreeBytes == null && !args.quotaBytes)
+        ? "degraded"
+        : "ok",
+    email: args.emailConfigured ? "ok" : "degraded",
+    backup: args.backupConfigured && !args.backupStale ? "ok" : "degraded",
+  };
 }
 export function serverUsage(dbPath: string, blobsDir: string): ServerUsage {
   const size = (p: string) => { try { return statSync(p).size; } catch { return 0; } };
@@ -1834,7 +2770,9 @@ export function serverUsage(dbPath: string, blobsDir: string): ServerUsage {
     diskTotalBytes = Number(fs.blocks) * Number(fs.bsize);
   } catch { /* statfs unavailable */ }
   const { warning, message } = usageWarning({
-    dataBytes: dbBytes + walBytes + blobsBytes, diskFreeBytes, diskTotalBytes,
+    // Backups bhi usi disk par hain — unhein ginna sach hai.
+    dataBytes: dbBytes + walBytes + blobsBytes + backupBytes,
+    diskFreeBytes, diskTotalBytes, quotaBytes: diskQuotaBytes(),
   });
   return { dbBytes, walBytes, blobsBytes, backupBytes, diskFreeBytes, diskTotalBytes, warning, message };
 }

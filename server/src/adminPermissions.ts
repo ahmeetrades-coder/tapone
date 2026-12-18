@@ -147,6 +147,8 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminSetMaintenance: null,
   adminPartnerLedger: null,
   adminAddPartnerReceipt: null,
+  adminUpdatePartnerReceipt: null,
+  adminDeletePartnerReceipt: null,
   adminListPostbacks: "postbacks",
   adminMarkPostbacksReviewed: null, // #21 view tick cannot clear held badge
 
@@ -158,13 +160,18 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminListManyWaysGames: "catalogue",
   adminListInventory: "catalogue",
   adminListContent: "catalogue",
-  adminUpsertContent: "catalogue",
-  adminSetContentActive: "catalogue",
+  // Fix19 #7: catalogue tick is view-only — a helper must never
+  // hide/change a live game/offerwall/survey; edits, ON/OFF and
+  // delete are owner-only.
+  adminUpsertContent: null,
+  adminSetContentActive: null,
   adminDeleteContent: null, // #21 delete owner-only
   adminListAnnouncements: "announcements",
   adminCreateAnnouncement: "announcements",
-  adminUpdateAnnouncement: "announcements",
-  adminDeleteAnnouncement: "announcements",
+  // Fix19 #7: edit/delete were already owner-only in the handlers;
+  // the map now says the same (helper create is capped in-handler).
+  adminUpdateAnnouncement: null,
+  adminDeleteAnnouncement: null,
   adminListNotifications: "notifications",
   adminMarkNotificationsRead: "notifications",
 
@@ -279,4 +286,23 @@ export function helperMayRunAction(
   if (access === "any") return true;
   if (!access) return false;
   return helperHasPermission(granted, access);
+}
+
+/**
+ * Fix19 #9: backup/CSV download step-up decision (pure, unit-tested).
+ * The code is entered ONCE and then covers the whole Admin sign-in
+ * session (the session itself is capped at 24h by the caller) — no
+ * 10-minute re-asking on download routes. 2FA off (no stored secret)
+ * keeps the old behaviour. Anything unreadable/garbage/future-dated
+ * is refused: the caller also returns false on any read error, so
+ * the download check can never fail open.
+ */
+export function adminDownloadStepUpOk(
+  secretValue: string | null | undefined,
+  stepUpValue: string | null | undefined,
+  nowMs: number,
+): boolean {
+  if (!secretValue) return true; // Admin TOTP is off
+  const at = Number.parseInt(stepUpValue ?? "0", 10);
+  return Number.isFinite(at) && at > 0 && at <= nowMs + 60_000;
 }
