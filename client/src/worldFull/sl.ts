@@ -1,4 +1,4 @@
-// Full Slovenian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Slovenian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Nadzorna plošča",
   "Offers": "Ponudbe",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Pošlji zahtevo za izbris",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Če računa ne odprete en mesec, bo trajno suspendiran ali izbrisan.",
   "Your delete request is saved.": "Vaša zahteva za izbris je shranjena.",
+  "Change": "Spremeni",
+  "Current password": "Trenutno geslo",
+  "New password": "Novo geslo",
+  "Change password": "Spremeni geslo",
+  "Password changed.": "Geslo je spremenjeno.",
+  "New email": "Nova e-pošta",
+  "Email changed.": "E-pošta je spremenjena.",
+  "Report": "Prijavi",
+  "Reported — thank you.": "Prijavljeno — hvala.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Povezave, telefonske številke in @uporabniška imena v Klepetu v živo niso dovoljeni — samo sporočila.",
+  "Maximum withdrawal is {0} per request.": "Največji dvig je {0} na zahtevo.",
+  "For Google accounts, change email and password in your Google account.": "Za Google račune spremenite e-pošto in geslo v svojem Google računu.",
 } as Record<string, string>;

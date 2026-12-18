@@ -1,4 +1,4 @@
-// Full Turkish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Turkish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Panel",
   "Offers": "Teklifler",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Silme isteği gönder",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Hesabınızı bir ay boyunca açmazsanız, kalıcı olarak askıya alınacak veya silinecektir.",
   "Your delete request is saved.": "Silme isteğiniz kaydedildi.",
+  "Change": "Değiştir",
+  "Current password": "Mevcut şifre",
+  "New password": "Yeni şifre",
+  "Change password": "Şifreyi değiştir",
+  "Password changed.": "Şifre değiştirildi.",
+  "New email": "Yeni e-posta",
+  "Email changed.": "E-posta değiştirildi.",
+  "Report": "Şikayet et",
+  "Reported — thank you.": "Şikayet edildi — teşekkürler.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Canlı Sohbet'te bağlantılara, telefon numaralarına ve @kullanıcı adlarına izin verilmez — yalnızca mesaj.",
+  "Maximum withdrawal is {0} per request.": "Talep başına maksimum para çekme tutarı {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google hesapları için e-postayı ve şifreyi Google hesabınızda değiştirin.",
 } as Record<string, string>;

@@ -1,4 +1,4 @@
-// Full Slovak dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Slovak dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Prehľad",
   "Offers": "Ponuky",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Odoslať žiadosť o zmazanie",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ak svoj účet mesiac neotvoríte, bude trvalo pozastavený alebo zmazaný.",
   "Your delete request is saved.": "Vaša žiadosť o zmazanie bola uložená.",
+  "Change": "Zmeniť",
+  "Current password": "Súčasné heslo",
+  "New password": "Nové heslo",
+  "Change password": "Zmeniť heslo",
+  "Password changed.": "Heslo bolo zmenené.",
+  "New email": "Nový e-mail",
+  "Email changed.": "E-mail bol zmenený.",
+  "Report": "Nahlásiť",
+  "Reported — thank you.": "Nahlásené — ďakujeme.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Odkazy, telefónne čísla a @používateľské mená nie sú v Živom chate povolené — len správy.",
+  "Maximum withdrawal is {0} per request.": "Maximálny výber je {0} na žiadosť.",
+  "For Google accounts, change email and password in your Google account.": "Pri účtoch Google zmeňte e-mail a heslo vo svojom účte Google.",
 } as Record<string, string>;

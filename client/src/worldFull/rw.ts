@@ -1,4 +1,4 @@
-// Full Kinyarwanda dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Kinyarwanda dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Ikibaho",
   "Offers": "Ibyerekanywe",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Ohereza isaba ryo gusiba",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Niba udafunguye konti yawe mu kwezi kumwe, izahagarikwa burundu cyangwa isibwe.",
   "Your delete request is saved.": "Isaba ryawe ryo gusiba ryabitswe.",
+  "Change": "Hindura",
+  "Current password": "Ijambo ry'ibanga ry'ubu",
+  "New password": "Ijambo ry'ibanga rishya",
+  "Change password": "Hindura ijambo ry'ibanga",
+  "Password changed.": "Ijambo ry'ibanga ryahinduwe.",
+  "New email": "Imeri nshya",
+  "Email changed.": "Imeri yahinduwe.",
+  "Report": "Tanga raporo",
+  "Reported — thank you.": "Raporo yatanzwe — murakoze.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Imiyoboro, nimero za telefoni hamwe na @amazina y'abakoresha ntibyemewe mu Kiganiro cya Ako Kanya — ubutumwa gusa.",
+  "Maximum withdrawal is {0} per request.": "Gukuramo kwinshi ni {0} kuri buri busabe.",
+  "For Google accounts, change email and password in your Google account.": "Ku ma konti ya Google, hindura imeri n'ijambo ry'ibanga muri konti yawe ya Google.",
 } as Record<string, string>;

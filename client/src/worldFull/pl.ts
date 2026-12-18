@@ -1,4 +1,4 @@
-// Full Polish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Polish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Panel",
   "Offers": "Oferty",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Wyślij prośbę o usunięcie",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jeśli nie otworzysz konta przez miesiąc, zostanie ono trwale zawieszone lub usunięte.",
   "Your delete request is saved.": "Twoja prośba o usunięcie została zapisana.",
+  "Change": "Zmień",
+  "Current password": "Obecne hasło",
+  "New password": "Nowe hasło",
+  "Change password": "Zmień hasło",
+  "Password changed.": "Hasło zostało zmienione.",
+  "New email": "Nowy e-mail",
+  "Email changed.": "E-mail został zmieniony.",
+  "Report": "Zgłoś",
+  "Reported — thank you.": "Zgłoszono — dziękujemy.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linki, numery telefonów i @nazwy użytkowników nie są dozwolone na Czacie na żywo — tylko wiadomości.",
+  "Maximum withdrawal is {0} per request.": "Maksymalna wypłata to {0} na jedno żądanie.",
+  "For Google accounts, change email and password in your Google account.": "W przypadku kont Google zmień e-mail i hasło na swoim koncie Google.",
 } as Record<string, string>;

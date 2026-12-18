@@ -1,4 +1,4 @@
-// Full Samoan dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Samoan dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Laupapa",
   "Offers": "Ofo",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Lafo le talosaga tape",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Afai e te le tatalaina lau teugatupe mo le masina e tasi, o le a taofia tumau pe tapeina.",
   "Your delete request is saved.": "Ua sefe lau talosaga tape.",
+  "Change": "Suia",
+  "Current password": "Upu fa'alilolilo o iai nei",
+  "New password": "Upu fa'alilolilo fou",
+  "Change password": "Suia le upu fa'alilolilo",
+  "Password changed.": "Ua suia le upu fa'alilolilo.",
+  "New email": "Imeli fou",
+  "Email changed.": "Ua suia le imeli.",
+  "Report": "Lipoti",
+  "Reported — thank you.": "Ua lipoti — fa'afetai.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "E le fa'atagaina ni so'otaga, numera telefoni ma @igoa fa'aaoga i Talatalanoaga Tuusa'o — na'o fe'au.",
+  "Maximum withdrawal is {0} per request.": "O le toso tupe maualuga o le {0} i le talosaga e tasi.",
+  "For Google accounts, change email and password in your Google account.": "Mo teugatupe Google, sui le imeli ma le upu fa'alilolilo i lau teugatupe Google.",
 } as Record<string, string>;

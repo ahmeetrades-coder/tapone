@@ -1,4 +1,4 @@
-// Full Tongan dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Tongan dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Laupapa",
   "Offers": "Ngaahi 'ofo",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "'Ave 'a e kole tamate'i",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Kapau 'e 'ikai te ke fakaava ho'o 'akauni 'i ha māhina 'e taha, 'e ta'ofi pe tamate'i ma'u pē ia.",
   "Your delete request is saved.": "Kuo seivi ho'o kole tamate'i.",
+  "Change": "Liliu",
+  "Current password": "Lea fakapulipuli lolotonga",
+  "New password": "Lea fakapulipuli fo'ou",
+  "Change password": "Liliu 'a e lea fakapulipuli",
+  "Password changed.": "Kuo liliu 'a e lea fakapulipuli.",
+  "New email": "'Imeili fo'ou",
+  "Email changed.": "Kuo liliu 'a e 'imeili.",
+  "Report": "Lipooti",
+  "Reported — thank you.": "Kuo lipooti — mālō.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "'Oku 'ikai ngofua 'a e ngaahi link, fika telefoni mo e @hingoa 'i he Talanoa Hangatonu — pōpoaki pē.",
+  "Maximum withdrawal is {0} per request.": "Ko e to'o pa'anga lahi taha ko e {0} ki he kole taki taha.",
+  "For Google accounts, change email and password in your Google account.": "Ki he ngaahi 'akauni Google, liliu 'a e 'imeili mo e lea fakapulipuli 'i ho'o 'akauni Google.",
 } as Record<string, string>;

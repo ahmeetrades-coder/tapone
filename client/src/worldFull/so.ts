@@ -1,4 +1,4 @@
-// Full Somali dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Somali dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Dalabyo",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Dir codsiga tirtirka",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Haddii aadan furin akoonkaaga hal bilood, si joogto ah ayaa loo hakin doonaa ama loo tirtiri doonaa.",
   "Your delete request is saved.": "Codsigaaga tirtirka waa la keydiyay.",
+  "Change": "Beddel",
+  "Current password": "Erayga sirta ah ee hadda",
+  "New password": "Eray sir ah oo cusub",
+  "Change password": "Beddel erayga sirta ah",
+  "Password changed.": "Erayga sirta ah waa la beddelay.",
+  "New email": "Iimayl cusub",
+  "Email changed.": "Iimaylka waa la beddelay.",
+  "Report": "Warbixin",
+  "Reported — thank you.": "Waa la warbixiyay — mahadsanid.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Xiriiriyeyaasha, lambarrada taleefanka iyo @magacyada isticmaalayaasha lagama oggola Sheeko Toos ah — farriimo kaliya.",
+  "Maximum withdrawal is {0} per request.": "Lacag bixinta ugu badan waa {0} codsi kasta.",
+  "For Google accounts, change email and password in your Google account.": "Akoonnada Google, iimaylka iyo erayga sirta ah ku beddel akoonkaaga Google.",
 } as Record<string, string>;

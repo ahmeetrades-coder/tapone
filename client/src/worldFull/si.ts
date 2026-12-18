@@ -1,4 +1,4 @@
-// Full Sinhala dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Sinhala dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "උපකරණ පුවරුව",
   "Offers": "දීමනා",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "මැකීමේ ඉල්ලීම යවන්න",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "ඔබ මාසයක් ඔබේ ගිණුම නොඅරින්නේ නම්, එය ස්ථිරවම අත්හිටුවනු ලැබේ හෝ මකනු ලැබේ.",
   "Your delete request is saved.": "ඔබේ මැකීමේ ඉල්ලීම සුරකින ලදී.",
+  "Change": "වෙනස් කරන්න",
+  "Current password": "වත්මන් මුරපදය",
+  "New password": "නව මුරපදය",
+  "Change password": "මුරපදය වෙනස් කරන්න",
+  "Password changed.": "මුරපදය වෙනස් කරන ලදී.",
+  "New email": "නව ඊමේල්",
+  "Email changed.": "ඊමේල් වෙනස් කරන ලදී.",
+  "Report": "වාර්තා කරන්න",
+  "Reported — thank you.": "වාර්තා කරන ලදී — ස්තූතියි.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "සජීවී කතාබහේ සබැඳි, දුරකථන අංක සහ @පරිශීලක නම් වලට අවසර නැත — පණිවිඩ පමණි.",
+  "Maximum withdrawal is {0} per request.": "එක් ඉල්ලීමකට උපරිම ආපසු ගැනීම {0} කි.",
+  "For Google accounts, change email and password in your Google account.": "Google ගිණුම් සඳහා, ඔබේ Google ගිණුමේ ඊමේල් සහ මුරපදය වෙනස් කරන්න.",
 } as Record<string, string>;

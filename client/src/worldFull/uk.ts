@@ -1,4 +1,4 @@
-// Full Ukrainian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Ukrainian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Панель",
   "Offers": "Пропозиції",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Надіслати запит на видалення",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Якщо ви не відкриєте свій обліковий запис протягом місяця, його буде назавжди призупинено або видалено.",
   "Your delete request is saved.": "Ваш запит на видалення збережено.",
+  "Change": "Змінити",
+  "Current password": "Поточний пароль",
+  "New password": "Новий пароль",
+  "Change password": "Змінити пароль",
+  "Password changed.": "Пароль змінено.",
+  "New email": "Нова електронна пошта",
+  "Email changed.": "Електронну пошту змінено.",
+  "Report": "Поскаржитися",
+  "Reported — thank you.": "Скаргу надіслано — дякуємо.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Посилання, номери телефонів і @імена користувачів заборонені в Живому чаті — лише повідомлення.",
+  "Maximum withdrawal is {0} per request.": "Максимальна виплата — {0} за один запит.",
+  "For Google accounts, change email and password in your Google account.": "Для облікових записів Google змінюйте електронну пошту й пароль у своєму обліковому записі Google.",
 } as Record<string, string>;

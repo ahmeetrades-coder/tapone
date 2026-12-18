@@ -1,4 +1,4 @@
-// Full Serbian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Serbian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Kontrolna tabla",
   "Offers": "Ponude",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Pošalji zahtev za brisanje",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ako ne otvorite svoj nalog mesec dana, biće trajno suspendovan ili obrisan.",
   "Your delete request is saved.": "Vaš zahtev za brisanje je sačuvan.",
+  "Change": "Промени",
+  "Current password": "Тренутна лозинка",
+  "New password": "Нова лозинка",
+  "Change password": "Промени лозинку",
+  "Password changed.": "Лозинка је промењена.",
+  "New email": "Нова е-пошта",
+  "Email changed.": "Е-пошта је промењена.",
+  "Report": "Пријави",
+  "Reported — thank you.": "Пријављено — хвала.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Линкови, бројеви телефона и @корисничка имена нису дозвољени у Ћаскању уживо — само поруке.",
+  "Maximum withdrawal is {0} per request.": "Максимална исплата је {0} по захтеву.",
+  "For Google accounts, change email and password in your Google account.": "За Google налоге промените е-пошту и лозинку у свом Google налогу.",
 } as Record<string, string>;

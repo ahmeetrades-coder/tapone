@@ -1,4 +1,4 @@
-// Full Tajik dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Tajik dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Панели идоракунӣ",
   "Offers": "Пешниҳодҳо",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Дархости нест карданро фиристед",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Агар ҳисоби худро як моҳ накушоед, он барои ҳамеша боздошта ё нест карда мешавад.",
   "Your delete request is saved.": "Дархости нест кардани шумо захира шуд.",
+  "Change": "Тағйир додан",
+  "Current password": "Рамзи ҷорӣ",
+  "New password": "Рамзи нав",
+  "Change password": "Тағйир додани рамз",
+  "Password changed.": "Рамз тағйир ёфт.",
+  "New email": "Почтаи электронии нав",
+  "Email changed.": "Почтаи электронӣ тағйир ёфт.",
+  "Report": "Шикоят кардан",
+  "Reported — thank you.": "Шикоят фиристода шуд — ташаккур.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Пайвандҳо, рақамҳои телефон ва @номҳои корбарон дар Чати зинда манъанд — танҳо паёмҳо.",
+  "Maximum withdrawal is {0} per request.": "Ҳадди аксари баровардан {0} барои як дархост аст.",
+  "For Google accounts, change email and password in your Google account.": "Барои ҳисобҳои Google почтаи электронӣ ва рамзро дар ҳисоби Google-и худ тағйир диҳед.",
 } as Record<string, string>;

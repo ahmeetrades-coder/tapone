@@ -1,4 +1,4 @@
-// Full Swedish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Swedish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Instrumentpanel",
   "Offers": "Erbjudanden",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Skicka begäran om borttagning",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Om du inte öppnar ditt konto på en månad kommer det att stängas av eller tas bort permanent.",
   "Your delete request is saved.": "Din begäran om borttagning har sparats.",
+  "Change": "Ändra",
+  "Current password": "Nuvarande lösenord",
+  "New password": "Nytt lösenord",
+  "Change password": "Ändra lösenord",
+  "Password changed.": "Lösenordet har ändrats.",
+  "New email": "Ny e-post",
+  "Email changed.": "E-posten har ändrats.",
+  "Report": "Rapportera",
+  "Reported — thank you.": "Rapporterat — tack.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Länkar, telefonnummer och @användarnamn är inte tillåtna i Livechatten — endast meddelanden.",
+  "Maximum withdrawal is {0} per request.": "Maximalt uttag är {0} per begäran.",
+  "For Google accounts, change email and password in your Google account.": "För Google-konton ändrar du e-post och lösenord i ditt Google-konto.",
 } as Record<string, string>;
