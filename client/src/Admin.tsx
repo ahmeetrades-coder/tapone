@@ -114,27 +114,27 @@ type AdminActorInfo = {
   permissions: string[];
 };
 const TAB_PERMISSIONS: Record<AdminTab, string[] | "owner"> = {
-  overview: ["reports"],
+  overview: ["overview", "contests"],
   users: ["users_view", "users_manage"],
   "promoter-panels": "owner",
-  "click-ads": ["reports"],
+  "click-ads": ["click_ads"],
   withdrawals: ["withdrawals_view", "withdrawals_approve"],
   inbox: ["inbox"],
-  livechat: ["inbox"],
-  notifications: ["content"],
+  livechat: ["live_chat"],
+  notifications: ["notifications"],
   face: ["face_verify"],
   proof: "owner",
-  announcements: ["content"],
+  announcements: ["announcements"],
   redeem: "owner",
-  postbacks: ["reports"],
+  postbacks: ["postbacks"],
   callbacks: "owner",
   settings: "owner",
   sitecontrols: "owner",
   countries: "owner",
   methods: "owner",
-  content: ["content"],
-  "inventory-surveys": ["content"],
-  "inventory-games": ["content"],
+  content: ["catalogue"],
+  "inventory-surveys": ["catalogue"],
+  "inventory-games": ["catalogue"],
   team: "owner",
   "audit-log": "owner",
 };
@@ -482,7 +482,7 @@ function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: s
             }
           }}
           placeholder="Search settings, sections…"
-          aria-label="Search the owner panel"
+          aria-label="Search the admin panel"
           role="combobox"
           aria-haspopup="listbox"
           aria-expanded={open && query.trim() !== ""}
@@ -698,14 +698,14 @@ export function Admin() {
             <Wordmark />
             <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
               {actor?.role === "helper"
-                ? `HELPER · ${actor.username}`
-                : "OWNER PANEL"}
+                ? `ADMIN PANEL · ${actor.username}`
+                : "ADMIN PANEL"}
             </span>
           </span>
           <button
             type="button"
             onClick={signOut}
-            aria-label="Log out of the owner panel"
+            aria-label="Log out of the admin panel"
             className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {Icons.logout("h-4 w-4")} Logout
@@ -733,7 +733,7 @@ export function Admin() {
             >
               {t.label}
               {t.id === "notifications" && <NotifBadge token={token} />}
-              {actorCan(actor, "reports") &&
+              {actorCan(actor, "overview") &&
                 (t.id === "withdrawals" ||
                   t.id === "inbox" ||
                   t.id === "livechat" ||
@@ -761,7 +761,7 @@ export function Admin() {
             </p>
           </section>
         ) : null}
-        {activeTab === "overview" && <Overview token={token} onAuthFail={signOut} />}
+        {activeTab === "overview" && <Overview token={token} actor={actor} onAuthFail={signOut} />}
         {activeTab === "users" && <UsersTab token={token} actor={actor} />}
         {activeTab === "promoter-panels" && <PromoterPanelsTab token={token} />}
         {activeTab === "click-ads" && <ClickAdsAdminTab token={token} actor={actor} />}
@@ -789,7 +789,7 @@ export function Admin() {
           <button
             type="button"
             onClick={signOut}
-            aria-label="Log out of the owner panel"
+            aria-label="Log out of the admin panel"
             className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {Icons.logout("h-5 w-5")} Logout
@@ -855,8 +855,8 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
         }}
       >
         <Wordmark />
-        <p className="mt-4 font-display text-xl font-semibold">Owner sign in</p>
-        <p className="mt-1 text-sm text-[var(--dim)]">This panel is not linked anywhere on the site.</p>
+        <p className="mt-4 font-display text-xl font-semibold">Admin sign in</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">Sign in with your username and password.</p>
         {totpStage ? (
           <div className="mt-5">
             <p className="text-sm font-semibold">Authenticator code</p>
@@ -1210,19 +1210,22 @@ function BackupSection({ token }: { token: string }) {
 // only. Everything is managed from Admin; the server enforces the
 // ticks on every request, this screen only sets them.
 const HELPER_PERMISSION_OPTIONS: { id: string; label: string }[] = [
-  { id: "inbox", label: "Inbox + Live Chat (read, reply, moderate)" },
+  { id: "inbox", label: "Inbox (read + reply)" },
+  { id: "live_chat", label: "Live Chat (read, reply, moderate)" },
   { id: "users_view", label: "Users — view only" },
   { id: "users_manage", label: "Users — block / unblock (no balance change)" },
   { id: "withdrawals_view", label: "Withdrawals — view only" },
   { id: "withdrawals_approve", label: "Withdrawals — approve / reject" },
+  { id: "announcements", label: "Announcements" },
+  { id: "notifications", label: "Notifications" },
   {
-    id: "content",
-    label: "Announcements, notifications + offerwalls/games catalogue (no secrets)",
+    id: "catalogue",
+    label: "Offerwalls / Surveys / Games catalogue (no secrets)",
   },
-  {
-    id: "reports",
-    label: "Overview, contests, postbacks + Click Ads reports (view only)",
-  },
+  { id: "overview", label: "Overview (view only)" },
+  { id: "contests", label: "Contests (view only)" },
+  { id: "postbacks", label: "Postbacks (view only)" },
+  { id: "click_ads", label: "Click Ads (view only)" },
   { id: "face_verify", label: "Face verification (photos + approve / reject)" },
 ];
 
@@ -1726,15 +1729,21 @@ function AuditLogTab({ token }: { token: string }) {
 
 function Overview({
   token,
+  actor,
   onAuthFail,
 }: {
   token: string;
+  actor: AdminActorInfo | null;
   onAuthFail: () => void;
 }) {
+  const isOwner = actor?.role === "owner";
+  const canOverview = actorCan(actor, "overview");
+  const canContests = actorCan(actor, "contests");
   const overview = useQuery({
     queryKey: ["admin-overview", token],
     queryFn: () => api.adminGetOverview({ adminToken: token }),
     retry: false,
+    enabled: canOverview,
   });
   const [partnerPage, setPartnerPage] = useState(0);
   const partnerCallbacks = useQuery({
@@ -1746,8 +1755,9 @@ function Overview({
         offset: partnerPage * ADMIN_PAGE_SIZE,
         search: "",
       }),
+    enabled: isOwner,
   });
-  if (overview.isError) {
+  if (canOverview && overview.isError) {
     onAuthFail();
     return null;
   }
@@ -1768,10 +1778,11 @@ function Overview({
   return (
     <div>
       <h1 className="font-display text-2xl font-bold">Overview</h1>
-      {overview.isPending ? (
+      {canOverview && overview.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : (
         <>
+          {canOverview && (
           <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {cards.map(([label, value]) => (
               <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -1780,13 +1791,15 @@ function Overview({
               </div>
             ))}
           </div>
+          )}
 
-          <BackupSection token={token} />
+          {isOwner && <BackupSection token={token} />}
 
-          <DailyContestOverview token={token} />
+          {canContests && <DailyContestOverview token={token} />}
 
-          <AffiliateContestOverview token={token} />
+          {canContests && <AffiliateContestOverview token={token} />}
 
+          {isOwner && (
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Postback setup">
             <h2 className="font-display text-lg font-semibold">Offerwall postback — give this to partners (e.g. MM Wall)</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
@@ -1900,6 +1913,7 @@ function Overview({
               </p>
             )}
           </section>
+          )}
         </>
       )}
     </div>
@@ -9370,8 +9384,8 @@ function SettingsTab({ token }: { token: string }) {
   });
   const totpStepUp = useMutation({
     mutationFn: async () => api.adminStepUpVerify({ adminToken: token, code: totpInputCode.trim() }),
-    onSuccess: (r) => { setTotpError(null); setTotpInputCode("");
-      setTotpMsg(`Verified. Sensitive actions are unlocked for ${r.unlockMinutes} minutes.`); },
+    onSuccess: () => { setTotpError(null); setTotpInputCode("");
+      setTotpMsg("Verified. Sensitive actions are unlocked for this sign-in session."); },
     onError: (e) => { setTotpMsg(null); setTotpError(e.message); },
   });
   const totpRegen = useMutation({
@@ -10223,10 +10237,10 @@ function SettingsTab({ token }: { token: string }) {
             <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
               Optional second lock: after your password, sign-in asks
               for the 6-digit code from your authenticator app.
-              Sensitive actions (withdrawal decisions, balance
-              changes, settings, backup/CSV download, restore) also
-              need a fresh code if you signed in more than 10 minutes
-              ago — verify below, then do the action.
+              The code you enter at sign-in unlocks sensitive
+              actions (withdrawal decisions, balance changes,
+              settings, backup/CSV download, restore) for this
+              sign-in session.
             </p>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <div>
