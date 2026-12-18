@@ -138,7 +138,7 @@ import {
 } from "./adminPermissions";
 import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
 import { INFO_PAGES, renderInfoPage } from "./infoPages";
-import { privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
+import { maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
 function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -976,7 +976,7 @@ async function dispatchInner(
         ),
       });
     }
-    if (maintenanceOn() && !/^(get|admin|detect|search|check|resolve|settleDueContests)/.test(actionName))
+    if (maintenanceOn() && maintenanceBlocksAction(actionName))
       throw Object.assign(new Error("Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga."), { status: 503 });
     const boardTtl = PUBLIC_BOARD_CACHE_MS[actionName];
     if (boardTtl) {
@@ -2863,13 +2863,13 @@ async function handleRequest(
 //   untouched and local http testing still works.
 const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'sha256-fgqcR6CvkHF0x/Dmw+NKS8LblsOcHxR2Hm6ypNjhqpc=' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://static.cloudflareinsights.com",
+  "script-src 'self' 'sha256-fgqcR6CvkHF0x/Dmw+NKS8LblsOcHxR2Hm6ypNjhqpc=' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://static.cloudflareinsights.com https://challenges.cloudflare.com",
   "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://storage.googleapis.com https://cloudflareinsights.com",
-  "frame-src 'self' https://accounts.google.com",
+  "connect-src 'self' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://storage.googleapis.com https://cloudflareinsights.com https://challenges.cloudflare.com",
+  "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com",
   "media-src 'self' blob:",
   "worker-src 'self' blob: https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/",
   "object-src 'none'",

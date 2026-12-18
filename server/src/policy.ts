@@ -35,7 +35,15 @@ export function nameChangesLeftInWindow(
 }
 /** Live Chat: message only, no links (owner order 2026-12-18). */
 export function containsChatLink(body: string): boolean {
-  const text = body.toLowerCase();
+  // N7: "example . com", "example[.]com", "example dot com",
+  // "hxxps://", "www . example . com" — pehle aam tor-phor ko
+  // seedha karo, phir wahi jaanch chalao.
+  const text = body.toLowerCase()
+    .replace(/hxxps?/g, "https")
+    .replace(/\[\s*\.\s*\]|\(\s*\.\s*\)|\{\s*\.\s*\}/g, ".")
+    .replace(/\s*\(\s*dot\s*\)\s*/g, ".")
+    .replace(/([\w-])\s+dot\s+([a-z]{2,24}\b)/g, "$1.$2")
+    .replace(/([\w-])\s*\.\s*([a-z]{2,24}\b)/g, "$1.$2");
   if (/(https?:\/\/|www\.)/.test(text)) return true;
   // Bare domains: word.tld (common TLDs + any 2-24 letter TLD with a
   // path/query), e.g. example.com, t.me/abc, bit.ly/x. Plain
@@ -252,8 +260,10 @@ export async function withBusyRetry<T>(run:()=>Promise<T>,attempts=4,delayMs=120
 }
 // #65 bulk approve eligibility
 export const BULK_APPROVE_MAX_CENTS=1000;
-export function bulkApproveEligible(w:{status:string;amountCents:number},u:{faceVerified:number;faceVerificationStatus:string}|null|undefined):boolean{
-  return w.status==="pending"&&w.amountCents<=BULK_APPROVE_MAX_CENTS&&!!u&&(u.faceVerified===1||u.faceVerificationStatus!=="required");
+export function bulkApproveEligible(w:{status:string;amountCents:number},u:{faceVerified:number;faceVerificationStatus:string;blocked?:number;emailVerified?:number}|null|undefined):boolean{
+  // N4: band (blocked) ya unverified banday ki withdrawal bulk
+  // mein kabhi approve nahi hogi.
+  return w.status==="pending"&&w.amountCents<=BULK_APPROVE_MAX_CENTS&&!!u&&u.blocked!==1&&u.emailVerified!==0&&(u.faceVerified===1||u.faceVerificationStatus!=="required");
 }
 
 // #72 ek company par nahi: email doosra rasta + partner band = section chhupay
@@ -273,7 +283,14 @@ export function keepAliveStale(lastVisitMs: number | null, nowMs: number): boole
   return !lastVisitMs || nowMs - lastVisitMs > 15 * 60 * 1000;
 }
 export function maintenanceBlocksAction(actionName: string): boolean {
-  if (/^(get|admin|detect|search|check|resolve|settleDueContests)/.test(actionName)) return false;
+  // N2: sirf parhna (read) aur Admin ka login/maintenance-off
+  // chale. Paisa bantnay wala har kaam ruke — contest settle,
+  // postback credit, withdrawal decide, balance adjust sab.
+  // Pehle "admin"/"settle" se shuru honay wala sab chal jata tha,
+  // is liye switch on honay par bhi paisa bant jata tha.
+  if (/^(get|detect|checkEmailAccount|checkRouteWord)/.test(actionName)) return false;
+  if (/^admin(List|Get|Search)/.test(actionName)) return false;
+  if (["adminLogin","adminLogout","adminGetMe","adminSetMaintenance","adminStepUpVerify"].includes(actionName)) return false;
   return true;
 }
 export function fxRateStale(fetchedAtMs:number,nowMs:number):boolean{

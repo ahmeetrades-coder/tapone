@@ -44,7 +44,7 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermission, string> = {
   users_view: "Users — view only (email / Offer Token / IP hidden)",
   users_manage: "Users — block / unblock (no balance change)",
   withdrawals_view: "Withdrawals — view only",
-  withdrawals_approve: "Withdrawals — approve / reject (approve up to $10, never own)",
+  withdrawals_approve: "Withdrawals — approve / reject (up to $10, never own)",
   announcements: "Announcements",
   notifications: "Notifications",
   catalogue: "Offerwalls / Surveys / Games catalogue (no secrets, no delete, reward up to $10)",
