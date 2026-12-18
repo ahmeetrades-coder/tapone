@@ -1,0 +1,87 @@
+# TapOne — Server Transfer / Bara Server Checklist
+
+Owner ke liye plain checklist (2026-12-18). Poori website + saara
+data (users, paisa, history, photos, Admin settings, helper team)
+ek hi encrypted backup file mein aata hai. Naye server par wahi
+file restore karne se sab waisa ka waisa wapis aa jata hai —
+kuch haath se dobara nahi banana padta.
+
+## Sab se zaroori cheez pehle
+
+- **TAPONE_SECRET_ENCRYPTION_KEY ki safe copy** apne paas alag
+  rakhein (password manager / kagaz par ghar mein). Backup file
+  isi key se khulti hai. Key kho gayi to backup nahi khulega,
+  aur partner secrets bhi nahi khulenge. Key kabhi chat/email
+  mein na bhejein.
+
+## Transfer ke steps (naya server)
+
+1. Purane server par Admin → Settings → **Download backup**
+   (`.zip.enc` file). Ye file apne paas safe rakhein.
+2. Naye server par yehi code lagayein (GitHub repo se), Bun
+   install, phir server start karein. Pehli dafa khaali database
+   khud ban jata hai.
+3. Naye server par ye env vars lagayein (sirf naam yahan hain,
+   values purane server se copy karein):
+   - `DATABASE_PATH` — database file ki jagah (persistent disk par)
+   - `PORT` / `HOST` — host jo de
+   - `TAPONE_SECRET_ENCRYPTION_KEY` — **wahi purani key** (upar dekhein)
+   - `RESEND_API_KEY` — email bhejne ke liye
+   - `CLOUDFLARE_ORIGIN_SECRET` — Cloudflare rule wala code
+   - `TAPONE_SITE_URL` — agar domain badla ho (warna zaroorat nahi)
+   - `TAPONE_MAIL_FROM_EMAIL` / `HELP_EMAIL` — agar email badla ho
+   - `TAPONE_BACKUP_DIR` — rozana backup ki jagah (optional)
+   - `PROXYCHECK_API_KEY` — optional, VPN check ki free limit barhata hai
+   - `ADMIN_PASSWORD` — sirf pehli setup ke liye; asal Admin
+     password database mein hai aur backup ke saath aata hai
+4. Naye server ke Admin mein login karke **Restore backup** se
+   wahi `.zip.enc` file dein, phir ek dafa restart/redeploy
+   karein. Users, balance, history, photos, settings, helper
+   team — sab wapis.
+5. Domain/Cloudflare: DNS naye server ki taraf karein.
+   Cloudflare mein origin-secret Transform Rule dobara check
+   karein (header `x-tapone-origin-secret`, value wahi jo
+   `CLOUDFLARE_ORIGIN_SECRET` mein hai). Root → www redirect
+   rule bhi check karein.
+6. Email: Resend mein domain verified rakhein (SPF/DKIM DNS
+   records Cloudflare mein), ImprovMX ke MX records bhi waisay
+   hi rakhein taake info@tapone.store par mail aati rahe.
+7. Offerwalls (GemiAd, PubScale, TheoremReach, aage jo bhi):
+   har partner panel mein postback/callback URL check karein —
+   domain wahi raha to kuch badalna nahi; domain badla to naya
+   URL har panel mein lagayein. Secrets Admin mein hi rehte
+   hain, backup ke saath aa jate hain.
+8. Adsterra: smartlink Admin → Click Ads mein saved hai, backup
+   ke saath aata hai. Domain badla ho to Adsterra panel mein
+   site dobara verify karein.
+9. Keep-alive: free server sota hai to 5-minute wala visit
+   naye address par lagayein. Bara (paid) server sota nahi,
+   phir iski zaroorat nahi.
+10. Aakhir mein khud check karein: homepage, apna login, Admin
+    login + authenticator, ek test user ka balance/history,
+    ek photo/avatar, withdrawal list. Sab theek ho tab purana
+    server band karein.
+
+## App (Play Store / App Store / Microsoft Store) baad mein
+
+- Website ka backend pehle se app-ready hai: saari actions ek
+  hi API (`POST /actions`, action ka naam + args) se chalti
+  hain aur login token se hota hai — app wahi API istemal
+  karegi, naya backend nahi banana padega.
+- PWA manifest + icons pehle se lage hain (phone par "Install
+  app" / home-screen icon chal sakta hai).
+- Store app jab banayenge to yehi website/API wrap hogi;
+  data aur users ek hi rahenge, alag copy nahi hogi.
+
+## Scale ki sachhi hadd
+
+- Code 10–20 lakh registered users ke liye ready hai: har bari
+  list page-by-page aati hai, paisa/history/search sab indexed
+  hain, koi query poori table memory mein nahi laati.
+- **Free server ki CPU/RAM asal hadd hai**, code nahi. Users
+  aur earning barhne par bara server lena hoga — upar wale
+  steps se transfer asaani se ho jayega, data loss nahi hoga.
+- Ek hi server + SQLite tab tak theek hai jab tak ek waqt mein
+  hazaron log online na hon. Us se aage bara server, phir
+  zaroorat pade to database alag machine par — ye bhi isi
+  backup/restore se hoga.
