@@ -1236,7 +1236,7 @@ export function Wordmark({
 }) {
   return (
     <span
-      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1.5 min-[400px]:gap-2" : "gap-2"}`}
+      className={`flex items-center ${compactOnSmall ? "min-w-0 shrink gap-1.5 min-[400px]:gap-2" : "shrink-0 gap-2"}`}
     >
       <SafeImage
         src={squirrelLogoSmall}
@@ -1251,7 +1251,7 @@ export function Wordmark({
         }`}
       />
       <span
-        className={`whitespace-nowrap font-display font-bold tracking-tight ${
+        className={`truncate whitespace-nowrap font-display font-bold tracking-tight ${
           compactOnSmall ? "text-lg min-[400px]:text-xl" : "text-xl"
         } ${light ? "text-white" : "text-[var(--text)]"}`}
       >
@@ -2105,7 +2105,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           + Sign in / Start earning now stay pinned at the top no
           matter how far the user scrolls down the login page. */}
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-3 min-[400px]:gap-3 min-[400px]:px-4">
+        <div className="mx-auto flex w-full max-w-6xl flex-nowrap items-center justify-between gap-1.5 px-2.5 py-3 min-[400px]:gap-3 min-[400px]:px-4">
           <Wordmark compactOnSmall />
           {memberChrome ? (
             <button
@@ -2116,14 +2116,14 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               {tp(lang, "Open dashboard")}
             </button>
           ) : (
-            <div className="relative flex shrink-0 items-center gap-1.5 min-[400px]:gap-2">
+            <div className="relative ml-auto flex min-w-0 flex-nowrap items-center justify-end gap-1.5 min-[400px]:gap-2">
               <button
                 type="button"
                 aria-label={tp(lang, "Language")}
                 aria-haspopup="menu"
                 aria-expanded={langMenuOpen}
                 onClick={() => setLangMenuOpen((v) => !v)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50 min-[400px]:h-10 min-[400px]:w-10"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
               >
                 {Icons.globe("h-5 w-5")}
               </button>
@@ -2147,13 +2147,13 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               )}
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[400px]:px-4 min-[400px]:text-sm"
+                className="flex h-11 min-w-0 max-w-[96px] items-center justify-center overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 font-display text-[clamp(10px,3vw,14px)] font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[430px]:max-w-none min-[430px]:px-4"
               >
                 {tp(lang, "Sign in")}
               </a>
               <a
                 href="#signup"
-                className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
+                className="flex h-11 min-w-0 max-w-[142px] items-center justify-center overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[var(--brand)] px-2.5 font-display text-[clamp(10px,3vw,14px)] font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[430px]:max-w-none min-[430px]:px-4"
               >
                 {tp(lang, "Start earning")}<span className="hidden min-[340px]:inline">&nbsp;{lang === "en" ? "now" : ""}</span>
               </a>
