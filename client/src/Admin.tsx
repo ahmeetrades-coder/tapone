@@ -1319,7 +1319,7 @@ const HELPER_PERMISSION_OPTIONS: { id: string; label: string }[] = [
   { id: "users_view", label: "Users — view only (email / Offer Token / IP hidden)" },
   { id: "users_manage", label: "Users — block / unblock (no balance change)" },
   { id: "withdrawals_view", label: "Withdrawals — view only" },
-  { id: "withdrawals_approve", label: "Withdrawals — approve / reject (approve up to $10, never own)" },
+  { id: "withdrawals_approve", label: "Withdrawals — approve / reject (up to $10, never own)" },
   { id: "announcements", label: "Announcements" },
   { id: "notifications", label: "Notifications" },
   {
