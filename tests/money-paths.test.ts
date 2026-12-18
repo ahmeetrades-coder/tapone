@@ -130,13 +130,12 @@ describe("all countries language (2026-12-18)", () => {
     expect(languageOptionsForUser("DE", null)[1]?.code).toBe("de");
   });
 });
-describe("orange contrast (#14)", () => {
-  test("brand orange with white text is at least 4.5:1", () => {
+describe("brand colour (owner revert 2026-12-18)", () => {
+  test("old yellow-orange brand colours, darkened #14 values gone", () => {
     const css = readFileSync("client/src/theme.css", "utf8");
-    const hex = css.match(/--brand:\s*(#[0-9a-f]{6})/i)?.[1] ?? "";
-    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-      .map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
-    const lum = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
-    expect(1.05 / (lum + 0.05)).toBeGreaterThanOrEqual(4.5);
+    expect(css).toContain("--brand: #ff8d32;");
+    expect(css).toContain("--brand-deep: #e8761a;");
+    expect(css.toLowerCase()).not.toContain("#c75000");
+    expect(css.toLowerCase()).not.toContain("#a83e00");
   });
 });
