@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 import {
@@ -12,6 +12,7 @@ consumeGoogleRedirectResult,
 getThemeMode,
 isAuthError,
 FlagBadge,
+FlagImg,
 getSessionToken,
 letterAvatarBg,
 loadGoogleIdentity,
@@ -26,7 +27,6 @@ useMenuKeyboard,
   responsiveSrcSet,
 } from "./lib";
 import type { DashboardTab } from "./Dashboard";
-import { ensureClickAdsArmed } from "./clickAds";
 import { PRE_LOGIN_LANG_KEY, PRE_LOGIN_LANG_NAMES, normalizePreLoginLang, setPreLoginFullDict, tp, type PreLoginLang } from "./preLoginI18n";
 // Retest #20: Dashboard (with i18n dictionaries + LiveFeed) loads
 // only after sign-in, so homepage visitors no longer download it.
@@ -115,7 +115,7 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // it has no touch, so nothing paused it.
 function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMoney | null }) {
   // Smooth endless auto-scroll (owner order 2026-12-13): on laptop
-  // all 7 cards fit in one row, so the old step carousel never moved
+  // all 12 cards fit in one row, so the old step carousel never moved
   // and looked static. Now the row glides continuously on every
   // screen — the list is duplicated once and the scroll wraps
   // seamlessly at the halfway point. Hover or touch pauses it;
@@ -270,7 +270,7 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
             aria-hidden={i >= games.length || undefined}
             tabIndex={i >= games.length ? -1 : undefined}
             onClick={goSignup}
-            className="w-[120px] shrink-0 rounded-2xl bg-[var(--surface)] p-2 text-left ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
+            className="w-[120px] shrink-0 rounded-2xl bg-[var(--surface)] p-2 text-start ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
           >
             {g.imageUrl ? (
               <SafeImage
@@ -298,7 +298,7 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
 // Sign-in hero 3-games showcase (owner order 2026-12-13): replaces
 // the hero "Start earning now" button + "Min. withdrawal" pill. The
 // games are the Admin "Top sign-in games (3)" picks, chosen
-// separately from the 7 carousel games (owner order 2026-12-13;
+// separately from the 12 carousel games (owner order 2026-12-13;
 // the server falls back to the first 3 carousel games when no top
 // picks are set). The first chosen game sits in
 // the centre, bigger and
@@ -325,7 +325,7 @@ function HeroGamesShowcase({ games, money }: { games: ManyWaysGame[]; money: Pre
             key={g.key}
             type="button"
             onClick={goSignup}
-            className={`min-w-0 rounded-3xl bg-[var(--surface)] p-2 pb-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:p-2.5 sm:pb-4 ${
+            className={`min-w-0 rounded-3xl bg-[var(--surface)] p-2 pb-3 text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:p-2.5 sm:pb-4 ${
               centre
                 ? "flex-[1.2] shadow-[0_14px_34px_rgba(232,93,4,0.22)]"
                 : "flex-1 shadow-md"
@@ -779,7 +779,7 @@ export function SignInCard({
   // locks from the real login IP, VPN exit included.
   if (blockedMsg === "blocked") {
     return (
-      <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-left dark:border-red-900 dark:bg-red-950/40">
+      <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-start dark:border-red-900 dark:bg-red-950/40">
         <p className="font-display text-base font-semibold text-red-700 dark:text-red-300">
           {tp(lang, "Account blocked")}
         </p>
@@ -794,7 +794,7 @@ export function SignInCard({
     // even here — the server enforces the ban without sending which
     // country it is.
     return (
-      <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-left dark:border-red-900 dark:bg-red-950/40">
+      <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-start dark:border-red-900 dark:bg-red-950/40">
         <div className="flex items-start gap-3">
           <span className="text-red-600 dark:text-red-400">{Icons.ban("h-7 w-7")}</span>
           <div>
@@ -821,7 +821,7 @@ export function SignInCard({
     // Emergency signup switch OFF (owner fix #41): new accounts are
     // paused, existing accounts are not affected at all.
     return (
-      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-left dark:border-amber-900 dark:bg-amber-950/40">
+      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-start dark:border-amber-900 dark:bg-amber-950/40">
         <p className="font-display text-base font-semibold text-amber-800 dark:text-amber-200">
           {tp(lang, "New signups are paused right now")}
         </p>
@@ -850,7 +850,7 @@ export function SignInCard({
       </p>
       {!showEmail ? (
         <div className="mt-5">
-          <label htmlFor="entry-email" className="sr-only">{tp(lang, "Email address")}</label>
+          <label htmlFor="entry-email" className="mb-1 block text-start text-sm font-semibold">{tp(lang, "Email address")}</label>
           <input
             id="entry-email" {...errProps("entry-email")}
             type="email"
@@ -1351,218 +1351,7 @@ export function ContentCard({ item, big }: { item: ContentItem; big?: boolean })
 
 // ------------------------------------------------------------ static text
 
-type StaticPageContent = { title: string; body: string[]; sections?: { heading: string; body: string[] }[]; }; const STATIC_PAGES: Record<StaticPage, StaticPageContent> = {
-  about: {
-    title: "About Us",
-    body: [
-      "TapOne is a rewards website. Members play games, complete offers and answer surveys from our partner networks, and earn real money for every completed task.",
-      "Earnings are shown in your own currency, and you can cash out to the payment methods shown in your account once you reach the minimum withdrawal.",
-      "New offerwalls, surveys and games are added as our partners approve them, so the catalogue keeps growing over time.",
-    ],
-  },
-  privacy: {
-    title: "Privacy Policy",
-    body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. TapOne is available to users worldwide, including users in the European Union and in California, USA. This policy explains what personal data we collect, why we collect it, who we share it with, how long we keep it, and the rights you have over your data under the EU General Data Protection Regulation (GDPR) and the California Consumer Privacy Act (CCPA), as amended by the California Privacy Rights Act (CPRA). If you have any question about this policy, contact us at info@tapone.store or through Help inside your account.",
-    ],
-    sections: [
-      {
-        heading: "1. Who we are",
-        body: [
-          "TapOne is a rewards website. You can contact us about privacy at info@tapone.store or through Help inside your account.",
-          "TapOne is the data controller for the personal data described in this policy. Our partner offerwalls and survey providers are separate controllers for the data they collect on their own pages, and their own privacy policies apply there.",
-        ],
-      },
-      {
-        heading: "2. What we collect",
-        body: [
-          "When you sign in we store your username, email address and profile picture so we can run your account. If you sign up with email and a password, we store a scrambled (hashed) copy of your password — never the password itself. We also give you a unique Offer Token (your TapOne user ID), which is shown in your Profile.",
-          "We record the IP address of your sign-in connection, and the country derived from it. Your country decides which offers, surveys, games and payment methods you see, and it cannot be changed manually.",
-          "We keep a record of your earnings, withdrawals, level and check-in progress, referrals, and the messages you send us through Help, so payments can be reviewed and paid correctly.",
-          "We store only the settings needed to run the site: your dark/light choice and your referral code when you arrive from an invite link.",
-          "We do not collect sensitive personal information such as your precise location, health information, or government ID numbers. We do not knowingly collect personal data from children under 16; if we learn that we have, we will delete it.",
-        ],
-      },
-      {
-        heading: "3. How we use your information",
-        body: [
-          "To run your account, match offers and payment methods to your country, credit your earnings, and review and pay your withdrawals.",
-          "To prevent fraud: VPN and proxy connections are not allowed, and accounts using fake details, emulators or location-spoofing can be blocked.",
-          "To reply to the messages you send us through Help, and to tell the TapOne team when a new user registers.",
-          "To improve TapOne and to meet our payment and record-keeping duties.",
-        ],
-      },
-      {
-        heading: "4. Lawful basis for processing (GDPR)",
-        body: [
-          "Consent: when you create your account you agree to this Privacy Policy and our Terms of Service, and you consent to us processing your data as described here. You can withdraw your consent at any time (see section 11).",
-          "Contract: we process your account, earnings and withdrawal data because it is needed to provide the TapOne service you signed up for.",
-          "Legitimate interests: we process IP address, country and completion records to prevent fraud, to pay the right person, and to keep TapOne secure.",
-          "Legal obligation: we keep withdrawal and payment records for as long as needed for accounting and payment review.",
-        ],
-      },
-      {
-        heading: "5. What we share",
-        body: [
-          "We do not sell your personal information, and we do not share your personal information for cross-context behavioural advertising.",
-          "Partner offerwalls and survey providers receive only your TapOne user ID (your Offer Token) so that a completed offer or survey can be credited to your account. They do not receive your email address, IP address or payment details from us.",
-          "When you open a partner offerwall or survey, that partner may collect data directly from you on its own pages under its own privacy policy. TapOne does not control that collection.",
-          "Your payment details are shared only with the payment method you choose when you request a withdrawal, so that the payment can be sent to you.",
-          "We share data with Google only to sign you in with your Google account. Your password is never shared with anyone — it is stored scrambled on our server. We do not share your data with anyone else except when the law requires it.",
-        ],
-      },
-      {
-        heading: "6. Cookies",
-        body: [
-          "TapOne uses only the cookies and local storage needed to keep you signed in, remember your dark/light choice and keep your referral code when you arrive from an invite link.",
-          "Partner offerwalls may set their own cookies when you open them, so completed offers can be credited to your account through the postback system.",
-          "You can clear cookies in your browser at any time; you will simply need to sign in again.",
-        ],
-      },
-      {
-        heading: "7. Data retention",
-        body: [
-          "We keep your account data for as long as your account is active and you keep using TapOne.",
-          "Earnings and withdrawal records are kept for as long as needed to review and pay withdrawals and to keep payment records, even after an account is closed.",
-          "When you ask us to delete your data, we will delete what we can and tell you about anything we must keep for payment, fraud or legal reasons.",
-        ],
-      },
-      {
-        heading: "8. Data safety",
-        body: [
-          "Your data is stored on TapOne's server and is used only to run the site. Only the TapOne team can see users' full details, including IP address and country, so that payments and fraud can be checked.",
-          "We take reasonable steps to protect your data, but no website can guarantee complete security. If you think your account has been misused, contact us through Help inside your account.",
-        ],
-      },
-      {
-        heading: "9. Your rights under the GDPR (EU users)",
-        body: [
-          "If you are in the European Union or the United Kingdom, you have the right to ask us for a copy of your personal data, to correct data that is wrong, and to ask us to delete your data or to limit how we use it.",
-          "You also have the right to receive your data in a portable form, to object to processing based on legitimate interests, and to withdraw your consent at any time. Withdrawing consent does not make past processing unlawful.",
-          "You have the right to complain to your local data protection authority if you think we have handled your data unfairly.",
-          "To exercise any of these rights, email info@tapone.store or send a message through Help inside your account. We will answer within one month, and we may ask you to confirm your identity from your signed-in account so we do not give your data to someone else.",
-        ],
-      },
-      {
-        heading: "10. Your rights under the CCPA and CPRA (California users)",
-        body: [
-          "If you are a California resident, you have the right to know what personal information we collect about you, the categories and sources of that information, why we collect it, and who we share it with. This policy gives you that information in sections 2, 3 and 5.",
-          "You have the right to ask us to delete your personal information and to correct information that is wrong, subject to the payment and fraud records described in section 7.",
-          "You have the right to opt out of the sale or sharing of your personal information. TapOne does not sell your personal information and does not share it for cross-context behavioural advertising, so there is nothing to opt out of, but you can still send us an opt-out request and we will confirm it.",
-          "We do not collect sensitive personal information, and we do not use or disclose sensitive personal information, so the CCPA right to limit the use of sensitive personal information does not apply.",
-          "We will not discriminate against you for exercising any CCPA right. We will not charge you a different price, give you a different quality of service, or deny you TapOne because you exercised a right.",
-          "To exercise any of these rights, email info@tapone.store or send a message through Help inside your account. We will verify your request from your signed-in account and answer within 45 days, as the CCPA requires. You may also use an authorised agent, who must show written permission from you.",
-        ],
-      },
-      {
-        heading: "11. Your choices and withdrawing consent",
-        body: [
-          "You can change your profile picture from your Profile, and you can change your username up to 3 times in a year. Your country, flag and IP address are detected automatically from your sign-in connection and cannot be changed by you — they are visible only to the TapOne team.",
-          "You can sign out at any time. If you want your account and data reviewed or deleted, contact us through Help inside your account or at info@tapone.store.",
-          "You can withdraw your consent at any time by asking us to close your account. TapOne needs the data in section 2 to run your account, credit earnings and pay withdrawals, so closing your account ends the service.",
-        ],
-      },
-      {
-        heading: "12. Changes to this policy",
-        body: [
-          "We may update this policy when TapOne changes or when privacy law changes. The date at the top of this page shows the latest version.",
-          "If you keep using TapOne after a change, you accept the updated policy. If a change affects your rights, we will point it out on the site.",
-        ],
-      },
-      {
-        heading: "13. Contact",
-        body: [
-          "For any privacy question, or to exercise any right in sections 9, 10 or 11, email info@tapone.store or send a message through Help inside your account.",
-        ],
-      },
-    ],
-  },
-  terms: {
-    title: "Terms of Service",
-    body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in a year. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of their first withdrawal, then 5% of every later withdrawal for life.", ], },
-      { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Airtm, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
-      { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
-       
-    ],
-  },
-  faq: {
-    title: "FAQ",
-    body: [
-      "How do I earn?|Sign in, complete offers, surveys and games from our partners, and your earnings land in your TapOne balance in your own currency.",
-      "How do I withdraw?|Reach the minimum withdrawal and request a payout to one of the payment methods shown in your account. Requests are reviewed and paid manually.",
-      "Why do I see these payment methods?|Offers and payment methods are matched to your account from your sign-in connection, so what you see is picked for you automatically.",
-    ],
-  },
-  cookies: {
-    title: "Cookie Policy",
-    body: [
-      "TapOne uses only the cookies and local storage needed to keep you signed in, remember your dark/light choice and keep your referral code when you arrive from an invite link.",
-      "Partner offerwalls may set their own cookies when you open them, so completed offers can be credited to your account through the postback system.",
-      "We do not sell cookie data. You can clear cookies in your browser at any time; you will simply need to sign in again.",
-    ],
-  },
-  forum: {
-    title: "Forum",
-    body: [
-      "TapOne members help each other every day — which surveys credit fast, which games are worth your time, and how withdrawals work in your country. This page explains where that conversation happens and how to join it.",
-    ],
-    sections: [
-      { heading: "Live Chat — talk with members", body: [
-        "Sign in, open Help, and tap Live Chat at the top. It is a shared room where members ask questions, share tips and celebrate withdrawals together. Be kind, keep it clean, and never share your password, payment details or Offer Token with anyone in chat — the TapOne team will never ask for them there.",
-      ] },
-      { heading: "Help — talk with the TapOne team", body: [
-        "For anything about your own account — a missing credit, a withdrawal question, a blocked offer — use Help inside your account. Send your message with a screenshot and your Offer Token (it is in your Profile), and the team replies to your email.",
-        "No account yet? Use the Support link in the footer of this page — anyone can write to us there, no sign-in needed.",
-      ] },
-      { heading: "Community rules", body: [
-        "One person, one account. No spam, no referral links in chat, no fake screenshots, and no asking other members for money. Members who break these rules can be removed from chat or blocked, so the room stays useful for everyone.",
-      ] },
-    ],
-  },
-  testimonials: {
-    title: "Testimonials",
-    body: [
-      "We do not publish made-up reviews. TapOne launched on 19 November 2026, and real member stories will appear here only when members share them with us and agree to be named. Until then, this page explains how proof works on TapOne — and how you can share yours.",
-    ],
-    sections: [
-      { heading: "Proof Rewards — get rewarded for real proof", body: [
-        "Inside your account, the Redeem Code section has Proof Rewards: follow TapOne on Facebook, or leave an honest review of TapOne on Trustpilot, then send a screenshot as proof. The team checks every screenshot by hand, and approved proof is rewarded straight into your balance.",
-        "Only honest reviews count. Write what your real experience was — good or bad. Fake, copied or paid-for praise is rejected, because trust is worth more than a star rating.",
-      ] },
-      { heading: "How to share your story", body: [
-        "Received your first withdrawal? Send us a message through Help inside your account with a screenshot of the payment and one or two lines about your experience. If we publish it here, we will use only your username and country — never your email or payment details — and only with your permission.",
-      ] },
-      { heading: "Check us yourself", body: [
-        "You do not have to take our word for anything: the Live Cashout section shows recent real withdrawals, the minimum withdrawal is {0}, and every earning lands in your balance where you can see it in History before you ever cash out.",
-      ] },
-    ],
-  },
-  careers: {
-    title: "Careers",
-    body: [
-      "TapOne is a small, founder-run team, and there are no open jobs right now. This page is honest about that — and about the kind of people we will look for when roles open.",
-    ],
-    sections: [
-      { heading: "No open roles today", body: [
-        "We are not hiring at the moment, and we never charge anyone a fee to apply for a job. If someone offers you a TapOne job for money, it is not us — report it through Support.",
-      ] },
-      { heading: "Roles we expect to open first", body: [
-        "As TapOne grows, the first roles will be a logo and brand designer, a video editor for short social videos, and support help for member messages. Good work, honesty with members, and fast replies matter more to us than a long CV.",
-      ] },
-      { heading: "Introduce yourself anyway", body: [
-        "If you design logos or edit videos and want to be considered when a role opens, write to info@tapone.store with two or three samples of your real work. We read every message, and we will reply when there is a real opening that fits.",
-      ] },
-    ],
-  },
-  contact: {
-    title: "Contact Us",
-    body: [
-      "The fastest way to reach us is the Help option inside your account — messages go straight to the TapOne team and your reply will be sent to your email by TapOne.",
-      "Sign in, open Help from the menu, and send your message. We usually reply within a couple of days.",
-    ],
-  },
-};
+type StaticPageContent = { title: string; body: string[]; sections?: { heading: string; body: string[] }[] };
 
 // ------------------------------------------------------------------- app
 
@@ -1633,7 +1422,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                 aria-haspopup="listbox"
                 aria-expanded={countryOpen}
                 onClick={() => setCountryOpen((o) => !o)}
-                className={`${inputCls} flex items-center gap-2.5 text-left`}
+                className={`${inputCls} flex items-center gap-2.5 text-start`}
               >
                 {countryCode ? (
                   <>
@@ -1660,7 +1449,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                         type="button"
                         role="option"
                         aria-selected={countryCode === c.code}
-                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-base hover:bg-[var(--surface-2)]"
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-base hover:bg-[var(--surface-2)]"
                         onClick={() => {
                           setCountryCode(c.code);
                           setCountryOpen(false);
@@ -1721,6 +1510,14 @@ export function App() {
     try { return normalizePreLoginLang(window.localStorage.getItem(PRE_LOGIN_LANG_KEY)); } catch { return "en"; }
   });
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  // RTL languages (ar/fa/he/dv) mirror the pre-login page too;
+  // Roman Urdu (Latin) and every other language stay LTR.
+  const preDir = lang === "ar" || lang === "fa" || lang === "he" || lang === "dv" ? "rtl" : "ltr";
+  useEffect(() => {
+    document.documentElement.dir = preDir;
+    document.documentElement.lang = lang;
+    return () => { document.documentElement.dir = "ltr"; document.documentElement.lang = "en"; };
+  }, [lang, preDir]);
   const visitorLang = useQuery({
     queryKey: ["visitor-language"],
     queryFn: () => api.getVisitorLanguage({}),
@@ -1772,6 +1569,16 @@ export function App() {
   };
 
 const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
+  // #37 static text lazy: footer page khulay ya idle par FAQ ke liye load.
+  const [staticPages, setStaticPages] = useState<Record<StaticPage, StaticPageContent> | null>(null);
+  useEffect(() => {
+    if (staticPages) return;
+    let alive = true;
+    const load = () => { void import("./staticPages").then((m) => { if (alive) setStaticPages(m.STATIC_PAGES); }).catch(() => {}); };
+    if (shownStaticPage) { load(); return () => { alive = false; }; }
+    const timer = setTimeout(load, 1500);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [shownStaticPage, staticPages]);
   const supportOpen = hash === "#/support";
   const footerPageOpen = shownStaticPage !== null || supportOpen;
   // Scroll position of the sign-in page when a footer page was opened,
@@ -1820,7 +1627,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     // Click Ad tap. The guard blocks every event from reaching the
     // script until the Click Ads section registers its allow
     // handler, so nothing can fire it outside that button.
-    ensureClickAdsArmed();
+    void import("./clickAds").then((m) => m.ensureClickAdsArmed()).catch(() => {});
     captureReferralCode();
     // Owner order 2026-12-08: login / refresh always land on the
     // Dashboard at the top. The browser's built-in scroll
@@ -1931,14 +1738,43 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     queryFn: () => api.getPublicHome({}),
   });
 
+  // Admin save turant live (owner order 2026-12-18 #8): poll the
+  // tiny site-version counter every 20s (visible tab only); when an
+  // Admin save bumps it, refetch what visitors see — homepage,
+  // carousel games, announcements, account/settings views — so an
+  // already-open tab updates within seconds, no reload needed.
+  const queryClient = useQueryClient();
+  const siteVersion = useQuery({
+    queryKey: ["site-version"],
+    queryFn: () => api.getSiteVersion({}),
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+  });
+  const seenVersionRef = useRef<number | null>(null);
+  useEffect(() => {
+    const v = siteVersion.data?.version;
+    if (v === undefined) return;
+    if (seenVersionRef.current === null) {
+      seenVersionRef.current = v;
+      return;
+    }
+    if (v !== seenVersionRef.current) {
+      seenVersionRef.current = v;
+      for (const key of ["public-home", "many-ways", "announcements", "me", "dashboard", "withdraw-info", "live-cashout", "top-earners"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }
+  }, [siteVersion.data?.version, queryClient]);
+
   // Sign-in page games carousel (owner order 2026-12-02): the owner's
-  // Admin picks when he has picked 7, else any 7 live Playtime games
+  // Admin picks when he has picked 12, else any 12 live Playtime games
   // for the visitor's own country — the server reads that country
   // from the connection itself (fix #3), the client sends nothing.
   const manyWays = useQuery({
     queryKey: ["many-ways"],
     queryFn: () => api.getManyWaysGames({}),
-    // SPEED (owner order 2026-12-09): the carousel is the same 7 games
+    // SPEED (owner order 2026-12-09): the carousel is the same 12 games
     // for every visitor — it must not refetch on every tab switch,
     // window focus, or blanket invalidation. 10 minutes fresh, then
     // it refetches once.
@@ -2053,7 +1889,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               onClick={() => navigate("")}
               className="mb-6 text-sm font-normal text-[var(--dim)]"
             >
-              ← Back to home
+              <span aria-hidden="true" className="rtl-flip inline-block">←</span> {tp(lang, "Back")}
             </button>
             <SignInCard lang={lang}
               googleClientId={home.data ? home.data.googleClientId : null}
@@ -2125,8 +1961,8 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SkipLink label="Skip to main content" />
+    <div dir={preDir} className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <SkipLink label={tp(lang, "Skip to main content")} />
       {/* Notch scrim matches the sticky header surface (white in
           light, dark surface in dark) — was hardcoded white, a
           bright strip in dark mode (fresh audit #16). */}
@@ -2147,7 +1983,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               {tp(lang, "Open dashboard")}
             </button>
           ) : (
-            <div className="relative ml-auto flex min-w-0 flex-nowrap items-center justify-end gap-1 min-[400px]:gap-2">
+            <div className="relative ms-auto flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 min-[400px]:gap-2">
               <button
                 type="button"
                 aria-label={tp(lang, "Language")}
@@ -2159,7 +1995,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 {Icons.globe("h-5 w-5")}
               </button>
               {langMenuOpen && (
-                <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-48 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
+                <div role="menu" className="absolute end-0 top-full z-50 mt-2 w-48 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
                   {langOptions.map((o) => (
                     <button
                       key={o.code}
@@ -2167,24 +2003,24 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                       role="menuitemradio"
                       aria-checked={lang === o.code}
                       onClick={() => pickLang(o.code)}
-                      className={`flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold ${lang === o.code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
+                      className={`flex w-full items-center gap-2 px-4 py-3 text-start text-sm font-semibold ${lang === o.code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
                     >
-                      <span aria-hidden="true">{o.flag}</span>
+                      <FlagImg flagEmoji={o.flag} />
                       {PRE_LOGIN_LANG_NAMES[o.code]}
-                      {lang === o.code && <span className="ml-auto" aria-hidden="true">✓</span>}
+                      {lang === o.code && <span className="ms-auto" aria-hidden="true">✓</span>}
                     </button>
                   ))}
                 </div>
               )}
               <a
                 href="#signup"
-                className="flex h-11 min-w-0 items-center justify-center overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[var(--surface)] px-1.5 font-display text-[10px] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[430px]:px-4"
+                className="flex min-h-11 min-w-0 flex-1 items-center justify-center whitespace-normal break-words rounded-full bg-[var(--surface)] px-1.5 py-1.5 text-center font-display text-[10px] leading-[1.15] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:flex-none min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[430px]:px-4"
               >
                 {tp(lang, "Sign in")}
               </a>
               <a
                 href="#signup"
-                className="flex h-11 min-w-0 items-center justify-center overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[var(--brand)] px-1.5 font-display text-[10px] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[430px]:px-4"
+                className="flex min-h-11 min-w-0 flex-[1.5] items-center justify-center whitespace-normal break-words rounded-full bg-[var(--brand)] px-1.5 py-1.5 text-center font-display text-[10px] leading-[1.15] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:flex-none min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[430px]:px-4"
               >
                 {tp(lang, "Start earning")}{lang === "en" ? "\u00a0now" : ""}
               </a>
@@ -2197,7 +2033,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           Hidden while a footer page is open: that page stands alone. */}
       {!footerPageOpen && (
       <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-x-14 lg:gap-y-12 lg:pb-16 lg:pt-14" aria-label="Earn Smarter">
-        <div className="text-center lg:text-left">
+        <div className="text-center lg:text-start">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
           <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl lg:text-7xl">
             {tp(lang, "Earn Smarter")}
@@ -2254,13 +2090,13 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             >
               {tp(lang, "← Back")}
             </button>
-            <h1 className="font-display text-3xl font-extrabold">{tp(lang, STATIC_PAGES[shownStaticPage].title)}</h1>
+            <h1 className="font-display text-3xl font-extrabold">{tp(lang, (staticPages?.[shownStaticPage].title ?? ""))}</h1>
             <div className="mt-5 max-w-2xl space-y-4">
-              {STATIC_PAGES[shownStaticPage].body.map((para) => (
+              {(staticPages?.[shownStaticPage].body ?? []).map((para) => (
                 <p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">
                   {tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney))}
                 </p>
-              ))}{STATIC_PAGES[shownStaticPage].sections?.map((section) => (<div key={section.heading} className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney))}</p>))}</div></div>))}
+              ))}{staticPages?.[shownStaticPage].sections?.map((section) => (<div key={section.heading} className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney))}</p>))}</div></div>))}
             </div>
           </section>
         ) : (
@@ -2307,10 +2143,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 {/* One FAQ only (audit fix 2026-12-07, U2): this
                     section renders the SAME questions and answers as
                     the static FAQ page, straight from
-                    STATIC_PAGES.faq, so the two can never drift apart
+                    staticPages.faq, so the two can never drift apart
                     again. Each canonical paragraph is "Question?
                     Answer…" — split at the first "? ". */}
-                {STATIC_PAGES.faq.body.map((para) => {
+                {(staticPages?.faq.body ?? []).map((para) => {
                   const translated = tp(lang, para);
                   const cut = translated.indexOf("|");
                   const q = cut >= 0 ? translated.slice(0, cut) : translated;
@@ -2363,7 +2199,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                         <FlagBadge flagEmoji={p.flagEmoji} size="lg" />
                       </span>
                       <span className="min-w-0 flex-1 truncate text-base font-normal">{p.name}</span>
-                      <span className="min-w-0 shrink truncate border-l border-[var(--border)] pl-4 font-display text-base font-semibold sm:text-lg">
+                      <span className="min-w-0 shrink truncate border-s border-[var(--border)] ps-4 font-display text-base font-semibold sm:text-lg">
                         {fmtPreMoney(p.amountCents, preMoney)}
                       </span>
                     </li>
@@ -2390,19 +2226,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           <nav aria-label={tp(lang, "About")}>
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">{tp(lang, "About")}</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/faq")}>{tp(lang, "FAQ")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("privacy")}>{tp(lang, "Privacy Policy")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/cookies")}>{tp(lang, "Cookie Policy")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openLegal("terms")}>{tp(lang, "Terms of Service")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/faq")}>{tp(lang, "FAQ")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("privacy")}>{tp(lang, "Privacy Policy")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/cookies")}>{tp(lang, "Cookie Policy")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("terms")}>{tp(lang, "Terms of Service")}</button></li>
             </ul>
           </nav>
           <nav aria-label={tp(lang, "Info")}>
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">{tp(lang, "Info")}</p>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/forum")}>{tp(lang, "Forum")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/testimonials")}>{tp(lang, "Testimonials")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/support")}>{tp(lang, "Support")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-left hover:text-white" onClick={() => openFooterPage("#/careers")}>{tp(lang, "Careers")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/forum")}>{tp(lang, "Forum")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/testimonials")}>{tp(lang, "Testimonials")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/support")}>{tp(lang, "Support")}</button></li>
+              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/careers")}>{tp(lang, "Careers")}</button></li>
             </ul>
           </nav>
         </div>

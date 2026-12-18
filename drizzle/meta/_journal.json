@@ -484,6 +484,83 @@
       "when": 1797085264311,
       "tag": "0069_scale_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1797088864311,
+      "tag": "0070_email_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1797092464311,
+      "tag": "0071_proof_challenges",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797096064311,
+      "tag": "0072_level_reward_claims",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797099664311,
+      "tag": "0073_proof_image_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1797103264311,
+      "tag": "0074_account_delete_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1797106864311,
+      "tag": "0075_email_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1797110464311,
+      "tag": "0076_face_hash_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1797114064311,
+      "tag": "0077_partner_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1797117664311,
+      "tag": "0078_partner_link_template",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797121264311,
+      "tag": "0079_partner_secret_rotation",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1797124864311,
+      "tag": "0080_helper_totp",
+      "breakpoints": true
     }
   ]
 }

@@ -288,10 +288,35 @@ const pcCache = new Map<string, { at: number; suspected: boolean }>();
 const PC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const PC_CACHE_MAX = 5000;
 let pcBreakerUntil = 0;
+// #61 quota hisaab: free 100/day (1,000 free key ke saath).
+let pcCallsDay = "";
+let pcCallsToday = 0;
+export function proxycheckQuotaLimit(): number {
+  return process.env.PROXYCHECK_API_KEY?.trim() ? 1000 : 100;
+}
+export function proxycheckUsageToday(): { used: number; limit: number; near: boolean } {
+  const day = new Date().toISOString().slice(0, 10);
+  const used = pcCallsDay === day ? pcCallsToday : 0;
+  const limit = proxycheckQuotaLimit();
+  return { used, limit, near: used >= Math.floor(limit * 0.8) };
+}
+const KNOWN_ISP_WORDS = ["telecom","mobile","broadband","communications","communication","internet service","fiber","fibre","cable","wireless","ptcl","jazz","zong","telenor","ufone","comcast","verizon","at&t","vodafone","airtel","jio","spectrum","charter","cox communications","bt ","orange","o2 ","ee limited","sky broadband","virgin media","rogers","bell canada","telus","etisalat","du ","stc","mobily","zain","ooredoo","mtn","safaricom","telkom","vodacom","claro","movistar","telmex","netflix isp"];
+/** #61: quota sirf shak walay par — known home/mobile ISP keyword-clean
+ * ho to proxycheck nahi jata. Unknown org / hosting-ish / ASN missing
+ * = shak, quota wahan lagta hai. */
+export function vpnProxycheckNeeded(org: string, asn?: number | null): boolean {
+  if (isVpnOrg(org, asn)) return false;
+  const lower = ` ${org.toLowerCase()} `;
+  if (!org.trim() || asn == null) return true;
+  if (KNOWN_ISP_WORDS.some((w) => lower.includes(w))) return false;
+  return true;
+}
 
 export function __resetProxycheckStateForTests(): void {
   pcCache.clear();
   pcBreakerUntil = 0;
+  pcCallsDay = "";
+  pcCallsToday = 0;
 }
 
 export async function checkProxycheckDetailed(
@@ -305,6 +330,11 @@ export async function checkProxycheckDetailed(
     return { suspected: hit.suspected, degraded: false };
   if (Date.now() < pcBreakerUntil)
     return { suspected: false, degraded: true };
+  const usage = proxycheckUsageToday();
+  if (usage.used >= usage.limit)
+    return { suspected: false, degraded: true };
+  pcCallsDay = new Date().toISOString().slice(0, 10);
+  pcCallsToday = usage.used + 1;
   try {
     const key = process.env.PROXYCHECK_API_KEY?.trim();
     const url =

@@ -62,14 +62,35 @@ kuch haath se dobara nahi banana padta.
     ek photo/avatar, withdrawal list. Sab theek ho tab purana
     server band karein.
 
+## Bara backup (512MB se bara) — parts
+
+- Backup 512MB se bara ho to Admin Backup mein parts ki list
+  aati hai (har part ~128MB). Saaray parts download karein,
+  ek bhi reh gaya to restore nahi hoga.
+- Restore mein saaray part files ek saath select karein;
+  order ki fikar nahi, system khud jod leta hai.
+- Transfer se pehle Admin Overview ki checklist parhein aur
+  Maintenance mode ON karein: paisa wala kaam line mein
+  rukega (user ko saaf message), gum nahi hoga. Transfer
+  ke baad Maintenance OFF karna na bhoolein.
+- Encryption key wahi purani wali naye server par lazmi hai;
+  key badli ho to purani key TAPONE_SECRET_ENCRYPTION_KEY_OLD
+  mein rakhein taake purana backup khul jaye.
+
 ## App (Play Store / App Store / Microsoft Store) baad mein
 
 - Website ka backend pehle se app-ready hai: saari actions ek
   hi API (`POST /actions`, action ka naam + args) se chalti
   hain aur login token se hota hai — app wahi API istemal
   karegi, naya backend nahi banana padega.
-- PWA manifest + icons pehle se lage hain (phone par "Install
-  app" / home-screen icon chal sakta hai).
+- PWA manifest complete hai (#74): 192 + 512 + maskable 512
+  icons, id/lang/categories — phone par "Install app" /
+  home-screen icon chal sakta hai.
+- Store tayyari: account delete Profile mein hai (ek mahina
+  wala owner-control flow), privacy policy alag asal page par
+  hai (/privacy), terms/FAQ bhi. Asli app abhi nahi banana —
+  jab banayein to pehle store ki rewards-app policy dobara
+  parhein, kyunke paisa dene wali apps par sakht check hota hai.
 - Store app jab banayenge to yehi website/API wrap hogi;
   data aur users ek hi rahenge, alag copy nahi hogi.
 

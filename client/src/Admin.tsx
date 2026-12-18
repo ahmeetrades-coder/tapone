@@ -9,7 +9,7 @@ COUNTRIES,
 Icons,
 copyTextToClipboard,
 MethodLogo,
-flagEmojiFor,
+FlagImg,
 fmt,
 fmtDate,
 fmtDateTime,
@@ -100,6 +100,19 @@ function AdminPager({
   );
 }
 
+// #36 keyset cursor pager: Next page last row id se shuru, nayi rows
+// aane par bhi row skip/duplicate nahi. Previous stack se wapas.
+function useCursorStack() {
+  const [stack, setStack] = useState<(number | null)[]>([null]);
+  const page = stack.length - 1;
+  const cursor = stack[page] ?? null;
+  const go = (next: number, nextCursor: number | null) => {
+    if (next <= 0) setStack([null]);
+    else if (next > page) { if (nextCursor != null) setStack([...stack, nextCursor]); }
+    else setStack(stack.slice(0, next + 1));
+  };
+  return { page, cursor, go };
+}
 const ADMIN_SEARCH_CLS =
   "w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
 
@@ -146,6 +159,32 @@ function actorCan(actor: AdminActorInfo | null, permission: string): boolean {
   if (permission === "withdrawals_view")
     return actor.permissions.includes("withdrawals_approve");
   return false;
+}
+// #32 money-back reason choices (short, click to pick).
+export const MONEY_BACK_REASON_OPTIONS = [
+  { code: "illegal_activity", label: "Illegal activity" },
+  { code: "multiple_accounts", label: "Multiple accounts" },
+  { code: "partner_refund", label: "Partner refund" },
+  { code: "wrong_credit", label: "Wrong credit" },
+  { code: "duplicate_credit", label: "Duplicate credit" },
+  { code: "fake_activity", label: "Fake activity" },
+  { code: "policy_violation", label: "Policy violation" },
+  { code: "other_reason", label: "Other reason" },
+] as const;
+function MoneyBackReasonChoices({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Reason for taking money back">
+      {MONEY_BACK_REASON_OPTIONS.map((o) => (
+        <button key={o.code} type="button" role="radio" aria-checked={value === o.code}
+          onClick={() => onChange(o.code)}
+          className={value === o.code
+            ? "rounded-full bg-[#b3261e] px-3 py-1.5 text-xs font-bold text-white"
+            : "rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border)]"}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 function tabVisible(actor: AdminActorInfo | null, tab: AdminTab): boolean {
   if (!actor) return false;
@@ -762,7 +801,7 @@ export function Admin() {
           </section>
         ) : null}
         {activeTab === "overview" && <Overview token={token} actor={actor} onAuthFail={signOut} />}
-        {activeTab === "users" && <UsersTab token={token} actor={actor} />}
+        {activeTab === "users" && (<>{actor?.role === "owner" && <DeleteRequestsPanel token={token} />}<UsersTab token={token} actor={actor} /></>)}
         {activeTab === "promoter-panels" && <PromoterPanelsTab token={token} />}
         {activeTab === "click-ads" && <ClickAdsAdminTab token={token} actor={actor} />}
         {activeTab === "withdrawals" && <WithdrawalsTab token={token} actor={actor} onOpenFaceTab={() => setTab("face")} />}
@@ -781,7 +820,7 @@ export function Admin() {
         {activeTab === "sitecontrols" && <SiteControlsTab token={token} />}
         {activeTab === "redeem" && <RedeemCodesTab token={token} />}
         {activeTab === "proof" && <ProofRewardsTab token={token} />}
-        {activeTab === "face" && <FaceVerificationTab token={token} />}
+        {activeTab === "face" && <FaceVerificationTab token={token} actor={actor} />}
         {activeTab === "team" && <TeamTab token={token} />}
         {activeTab === "audit-log" && <AuditLogTab token={token} />}
 
@@ -1012,7 +1051,7 @@ function CsvDownloadButton({
   return (
     <button
       type="button"
-      onClick={download}
+      onClick={() => download()}
       disabled={downloading}
       className="rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
     >
@@ -1026,6 +1065,25 @@ function CsvDownloadButton({
 // Full backup + restore (fix #12): backup ZIP carries the database
 // AND every photo; restore uploads are checked and staged server-side
 // and apply on the next restart, keeping current data as safety copy.
+function EmailProviderSwitch({ token }: { token: string }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const setProvider = useMutation({
+    mutationFn: async (provider: "resend" | "fallback") => api.adminSetEmailProvider({ adminToken: token, provider }),
+    onSuccess: (r) => setMsg(r.provider === "fallback" ? (r.fallbackConfigured ? "Email doosra rasta (fallback) ON hai." : "Fallback chuna hai lekin server par EMAIL_FALLBACK_API_URL/KEY set nahi — pehle wo set karein, tab tak Resend chalega.") : "Email Resend par hai."),
+    onError: (e) => setMsg(e.message),
+  });
+  return (
+    <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+      <h2 className="font-display text-lg font-semibold">Email rasta</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">Ek company band ho to doosra rasta ready hai. Backup har haftay doosri jagah (phone/Drive) bhi download karke rakhein.</p>
+      <div className="mt-3 flex gap-2">
+        <button type="button" onClick={() => setProvider.mutate("resend")} className="rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold">Resend</button>
+        <button type="button" onClick={() => setProvider.mutate("fallback")} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">Doosra rasta (fallback)</button>
+      </div>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
+    </section>
+  );
+}
 function BackupSection({ token }: { token: string }) {
   // Retest #68: daily scheduled encrypted backup status.
   const [scheduled, setScheduled] = useState<{
@@ -1038,6 +1096,8 @@ function BackupSection({ token }: { token: string }) {
     storage?: "configured-folder" | "same-server";
     stale?: boolean;
     nextExpectedAt?: string | null;
+    usage?: { dbBytes: number; blobsBytes: number; backupBytes: number; diskFreeBytes: number | null; warning: "ok" | "near" | "critical"; message: string };
+    backupParts?: { totalBytes: number; parts: { index: number; total: number; bytes: number }[] } | null;
   } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -1053,19 +1113,19 @@ function BackupSection({ token }: { token: string }) {
       alive = false;
     };
   }, [token]);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]); const file = files[0] ?? null;
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   // Audit fix #11: download with the token in the Authorization
   // header, never in the URL (history/logs/referrer would keep it,
   // and this file is the whole database).
-  const download = async () => {
+  const download = async (part = 0) => {
     if (downloading) return;
     setDownloading(true);
     setMessage(null);
     try {
-      const res = await fetch("/admin-backup", {
+      const res = await fetch(part > 0 ? `/admin-backup?part=${part}` : "/admin-backup", {
         headers: { authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -1101,14 +1161,38 @@ function BackupSection({ token }: { token: string }) {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/admin-restore", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}` },
-        body: file,
-      });
-      const data = (await res.json().catch(() => null)) as
+      let res: Response | null = null;
+      for (const f of files) {
+        res = await fetch("/admin-restore", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body: f,
+        });
+        if (!res.ok) break;
+      }
+      if (!res) return;
+      let data = (await res.json().catch(() => null)) as
         | { message?: string; error?: { message?: string } }
         | null;
+      // #28 old-backup double-pay warning: owner confirms once more.
+      if (!res.ok && data?.error?.message?.startsWith("OLD_BACKUP_WARNING:")) {
+        const warning = data.error.message.replace("OLD_BACKUP_WARNING: ", "");
+        if (!window.confirm(`Warning — old backup:\n\n${warning}\n\nRestore this old backup anyway?`)) {
+          setMessage("Restore cancelled. Nothing was changed.");
+          return;
+        }
+        for (const f of files) {
+          res = await fetch("/admin-restore", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "x-tapone-confirm-old-restore": "1" },
+            body: f,
+          });
+          if (!res.ok) break;
+        }
+        data = (await res.json().catch(() => null)) as
+          | { message?: string; error?: { message?: string } }
+          | null;
+      }
       setMessage(
         res.ok
           ? (data?.message ?? "Backup ready. Restart/redeploy once to apply it.")
@@ -1133,11 +1217,30 @@ function BackupSection({ token }: { token: string }) {
       <button
         type="button"
         disabled={downloading}
-        onClick={download}
+        onClick={() => download(0)}
         className="mt-4 inline-block rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
       >
         {downloading ? "Preparing…" : "Download backup"}
       </button>
+      {scheduled?.backupParts && scheduled.backupParts.parts.length > 1 ? (
+        <div className="mt-3 max-w-2xl rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+          <p className="font-semibold">Backup bara hai — {scheduled.backupParts.parts.length} parts mein download karein (saaray parts ek saath rakhein, restore ke liye sab chahiye):</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {scheduled.backupParts.parts.map((part) => (
+              <button key={part.index} type="button" disabled={downloading} onClick={() => download(part.index)}
+                className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">
+                Part {part.index}/{part.total} ({Math.max(1, Math.round(part.bytes / 1048576))} MB)
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {scheduled?.usage ? (
+        <div className={`mt-3 max-w-2xl rounded-xl px-4 py-3 text-sm ${scheduled.usage.warning === "ok" ? "bg-[var(--surface-2)] text-[var(--dim)]" : "bg-amber-500/10 font-medium text-amber-800 dark:text-amber-300"}`} role={scheduled.usage.warning === "ok" ? undefined : "alert"}>
+          <p>Server usage — Database {Math.max(1, Math.round(scheduled.usage.dbBytes / 1048576))} MB · Photos {Math.round(scheduled.usage.blobsBytes / 1048576)} MB · Backups {Math.round(scheduled.usage.backupBytes / 1048576)} MB{scheduled.usage.diskFreeBytes != null ? ` · Disk free ${Math.round(scheduled.usage.diskFreeBytes / 1048576)} MB` : ""}</p>
+          <p className="mt-1">{scheduled.usage.message}</p>
+        </div>
+      ) : null}
       {scheduled ? (
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
           Automatic backup: every {scheduled.intervalHours} hours, newest{" "}
@@ -1178,15 +1281,16 @@ function BackupSection({ token }: { token: string }) {
       </div>
       <div className="mt-5 border-t border-[var(--border)] pt-4">
         <p className="text-sm leading-relaxed text-[var(--dim)]">
-          Restore a backup file (.zip.enc, or an older .zip): it is checked first, then applies after one
+          Restore an encrypted backup file (.zip.enc only — old unlocked backups are refused): it is checked first, then applies after one
           restart/redeploy within 24 hours. The current data is kept as a
           safety copy.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <input
             type="file"
-            accept=".enc,.zip,application/octet-stream,application/zip"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            multiple
+            accept=".enc,application/octet-stream"
+            onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             className="max-w-full text-sm"
           />
           <button
@@ -1210,23 +1314,23 @@ function BackupSection({ token }: { token: string }) {
 // only. Everything is managed from Admin; the server enforces the
 // ticks on every request, this screen only sets them.
 const HELPER_PERMISSION_OPTIONS: { id: string; label: string }[] = [
-  { id: "inbox", label: "Inbox (read + reply)" },
+  { id: "inbox", label: "Inbox (read + reply in existing thread only)" },
   { id: "live_chat", label: "Live Chat (read, reply, moderate)" },
-  { id: "users_view", label: "Users — view only" },
+  { id: "users_view", label: "Users — view only (email / Offer Token / IP hidden)" },
   { id: "users_manage", label: "Users — block / unblock (no balance change)" },
   { id: "withdrawals_view", label: "Withdrawals — view only" },
-  { id: "withdrawals_approve", label: "Withdrawals — approve / reject" },
+  { id: "withdrawals_approve", label: "Withdrawals — approve / reject (approve up to $10, never own)" },
   { id: "announcements", label: "Announcements" },
   { id: "notifications", label: "Notifications" },
   {
     id: "catalogue",
     label: "Offerwalls / Surveys / Games catalogue (no secrets)",
   },
-  { id: "overview", label: "Overview (view only)" },
+  { id: "overview", label: "Overview (view only, security info hidden)" },
   { id: "contests", label: "Contests (view only)" },
   { id: "postbacks", label: "Postbacks (view only)" },
   { id: "click_ads", label: "Click Ads (view only)" },
-  { id: "face_verify", label: "Face verification (photos + approve / reject)" },
+  { id: "face_verify", label: "Face verification (photos + approve / reject, no delete)" },
 ];
 
 function PermissionTicks({
@@ -1257,7 +1361,7 @@ function PermissionTicks({
                   : value.filter((v) => v !== opt.id),
               )
             }
-            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+            className="mt-0.5 h-6 w-6 shrink-0 accent-[var(--brand)]"
           />
           <span>{opt.label}</span>
         </label>
@@ -1347,6 +1451,11 @@ function TeamTab({ token }: { token: string }) {
       setResetPasswords((prev) => ({ ...prev, [helperId]: "" }));
       done("Helper password changed — his old sign-ins are signed out.");
     },
+    onError: fail,
+  });
+  const setTotp = useMutation({
+    mutationFn: (input: { helperId: number; enabled: boolean }) => api.adminSetHelperTotp({ adminToken: token, ...input }),
+    onSuccess: (r) => done(r.secret ? `Authenticator ON. Ye secret helper ko dein, authenticator app mein daale (ek hi dafa dikh raha hai): ${r.secret}` : "Helper authenticator OFF ho gaya."),
     onError: fail,
   });
   const remove = useMutation({
@@ -1507,7 +1616,7 @@ function TeamTab({ token }: { token: string }) {
                             [h.id]: { ...draft, active: e.target.checked },
                           }))
                         }
-                        className="h-4 w-4 accent-[var(--brand)]"
+                        className="h-6 w-6 accent-[var(--brand)]"
                       />
                       Helper ON
                     </label>
@@ -1524,6 +1633,9 @@ function TeamTab({ token }: { token: string }) {
                       className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
                     >
                       Save ticks
+                    </button>
+                    <button type="button" disabled={setTotp.isPending} onClick={() => setTotp.mutate({ helperId: h.id, enabled: !h.totpEnabled })} className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">
+                      Authenticator {h.totpEnabled ? "ON — off karein" : "OFF — on karein"}
                     </button>
                     <button
                       type="button"
@@ -1585,7 +1697,7 @@ function TeamTab({ token }: { token: string }) {
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">Helper activity</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Latest helper sign-ins and changes, newest first. The full record
+          Helper ne kya dekha aur kya kiya — dono record hote hain. Latest helper views/changes, newest first. The full record
           is in Audit Log.
         </p>
         {activity.length === 0 ? (
@@ -1778,6 +1890,34 @@ function Overview({
   return (
     <div>
       <h1 className="font-display text-2xl font-bold">Overview</h1>
+      {overview.data?.settings && (
+        <p className={`mt-2 text-sm ${overview.data.settings.fxRatesStale ? "font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--dim)]"}`} role={overview.data.settings.fxRatesStale ? "alert" : undefined}>
+          Currency rate date: {overview.data.settings.fxRatesFetchedAt ? fmtDateTime(overview.data.settings.fxRatesFetchedAt) : "purana fallback rate chal raha hai"}
+          {overview.data.settings.fxRatesStale ? " — rate purana hai, warning: screen par dikhne wala rate aur katoti dono ek hi rate se hote hain (paisa USD cents mein kat-ta hai)." : " — screen aur katoti ek hi rate se."}
+        </p>
+      )}
+      {overview.data?.settings && (
+        <p className={`mt-1 text-sm ${overview.data.settings.keepAliveStale ? "font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--dim)]"}`} role={overview.data.settings.keepAliveStale ? "alert" : undefined}>
+          Keep-alive last visit: {overview.data.settings.lastHealthVisitAt ? fmtDateTime(overview.data.settings.lastHealthVisitAt) : "abhi koi visit record nahi"}
+          {overview.data.settings.keepAliveStale ? " — warning: 15 minute se purana hai, keep-alive check karein, website so sakti hai." : " — theek chal raha hai."}
+        </p>
+      )}
+      {isOwner && overview.data?.settings && (
+        <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+          <p className="font-bold">Bara server transfer checklist</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--dim)]">
+            <li>Maintenance mode ON karein — paisa wala kaam line mein rukega, gum nahi hoga.</li>
+            <li>Backup download karein (bara ho to saaray parts) aur phone/Drive par rakhein.</li>
+            <li>Naye server par wahi encryption key lagayein, phir backup restore karein (parts ek ek karke).</li>
+            <li>Domain naye server par point karein, health link check karein.</li>
+            <li>Apna login, Admin + authenticator, ek user balance/history, ek photo check karein.</li>
+            <li>Sab theek ho to Maintenance mode OFF karein, tab purana server band karein.</li>
+          </ol>
+          <button type="button" className="mt-3 rounded-xl bg-[var(--brand)] px-4 py-2 font-bold text-white" onClick={async () => { await api.adminSetMaintenance({ adminToken: token, enabled: !overview.data!.settings.maintenanceMode }); await overview.refetch(); }}>
+            Maintenance mode: {overview.data.settings.maintenanceMode ? "ON hai — OFF karein" : "OFF hai — ON karein"}
+          </button>
+        </div>
+      )}
       {canOverview && overview.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : (
@@ -1794,6 +1934,7 @@ function Overview({
           )}
 
           {isOwner && <BackupSection token={token} />}
+          {isOwner && <EmailProviderSwitch token={token} />}
 
           {canContests && <DailyContestOverview token={token} />}
 
@@ -2057,13 +2198,54 @@ const MESSAGE_TEMPLATES = [
   { key: "checkin", label: "Daily check-in", text: "📅 Don't forget your daily check-in — earn your reward every day! ✅" },
 ] as const;
 
+
+// #44 delete requests owner panel (Users tab ke upar, owner-only).
+function DeleteRequestsPanel({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const list = useQuery({
+    queryKey: ["admin-delete-requests", token],
+    queryFn: () => api.adminListDeleteRequests({ adminToken: token }),
+  });
+  const decide = useMutation({
+    mutationFn: async (input: { requestId: number; decision: "suspend" | "delete" | "cancel" }) =>
+      api.adminDecideDeleteRequest({ adminToken: token, ...input }),
+    onSuccess: () => { setError(null); void queryClient.invalidateQueries({ queryKey: ["admin-delete-requests", token] }); void queryClient.invalidateQueries({ queryKey: ["admin-users", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Failed."),
+  });
+  const pending = (list.data?.requests ?? []).filter((r) => r.status === "pending" || r.status === "suspended");
+  if (!list.data || pending.length === 0) return null;
+  return (
+    <section className="mb-4 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-red-200">
+      <h2 className="font-display text-lg font-bold">Account delete requests ({pending.length})</h2>
+      <p className="text-sm text-[var(--dim)]">Ek mahina pura honay ke baad hi suspend/delete hoga. Cancel/unsuspend kabhi bhi. Balance/history hisaab safe rehta hai.</p>
+      {error && <p role="alert" className="mt-2 text-sm font-semibold text-red-600">{error}</p>}
+      <ul className="mt-3 flex flex-col gap-3">
+        {pending.map((r) => (
+          <li key={r.id} className="rounded-2xl bg-[var(--surface-2)] p-3">
+            <p className="text-sm font-bold">{r.userName} · {r.userCode} · {r.userEmail} · balance {fmt(r.balanceCents)} · {r.status}</p>
+            <p className="mt-1 text-sm">Wajah: {r.reason}</p>
+            <p className="text-xs text-[var(--dim)]">Request: {new Date(r.requestedAt).toLocaleString()} · Mahina pura: {new Date(r.deleteAfter).toLocaleString()} {r.ready ? "(ready)" : "(abhi nahi)"}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" disabled={!r.ready || decide.isPending} onClick={() => decide.mutate({ requestId: r.id, decision: "suspend" })} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">Suspend</button>
+              <button type="button" disabled={!r.ready || decide.isPending} onClick={() => decide.mutate({ requestId: r.id, decision: "delete" })} className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Delete permanently</button>
+              <button type="button" disabled={decide.isPending} onClick={() => decide.mutate({ requestId: r.id, decision: "cancel" })} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">Cancel / Unsuspend</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
+  const pager = useCursorStack(); const page = pager.page;
   const [adjustFor, setAdjustFor] = useState<number | null>(null);
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustNote, setAdjustNote] = useState("");
+  const [adjustReasonCode, setAdjustReasonCode] = useState<string>("wrong_credit");
   const [manualFor, setManualFor] = useState<number | null>(null);
   const [adjustCountsIn, setAdjustCountsIn] = useState<
     "none" | "checkin" | "daily" | "affiliate"
@@ -2095,12 +2277,13 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
   const [rowOk, setRowOk] = useState<string | null>(null);
 
   const users = useQuery({
-    queryKey: ["admin-users", token, page, search],
+    queryKey: ["admin-users", token, page, pager.cursor, search],
     queryFn: () =>
       api.adminListUsers({
         adminToken: token,
         limit: ADMIN_PAGE_SIZE,
-        offset: page * ADMIN_PAGE_SIZE,
+        offset: 0,
+        cursor: pager.cursor,
         search,
       }),
   });
@@ -2152,6 +2335,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
         userId: input.userId,
         amountCents,
         note: adjustNote.trim() || "Admin adjustment",
+        reasonCode: amountCents < 0 ? (adjustReasonCode as never) : undefined,
         countsIn,
       });
     },
@@ -2315,12 +2499,12 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
   // Helper roles (#24): buttons follow the ticks; server enforces.
   const isOwner = actor?.role === "owner";
   const canManage = actorCan(actor, "users_manage");
-  const canInbox = actorCan(actor, "inbox");
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Users</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN pehle (free), quota sirf shak walay IP par. Pending users aglay din khud check ho jate hain. Free PROXYCHECK_API_KEY lagane se limit 100 se 1,000/day ho jati hai — paid key ki zaroorat nahi.</p>
         <div className="flex flex-wrap items-center gap-2">
           {isOwner && (
 <button
@@ -2331,6 +2515,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
               backfillVpn.mutate();
             }}
             disabled={backfillVpn.isPending}
+            id="users-vpn-recheck"
             className="rounded-full bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
           >
             {backfillVpn.isPending ? "Checking…" : "Recheck VPN flags"}
@@ -2349,7 +2534,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
-              setPage(0);
+              pager.go(0, null);
             }}
             placeholder="Search username, email or ID…"
             className={ADMIN_SEARCH_CLS}
@@ -2415,11 +2600,11 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                 </div>
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
-                {[
+                {([
                   ["User ID", u.userCode],
                   ["Offer Token", u.offerToken],
                   ["Level", `Level ${u.level}`],
-                  ["Country", `${u.flagEmoji ?? "🌍"} ${u.countryName ?? "—"}`],
+                  ["Country", <span className="inline-flex items-center gap-1.5"><FlagImg flagEmoji={u.flagEmoji} countryCode={u.countryCode} />{u.countryName ?? "—"}</span>],
                   ["IP address", u.ip ?? "—"],
                   ["ISP", u.isp ?? "—"],
                   ["Login method", u.loginMethod === "email" ? "Email" : u.loginMethod === "google" ? "Google" : u.loginMethod],
@@ -2427,7 +2612,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   ["Invited by", u.referredByCode ?? "—"],
                   ["Joined", fmtDate(u.createdAt)],
                   ["Last seen", fmtDateTime(u.lastSeenAt)],
-                ].map(([k, v]) => (
+                ] as [string, ReactNode][]).map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
                     <dd className="mt-0.5 break-words font-normal">{v}</dd>
@@ -2481,7 +2666,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.globe("h-4 w-4")} Fix country
                 </button>
 )}
-                {canInbox && (
+                {isOwner && (
 <button
                   type="button"
                   onClick={() => {
@@ -2545,7 +2730,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                       <option value="">Pick the correct country…</option>
                       {COUNTRIES.map((c) => (
                         <option key={c.code} value={c.code}>
-                          {flagEmojiFor(c.code)} {c.name} ({c.code})
+                          {c.name} ({c.code})
                         </option>
                       ))}
                     </select>
@@ -2578,6 +2763,10 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                       placeholder="Note (for your admin record)"
                       className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
                     />
+                  </div>
+                  <p className="text-xs font-semibold text-[var(--dim)]">Reduce / zero wajah (History mein dikhegi):</p>
+                  <MoneyBackReasonChoices value={adjustReasonCode} onChange={setAdjustReasonCode} />
+                  <div>
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -2891,7 +3080,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
           page={page}
           total={users.data?.total ?? 0}
           shown={filtered.length}
-          onPage={setPage}
+          onPage={(n) => pager.go(n, users.data?.nextCursor ?? null)}
         />
         </>
       )}
@@ -3419,20 +3608,25 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<"pending" | "approved" | "rejected" | "awaiting_verification" | "all">("pending");
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
+  const pager = useCursorStack(); const page = pager.page;
   const [notes, setNotes] = useState<Record<number, string>>({});
   // Missing D / #46: external payment reference per withdrawal.
   const [references, setReferences] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Record<number, boolean>>({});
+  const [bulkTick, setBulkTick] = useState(false);
+  const [bulkPrefix, setBulkPrefix] = useState("");
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
 
   const list = useQuery({
-    queryKey: ["admin-withdrawals", token, status, page, search],
+    queryKey: ["admin-withdrawals", token, status, page, pager.cursor, search],
     queryFn: () =>
       api.adminListWithdrawals({
         adminToken: token,
         status,
         limit: ADMIN_PAGE_SIZE,
-        offset: page * ADMIN_PAGE_SIZE,
+        offset: 0,
+        cursor: pager.cursor,
         search,
       }),
   });
@@ -3440,6 +3634,14 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
   const heldCount = useQuery({
     queryKey: ["admin-withdrawals-held-count", token],
     queryFn: () => api.adminListWithdrawals({ adminToken: token, status: "awaiting_verification", limit: 1, offset: 0, search: "" }),
+  });
+  const bulkApprove = useMutation({
+    mutationFn: async () => {
+      const items = (list.data?.withdrawals ?? []).filter((w) => selected[w.id]).map((w) => ({ withdrawalId: w.id, paymentReference: `${bulkPrefix.trim()}-${w.id}` }));
+      return api.adminBulkApproveWithdrawals({ adminToken: token, ownerTick: true, items });
+    },
+    onSuccess: (d) => { setBulkMsg(`Bulk approve: ${d.approved} approved${d.skipped.length ? `, ${d.skipped.length} skipped (${d.skipped.map((s) => `#${s.withdrawalId} ${s.reason}`).join("; ")})` : ""}.`); setSelected({}); void queryClient.invalidateQueries({ queryKey: ["admin-withdrawals", token] }); },
+    onError: (e) => setError(e.message),
   });
   const decide = useMutation({
     mutationFn: async (input: { id: number; decision: "approved" | "rejected" }) =>
@@ -3481,7 +3683,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
             aria-selected={status === s}
             onClick={() => {
               setStatus(s);
-              setPage(0);
+              pager.go(0, null);
             }}
             className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 transition ${
               status === s ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface)] ring-[var(--border)]"
@@ -3495,7 +3697,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
-            setPage(0);
+            pager.go(0, null);
           }}
           placeholder="Search name, email, ID or method…"
           className={ADMIN_SEARCH_CLS}
@@ -3513,6 +3715,22 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
+      {actor?.role === "owner" && status === "pending" && (
+        <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+          <p className="text-sm font-semibold">Bulk approve (verified + $10 tak) — paisa pehle khud bhejein, auto-pay nahi. Queue purana pehle hai.</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <input aria-label="Bulk payment reference prefix" value={bulkPrefix} onChange={(e) => setBulkPrefix(e.target.value)} placeholder="Payment reference prefix (har row: prefix-id)" className="min-w-56 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm" />
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bulkTick} onChange={(e) => setBulkTick(e.target.checked)} /> Maine paisa bhej diya hai</label>
+            <button type="button" disabled={!bulkTick || !bulkPrefix.trim() || bulkApprove.isPending || !Object.values(selected).some(Boolean)} onClick={() => { setError(null); bulkApprove.mutate(); }} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">Bulk approve selected</button>
+            <button type="button" onClick={() => {
+              const rows = (list.data?.withdrawals ?? []).filter((w) => selected[w.id]);
+              const csv = ["id,user,email,amount_usd,method,details", ...rows.map((w) => [w.id, w.userName, w.userEmail, (w.amountCents/100).toFixed(2), w.methodLabel, Object.entries(w.details).map(([k,v]) => `${k}: ${v}`).join(" | ")].map((v) => `"${String(v).replaceAll('"','""')}"`).join(","))].join("\n");
+              const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "tapone-payouts.csv"; a.click(); URL.revokeObjectURL(a.href);
+            }} className="rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold">Download payout CSV</button>
+          </div>
+          {bulkMsg && <p className="mt-2 text-sm">{bulkMsg}</p>}
+        </div>
+      )}
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && (list.data.withdrawals.length > 0 || list.data.total > 0) ? (
@@ -3522,6 +3740,9 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
             <li key={w.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
+                  {actor?.role === "owner" && w.status === "pending" && w.amountCents <= 1000 && (
+                    <label className="mb-1 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={!!selected[w.id]} onChange={(e) => setSelected((s) => ({ ...s, [w.id]: e.target.checked }))} /> Bulk select</label>
+                  )}
                   <p className="font-display text-xl font-extrabold">{fmt(w.amountCents)}</p>
                   <p className="mt-0.5 text-sm font-normal">
                     {w.userName} <span className="font-normal text-[var(--dim)]">({w.userCode} · {w.userEmail})</span>
@@ -3551,6 +3772,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                   </div>
                 ))}
               </dl>
+              <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${w.userName} (${w.userCode}) ${fmt(w.amountCents)} via ${w.methodLabel} — ${Object.entries(w.details).map(([k,v]) => `${k}: ${v}`).join(" · ")}`); }} className="mt-2 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold">Copy payout details</button>
               {w.status === "awaiting_verification" ? (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {actorCan(actor, "face_verify") && (
@@ -3635,7 +3857,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
           page={page}
           total={list.data.total}
           shown={list.data.withdrawals.length}
-          onPage={setPage}
+          onPage={(n) => pager.go(n, list.data.nextCursor)}
         />
         </>
       ) : (
@@ -3946,7 +4168,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                     e.target.checked ? COUNTRIES.map((c) => c.code) : [],
                   )
                 }
-                className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                className="h-6 w-6 shrink-0 accent-[var(--brand)]"
               />
               Select all countries
             </label>
@@ -3976,10 +4198,10 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                             : prev.filter((code) => code !== c.code),
                         )
                       }
-                      className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                      className="h-6 w-6 shrink-0 accent-[var(--brand)]"
                     />
-                    <span>
-                      {flagEmojiFor(c.code)} {c.name}{" "}
+                    <span className="inline-flex items-center gap-1.5">
+                      <FlagImg countryCode={c.code} /> {c.name}{" "}
                       <span className="text-[var(--dim)]">({c.code})</span>
                     </span>
                   </label>
@@ -4090,8 +4312,8 @@ function WithdrawMethodsTab({ token }: { token: string }) {
             return (
               <div key={g.countryCode} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-display text-base font-bold">
-                    {g.countryCode === "DEFAULT" ? "🌍" : flagEmojiFor(g.countryCode)} {g.countryName}{" "}
+                  <p className="flex items-center gap-2 font-display text-base font-bold">
+                    {g.countryCode === "DEFAULT" ? <span aria-hidden="true">🌍</span> : <FlagImg countryCode={g.countryCode} />} {g.countryName}{" "}
                     <span className="text-sm font-semibold text-[var(--dim)]">({g.countryCode})</span>
                   </p>
                   {g.overridden && (
@@ -4118,7 +4340,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
                                   : (prev[g.countryCode] ?? serverIds).filter((id) => id !== m.id),
                               }))
                             }
-                            className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                            className="h-6 w-6 shrink-0 accent-[var(--brand)]"
                           />
                           <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={m.label} />
                           <span className="min-w-0 flex-1">
@@ -4186,8 +4408,8 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         <div className="mt-3 space-y-3">
           {[...groups.entries()].map(([code, methods]) => (
             <div key={code} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-              <p className="font-display text-base font-bold">
-                {flagEmojiFor(code)} {methods[0]?.countryName || code}{" "}
+              <p className="flex items-center gap-2 font-display text-base font-bold">
+                <FlagImg countryCode={code} /> {methods[0]?.countryName || code}{" "}
                 <span className="text-sm font-semibold text-[var(--dim)]">({code})</span>
               </p>
               <ul className="mt-2 divide-y divide-[var(--border)]">
@@ -4746,11 +4968,11 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
             </div>
             <div className="flex flex-wrap items-end gap-5 pb-1">
               <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
-                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
+                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
                 Active (visible to users)
               </label>
               <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
-                <input type="checkbox" checked={form.featured} onChange={(e) => setForm({ ...form, featured: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
+                <input type="checkbox" checked={form.featured} onChange={(e) => setForm({ ...form, featured: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
                 Featured (games: home page)
               </label>
             </div>
@@ -4805,7 +5027,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
               <button type="button" onClick={() => setForm(editForm(item))} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">
                 {Icons.edit("h-4 w-4")} Edit
               </button>
-              {confirmDelete === item.id ? (
+              {actor?.role === "owner" && (confirmDelete === item.id ? (
                 <span className="flex gap-2">
                   <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(item.id)} className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                     Confirm delete
@@ -4818,7 +5040,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
                 <button type="button" onClick={() => setConfirmDelete(item.id)} className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-600 dark:text-red-400">
                   {Icons.trash("h-4 w-4")} Remove
                 </button>
-              )}
+              ))}
             </li>
           ))}
         </ul>
@@ -4842,6 +5064,72 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
 }
 
 // ------------------------------------------------------------------ inbox
+
+// Email delivery status (owner order 2026-12-18 #13): failed
+// emails saaf dikhein "Email nahi gayi" + Resend button.
+function EmailDeliveriesSection({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const deliveries = useQuery({
+    queryKey: ["admin-email-deliveries", token],
+    queryFn: () => api.adminEmailDeliveries({ adminToken: token }),
+    refetchInterval: 30_000,
+  });
+  const resend = useMutation({
+    mutationFn: async (deliveryId: number) => api.adminResendEmail({ adminToken: token, deliveryId }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["admin-email-deliveries", token] }),
+  });
+  const rows = deliveries.data?.deliveries ?? [];
+  const failed = rows.filter((r) => r.status === "failed");
+  return (
+    <section id="inbox-email-deliveries" className="mt-6" aria-label="Email delivery status">
+      <h2 className="font-display text-lg font-bold">
+        Email delivery{" "}
+        {failed.length > 0 && (
+          <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white">
+            {failed.length} email nahi gayi
+          </span>
+        )}
+      </h2>
+      {deliveries.data?.quota && (
+        <p className={`mt-2 max-w-2xl rounded-xl px-4 py-3 text-sm ${deliveries.data.quota.warning === "ok" ? "bg-[var(--surface-2)] text-[var(--dim)]" : "bg-amber-500/10 font-medium text-amber-800 dark:text-amber-300"}`} role={deliveries.data.quota.warning === "ok" ? undefined : "alert"}>
+          Email quota aaj: {deliveries.data.quota.sentToday}/{deliveries.data.quota.limit} gayi · queue mein {deliveries.data.quota.queued}
+          {deliveries.data.quota.warning !== "ok" ? " — quota qareeb/full hai. Code/withdrawal emails pehle jayengi, baaki queue mein ruk kar quota khulnay par jayengi." : ""}
+        </p>
+      )}
+      {deliveries.isPending ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">No important emails sent yet. Help replies, withdrawal, face and code emails will show here with sent / failed status.</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rows.slice(0, 30).map((r) => (
+            <li key={r.id} className="rounded-2xl bg-[var(--surface)] px-4 py-3 ring-1 ring-[var(--border)]">
+              <div className="flex flex-wrap items-center gap-2">
+                {r.status === "sent" ? (
+                  <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-bold">✓ Email gayi</span>
+                ) : r.status === "queued" ? (
+                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white">Queue mein hai</span>
+                ) : (
+                  <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">✗ Email nahi gayi</span>
+                )}
+                <span className="text-sm font-semibold">{r.subject}</span>
+                <span className="text-xs text-[var(--dim)]">{r.kind} · {r.toEmail} · {fmtDateTime(r.updatedAt)} · tries {r.attempts}</span>
+                {r.canResend && (
+                  <button type="button" disabled={resend.isPending} onClick={() => resend.mutate(r.id)} className="ms-auto rounded-full bg-[var(--brand)] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-60">
+                    {resend.isPending ? "Bhej raha hai…" : "Dobara bhejo (Resend)"}
+                  </button>
+                )}
+              </div>
+              {r.status === "failed" && r.error && <p className="mt-1 text-xs text-red-600">{r.error}</p>}
+              {r.status === "failed" && !r.canResend && <p className="mt-1 text-xs text-[var(--dim)]">Code email hai — Admin se dobara nahi jayegi, user naya code mangwaye.</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {resend.isError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{resend.error.message}</p>}
+    </section>
+  );
+}
 
 function InboxTab({ token }: { token: string }) {
   const queryClient = useQueryClient();
@@ -5018,6 +5306,7 @@ function InboxTab({ token }: { token: string }) {
   return (
     <div>
       <h1 className="font-display text-2xl font-bold">Inbox</h1>
+      <EmailDeliveriesSection token={token} />
       <p className="mt-1 text-sm text-[var(--dim)]">Help messages from users. Open one to reply — replies are emailed to the user from info@tapone.store.</p>
       {/* Public Support (owner order 2026-12-13): footer form messages
           from anyone, no account needed. */}
@@ -5592,7 +5881,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
       </p>
       {actor?.role === "owner" && (
       <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-        <h2 className="font-display text-lg font-bold">Ad network codes</h2>
+        <h2 id="click-ads-codes" className="font-display text-lg font-bold">Ad network codes</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Paste a Smartlink URL or a script code. Empty = no ads.</p>
         <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-verify-code">Website verify code (HTML)</label>
         <textarea id="click-ads-verify-code" rows={3} className={codeFieldCls} value={verifyCode ?? q.data?.verifyCode ?? ""} onChange={(e) => setVerifyCode(e.target.value)} placeholder='<meta name="..." content="...">' />
@@ -5624,7 +5913,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
         const stale = rec.reconciledAtMs === 0 || Date.now() - rec.reconciledAtMs > 7 * 86400000;
         return (
         <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-          <h2 className="font-display text-lg font-bold">Network hisaab (reconcile)</h2>
+          <h2 id="click-ads-hisaab" className="font-display text-lg font-bold">Network hisaab (reconcile)</h2>
           <p className="mt-1 text-sm text-[var(--dim)]">
             Assumed gross total {fmtMillicents(assumedGross)} · users ko {fmtMillicents(totals.earnedMillicents)} ·
             per click gross ${(rec.perClickGrossMillicents / 100000).toFixed(4)} (Settings → Money).
@@ -5818,7 +6107,7 @@ function CountriesTab({ token }: { token: string }) {
           <ul className="mt-3 space-y-2.5">
             {banned.map((b) => (
               <li key={b.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-red-300 dark:ring-red-900">
-                <span className="text-2xl" aria-hidden="true">{b.flagEmoji ?? "🌍"}</span>
+                <FlagImg flagEmoji={b.flagEmoji} countryCode={b.countryCode} className="h-6 w-8 shrink-0 rounded object-cover" />
                 <span className="min-w-0 flex-1">
                   <span className="block font-display font-semibold">{b.countryName} ({b.countryCode})</span>
                   <span className="block text-xs text-[var(--dim)]">Banned since {fmtDate(b.createdAt)} · No new signups from here</span>
@@ -5862,7 +6151,7 @@ function CountriesTab({ token }: { token: string }) {
           <ul className="mt-3 space-y-2.5">
             {known.map((k) => (
               <li key={k.countryCode} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-                <span className="text-2xl" aria-hidden="true">{k.flagEmoji ?? "🌍"}</span>
+                <FlagImg flagEmoji={k.flagEmoji} countryCode={k.countryCode} className="h-6 w-8 shrink-0 rounded object-cover" />
                 <span className="min-w-0 flex-1">
                   <span className="block font-display font-semibold">
                     {k.countryName} ({k.countryCode})
@@ -5909,9 +6198,9 @@ function CountriesTab({ token }: { token: string }) {
               type="button"
               disabled={ban.isPending}
               onClick={() => { setError(null); setOkMsg(null); ban.mutate({ countryCode: c.code, countryName: c.name, flagEmoji: c.flag }); }}
-              className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-red-400 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-red-400 disabled:opacity-60"
             >
-              {c.flag} {c.name}
+              <FlagImg flagEmoji={c.flag} countryCode={c.code} /> {c.name}
             </button>
           ))}
         </div>
@@ -5943,7 +6232,7 @@ function CountriesTab({ token }: { token: string }) {
           </div>
           <div>
             <label htmlFor="ban-flag" className="text-sm font-normal">Flag emoji <span className="font-normal text-[var(--dim)]">(optional)</span></label>
-            <input id="ban-flag" {...FIELDS.adminBanCountry.flagEmoji} value={flag} onChange={(e) => setFlag(e.target.value)} placeholder="🇵🇰" className={fieldCls} />
+            <input id="ban-flag" {...FIELDS.adminBanCountry.flagEmoji} value={flag} onChange={(e) => setFlag(e.target.value)} placeholder="e.g. PK" className={fieldCls} />
           </div>
           <button type="submit" disabled={ban.isPending} className="flex items-center justify-center gap-1.5 rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-3 sm:w-fit">
             {Icons.ban("h-4 w-4")} {ban.isPending ? "Banning…" : "Ban this country"}
@@ -6046,12 +6335,12 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
                 </span>
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
-                {[
+                {([
                   ["User ID", n.userCode || "—"],
-                  ["Country", `${n.flagEmoji ?? "🌍"} ${n.countryName ?? "—"}${n.countryCode ? ` (${n.countryCode})` : ""}`],
+                  ["Country", <span className="inline-flex items-center gap-1.5"><FlagImg flagEmoji={n.flagEmoji} countryCode={n.countryCode} />{n.countryName ?? "—"}{n.countryCode ? ` (${n.countryCode})` : ""}</span>],
                   ["IP address", n.ip ?? "—"],
                   [n.type === "face_verification" ? "Submitted" : n.type.endsWith("_alert") ? "Alert" : "Registered", fmtDateTime(n.createdAt)],
-                ].map(([k, v]) => (
+                ] as [string, ReactNode][]).map(([k, v]) => (
                   <div key={k}>
                     <dt className="font-normal uppercase tracking-wide text-[var(--dim)]">{k}</dt>
                     <dd className="mt-0.5 break-words font-normal">{v}</dd>
@@ -6645,6 +6934,9 @@ const AUTH_METHOD_LABELS: Record<PartnerCallbackRow["authMethod"], string> = {
   secret: "Secret parameter",
   hmac_sha1: "HMAC-SHA1 signature",
   hmac_sha256: "HMAC-SHA256 signature",
+  md5: "MD5 hash",
+  sha1: "SHA1 hash",
+  sha256: "SHA256 hash",
 };
 
 const SIG_FORMAT_LABELS: Record<PartnerCallbackRow["sigFormat"], string> = {
@@ -6682,7 +6974,7 @@ function partnerCallbackUrl(origin: string, p: {
 function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
+  const pager = useCursorStack(); const page = pager.page; const setPage = (n: number) => pager.go(n, null);
   // Manual credit / reverse (#44): one open panel at a time, always
   // a confirm step before money moves.
   const [openPanel, setOpenPanel] = useState<{
@@ -6693,6 +6985,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
   const [creditUserRef, setCreditUserRef] = useState("");
   const [creditAmount, setCreditAmount] = useState("");
   const [reason, setReason] = useState("");
+  const [reasonCode, setReasonCode] = useState<string>("wrong_credit");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   // Audit fix #19: the confirm step shows the RESOLVED user
@@ -6756,6 +7049,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
         adminToken: token,
         postbackId,
         reason: reason.trim(),
+        reasonCode: reasonCode as never,
       }),
     onSuccess: (r) => {
       setError("");
@@ -6769,13 +7063,21 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Reverse failed."),
   });
+  const ledger = useQuery({ queryKey: ["admin-partner-ledger", token], queryFn: () => api.adminPartnerLedger({ adminToken: token }), enabled: actor?.role === "owner" });
+  const [receiptAmounts, setReceiptAmounts] = useState<Record<string, string>>({});
+  const addReceipt = useMutation({
+    mutationFn: async (partner: string) => api.adminAddPartnerReceipt({ adminToken: token, partner, amountCents: toCents(receiptAmounts[partner] ?? "") ?? 0, note: "" }),
+    onSuccess: () => { setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+  });
   const list = useQuery({
-    queryKey: ["admin-postbacks", token, page, search],
+    queryKey: ["admin-postbacks", token, page, pager.cursor, search],
     queryFn: () =>
       api.adminListPostbacks({
         adminToken: token,
         limit: ADMIN_PAGE_SIZE,
-        offset: page * ADMIN_PAGE_SIZE,
+        offset: 0,
+        cursor: pager.cursor,
         search,
       }),
   });
@@ -6794,7 +7096,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
     },
   });
   useEffect(() => {
-    markReviewed.mutate();
+    if (actor?.role === "owner") markReviewed.mutate(); // #21 view tick cannot clear badge
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
@@ -6814,6 +7116,24 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
         <p className="mt-3 rounded-2xl bg-[#fff3e5] px-4 py-3 text-sm font-semibold text-[#b3261e] ring-1 ring-[#ffd9b3] dark:bg-[var(--surface)]">
           {error}
         </p>
+      )}
+      {actor?.role === "owner" && ledger.data && (
+        <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+          <h2 className="font-display text-lg font-bold">Partner hisaab (ledger)</h2>
+          <p className="text-sm text-[var(--dim)]">Kitna kamaya, kitna mila, kitna baaki. Partner se paisa mile to received amount likh dein.</p>
+          <ul className="mt-3 space-y-2">
+            {ledger.data.partners.map((p) => (
+              <li key={p.partner} className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-sm">
+                <span className="font-semibold">{p.partner}</span>
+                <span>Kamaya {fmt(p.earnedCents)}</span><span>Mila {fmt(p.receivedCents)}</span>
+                <span className="font-bold">Baaki {fmt(p.remainingCents)}</span>
+                {p.heldCount > 0 && <span>Held {p.heldCount}</span>}
+                <input aria-label={`Received amount ${p.partner}`} value={receiptAmounts[p.partner] ?? ""} onChange={(e) => setReceiptAmounts((s) => ({ ...s, [p.partner]: e.target.value }))} placeholder="Received $" className="w-28 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5" />
+                <button type="button" disabled={addReceipt.isPending} onClick={() => addReceipt.mutate(p.partner)} className="rounded-full bg-[var(--brand)] px-4 py-1.5 font-semibold text-white disabled:opacity-60">Save received</button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <input
         aria-label="Search postbacks"
@@ -6916,11 +7236,12 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
                       </span>
                     )}
                   </div>
+                  <MoneyBackReasonChoices value={reasonCode} onChange={setReasonCode} />
                   <input
                     aria-label="Reason (optional)"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="Reason (optional)"
+                    placeholder="Extra note (optional)"
                     className={ADMIN_SEARCH_CLS}
                   />
                   <div className="flex flex-wrap gap-2">
@@ -7033,7 +7354,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
           page={page}
           total={list.data.total}
           shown={list.data.postbacks.length}
-          onPage={setPage}
+          onPage={(n) => pager.go(n, list.data.nextCursor)}
         />
         </>
       ) : (
@@ -7063,6 +7384,7 @@ type PartnerCallbackForm = {
   statusCreditValue: string;
   linkHashSalt: string;
   linkHashParam: string;
+  linkTemplate: string;
   payoutDivisor: number;
   // Strong auth (audit #7): "none" can no longer be chosen/saved.
   authMethod: Exclude<PartnerCallbackRow["authMethod"], "none">;
@@ -7085,6 +7407,7 @@ const EMPTY_PARTNER_FORM: PartnerCallbackForm = {
   statusCreditValue: "1",
   linkHashSalt: "",
   linkHashParam: "hash",
+  linkTemplate: "",
   payoutDivisor: 1,
   authMethod: "hmac_sha256",
   secretParam: "signature",
@@ -7448,6 +7771,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         statusCreditValue: f.statusCreditValue.trim() || "1",
         linkHashSalt: f.linkHashSalt.trim() === "" ? undefined : f.linkHashSalt.trim(),
         linkHashParam: f.linkHashParam.trim() || "hash",
+        linkTemplate: f.linkTemplate.trim(),
         payoutDivisor: f.payoutDivisor,
         authMethod: f.authMethod,
         secretParam: f.secretParam.trim(),
@@ -7484,6 +7808,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
     onError: (e) => setError(e.message),
   });
 
+  const testPartner = useMutation({
+    mutationFn: async (id: number) => api.adminTestPartnerCallback({ adminToken: token, id }),
+    onSuccess: (r) => { setError(null); setNotice(`${r.message} ${r.callbackPath} params: ${JSON.stringify(r.sampleParams)}`); },
+    onError: (e) => setError(e.message),
+  });
   const remove = useMutation({
     mutationFn: async (input: { id: number }) =>
       api.adminRemovePartnerCallback({ adminToken: token, id: input.id }),
@@ -7513,6 +7842,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
       statusCreditValue: p.statusCreditValue,
       linkHashSalt: "",
       linkHashParam: p.linkHashParam,
+      linkTemplate: p.linkTemplate ?? "",
       payoutDivisor: p.payoutDivisor,
       // A legacy no-secret partner opens as HMAC-SHA256 so saving it
       // sets up a real check (its callbacks are refused until then).
@@ -7677,10 +8007,13 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                 <option value="secret">Secret — a parameter must match the secret (16+ characters; HMAC is stronger)</option>
                 <option value="hmac_sha1">HMAC-SHA1 signature</option>
                 <option value="hmac_sha256">HMAC-SHA256 signature</option>
+                <option value="md5">MD5 hash of template</option>
+                <option value="sha1">SHA1 hash of template</option>
+                <option value="sha256">SHA256 hash of template</option>
               </select>
             </div>
             <>
-                {(form.authMethod === "hmac_sha1" || form.authMethod === "hmac_sha256") && (
+                {((form.authMethod === "hmac_sha1" || form.authMethod === "hmac_sha256") || form.authMethod === "md5" || form.authMethod === "sha1" || form.authMethod === "sha256") && (
                   <div>
                     <label htmlFor="pc-sig-format" className="text-sm font-normal">Signature format</label>
                     <select
@@ -7731,6 +8064,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                 </div>
             </>
             <div>
+              <label htmlFor="pc-link-template" className="text-sm font-normal">Offerwall link template</label>
+              <input id="pc-link-template" value={form.linkTemplate} onChange={(e) => setForm({ ...form, linkTemplate: e.target.value })} className={fieldCls} placeholder="https://partner.example/wall?user={user_id}" />
+              <p className="mt-1 text-xs text-[var(--dim)]">Nayi offerwall Admin se hi add ho jati hai — GitHub kholne ki zaroorat nahi. Secret badlein to purana secret 7 din tak chalta rahega, naya bhi — partner ko naya secret de kar araam se switch karein.</p>
+            </div>
+            <div>
               <label htmlFor="pc-link-salt" className="text-sm font-normal">
                 Wall link salt{" "}
                 {form.id !== null && (
@@ -7746,7 +8084,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             </div>
             <div className="flex items-end pb-1">
               <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
-                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-5 w-5 accent-[var(--brand)]" />
+                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
                 Active (callbacks credit)
               </label>
             </div>
@@ -7849,6 +8187,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                   >
                     {p.active ? "Switch off" : "Switch on"}
                   </button>
+                  <button type="button" disabled={testPartner.isPending} onClick={() => testPartner.mutate(p.id)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold disabled:opacity-60">Test postback</button>
                   <button
                     type="button"
                     disabled={remove.isPending}
@@ -8016,6 +8355,11 @@ function ProofRewardsTab({ token }: { token: string }) {
                   <span className="text-[var(--dim)]"> · Paid {fmt(s.amountCents)}</span>
                 )}
               </p>
+              {s.duplicateWarning && (
+                <p role="alert" className="mt-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300">
+                  Pehle bhi ye aa chuki hai — {s.duplicateWarning.matchType === "exact" ? "same-to-same picture" : "lagbhag same picture"} pehle {s.duplicateWarning.userName} ({s.duplicateWarning.userEmail}) ne {fmtDateTime(s.duplicateWarning.createdAt)} ko bheji thi ({s.duplicateWarning.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}, {s.duplicateWarning.status}). Faisla aap ka hai — auto-reject nahi hua.
+                </p>
+              )}
               <AdminPrivateImageLink url={s.imageUrl} token={token} ariaLabel="Open proof screenshot full-size">
                 <AdminPrivateImage
                   url={s.imageUrl}
@@ -8078,7 +8422,7 @@ function ProofRewardsTab({ token }: { token: string }) {
 // that account's name + email and BOTH pictures side by side. This
 // catches the exact same file only; the same face in a different
 // photo is NOT auto-detected and stays the owner's visual check.
-function FaceVerificationTab({ token }: { token: string }) {
+function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -8190,7 +8534,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                 setPendingEnabled(e.target.checked);
                 saveToggle.mutate(e.target.checked);
               }}
-              className="h-5 w-5 accent-[var(--brand)]"
+              className="h-6 w-6 accent-[var(--brand)]"
             />
             {shownEnabled ? "On" : "Off"}
           </label>
@@ -8389,6 +8733,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                     </button>
                   </>
                 )}
+                {actor?.role === "owner" && (
                 <button
                   type="button"
                   disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
@@ -8397,6 +8742,7 @@ function FaceVerificationTab({ token }: { token: string }) {
                 >
                   Delete
                 </button>
+                )}
               </div>
               {confirmDeleteId === item.id && (
                 <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-red-500/10 p-3 ring-1 ring-red-500/40">
@@ -8740,7 +9086,7 @@ type ManyWaysCatalog = ApiResponse<typeof api, "adminListManyWaysGames">;
 // One Admin game-picker section (owner order 2026-12-13): used twice —
 // "Top sign-in games (3)" for the 3 big games at the top of the
 // sign-in page (1st pick = centre card) and "Sign-in page games" for
-// the 7 carousel games below. The two lists are separate; changing
+// the 12 carousel games below. The two lists are separate; changing
 // one never changes the other. Both pick from the same catalogue.
 function GamePickerSection({
   id,
@@ -8857,7 +9203,7 @@ function GamePickerSection({
                                 }],
                         );
                       }}
-                      className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                      className="h-6 w-6 shrink-0 accent-[var(--brand)]"
                       aria-label={`Feature ${g.title}`}
                     />
                     {g.imageUrl ? (
@@ -8942,7 +9288,7 @@ function SettingsTab({ token }: { token: string }) {
       setError(e.message);
     },
   });
-  // Sign-in page games carousel picks (owner order 2026-12-02): the 7
+  // Sign-in page games carousel picks (owner order 2026-12-02, 12 games since 2026-12-18): the 12
   // games the sign-in page shows to everyone. The picker lists
   // Playtime games from every country (Android + iOS); the price on
   // each row is the game's own feed price — never typed here. The list
@@ -9493,7 +9839,7 @@ function SettingsTab({ token }: { token: string }) {
         </section>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-          <h2 className="font-display text-lg font-semibold">Social links — shown in the Redeem Code section</h2>
+          <h2 id="set-social-links" className="font-display text-lg font-semibold">Social links — shown in the Redeem Code section</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Add a link, remove one, or switch one on or off — only the
             links switched ON show in the Redeem Code section, each with
@@ -9564,7 +9910,7 @@ function SettingsTab({ token }: { token: string }) {
                             ),
                           )
                         }
-                        className="h-4 w-4 accent-[var(--brand)]"
+                        className="h-6 w-6 accent-[var(--brand)]"
                       />
                       Show in Redeem Code
                     </label>
@@ -9773,7 +10119,7 @@ function SettingsTab({ token }: { token: string }) {
                   setPendingSignupsEnabled(e.target.checked);
                   saveSignupsToggle.mutate(e.target.checked);
                 }}
-                className="h-5 w-5 accent-[var(--brand)]"
+                className="h-6 w-6 accent-[var(--brand)]"
               />
               New signups {signupsEnabled ? "ON" : "OFF"}
             </label>
@@ -9809,7 +10155,7 @@ function SettingsTab({ token }: { token: string }) {
                 type="checkbox"
                 checked={welcomeBonusEnabled}
                 onChange={(e) => setWelcomeBonusEnabled(e.target.checked)}
-                className="h-5 w-5 accent-[var(--brand)]"
+                className="h-6 w-6 accent-[var(--brand)]"
               />
               Welcome bonus {welcomeBonusEnabled ? "ON" : "OFF"}
             </label>
@@ -9850,7 +10196,7 @@ function SettingsTab({ token }: { token: string }) {
                 type="checkbox"
                 checked={showSignupCount24h}
                 onChange={(e) => setShowSignupCount24h(e.target.checked)}
-                className="h-5 w-5 accent-[var(--brand)]"
+                className="h-6 w-6 accent-[var(--brand)]"
               />
               Sign ups line {showSignupCount24h ? "ON" : "OFF"}
             </label>
@@ -9865,14 +10211,14 @@ function SettingsTab({ token }: { token: string }) {
         {/* Top sign-in games + carousel games (owner order
             2026-12-13): two SEPARATE Admin pickers. The top 3 big
             games are chosen on their own (1st pick = centre card);
-            the 7 carousel games below are unchanged. Changing one
+            the 12 carousel games below are unchanged. Changing one
             list never changes the other. Prices come from each
             game's own feed data — never typed. Saves with the rest
             of Settings below. */}
         <GamePickerSection
           id="set-top-games"
           title="Top sign-in games (3)"
-          description="Pick any 3 games for the top of the sign-in page, in your own choice — separate from the 7 carousel games below. The 1st game you pick shows in the centre (bigger), the 2nd on the left and the 3rd on the right. If you pick none here, the first 3 carousel games show at the top. Saves with the rest of Settings below."
+          description="Pick any 3 games for the top of the sign-in page, in your own choice — separate from the 12 carousel games below. The 1st game you pick shows in the centre (bigger), the 2nd on the left and the 3rd on the right. If you pick none here, the first 3 carousel games show at the top. Saves with the rest of Settings below."
           max={3}
           picks={topSignInPicks}
           setPicks={setTopSignInPicks}
@@ -9884,8 +10230,8 @@ function SettingsTab({ token }: { token: string }) {
         <GamePickerSection
           id="set-many-ways"
           title="Sign-in page games"
-          description="Pick any 7 games for the carousel on the sign-in page. The list covers every country (Android + iOS) — the price on each row is that game's own price, and the country next to it is where that price comes from. The 7 you pick show to everyone. New games appear here automatically. Saves with the rest of Settings below."
-          max={7}
+          description="Pick any 12 games for the carousel on the sign-in page. The list covers every country (Android + iOS) — the price on each row is that game's own price, and the country next to it is where that price comes from. The 12 you pick show to everyone. If you pick fewer, the rest fill automatically from the games catalogue. New games appear here automatically. Saves with the rest of Settings below."
+          max={12}
           picks={manyWaysPicks}
           setPicks={setManyWaysPicks}
           catalog={manyWaysCatalog.data}
@@ -10133,7 +10479,7 @@ function SettingsTab({ token }: { token: string }) {
           </button>
 
           <div className="mt-6 border-t border-[var(--border)] pt-5">
-            <h3 className="font-display text-base font-semibold">
+            <h3 id="set-security-question" className="font-display text-base font-semibold">
               Security question — second step{" "}
               {s?.adminSecurityQuestion ? (
                 <span className="text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">(ON)</span>
@@ -10226,7 +10572,7 @@ function SettingsTab({ token }: { token: string }) {
           </div>
 
           <div className="mt-6 border-t border-[var(--border)] pt-5">
-            <h3 className="font-display text-base font-semibold">
+            <h3 id="set-totp" className="font-display text-base font-semibold">
               Two-factor authentication (authenticator app){" "}
               {s?.adminTotpEnabled ? (
                 <span className="text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">(ON — {s.adminTotpRecoveryLeft} recovery codes left)</span>
@@ -10530,7 +10876,7 @@ function SiteControlsTab({ token }: { token: string }) {
                       rows.map((x, j) => (j === i ? { ...x, visible: e.target.checked } : x)),
                     )
                   }
-                  className="h-5 w-5 accent-[var(--brand)]"
+                  className="h-6 w-6 accent-[var(--brand)]"
                 />
                 Show
               </label>

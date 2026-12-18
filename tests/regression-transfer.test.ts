@@ -22,6 +22,7 @@ import {
   stageRestore,
 } from "../server/src/backup";
 
+process.env.TAPONE_SECRET_ENCRYPTION_KEY = "b".repeat(64);
 process.env.ADMIN_PASSWORD = "OwnerPass123!";
 const { Actions } = await import("../server/src/actions");
 
@@ -129,6 +130,7 @@ const balanceOf = (id: number) =>
   (sqlite.query("SELECT balance_cents b FROM users WHERE id=?").get(id) as { b: number }).b;
 
 beforeAll(async () => {
+  process.env.ADMIN_PASSWORD = "OwnerPass123!";
   // Settings cache (2s TTL) is process-wide; another test file's
   // DB may have warmed it. Wait it out so this DB's settings load.
   await new Promise((r) => setTimeout(r, 2100));
@@ -240,7 +242,14 @@ describe("backup restores into a fresh empty setup", () => {
       join(blobs, `${blobName}.meta.json`),
       JSON.stringify({ key, contentType: "image/webp", public: true }),
     );
-    const zip = buildBackupZip(srcDb, blobs);
+    const plainZip = buildBackupZip(srcDb, blobs);
+    // #28: restore encrypted-only hai — plain zip encrypt karke bhejo.
+    const { encryptBackupStream } = await import("../server/src/secretCrypto");
+    const encChunks: Uint8Array[] = [];
+    const encReader = encryptBackupStream(new ReadableStream({ start(c) { c.enqueue(plainZip); c.close(); } })).getReader();
+    for (;;) { const { done, value } = await encReader.read(); if (done) break; if (value) encChunks.push(value); }
+    const zip = new Uint8Array(encChunks.reduce((n, c) => n + c.length, 0));
+    let encAt = 0; for (const c of encChunks) { zip.set(c, encAt); encAt += c.length; }
     // Fresh setup: empty DB path + empty blobs dir, nothing else.
     const dstDb = join(dstDir, "app.db");
     const dstBlobs = join(dstDir, "blobs");

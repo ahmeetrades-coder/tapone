@@ -40,20 +40,22 @@ export interface AuditRow {
   createdAt: string;
 }
 
-const READ_ONLY_PREFIXES = ["adminList", "adminGet", "adminSearch"];
+export const READ_ONLY_PREFIXES = ["adminList", "adminGet", "adminSearch"];
+export function isReadOnlyAdminAction(action: string): boolean {
+  return READ_ONLY_PREFIXES.some((p) => action.startsWith(p));
+}
 const MANAGER_ACTIONS = new Set([
   "managerBlockChatUser",
   "managerUnblockChatUser",
   "managerDeleteChatMessage",
 ]);
 
-/** True when this action changes something from the Admin panel
- *  (or is a chat-manager moderation action, fix #31). */
+/** #31 complete record: EVERY Admin action is audited, mutations
+ *  and list/get/search reads alike (reads are coalesced in
+ *  dispatch so polling cannot flood the log). */
 export function isAuditedAdminAction(action: string): boolean {
-  if (action === "adminLogin") return true;
   if (MANAGER_ACTIONS.has(action)) return true;
-  if (!action.startsWith("admin")) return false;
-  return !READ_ONLY_PREFIXES.some((p) => action.startsWith(p));
+  return action.startsWith("admin");
 }
 
 // Fix #31: "key" anywhere in the name (pubscalePubKey slipped past
@@ -64,7 +66,7 @@ export function isAuditedAdminAction(action: string): boolean {
 // audit detail, so anyone reading the log (or a backup) learned
 // the very words meant to stay secret.
 const SENSITIVE_KEY =
-  /(token|password|secret|hash|credential|key|private|answer|recovery|totp|signature|cookie|session|auth|routeword|healthword|salt|^code$|redeemcode)/i;
+  /(token|password|secret|hash|credential|key|private|answer|recovery|totp|signature|cookie|session|auth|routeword|healthword|salt|question|security|otp|pin|bearer|api|feedsecret|offerToken|^code$|redeemcode)/i;
 
 // Secrets also hide inside string values — an offerwall URL the
 // owner pastes can carry ?api_key=… and a script tag can carry a
@@ -72,10 +74,12 @@ const SENSITIVE_KEY =
 function redactStringSecrets(value: string): string {
   return value
     .replace(
-      /([?&#](?:api[_-]?key|access[_-]?token|token|secret|password|signature|hash|key)=)[^&#\s"']+/gi,
+      /([?&#](?:api[_-]?key|access[_-]?token|token|secret|password|signature|hash|key|code|otp)=)[^&#\s"']+/gi,
       "$1[hidden]",
     )
-    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/g, "$1[hidden]");
+    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/g, "$1[hidden]")
+    .replace(/otpauth:\/\/[^\s"']+/gi, "otpauth://[hidden]")
+    .replace(/\b(?:secret|password|api[_-]?key|token)\s*[:=]\s*[^\s,;"']+/gi, (m) => `${m.split(/[:=]/)[0]}=[hidden]`);
 }
 
 function sanitizeValue(value: unknown, depth: number): unknown {
@@ -225,10 +229,7 @@ function scrubStoredLinkWords(sqlite: AuditSqlite): void {
   scrubbedHandles.add(sqlite);
   try {
     const rows = sqlite
-      .query(
-        `SELECT id, detail_json FROM admin_audit_log
-          WHERE action IN ('adminUpdateRouteWords', 'adminUpdateHealthWord')`,
-      )
+      .query(`SELECT id, detail_json FROM admin_audit_log`)
       .all() as { id: number; detail_json: string }[];
     for (const row of rows) {
       try {

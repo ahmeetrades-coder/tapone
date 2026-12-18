@@ -43,7 +43,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Partner Callbacks", keywords: "partner callback postback url secret", tab: "callbacks" },
   { label: "Settings", keywords: "settings money pools amounts", tab: "settings" },
   { label: "Site Controls", keywords: "dashboard sections show hide rename menu links layout", tab: "sitecontrols" },
-  { label: "Redeem Codes", keywords: "redeem code coupon social links facebook trustpilot proof", tab: "redeem" },
+  { label: "Redeem Codes", keywords: "redeem code coupon facebook trustpilot proof", tab: "redeem" },
   { label: "Proof Rewards", keywords: "proof rewards facebook follow trustpilot review approve", tab: "proof" },
   { label: "Face verification", keywords: "face verification scan withdraw approve photos", tab: "face" },
   { label: "Team", keywords: "team helper helpers staff roles permissions tick add helper password on off activity", tab: "team" },
@@ -118,6 +118,46 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Create a code", keywords: "redeem create code", tab: "redeem", anchor: "redeem-create" },
   { label: "All codes", keywords: "redeem codes list", tab: "redeem", anchor: "redeem-codes" },
   { label: "Redemptions", keywords: "redeem redemptions used", tab: "redeem", anchor: "redeem-redemptions" },
+  // ---- Click Ads ----
+  { label: "Ad network codes (ad code)", keywords: "click ads ad code verify code smartlink script meta network codes adsterra", tab: "click-ads", anchor: "click-ads-codes" },
+  { label: "Network hisaab (reconcile)", keywords: "click ads network hisaab reconcile revenue clicks global daily cap profit loss adsterra panel", tab: "click-ads", anchor: "click-ads-hisaab" },
+  { label: "Global daily cap", keywords: "click ads global daily cap limit clicks per day", tab: "click-ads", anchor: "click-ads-hisaab" },
+
+  // ---- Users / VPN / Face ----
+  { label: "Recheck VPN flags", keywords: "users vpn recheck flags proxy check pending", tab: "users", anchor: "users-vpn-recheck" },
+  { label: "VPN users", keywords: "users vpn use flagged proxy", tab: "users" },
+  { label: "Face verification delete photos", keywords: "face verification delete photos card remove scan duplicate", tab: "face" },
+  { label: "Duplicate face warning", keywords: "face duplicate same face warning photos", tab: "face" },
+
+  // ---- Settings: security + social + games ----
+  { label: "Two-factor authentication (TOTP)", keywords: "settings two factor totp authenticator app code second lock recovery codes", tab: "settings", anchor: "set-totp" },
+  { label: "Security question", keywords: "settings security question second step recovery code sign in", tab: "settings", anchor: "set-security-question" },
+  { label: "Social links", keywords: "settings social links facebook instagram youtube telegram footer redeem section logo", tab: "settings", anchor: "set-social-links" },
+  { label: "Top sign-in games (3)", keywords: "settings top sign-in games hero centre carousel picker", tab: "settings", anchor: "set-top-games" },
+  { label: "Carousel games (12)", keywords: "settings carousel games sign-in page picker twelve top games", tab: "settings", anchor: "set-many-ways" },
+  { label: "PubScale public key", keywords: "settings pubscale public key pub key", tab: "settings", anchor: "set-ps-pubkey" },
+  { label: "Money settings", keywords: "settings money amounts pools share goal rewards", tab: "settings", anchor: "set-money" },
+  { label: "Check-in rewards (7 days)", keywords: "settings checkin rewards day amounts streak bonus", tab: "settings", anchor: "set-checkin-goal" },
+  { label: "Country protection (origin secret)", keywords: "settings country protection cloudflare origin secret fake country", tab: "settings", anchor: "set-health-link" },
+
+  // ---- Announcements / Inbox / Live Chat / Proof / Withdrawals ----
+  { label: "Send an announcement", keywords: "announcements send create broadcast message all users event", tab: "announcements", anchor: "ann-title" },
+  { label: "Email delivery status (email nahi gayi, resend)", keywords: "inbox email delivery failed nahi gayi resend dobara bhejo status", tab: "inbox", anchor: "inbox-email-deliveries" },
+  { label: "Reply to a user (Inbox)", keywords: "inbox reply help support message answer", tab: "inbox" },
+  { label: "Chat managers & blocked users", keywords: "live chat manager block unblock delete message users", tab: "livechat" },
+  { label: "Approve proof rewards", keywords: "proof approve reject facebook trustpilot screenshot reward", tab: "proof" },
+  { label: "Held withdrawals (face verification)", keywords: "withdrawals held awaiting verification face approve reject refund", tab: "withdrawals" },
+  { label: "Payment reference", keywords: "withdrawals payment reference approve paid proof", tab: "withdrawals" },
+
+  // ---- Content / Callbacks / Methods / Countries / Promoter ----
+  { label: "Feed secret & feed auth", keywords: "content feed secret auth bearer partner games surveys api key", tab: "content", anchor: "ct-feed-secret" },
+  { label: "Partner postback URL & secret", keywords: "callbacks partner postback url secret signature salt mm wall give partners", tab: "callbacks", anchor: "pc-name" },
+  { label: "Built-in methods per country", keywords: "methods built-in per country tick easypaisa jazzcash paypal", tab: "methods" },
+  { label: "Added methods", keywords: "methods added custom edit delete logo", tab: "methods" },
+  { label: "Banned countries", keywords: "countries banned list unban block signup", tab: "countries", anchor: "countries-list" },
+  { label: "Suspend a promoter panel", keywords: "promoter panels suspend on off emergency password reset delete", tab: "promoter-panels" },
+  { label: "Helper activity record", keywords: "team helper activity record who did what audit", tab: "team" },
+  { label: "Overview totals & contests", keywords: "overview totals earnings users contest standings settle", tab: "overview" },
 ];
 
 /**

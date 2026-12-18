@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 <url><loc>https://www.tapone.store/</loc><changefreq>daily</changefreq><priority>1.0</priority><image:image><image:loc>https://www.tapone.store/og-image.png</image:loc><image:title>TapOne</image:title></image:image></url>
+<url><loc>https://www.tapone.store/about</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/privacy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/terms</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/faq</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/cookies</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/forum</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/testimonials</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/careers</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+<url><loc>https://www.tapone.store/contact</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
 </urlset>

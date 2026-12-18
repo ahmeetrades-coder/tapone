@@ -438,6 +438,18 @@ export const clickAdClicks = sqliteTable("click_ad_clicks", {
   // credit needs a full server-timed 10s after this, never a
   // client-reported away duration.
   awayStartedAt: integer("away_started_at", { mode: "timestamp_ms" }),
+  // Proof sequence (#18, 2026-12-18): server-issued one-time
+  // challenge (only its SHA-256 hash is stored; rotated at every
+  // proof step so a captured value can never be replayed),
+  // server-observed ad-open stamp (smartlink redirect hit),
+  // mid-away heartbeat stamp, monotonic proof step
+  // (0 minted, 1 ad opened, 2 away, 3 heartbeat) and a hash of
+  // the browser user-agent the click was minted from.
+  challengeHash: text("challenge_hash").notNull().default(""),
+  adOpenedAt: integer("ad_opened_at", { mode: "timestamp_ms" }),
+  awayHeartbeatAt: integer("away_heartbeat_at", { mode: "timestamp_ms" }),
+  proofStep: integer("proof_step").notNull().default(0),
+  deviceHash: text("device_hash").notNull().default(""),
 }, (table) => [
   index("click_ad_clicks_ip_idx").on(table.ip, table.status, table.creditedAt),
   index("click_ad_clicks_user_idx").on(table.userId, table.status),
@@ -642,6 +654,13 @@ export const announcementReads = sqliteTable("announcement_reads", {
   uniqueIndex("announcement_reads_user_announcement_idx").on(table.userId, table.announcementId),
 ]);
 
+export const partnerReceipts = sqliteTable("partner_receipts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  partner: text("partner").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  note: text("note").notNull().default(""),
+  createdAt: integer("created_at").notNull().default(0),
+}, (table) => [index("partner_receipts_partner_idx").on(table.partner, table.createdAt)]);
 export const postbacks = sqliteTable("postbacks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   txnId: text("txn_id").notNull().unique(),
@@ -670,6 +689,7 @@ export const postbacks = sqliteTable("postbacks", {
   index("postbacks_live_idx").on(table.status, table.creditedCents, table.createdAt),
   index("postbacks_user_status_idx").on(table.userId, table.status),
   index("postbacks_status_id_idx").on(table.status, table.id),
+  index("postbacks_network_status_idx").on(table.network, table.status),
 ]);
 
 // redeem_codes — owner-created codes for the Redeem Code section
@@ -730,6 +750,8 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
   }).notNull(),
   username: text("username"),
   imageUrl: text("image_url").notNull(),
+  imageHash: text("image_hash"),
+  perceptualHash: text("perceptual_hash"),
   status: text("status", {
     enum: ["pending", "approved", "rejected"],
   })
@@ -746,6 +768,7 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
   index("proof_submissions_user_kind_idx").on(table.userId, table.kind),
   index("proof_submissions_status_idx").on(table.status),
   index("proof_submissions_created_idx").on(table.createdAt),
+  index("proof_submissions_image_hash_idx").on(table.imageHash),
 ]);
 
 // face_verifications — one row per face scan submitted for the
@@ -765,6 +788,40 @@ export const proofSubmissions = sqliteTable("proof_submissions", {
 // duplicateOfUsername, duplicateOfEmail, duplicateOfImageUrl }.
 // The legacy image_url / image_hash / duplicate_of_* columns mirror
 // the FIRST photo (left) so rows written before 0041 still display.
+export const facePhotoHashes = sqliteTable("face_photo_hashes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  verificationId: integer("verification_id").notNull(),
+  userId: integer("user_id").notNull(),
+  direction: text("direction").notNull().default("photo"),
+  imageUrl: text("image_url").notNull().default(""),
+  imageHash: text("image_hash"),
+  perceptualHash: text("perceptual_hash"),
+  b0: text("b0").notNull().default(""), b1: text("b1").notNull().default(""),
+  b2: text("b2").notNull().default(""), b3: text("b3").notNull().default(""),
+  b4: text("b4").notNull().default(""), b5: text("b5").notNull().default(""),
+  b6: text("b6").notNull().default(""), b7: text("b7").notNull().default(""),
+  b8: text("b8").notNull().default(""), b9: text("b9").notNull().default(""),
+  b10: text("b10").notNull().default(""), b11: text("b11").notNull().default(""),
+  b12: text("b12").notNull().default(""),
+  createdAt: integer("created_at").notNull().default(0),
+}, (table) => [
+  index("face_photo_hashes_image_hash_idx").on(table.imageHash),
+  index("face_photo_hashes_user_idx").on(table.userId),
+  index("face_photo_hashes_verification_idx").on(table.verificationId),
+  index("face_photo_hashes_b0_idx").on(table.b0), index("face_photo_hashes_b1_idx").on(table.b1),
+  index("face_photo_hashes_b2_idx").on(table.b2), index("face_photo_hashes_b3_idx").on(table.b3),
+  index("face_photo_hashes_b4_idx").on(table.b4), index("face_photo_hashes_b5_idx").on(table.b5),
+  index("face_photo_hashes_b6_idx").on(table.b6), index("face_photo_hashes_b7_idx").on(table.b7),
+  index("face_photo_hashes_b8_idx").on(table.b8), index("face_photo_hashes_b9_idx").on(table.b9),
+  index("face_photo_hashes_b10_idx").on(table.b10), index("face_photo_hashes_b11_idx").on(table.b11),
+  index("face_photo_hashes_b12_idx").on(table.b12),
+]);
+export const retentionArchiveLog = sqliteTable("retention_archive_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  rowsDeleted: integer("rows_deleted").notNull().default(0),
+  createdAt: integer("created_at").notNull().default(0),
+}, (table) => [index("retention_archive_log_created_idx").on(table.createdAt)]);
 export const faceVerifications = sqliteTable("face_verifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
@@ -792,6 +849,48 @@ export const faceVerifications = sqliteTable("face_verifications", {
   index("face_verifications_status_idx").on(table.status),
   index("face_verifications_hash_idx").on(table.imageHash),
   index("face_verifications_status_id_idx").on(table.status, table.id),
+]);
+
+// face_scan_challenges (#19, 2026-12-18): one server-issued
+// liveness challenge per scan attempt. The direction order is
+// randomised server-side, every step is recorded here as it
+// happens (server timestamps + pose proof), and the final photo
+// submission must match the recorded steps and consume the
+// challenge exactly once. Only the challenge hash is stored.
+// Level reward exactly-once claim (#26): UNIQUE(user, title).
+export const levelRewardClaims = sqliteTable("level_reward_claims", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  titleName: text("title_name").notNull(),
+  titleLevel: integer("title_level").notNull().default(0),
+  amountCents: integer("amount_cents").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (table) => [
+  uniqueIndex("level_reward_claims_user_title_idx").on(table.userId, table.titleName),
+]);
+
+export const faceScanChallenges = sqliteTable("face_scan_challenges", {
+  id: text("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  challengeHash: text("challenge_hash").notNull().default(""),
+  stepOrder: text("step_order").notNull().default("[]"),
+  stepsJson: text("steps_json").notNull().default("[]"),
+  baselineJson: text("baseline_json").notNull().default(""),
+  status: text("status", { enum: ["pending", "consumed", "expired"] })
+    .notNull()
+    .default("pending"),
+  ip: text("ip").notNull().default(""),
+  deviceHash: text("device_hash").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (table) => [
+  index("face_scan_challenges_user_idx").on(table.userId, table.status),
 ]);
 
 // proof_notification_sends — once-only delivery record for the
@@ -878,7 +977,7 @@ export const checkins = sqliteTable("checkins", {
 
 export const adminNotifications = sqliteTable("admin_notifications", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  type: text("type", { enum: ["registration", "face_verification", "geo_alert", "partner_alert", "feed_alert", "health_alert"] }).notNull().default("registration"),
+  type: text("type", { enum: ["registration", "face_verification", "geo_alert", "partner_alert", "feed_alert", "health_alert", "email_alert"] }).notNull().default("registration"),
   userId: integer("user_id"),
   userName: text("user_name").notNull().default(""),
   userEmail: text("user_email").notNull().default(""),
@@ -948,7 +1047,7 @@ export const partnerCallbacks = sqliteTable("partner_callbacks", {
   //   hmac_sha256   HMAC of every other parameter, sorted by name and
   //                 joined as name=value&name=value, keyed by the secret
   authMethod: text("auth_method", {
-    enum: ["none", "secret", "hmac_sha1", "hmac_sha256"],
+    enum: ["none", "secret", "hmac_sha1", "hmac_sha256", "md5", "sha1", "sha256"],
   })
     .notNull()
     .default("none"),
@@ -962,6 +1061,9 @@ export const partnerCallbacks = sqliteTable("partner_callbacks", {
   // personalised wall URL, so the partner's hash check can stay ON.
   linkHashSalt: text("link_hash_salt").notNull().default(""),
   linkHashParam: text("link_hash_param").notNull().default("hash"),
+  linkTemplate: text("link_template").notNull().default(""),
+  prevSecret: text("prev_secret").notNull().default(""),
+  prevSecretUntil: integer("prev_secret_until").notNull().default(0),
   active: integer("active").notNull().default(1),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
@@ -1261,6 +1363,9 @@ export const adminHelpers = sqliteTable("admin_helpers", {
     .notNull()
     .$defaultFn(() => new Date()),
   lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
+  totpSecret: text("totp_secret").notNull().default(""),
+  totpEnabled: integer("totp_enabled").notNull().default(0),
+  totpLastStep: integer("totp_last_step").notNull().default(-1),
 }, (table) => [
   uniqueIndex("admin_helpers_username_lower_idx").on(sql`lower(${table.username})`),
 ]);
@@ -1281,4 +1386,40 @@ export const abuseLimits = sqliteTable("abuse_limits", {
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
   index("abuse_limits_updated_idx").on(table.updatedAt),
+]);
+
+// Email delivery record (owner order 2026-12-18 #13).
+export const emailDeliveries = sqliteTable("email_deliveries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull().default("other"),
+  toEmail: text("to_email").notNull(),
+  subject: text("subject").notNull().default(""),
+  status: text("status", { enum: ["sent", "failed", "queued"] }).notNull().default("failed"),
+  error: text("error").notNull().default(""),
+  attempts: integer("attempts").notNull().default(1),
+  bodyText: text("body_text").notNull().default(""),
+  bodyHtml: text("body_html").notNull().default(""),
+  priority: integer("priority").notNull().default(2),
+  dedupeHash: text("dedupe_hash").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  index("email_deliveries_status_idx").on(table.status, table.id),
+  index("email_deliveries_dedupe_idx").on(table.dedupeHash, table.createdAt),
+  index("email_deliveries_queue_idx").on(table.status, table.priority, table.id),
+]);
+
+// #44 account delete requests: user reason + 1 month wait, owner decides.
+export const accountDeleteRequests = sqliteTable("account_delete_requests", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status", { enum: ["pending", "cancelled", "suspended", "deleted", "rejected"] }).notNull().default("pending"),
+  requestedAt: integer("requested_at", { mode: "timestamp_ms" }).notNull(),
+  deleteAfter: integer("delete_after", { mode: "timestamp_ms" }).notNull(),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  adminNote: text("admin_note").notNull().default(""),
+}, (table) => [
+  uniqueIndex("account_delete_requests_pending_user_idx").on(table.userId).where(sql`${table.status} = 'pending'`),
+  index("account_delete_requests_status_idx").on(table.status, table.deleteAfter),
 ]);
