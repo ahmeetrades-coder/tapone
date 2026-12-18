@@ -7,6 +7,7 @@ import {
   LANGUAGE_META,
   LangContext,
   normalizeLang,
+  useFullDict,
   useT,
   useTf,
   type Lang,
@@ -92,6 +93,7 @@ export function PromoterPanel() {
     resetDisplayMoney();
     return () => resetDisplayMoney();
   }, []);
+  useFullDict(lang);
   setDisplayLocale(lang);
   useEffect(() => {
     document.documentElement.lang = lang;

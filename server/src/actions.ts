@@ -31,8 +31,27 @@ import {
 } from "./currencies";
 import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { checkProxycheckDetailed, isVpnOrg } from "./vpnDetect";
+import {
+  checkProxycheckDetailed,
+  isVpnOrg,
+  normalizeIpForCheck,
+  VPN_CHECK_VERSION,
+} from "./vpnDetect";
+import {
+  clickAdAwaySatisfied,
+  containsChatLink,
+  nameChangesLeftInWindow,
+  nameChangesUsedInWindow,
+  sessionIdleExpired,
+  sessionNeedsTouch,
+} from "./policy";
 import { assertPublicUrl, safeFetch } from "./safeFetch";
+import {
+  ADMIN_PERMISSIONS,
+  helperMayRunAction,
+  parseAdminPermissions,
+  type AdminPermission,
+} from "./adminPermissions";
 import {
   decryptSecretOrEmpty,
   decryptSecretValue,
@@ -1361,6 +1380,11 @@ async function saveSettingsAtomic(
   invalidateSettingsCache();
 }
 
+/** Stored session token = SHA-256 of the bearer token (2026-12-18). */
+export function sessionTokenHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
 /** Insert a user session only while the account is still unblocked
  *  and verified, and (when given) still on the exact email/password
  *  hash that was verified. Returns false when a concurrent reset,
@@ -1372,8 +1396,8 @@ async function insertUserSessionIfCurrent(
   guard: { email?: string; passwordHash?: string | null } = {},
 ): Promise<boolean> {
   const rows = (await db.all(sql`
-    INSERT INTO sessions (token, user_id, created_at)
-    SELECT ${token}, ${userId}, ${Date.now()}
+    INSERT INTO sessions (token, user_id, created_at, last_seen_at)
+    SELECT ${sessionTokenHash(token)}, ${userId}, ${Date.now()}, ${Date.now()}
     WHERE EXISTS (
       SELECT 1 FROM users
       WHERE id = ${userId} AND blocked = 0 AND email_verified = 1
@@ -1394,8 +1418,8 @@ async function insertPanelSessionIfCurrent(
   expectedPasswordHash: string,
 ): Promise<boolean> {
   const rows = (await db.all(sql`
-    INSERT INTO promoter_panel_sessions (token, panel_id, created_at)
-    SELECT ${token}, ${panelId}, ${Date.now()}
+    INSERT INTO promoter_panel_sessions (token, panel_id, created_at, last_seen_at)
+    SELECT ${sessionTokenHash(token)}, ${panelId}, ${Date.now()}, ${Date.now()}
     WHERE EXISTS (
       SELECT 1 FROM promoter_panels
       WHERE id = ${panelId} AND suspended = 0
@@ -1449,8 +1473,8 @@ async function insertAdminSessionIfCurrent(
   snap: AdminCredentialSnapshot,
 ): Promise<boolean> {
   const rows = (await db.all(sql`
-    INSERT INTO sessions (token, user_id, created_at)
-    SELECT ${token}, -1, ${Date.now()}
+    INSERT INTO sessions (token, user_id, created_at, last_seen_at)
+    SELECT ${sessionTokenHash(token)}, -1, ${Date.now()}, ${Date.now()}
     WHERE ${adminSnapshotGuard(snap)}
     RETURNING token`)) as unknown[];
   return rows.length === 1;
@@ -1474,6 +1498,7 @@ async function getFxRates(
       /* stale/corrupt cache — fall through to a refresh */
     }
   }
+  for (let fxAttempt = 0; fxAttempt < 2; fxAttempt++) {
   try {
     const res = await safeFetch(
       FX_RATES_URL,
@@ -1494,6 +1519,7 @@ async function getFxRates(
     }
     return rates;
   } catch {
+    if (fxAttempt === 0) continue;
     if (cachedRaw) {
       try {
         const parsed = JSON.parse(cachedRaw) as Record<string, number>;
@@ -1506,6 +1532,8 @@ async function getFxRates(
     }
     return FALLBACK_RATES;
   }
+  }
+  return FALLBACK_RATES;
 }
 
 // Social links — the owner's social channels, shown with their logo
@@ -1838,13 +1866,17 @@ function canReceiveMoney(u: { blocked: number; emailVerified: number }): boolean
   return u.blocked === 0 && u.emailVerified === 1;
 }
 
-// A user may change their display name at most 3 times in the whole
-// life of the account (owner rule 2026-11-21). The count lives on the
-// user row (users.name_changes); at the limit the name is locked.
+// Username changes: 3 per year (owner order 2026-12-18, replacing
+// the lifetime limit). The window start lives on the user row; an
+// expired/absent window means a fresh 3.
 const MAX_NAME_CHANGES = 3;
 
 function nameChangesLeft(u: UserRow): number {
-  return Math.max(0, MAX_NAME_CHANGES - u.nameChanges);
+  return nameChangesLeftInWindow(
+    u.nameChanges,
+    u.nameChangeWindowStart?.getTime() ?? null,
+    Date.now(),
+  );
 }
 
 // Usernames are UNIQUE, case-insensitively (owner order 2026-11-27):
@@ -2175,15 +2207,38 @@ async function uniqueOfferToken(db: DB): Promise<string> {
   return offerToken;
 }
 
+async function findSessionRow(db: DB, token: string) {
+  const hashed = sessionTokenHash(token);
+  let rows = await db.select().from(schema.sessions)
+    .where(eq(schema.sessions.token, hashed)).limit(1);
+  if (!rows[0]) {
+    // Legacy plaintext row (pre-2026-12-18): accept once, migrate
+    // the stored value to the hash so plaintext never stays.
+    rows = await db.select().from(schema.sessions)
+      .where(eq(schema.sessions.token, token)).limit(1);
+    if (rows[0])
+      await db.update(schema.sessions).set({ token: hashed })
+        .where(eq(schema.sessions.token, token));
+  }
+  return rows[0] ?? null;
+}
+
 async function requireUser(ctx: Ctx, token: string): Promise<UserRow> {
   const db = ctx.db<typeof schema>();
-  const rows = await db
-    .select()
-    .from(schema.sessions)
-    .where(eq(schema.sessions.token, token))
-    .limit(1);
-  const session = rows[0];
+  const session = await findSessionRow(db, token);
   if (!session || session.userId <= 0) throw new Error("Please sign in again.");
+  // Idle logout (owner order 2026-12-18): 1 month without a visit
+  // ends the session; daily users never notice. last_seen falls
+  // back to created_at for rows from before the column existed.
+  const lastSeenMs = (session.lastSeenAt ?? session.createdAt).getTime();
+  if (sessionIdleExpired(lastSeenMs, Date.now())) {
+    await db.delete(schema.sessions)
+      .where(eq(schema.sessions.token, sessionTokenHash(token)));
+    throw new Error("Please sign in again.");
+  }
+  if (sessionNeedsTouch(lastSeenMs, Date.now()))
+    await db.update(schema.sessions).set({ lastSeenAt: new Date() })
+      .where(eq(schema.sessions.token, sessionTokenHash(token)));
   const userRows = await db
     .select()
     .from(schema.users)
@@ -2198,19 +2253,82 @@ async function requireUser(ctx: Ctx, token: string): Promise<UserRow> {
   return user;
 }
 
-async function requireAdmin(ctx: Ctx, token: string): Promise<void> {
+// Admin helper roles (retest #24): one resolver for every Admin
+// request. Owner session = user_id -1 with helper_id NULL. Helper
+// session = user_id -1 with helper_id set; the helper row is read
+// fresh on EVERY request, so unticking a permission, switching a
+// helper off, resetting his password or deleting him bites at
+// once (disable/reset/delete also delete his session rows).
+export type AdminActor =
+  | { role: "owner"; username: string; permissions: AdminPermission[] }
+  | {
+      role: "helper";
+      helperId: number;
+      username: string;
+      permissions: AdminPermission[];
+    };
+
+async function resolveAdminActor(ctx: Ctx, token: string): Promise<AdminActor> {
   const db = ctx.db<typeof schema>();
-  const rows = await db
-    .select()
-    .from(schema.sessions)
-    .where(eq(schema.sessions.token, token))
-    .limit(1);
-  const session = rows[0];
+  const session = await findSessionRow(db, token);
   if (!session || session.userId !== -1)
     throw new Error("Admin sign-in required.");
   const ageMs = Date.now() - session.createdAt.getTime();
   if (ageMs > 24 * 60 * 60 * 1000)
     throw new Error("Admin session expired. Sign in again.");
+  if (session.helperId === null || session.helperId === undefined) {
+    const settings = await getSettings(db);
+    return {
+      role: "owner",
+      username: settings["admin_username"] ?? "",
+      permissions: [...ADMIN_PERMISSIONS],
+    };
+  }
+  const rows = await db
+    .select()
+    .from(schema.adminHelpers)
+    .where(eq(schema.adminHelpers.id, session.helperId))
+    .limit(1);
+  const helper = rows[0];
+  if (!helper || helper.active !== 1) {
+    // Switched off / deleted while signed in: kill the session row
+    // too, so the token can never come back.
+    await db
+      .delete(schema.sessions)
+      .where(eq(schema.sessions.token, session.token));
+    throw new Error("Admin sign-in required.");
+  }
+  return {
+    role: "helper",
+    helperId: helper.id,
+    username: helper.username,
+    permissions: parseAdminPermissions(helper.permissionsJson),
+  };
+}
+
+/** Owner-only gate (Team, Settings, secrets, money, …). */
+async function requireAdmin(ctx: Ctx, token: string): Promise<AdminActor> {
+  const actor = await resolveAdminActor(ctx, token);
+  if (actor.role !== "owner")
+    throw new Error("Only the owner can do this.");
+  return actor;
+}
+
+/**
+ * Per-action gate: owner always passes; a helper passes only when
+ * the owner ticked the permission this action is classified under
+ * in adminPermissions.ts (unmapped = owner-only).
+ */
+async function requireAdminPermission(
+  ctx: Ctx,
+  token: string,
+  action: string,
+): Promise<AdminActor> {
+  const actor = await resolveAdminActor(ctx, token);
+  if (actor.role === "owner") return actor;
+  if (!helperMayRunAction(actor.permissions, action))
+    throw new Error("You do not have permission for this section.");
+  return actor;
 }
 
 // Audit fix #19: one resolver for manual credit — the confirm
@@ -2703,6 +2821,12 @@ async function markAdminStepUp(db: DB, token: string): Promise<void> {
   await saveSetting(db, stepUpKey(token), String(Date.now()));
 }
 async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
+  // Helper roles (#24): step-up is the OWNER's authenticator. A
+  // helper who reached a step-up action already passed the
+  // permission tick the owner gave him (e.g. withdrawals_approve);
+  // every other step-up action is owner-only and refused earlier.
+  const actor = await resolveAdminActor(ctx, token);
+  if (actor.role === "helper") return;
   const db = ctx.db<typeof schema>();
   const settings = await getSettings(db);
   if (!adminTotpSecret(settings)) return; // 2FA off: optional
@@ -2755,7 +2879,8 @@ async function sendResendEmail(args: {
     );
     return false;
   }
-  try {
+  for (let attempt = 0; attempt < 2; attempt++) {
+   try {
     const res = await safeFetch(RESEND_API_URL, {
       method: "POST",
       headers: {
@@ -2770,6 +2895,10 @@ async function sendResendEmail(args: {
         html: args.html,
       }),
     }, { timeoutMs: 10_000, maxBytes: 64 * 1024 });
+    if (!res.ok && attempt === 0 && (res.status >= 500 || res.status === 429)) {
+      await new Promise((r) => setTimeout(r, 800));
+      continue;
+    }
     if (!res.ok) {
       console.warn(
         "[tapone] Email to " +
@@ -2782,10 +2911,16 @@ async function sendResendEmail(args: {
       return false;
     }
     return true;
-  } catch (e) {
+   } catch (e) {
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 800));
+      continue;
+    }
     console.warn("[tapone] Email to " + args.to + " failed: " + String(e));
     return false;
+   }
   }
+  return false;
 }
 
 // ------------------------------------------------------- branded user email
@@ -3429,6 +3564,12 @@ interface GeoResult {
   flagEmoji: string | null;
   isp: string | null;
   vpnSuspected: boolean;
+  // VPN pakka (2026-12-18): true only when the verdict is KNOWN —
+  // flagged by org/ASN/proxycheck, or clean with proxycheck
+  // actually answering. Quota exhausted / provider down = false,
+  // and the user stays PENDING (vpnChecked < VPN_CHECK_VERSION),
+  // never permanently "checked clean" / "No VPN".
+  vpnStrongChecked: boolean;
   // Retest #23: set when a free geo/VPN quota is exhausted or the
   // provider is down, so Admin gets one alert a day (below)
   // instead of detection silently degrading.
@@ -3507,12 +3648,13 @@ export async function lookupGeo(
     flagEmoji: null,
     isp: null,
     vpnSuspected: false,
+    vpnStrongChecked: false,
   };
   const vpnCheck = opts?.vpnCheck !== false;
   // Cache key separates country-only lookups (games carousel) from
   // full VPN-checked ones, so a country-only result can never be
   // reused as a "No VPN" answer at sign-up.
-  const cacheKey = `${ip ?? "self"}:${vpnCheck ? "vpn" : "geo"}`;
+  const cacheKey = `${ip ? normalizeIpForCheck(ip) : "self"}:${vpnCheck ? "vpn" : "geo"}`;
   const cached = geoCache.get(cacheKey);
   if (cached && Date.now() - cached.at < cached.ttl) {
     // Refresh recency so the hard cap evicts cold IPs, not hot ones.
@@ -3542,7 +3684,6 @@ export async function lookupGeo(
   // (validCountryCode); a bad/empty code, success=false, a non-OK
   // response or a throw all read as country-unknown + degraded, so
   // they cache only briefly (#23 fail TTL) and never lock.
-  let providerAnswered = false;
   const attempt = async (): Promise<GeoResult> => {
     try {
       const url = ip ? `${GEO_IP_URL_BASE}/${encodeURIComponent(ip)}` : `${GEO_IP_URL_BASE}/`;
@@ -3566,7 +3707,6 @@ export async function lookupGeo(
         connection?: { asn?: unknown; org?: unknown; isp?: unknown };
       };
       if (data.success === false) return { ...fallback, degraded: "ipwho" };
-      providerAnswered = true;
       const org = [data.connection?.org, data.connection?.isp]
         .filter((v): v is string => typeof v === "string")
         .join(" ")
@@ -3596,6 +3736,7 @@ export async function lookupGeo(
         flagEmoji: code ? flagForCountryCode(code) : null,
         isp: org || null,
         vpnSuspected: isVpnOrg(org, asn),
+        vpnStrongChecked: isVpnOrg(org, asn),
         ...(code ? {} : { degraded: "ipwho" as const }),
       };
     } catch {
@@ -3617,11 +3758,19 @@ export async function lookupGeo(
   // (free, no key needed) before answering "No VPN". Skipped
   // for country-only lookups to save the free daily quota, and
   // run once after any retry so the quota is not burned twice.
-  if (!result.vpnSuspected && vpnCheck && providerAnswered && result.ip) {
-    const pc = await checkProxycheckDetailed(result.ip);
+  if (!result.vpnSuspected && vpnCheck && result.ip) {
+    // Runs even when ipwho.is failed: proxycheck alone can still
+    // flag (or strongly clear) the address. Degraded (quota/down)
+    // leaves vpnStrongChecked false — pending, not "No VPN".
+    const pc = await checkProxycheckDetailed(
+      result.ip,
+      opts?.fetchFn,
+      opts?.resolveFn,
+    );
     result = {
       ...result,
       vpnSuspected: pc.suspected,
+      vpnStrongChecked: !pc.degraded,
       ...(pc.degraded && !result.degraded
         ? { degraded: "proxycheck" as const }
         : {}),
@@ -3629,8 +3778,14 @@ export async function lookupGeo(
   }
   // Unknown country caches as a failure (short TTL) even when the
   // provider answered — the next sign-in must re-check soon, not
-  // reuse an empty country for hours.
-  return done(result, result.countryCode != null);
+  // reuse an empty country for hours. Same for a VPN verdict that
+  // never strongly ran (quota/down): caching "clean" for 6h would
+  // hide the pending state and delay the real check.
+  return done(
+    result,
+    result.countryCode != null &&
+      (!vpnCheck || result.vpnStrongChecked),
+  );
 }
 
 // Audit fix #3 (2026-12-17): country/VPN are decided ONLY from the
@@ -3655,10 +3810,39 @@ async function lookupGeoForRequest(
       flagEmoji: null,
       isp: null,
       vpnSuspected: false,
+      vpnStrongChecked: false,
     };
   const geo = await lookupGeo(ip, opts);
   if (geo.degraded) void alertGeoDegraded(ctx, geo.degraded);
   return geo;
+}
+
+// VPN flag semantics (owner order 2026-12-18, "pakka kar do"):
+// - vpnSuspected is STICKY: "VPN used" ever. A later clean login
+//   never erases a flag, and a VPN login after a clean sign-up
+//   sets it. Display-only in Admin; never blocks anything.
+// - vpnChecked = VPN_CHECK_VERSION only when the verdict is
+//   known: flagged on any connection, or the SIGN-UP IP passed
+//   the strong check clean. A clean login on a different IP does
+//   not resolve a pending sign-up check (Admin recheck does, on
+//   the stored sign-up IP); with no stored sign-up IP, a strong
+//   clean login is the best evidence there is and resolves it.
+// - Quota exhausted / provider down leaves the user pending.
+export function vpnFieldsForObservation(
+  user: { vpnSuspected: number; vpnChecked: number; ip: string | null },
+  geo: GeoResult,
+  signupIp: boolean,
+): { vpnSuspected: number; vpnChecked: number } {
+  const suspected = user.vpnSuspected === 1 || geo.vpnSuspected;
+  const resolves =
+    suspected ||
+    (geo.vpnStrongChecked && (signupIp || !user.ip));
+  return {
+    vpnSuspected: suspected ? 1 : 0,
+    vpnChecked: resolves
+      ? VPN_CHECK_VERSION
+      : Math.min(user.vpnChecked, VPN_CHECK_VERSION - 1),
+  };
 }
 
 // Retest #22: an account whose sign-up geo failed (or locked a
@@ -3713,7 +3897,14 @@ export async function maybeLockMissingCountry(
       // never tested; the sign-in path refreshes it for real.
       ...(opts?.vpnCheck === false
         ? {}
-        : { vpnSuspected: geo.vpnSuspected ? 1 : 0, vpnChecked: 2 }),
+        : vpnFieldsForObservation(
+            user,
+            geo,
+            !user.ip ||
+              (geo.ip != null &&
+                normalizeIpForCheck(geo.ip) ===
+                  normalizeIpForCheck(user.ip)),
+          )),
     })
     .where(
       and(
@@ -7261,7 +7452,7 @@ function defaultShowIn(
  * listContent — so surveys and the wall keep working exactly as
  * before; only the unauthenticated copy loses the credential.
  */
-function stripCredentialParams(url: string): string {
+export function stripCredentialParams(url: string): string {
   if (!url) return url;
   // URL userinfo (https://user:pass@host) is a credential too.
   url = url.replace(/^(https?:\/\/)[^/@\s]+@/i, "$1");
@@ -7314,7 +7505,10 @@ function publicContent(row: typeof schema.contentItems.$inferSelect) {
     provider: row.provider,
     description: row.description,
     rewardCents: row.rewardCents ?? null,
-    url: stripCredentialParams(decryptSecretOrEmpty(row.url)),
+    // 2026-12-18 (#33): partner URL templates (TheoremReach etc.)
+    // never leave in public payloads; signed-in open flows build
+    // the personalised link server-side at click time.
+    url: "",
     imageUrl: row.imageUrl ?? null,
     badge: row.badge ?? null,
     platform: row.platform ?? "android",
@@ -7324,6 +7518,18 @@ function publicContent(row: typeof schema.contentItems.$inferSelect) {
     active: row.active === 1,
     sortOrder: row.sortOrder,
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** Helper view (#24): catalogue fields only — partner URL/feed URL
+ *  (they can carry api_keys) never reach a helper, and saving from
+ *  that view preserves the stored values server-side. */
+function helperContent(row: typeof schema.contentItems.$inferSelect) {
+  return {
+    ...adminContent(row),
+    url: "",
+    feedUrl: null,
+    feedSecretSet: false,
   };
 }
 
@@ -11193,7 +11399,6 @@ const CLICK_ADS_PER_IP_PER_DAY = 100;
 //    cannot compress a day's clicks into seconds;
 //  - a global daily ceiling bounds total Click Ads payout even
 //    across many accounts/IPs (Admin-raisable, see below).
-const CLICK_ADS_AWAY_SLACK_MS = 60_000;
 const CLICK_ADS_MIN_GAP_MS = 12_000;
 const CLICK_ADS_GLOBAL_DAILY_DEFAULT = 20_000;
 function clickAdsGlobalDailyCap(settings: Record<string, string>): number {
@@ -11526,7 +11731,6 @@ async function ensureHealthWord(
 // feature only READS the existing affiliate_earning records (8% of
 // an invitee's first approved withdrawal, 5% of every later one).
 // Day/month buckets are UTC, same as the contests.
-const PROMOTER_PANEL_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 // Verified against when the panel ID does not exist, so a wrong ID
 // takes the same time as a wrong password (no ID guessing by timing).
 const PROMOTER_DUMMY_HASH = `scrypt$v1$${"00".repeat(16)}$${"00".repeat(64)}`;
@@ -11864,17 +12068,30 @@ async function requirePromoterPanel(
   db: DB,
   panelToken: string,
 ): Promise<{ panel: PromoterPanelRow; owner: UserRow }> {
-  const sessions = await db
-    .select()
-    .from(schema.promoterPanelSessions)
-    .where(eq(schema.promoterPanelSessions.token, panelToken))
-    .limit(1);
+  const hashed = sessionTokenHash(panelToken);
+  let sessions = await db.select().from(schema.promoterPanelSessions)
+    .where(eq(schema.promoterPanelSessions.token, hashed)).limit(1);
+  if (!sessions[0]) {
+    sessions = await db.select().from(schema.promoterPanelSessions)
+      .where(eq(schema.promoterPanelSessions.token, panelToken)).limit(1);
+    if (sessions[0])
+      await db.update(schema.promoterPanelSessions).set({ token: hashed })
+        .where(eq(schema.promoterPanelSessions.token, panelToken));
+  }
   const session = sessions[0];
-  if (
-    !session ||
-    Date.now() - session.createdAt.getTime() > PROMOTER_PANEL_SESSION_MS
-  )
+  const lastSeenMs = session
+    ? (session.lastSeenAt ?? session.createdAt).getTime()
+    : 0;
+  if (!session || sessionIdleExpired(lastSeenMs, Date.now())) {
+    if (session)
+      await db.delete(schema.promoterPanelSessions)
+        .where(eq(schema.promoterPanelSessions.token, hashed));
     throw new Error("Please sign in to your panel again.");
+  }
+  if (sessionNeedsTouch(lastSeenMs, Date.now()))
+    await db.update(schema.promoterPanelSessions)
+      .set({ lastSeenAt: new Date() })
+      .where(eq(schema.promoterPanelSessions.token, hashed));
   const panels = await db
     .select()
     .from(schema.promoterPanels)
@@ -11882,8 +12099,6 @@ async function requirePromoterPanel(
     .limit(1);
   const panel = panels[0];
   if (!panel) throw new Error("Please sign in to your panel again.");
-  // Suspended panel (owner fix #42): even a session that somehow
-  // survived the suspend (race) stops working at once.
   if (panel.suspended === 1)
     throw new Error("This promoter panel is suspended.");
   const owners = await db
@@ -12013,8 +12228,6 @@ const signupCount24h = showSignupCount24hFrom(settings)
 // sweep), games = unique saved games (permanent catalogue +
 // feed catalogue + the owner's picks, deduped).
 
-const inventory = parseTheoremReachInventory(settings["theoremreach_inventory_json"]);
-const inventorySurveys = inventory.reduce((m, a) => Math.max(m, a.count), 0);
 const savedGames = dedupeManyWaysGames(
   [
     ...topSignInGamesFrom(settings),
@@ -12058,7 +12271,11 @@ return {
   ].slice(0, 6),
   counts: {
     offerwalls: Number(partnerCount?.n ?? 0),
-    surveys: Math.max(inventorySurveys, Number(surveyPartnerCount?.n ?? 0)),
+    // 2026-12-18 (#34): the TheoremReach all-surveys catalog total
+    // (44,799) is NOT surveys available to a user — showing it was
+    // misleading. Count = distinct live survey partners, like
+    // offerwalls. Real per-user surveys list in the Surveys tab.
+    surveys: Number(surveyPartnerCount?.n ?? 0),
     games: Math.max(savedGames.length, Number(gameRowCount?.n ?? 0)),
   },
   minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
@@ -12221,28 +12438,41 @@ export const Actions = {
     },
   }),
 
-    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }), network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select().from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, (cashout.get(w.userId) ?? 0) + w.amountCents); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), letterAvatar: letterAvatarFor(u), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  detectNetwork: defineAction({
+    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }), network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select({ userId: schema.withdrawals.userId, total: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)` }).from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))).groupBy(schema.withdrawals.userId) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, Number(w.total ?? 0)); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), letterAvatar: letterAvatarFor(u), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }, }),  getVisitorLanguage: defineAction({
+    description: "Pre-login language options for this visitor: English always, plus the main language of the IP country when a dictionary exists (owner order 2026-12-18).",
+    request: z.object({}),
+    response: z.object({
+      countryCode: z.string().nullable(),
+      options: z.array(z.object({ code: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]), flag: z.string() })),
+    }),
+    async handler(ctx) {
+      const geo = await lookupGeoForRequest(ctx, { vpnCheck: false });
+      return { countryCode: geo.countryCode, options: languageOptionsForUser(geo.countryCode, geo.flagEmoji) };
+    },
+  }),
+  detectNetwork: defineAction({
     description:
-      "Detects the caller's IP, country, flag, VPN suspicion and whether new signups from that country are banned (no account needed).",
+      "Detects the caller's IP, country, flag and whether new signups from that country are banned (no account needed). VPN suspicion is Admin-only and is never returned here.",
     request: z.object({ ip: z.string().max(64).optional() }),
     response: z.object({
       ip: z.string().nullable(),
       countryCode: z.string().nullable(),
       countryName: z.string().nullable(),
       flagEmoji: z.string().nullable(),
-      vpnSuspected: z.boolean(),
       countryBanned: z.boolean(),
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
-      const geo = await lookupGeoForRequest(ctx);
+      // Country-only: the strong VPN check (and its free daily
+      // quota) is reserved for sign-up/sign-in, and its result
+      // must never reach the visitor.
+      const geo = await lookupGeoForRequest(ctx, { vpnCheck: false });
       const banned = await findBannedCountry(db, geo.countryCode);
       return {
         ip: geo.ip,
         countryCode: geo.countryCode,
         countryName: geo.countryName,
         flagEmoji: geo.flagEmoji,
-        vpnSuspected: geo.vpnSuspected,
         countryBanned: banned != null,
       };
     },
@@ -12255,6 +12485,7 @@ export const Actions = {
       idToken: z.string().min(1).max(4096),
       ip: z.string().max(64).optional(),
       referralCode: z.string().trim().max(32).optional(),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]).optional(),
     }),
     response: signInResponse,
     async handler(ctx, args): Promise<SignInResult> {
@@ -12432,12 +12663,16 @@ export const Actions = {
             // VPN flag (owner order 2026-12-11): 1 when the sign-up
             // connection looks like a VPN. Display-only in Admin →
             // Users; the account is created normally either way.
-            // vpnChecked=2: checked with the new detection
-            // (2026-12-13), so the recheck button skips this user.
-            vpnSuspected: geo.vpnSuspected ? 1 : 0,
-            vpnChecked: 2,
+            // Checked-version 3 only when the strong check ran;
+            // quota/down leaves the user pending for recheck.
+            ...vpnFieldsForObservation(
+              { vpnSuspected: 0, vpnChecked: 0, ip: null },
+              geo,
+              true,
+            ),
             referralCode: randomCode(8),
             offerToken: await uniqueOfferToken(db),
+            language: args.language && allowedLanguagesForCountry(geo.countryCode).includes(args.language) ? args.language : "en",
             referredById,
           })
           .returning();
@@ -12526,8 +12761,7 @@ export const Actions = {
                     isp: geo.isp,
                   }
                 : { countryCode: null, countryName: null, flagEmoji: null }),
-              vpnSuspected: geo.vpnSuspected ? 1 : 0,
-              vpnChecked: 2,
+              ...vpnFieldsForObservation(user, geo, true),
               referredById,
               lastSeenAt: new Date(),
             })
@@ -12596,6 +12830,9 @@ export const Actions = {
             // failed has no locked country yet — this sign-in's
             // confirmed country locks it now (never overwrites a
             // valid one).
+            // VPN login after a clean sign-up flags here; a
+            // clean login never erases an earlier flag.
+            ...vpnFieldsForObservation(user, geo, false),
             lastSeenAt: new Date(),
           })
           .where(eq(schema.users.id, user.id));
@@ -12687,6 +12924,7 @@ export const Actions = {
       name: z.string().trim().max(80).optional(),
       ip: z.string().max(64).optional(),
       referralCode: z.string().trim().max(32).optional(),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]).optional(),
     }),
     response: z.object({
       status: z.enum([
@@ -12855,11 +13093,16 @@ export const Actions = {
           // VPN flag (owner order 2026-12-11): 1 when the sign-up
           // connection looks like a VPN. Display-only in Admin →
           // Users; the account is created normally either way.
-          // vpnChecked=2: new detection (2026-12-13).
-          vpnSuspected: geo.vpnSuspected ? 1 : 0,
-          vpnChecked: 2,
+          // Pending (not "No VPN") if the strong check could
+          // not run — Admin recheck picks the user up.
+          ...vpnFieldsForObservation(
+            { vpnSuspected: 0, vpnChecked: 0, ip: null },
+            geo,
+            true,
+          ),
           referralCode: randomCode(8),
           offerToken: await uniqueOfferToken(db),
+          language: args.language && allowedLanguagesForCountry(geo.countryCode).includes(args.language) ? args.language : "en",
           referredById: null,
         })
         .returning();
@@ -13016,10 +13259,9 @@ export const Actions = {
               }
             : { countryCode: null, countryName: null, flagEmoji: null }),
           referredById,
-          // VPN flag (owner order 2026-12-11): refreshed from the
-          // activation connection, same check as at sign-up.
-          vpnSuspected: geo.vpnSuspected ? 1 : 0,
-          vpnChecked: 2,
+          // VPN flag: sticky, from the activation connection;
+          // pending if the strong check could not run.
+          ...vpnFieldsForObservation(user, geo, true),
         };
         try {
           await db
@@ -13119,9 +13361,17 @@ export const Actions = {
       // account is simply not usable yet. Signing up again with the
       // same email sends a fresh code and finishes the activation.
       if (user.emailVerified === 0) throw new Error("Wrong email or password.");
+      // VPN observation on every sign-in (2026-12-18): a VPN
+      // login after a clean sign-up flags in Admin; a clean login
+      // never erases an earlier flag. Cached per IP, so repeat
+      // sign-ins from the same address cost no quota.
+      const loginGeo = await lookupGeoForRequest(ctx);
       await db
         .update(schema.users)
-        .set({ lastSeenAt: new Date() })
+        .set({
+          ...vpnFieldsForObservation(user, loginGeo, false),
+          lastSeenAt: new Date(),
+        })
         .where(eq(schema.users.id, user.id));
       const refreshed = await db
         .select()
@@ -13136,6 +13386,7 @@ export const Actions = {
         db,
         ctx,
         refreshed[0] ?? user,
+        loginGeo,
       );
       return issueSession(db, ctx, current, settings, {
         email,
@@ -13358,7 +13609,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.sessions)
-        .where(eq(schema.sessions.token, args.token));
+        .where(eq(schema.sessions.token, sessionTokenHash(args.token)));
       return { ok: true };
     },
   }),
@@ -13538,6 +13789,33 @@ export const Actions = {
     },
   }),
 
+  markClickAdAway: defineAction({
+    description:
+      "Click Ads: server-stamps the moment the TapOne tab first goes away (hidden/blurred) for a pending click. Credit needs a full server-timed 10 seconds after this stamp — a client-reported away duration is never trusted (2026-12-18). First stamp wins; repeats are ignored.",
+    request: z.object({
+      token: z.string().min(1).max(200),
+      sessionId: z.string().min(1).max(100),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await requireUser(ctx, args.token);
+      const updated = await db
+        .update(schema.clickAdClicks)
+        .set({ awayStartedAt: new Date() })
+        .where(
+          and(
+            eq(schema.clickAdClicks.id, args.sessionId),
+            eq(schema.clickAdClicks.userId, user.id),
+            eq(schema.clickAdClicks.status, "pending"),
+            isNull(schema.clickAdClicks.awayStartedAt),
+          ),
+        )
+        .returning({ id: schema.clickAdClicks.id });
+      return { ok: updated.length === 1 };
+    },
+  }),
+
   completeClickAd: defineAction({
     description:
       "Click Ads: finishes one click when the user returns. Credit requires the TapOne tab to have been hidden/blurred for a full 10 seconds (stayedAwayMs, measured by the client while the ad tab was in front) and the session to be under 5 minutes old; returning sooner, never leaving, or completing an expired session flips it to rejected with no credit. The guarded pending -> credited flip means a refresh, double tap or replayed request can never credit twice. Sub-cent user shares accumulate in millicents; whole cents move into the balance (counting toward check-in / levels / contests like any other earning) only once 1,000 millicents have accumulated. No History row is shown (sub-cent rows would confuse users); a whole-cent payout writes one internal click_ads ledger row so it counts toward weekly check-in and Daily Contest.",
@@ -13624,9 +13902,12 @@ export const Actions = {
       // expired, never credited.
       const sessionAgeMs =
         Date.now() - new Date(session.createdAt).getTime();
-      const stayedAwayMs = Math.min(
-        args.stayedAwayMs ?? 0,
-        sessionAgeMs + 5000,
+      // 2026-12-18 (#19): away time is SERVER-timed from the
+      // markClickAdAway stamp. args.stayedAwayMs is accepted for
+      // old clients but never trusted for credit.
+      const awayOk = clickAdAwaySatisfied(
+        session.awayStartedAt?.getTime() ?? null,
+        Date.now(),
       );
       const completeIp = clickAdsIpFromCtx(ctx, user.id);
       const ipMismatch =
@@ -13636,10 +13917,7 @@ export const Actions = {
       if (
         sessionAgeMs > CLICK_ADS_SESSION_TTL_MS ||
         sessionAgeMs < CLICK_ADS_MIN_SECONDS * 1000 ||
-        stayedAwayMs < CLICK_ADS_MIN_SECONDS * 1000 ||
-        // #56: away claim must cover the session age (60s slack
-        // for tap-to-pop and return-to-complete delays).
-        stayedAwayMs < sessionAgeMs - CLICK_ADS_AWAY_SLACK_MS ||
+        !awayOk ||
         ipMismatch
       ) {
         await db
@@ -15001,6 +15279,10 @@ export const Actions = {
     async handler(ctx, args): Promise<{ ok: true; id: number }> {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
+      // Owner order 2026-12-18: Live Chat is message only — links
+      // (scam/spam) never reach the room, manager included.
+      if (containsChatLink(args.body))
+        throw new Error("Links are not allowed in Live Chat — message only.");
       const block = await activeChatBlock(db, user.id);
       if (block) {
         throw new Error(
@@ -15408,7 +15690,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetDailyContest");
       const db = ctx.db<typeof schema>();
       await settleDueDailyContestsBestEffort(db);
       const settings = await getSettings(db);
@@ -15625,7 +15907,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetAffiliateContest");
       const db = ctx.db<typeof schema>();
       await settleDueAffiliateContestsBestEffort(db);
       const settings = await getSettings(db);
@@ -15963,7 +16245,7 @@ export const Actions = {
 
   updateDisplayName: defineAction({
     description:
-      "Changes the signed-in user's username (1–40 characters). Usernames are unique, case-insensitively (owner order 2026-11-27): a username another account already holds is refused and does NOT consume one of the 3 changes. Lifetime limit: 3 changes per account — every successful change is counted on the user row, and once all 3 are used the username is locked and further changes are refused. Saving the username the user already has is not a change and is never counted. The username lives on the user row, so a new username shows at once everywhere it appears — referrals, winner banners, admin lists. The Google email on the account never changes.",
+      "Changes the signed-in user's username (1–40 characters). Usernames are unique, case-insensitively (owner order 2026-11-27): a username another account already holds is refused and does NOT consume one of the 3 changes. Limit: 3 changes per year — after a year the count resets. Saving the username the user already has is not a change and is never counted. The username lives on the user row, so a new username shows at once everywhere it appears — referrals, winner banners, admin lists. The Google email on the account never changes.",
     request: z.object({
       token: z.string().min(1).max(200),
       name: z
@@ -15985,22 +16267,33 @@ export const Actions = {
       // Reserved / emoji names refused before a change is consumed
       // (#29); re-saving the current name returned above.
       validateNewUsername(newName);
-      if (user.nameChanges >= MAX_NAME_CHANGES)
+      const usedInWindow = nameChangesUsedInWindow(
+        user.nameChanges,
+        user.nameChangeWindowStart?.getTime() ?? null,
+        Date.now(),
+      );
+      if (usedInWindow >= MAX_NAME_CHANGES)
         throw new Error(
-          `You have used all ${MAX_NAME_CHANGES} username changes — your username is now locked as "${user.name}".`,
+          `You have used all ${MAX_NAME_CHANGES} username changes for this year — try again next year.`,
         );
       // Usernames are unique (owner order 2026-11-27): a taken
       // username is refused here, before any change is saved and
-      // before one of the 3 lifetime changes is consumed.
+      // before one of the 3 yearly changes is consumed.
       if (await isUsernameTaken(db, newName, user.id))
         throw new Error(
           "This username is already taken — please choose another.",
         );
-      const used = user.nameChanges + 1;
+      const used = usedInWindow + 1;
       try {
         await db
           .update(schema.users)
-          .set({ name: newName, nameChanges: used })
+          .set({
+            name: newName,
+            nameChanges: used,
+            // First change of a fresh window starts the year.
+            nameChangeWindowStart:
+              usedInWindow === 0 ? new Date() : user.nameChangeWindowStart,
+          })
           .where(eq(schema.users.id, user.id));
       } catch (err) {
         // Lost the race to the unique username index (fix #35): the
@@ -16056,11 +16349,11 @@ export const Actions = {
     description: "Saves the signed-in user's app language on their account so it persists across devices and reloads. English is always allowed; the second language only when it is the main language of the user's country.",
     request: z.object({
       token: z.string().min(1).max(200),
-      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn"]),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]),
     }),
     response: z.object({
       ok: z.literal(true),
-      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn"]),
+      language: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]),
     }),
     async handler(
       ctx,
@@ -17679,6 +17972,11 @@ export const Actions = {
       token: z.string().nullable(),
       securityQuestion: z.string().nullable(),
       totpRequired: z.boolean(),
+      // Helper roles (#24): who just signed in. The client uses
+      // this (and adminGetMe on reload) to show only permitted tabs.
+      role: z.enum(["owner", "helper"]),
+      username: z.string(),
+      permissions: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -17693,6 +17991,61 @@ export const Actions = {
       const loginIp = clientIpFromCtx(ctx);
       await loginAttemptGate(lockKey);
       checkLoginLockout(lockKey, loginIp);
+      // Helper roles (#24): a username that is not the owner's may
+      // be a helper the owner created in Admin -> Team. Same link,
+      // own ID + password, same lockout. The owner's security
+      // question / authenticator never apply to a helper, and a
+      // helper username can never equal the owner's (checked at
+      // creation and at owner-username change).
+      if (args.username !== (settings["admin_username"] ?? "")) {
+        const helperRows = await db
+          .select()
+          .from(schema.adminHelpers)
+          .where(
+            sql`lower(${schema.adminHelpers.username}) = ${args.username.toLowerCase()}`,
+          )
+          .limit(1);
+        const helper = helperRows[0];
+        if (helper) {
+          const helperOk =
+            helper.active === 1 &&
+            (await verifyPassword(args.password, helper.passwordHash));
+          if (!helperOk) {
+            recordLoginFailure(lockKey, loginIp);
+            throw new Error("Wrong username or password.");
+          }
+          const token = newToken("adm");
+          // Issue only while the helper is still active with the
+          // exact password just verified — a disable/reset/delete
+          // racing this login wins, never the stale sign-in.
+          const issued = (await db.all(sql`
+            INSERT INTO sessions (token, user_id, helper_id, created_at, last_seen_at)
+            SELECT ${sessionTokenHash(token)}, -1, ${helper.id}, ${Date.now()}, ${Date.now()}
+            WHERE EXISTS (
+              SELECT 1 FROM admin_helpers
+              WHERE id = ${helper.id} AND active = 1
+                AND password_hash = ${helper.passwordHash}
+            )
+            RETURNING token`)) as unknown[];
+          if (issued.length !== 1) {
+            recordLoginFailure(lockKey, loginIp);
+            throw new Error("Wrong username or password.");
+          }
+          await db
+            .update(schema.adminHelpers)
+            .set({ lastLoginAt: new Date() })
+            .where(eq(schema.adminHelpers.id, helper.id));
+          clearLoginFailures(lockKey, loginIp);
+          return {
+            token,
+            securityQuestion: null,
+            totpRequired: false,
+            role: "helper" as const,
+            username: helper.username,
+            permissions: parseAdminPermissions(helper.permissionsJson),
+          };
+        }
+      }
       const { ok: passwordOk, migrateToHash } =
         await verifyAdminCredentials(settings, args.username, args.password);
       if (!passwordOk) {
@@ -17730,7 +18083,7 @@ export const Actions = {
         const answer = normalizeSecurityAnswer(args.securityAnswer ?? "");
         const recovery = normalizeRecoveryCode(args.recoveryCode ?? "");
         if (!answer && !recovery)
-          return { token: null, securityQuestion: question, totpRequired: false };
+          return { token: null, securityQuestion: question, totpRequired: false, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
         if (recovery) {
           const recoveryOk = await verifyPassword(
             recovery,
@@ -17746,7 +18099,7 @@ export const Actions = {
             const recIdxQ = stepQ < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
             if (stepQ < 0 && recIdxQ < 0) {
               if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
-                return { token: null, securityQuestion: null, totpRequired: true };
+                return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
               recordLoginFailure(lockKey, loginIp);
               throw new Error("Wrong authenticator code.");
             }
@@ -17784,8 +18137,8 @@ export const Actions = {
               UPDATE settings SET value = ''
               WHERE key = 'admin_security_answer' AND changes() = 1`),
             db.run(sql`
-              INSERT INTO sessions (token, user_id, created_at)
-              SELECT ${token}, -1, ${Date.now()} WHERE changes() = 1`),
+              INSERT INTO sessions (token, user_id, created_at, last_seen_at)
+              SELECT ${sessionTokenHash(token)}, -1, ${Date.now()}, ${Date.now()} WHERE changes() = 1`),
           ] as never);
           // The token is fresh and unique, so its row existing is
           // exactly "this claim won".
@@ -17793,7 +18146,7 @@ export const Actions = {
           const issued = await db
             .select({ token: schema.sessions.token })
             .from(schema.sessions)
-            .where(eq(schema.sessions.token, token))
+            .where(eq(schema.sessions.token, sessionTokenHash(token)))
             .limit(1);
           if (issued.length !== 1)
             // The code was correct but a concurrent use (or a
@@ -17802,7 +18155,7 @@ export const Actions = {
             throw new Error("Wrong recovery code.");
           clearLoginFailures(lockKey, loginIp);
           await markAdminStepUp(db, token);
-          return { token, securityQuestion: null, totpRequired: false };
+          return { token, securityQuestion: null, totpRequired: false, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
         }
         const answerOk = await verifyPassword(
           answer,
@@ -17819,7 +18172,7 @@ export const Actions = {
         const recIdx = step < 0 ? await matchTotpRecovery(settings, args.totpRecoveryCode ?? "") : -1;
         if (step < 0 && recIdx < 0) {
           if (!(args.totpCode ?? "").trim() && !(args.totpRecoveryCode ?? "").trim())
-            return { token: null, securityQuestion: null, totpRequired: true };
+            return { token: null, securityQuestion: null, totpRequired: true, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
           recordLoginFailure(lockKey, loginIp);
           throw new Error("Wrong authenticator code.");
         }
@@ -17842,7 +18195,7 @@ export const Actions = {
         const fresh = await getSettings(db);
         const freshQuestion = adminSecurityQuestionFrom(fresh);
         if (!question && freshQuestion)
-          return { token: null, securityQuestion: freshQuestion, totpRequired: false };
+          return { token: null, securityQuestion: freshQuestion, totpRequired: false, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
         throw new Error(
           question
             ? "Wrong answer to the security question."
@@ -17851,7 +18204,255 @@ export const Actions = {
       }
       clearLoginFailures(lockKey, loginIp);
       await markAdminStepUp(db, token);
-      return { token, securityQuestion: null, totpRequired: false };
+      return { token, securityQuestion: null, totpRequired: false, role: "owner" as const, username: args.username, permissions: [...ADMIN_PERMISSIONS] };
+    },
+  }),
+
+  // ------------------------------------------------- Admin Team (#24)
+  // Helper roles, managed only from Admin -> Team (owner order
+  // 2026-12-18: "sab Admin se"). Every action below except
+  // adminGetMe/adminLogout is owner-only in adminPermissions.ts.
+  adminGetMe: defineAction({
+    description:
+      "Who this Admin session belongs to: the owner (full Admin) or a helper with his ticked permissions. The client shows only permitted tabs; the server re-checks every action anyway.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      role: z.enum(["owner", "helper"]),
+      username: z.string(),
+      permissions: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const actor = await resolveAdminActor(ctx, args.adminToken);
+      return {
+        role: actor.role,
+        username: actor.username,
+        permissions: actor.permissions,
+      };
+    },
+  }),
+
+  adminLogout: defineAction({
+    description: "Signs this Admin session out on the server (owner or helper).",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.sessions)
+        .where(
+          and(
+            eq(schema.sessions.userId, -1),
+            eq(schema.sessions.token, sessionTokenHash(args.adminToken)),
+          ),
+        );
+      return { ok: true };
+    },
+  }),
+
+  adminListTeam: defineAction({
+    description:
+      "Owner only: every Admin helper (username, ticked permissions, on/off, last sign-in — never passwords) plus the latest helper activity from the audit log.",
+    request: z.object({ adminToken: z.string().min(1).max(200) }),
+    response: z.object({
+      helpers: z.array(
+        z.object({
+          id: z.number(),
+          username: z.string(),
+          permissions: z.array(z.string()),
+          active: z.boolean(),
+          createdAt: z.string(),
+          lastLoginAt: z.string().nullable(),
+        }),
+      ),
+      activity: z.array(
+        z.object({
+          id: z.number(),
+          action: z.string(),
+          summary: z.string(),
+          actor: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.adminHelpers)
+        .orderBy(asc(schema.adminHelpers.id));
+      const activity = await db
+        .select()
+        .from(schema.adminAuditLog)
+        .where(
+          or(
+            sql`${schema.adminAuditLog.adminUsername} LIKE 'Helper:%'`,
+            inArray(schema.adminAuditLog.action, [
+              "adminCreateHelper",
+              "adminUpdateHelper",
+              "adminResetHelperPassword",
+              "adminDeleteHelper",
+            ]),
+          ),
+        )
+        .orderBy(desc(schema.adminAuditLog.id))
+        .limit(50);
+      return {
+        helpers: rows.map((r) => ({
+          id: r.id,
+          username: r.username,
+          permissions: parseAdminPermissions(r.permissionsJson),
+          active: r.active === 1,
+          createdAt: r.createdAt.toISOString(),
+          lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null,
+        })),
+        activity: activity.map((r) => ({
+          id: r.id,
+          action: r.action,
+          summary: r.summary,
+          actor: r.adminUsername,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  adminCreateHelper: defineAction({
+    description:
+      "Owner only: creates an Admin helper with his own username + password and ticked permission groups (all default off). He signs in at the same Admin link.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      username: z.string().trim().min(3).max(30),
+      password: z.string().min(8).max(200),
+      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(8).default([]),
+    }),
+    response: z.object({ id: z.number(), username: z.string() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const username = args.username.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username))
+        throw new Error(
+          "Helper username: 3-30 small letters, numbers, dots, dashes or underscores.",
+        );
+      if (isReservedUsername(username))
+        throw new Error("This username is reserved — please choose another.");
+      const settings = await getSettings(db);
+      if (username === (settings["admin_username"] ?? "").trim().toLowerCase())
+        throw new Error("This is the owner's username — choose a different one.");
+      assertStrongPassword(args.password, [username]);
+      const clash = await db
+        .select({ id: schema.adminHelpers.id })
+        .from(schema.adminHelpers)
+        .where(sql`lower(${schema.adminHelpers.username}) = ${username}`)
+        .limit(1);
+      if (clash[0]) throw new Error("A helper with this username already exists.");
+      const inserted = await db
+        .insert(schema.adminHelpers)
+        .values({
+          username,
+          passwordHash: await hashPassword(args.password),
+          permissionsJson: JSON.stringify([...new Set(args.permissions)]),
+          active: 1,
+        })
+        .returning({ id: schema.adminHelpers.id });
+      const row = inserted[0];
+      if (!row) throw new Error("Could not create the helper.");
+      ctx.invalidateQueries();
+      return { id: row.id, username };
+    },
+  }),
+
+  adminUpdateHelper: defineAction({
+    description:
+      "Owner only: changes a helper's ticked permissions and/or on/off switch. Permission changes bite on his next request; switching off signs him out at once.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      helperId: z.number().int().positive(),
+      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(8),
+      active: z.boolean(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const updated = await db
+        .update(schema.adminHelpers)
+        .set({
+          permissionsJson: JSON.stringify([...new Set(args.permissions)]),
+          active: args.active ? 1 : 0,
+        })
+        .where(eq(schema.adminHelpers.id, args.helperId))
+        .returning({ id: schema.adminHelpers.id });
+      if (!updated[0]) throw new Error("That helper no longer exists — refresh and try again.");
+      if (!args.active)
+        await db
+          .delete(schema.sessions)
+          .where(eq(schema.sessions.helperId, args.helperId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminResetHelperPassword: defineAction({
+    description:
+      "Owner only: sets a helper's new password and signs out all his sessions at once.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      helperId: z.number().int().positive(),
+      password: z.string().min(8).max(200),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.adminHelpers)
+        .where(eq(schema.adminHelpers.id, args.helperId))
+        .limit(1);
+      const helper = rows[0];
+      if (!helper) throw new Error("That helper no longer exists — refresh and try again.");
+      assertStrongPassword(args.password, [helper.username]);
+      await db.batch([
+        db
+          .update(schema.adminHelpers)
+          .set({ passwordHash: await hashPassword(args.password) })
+          .where(eq(schema.adminHelpers.id, args.helperId)),
+        db
+          .delete(schema.sessions)
+          .where(eq(schema.sessions.helperId, args.helperId)),
+      ] as never);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminDeleteHelper: defineAction({
+    description:
+      "Owner only: deletes a helper and signs out all his sessions. His past activity stays in the audit log.",
+    request: z.object({
+      adminToken: z.string().min(1).max(200),
+      helperId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      await requireAdminStepUp(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await db.batch([
+        db
+          .delete(schema.sessions)
+          .where(eq(schema.sessions.helperId, args.helperId)),
+        db
+          .delete(schema.adminHelpers)
+          .where(eq(schema.adminHelpers.id, args.helperId)),
+      ] as never);
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -17902,7 +18503,8 @@ export const Actions = {
             .where(
               and(
                 eq(schema.sessions.userId, -1),
-                ne(schema.sessions.token, args.adminToken),
+                isNull(schema.sessions.helperId),
+                ne(schema.sessions.token, sessionTokenHash(args.adminToken)),
               ),
             ),
         ],
@@ -17938,7 +18540,8 @@ export const Actions = {
           .where(
             and(
               eq(schema.sessions.userId, -1),
-              ne(schema.sessions.token, args.adminToken),
+              isNull(schema.sessions.helperId),
+              ne(schema.sessions.token, sessionTokenHash(args.adminToken)),
             ),
           ),
       ]);
@@ -17985,7 +18588,7 @@ export const Actions = {
         ["admin_totp_pending_secret", ""],
         ["admin_totp_recovery", JSON.stringify(hashes)],
         ["admin_totp_last_step", String(step)],
-      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), ne(schema.sessions.token, args.adminToken)))]);
+      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), isNull(schema.sessions.helperId), ne(schema.sessions.token, sessionTokenHash(args.adminToken))))]);
       await markAdminStepUp(db, args.adminToken);
       ctx.invalidateQueries();
       return { ok: true, recoveryCodes: codes };
@@ -18011,7 +18614,7 @@ export const Actions = {
         ["admin_totp_secret", ""], ["admin_totp_secret_hash", ""],
         ["admin_totp_pending_secret", ""], ["admin_totp_recovery", ""],
         ["admin_totp_last_step", "0"],
-      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), ne(schema.sessions.token, args.adminToken)))]);
+      ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), isNull(schema.sessions.helperId), ne(schema.sessions.token, sessionTokenHash(args.adminToken))))]);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -18166,7 +18769,7 @@ export const Actions = {
       }),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetOverview");
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       // Verified-only counts (owner order 2026-12-02): the Admin →
@@ -18355,7 +18958,7 @@ export const Actions = {
       adCode: z.string(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminListClickAds");
       const db = ctx.db<typeof schema>();
       // #37: join + SQL totals + server page — never an inArray of
       // every clicking user (SQLite variable limit) and never all
@@ -18421,8 +19024,16 @@ export const Actions = {
           };
         })(),
         rows,
-        verifyCode: (await getSettings(db))["click_ads_verify_code"] ?? "",
-        adCode: (await getSettings(db))["click_ads_ad_code"] ?? "",
+        // Helper roles (#24): ad-network codes are owner-only
+        // settings; a reports helper sees totals, never the codes.
+        verifyCode:
+          actor.role === "owner"
+            ? ((await getSettings(db))["click_ads_verify_code"] ?? "")
+            : "",
+        adCode:
+          actor.role === "owner"
+            ? ((await getSettings(db))["click_ads_ad_code"] ?? "")
+            : "",
       };
     },
   }),
@@ -18486,7 +19097,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListManyWaysGames");
       const settings = await getSettings(db);
       let catalog = await ensurePermanentGames(db);
       if (catalog.length === 0) {
@@ -18571,7 +19182,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListInventory");
       // Fresh survey catalogue on open (one call per enumerable row —
       // right now there are none, so this is instant); games and the
       // TheoremReach per-country inventory keep sweeping in the
@@ -18867,6 +19478,9 @@ export const Actions = {
           // VPN flag (owner order 2026-12-11): admin-only, like IP/ISP
           // — never sent to the user's own client.
           vpnSuspected: z.boolean(),
+          // < VPN_CHECK_VERSION = strong check still pending;
+          // Admin must show "pending", never "No VPN".
+          vpnChecked: z.number(),
           countryCode: z.string().nullable(),
           countryName: z.string().nullable(),
           flagEmoji: z.string().nullable(),
@@ -18876,7 +19490,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListUsers");
       const db = ctx.db<typeof schema>();
       // Unverified email signups are HIDDEN here, old and new alike
       // (owner order 2026-12-02 ~02:37 PST): an email signup inserts
@@ -18948,6 +19562,7 @@ export const Actions = {
           ip: u.ip ?? null,
           isp: u.isp ?? null,
           vpnSuspected: u.vpnSuspected === 1,
+          vpnChecked: u.vpnChecked,
           countryCode: u.countryCode ?? null,
           countryName: u.countryName ?? null,
           flagEmoji: u.flagEmoji ?? null,
@@ -18961,18 +19576,20 @@ export const Actions = {
     },
   }),
 
-  // VPN FLAG RECHECK (owner orders 2026-12-11 + 2026-12-13):
-  // vpnChecked=2 means checked with the NEW detection. Old users
-  // (0 = never checked, 1 = checked with the old keyword-only
-  // detection) are rechecked once on their stored sign-up IP, so a
-  // premium VPN the old check missed now flags in Admin. Small
-  // batch per call so one click never stalls on slow lookups
-  // (5 at a time; the 5-minute geo cache is reused). Idempotent:
-  // skips users already at 2 and users with no stored IP. Run it
-  // again until `remaining` is 0.
+  // VPN FLAG RECHECK (owner orders 2026-12-11 + 2026-12-13 +
+  // 2026-12-18 "pakka"): every user below VPN_CHECK_VERSION is
+  // pending — old detection, or the strong check never ran
+  // (free proxycheck quota exhausted / provider down at sign-up).
+  // Rechecks the stored sign-up IP in small batches. A user only
+  // leaves pending when the verdict is known (flagged, or strong
+  // clean); quota/down keeps them pending and the counts say so
+  // honestly — press again tomorrow until remaining is 0.
+  // Keyword/ASN flags resolve even with the quota dead. Users
+  // with no stored IP cannot be rechecked here (counted as noIp;
+  // their next sign-in observation resolves or flags them).
   adminBackfillVpnFlags: defineAction({
     description:
-      "Admin-only VPN recheck: rechecks the stored sign-up IP of every user not yet checked with the new VPN detection (vpnChecked < 2) and stores whether it looks like a VPN. Small batch per call; idempotent.",
+      "Admin-only VPN recheck: rechecks the stored sign-up IP of every pending user (vpnChecked below the current detection version) and stores whether it looks like a VPN. Users whose strong check cannot run (quota/provider down) stay pending. Small batch per call; idempotent.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).default(25),
@@ -18980,46 +19597,66 @@ export const Actions = {
     response: z.object({
       checked: z.number(),
       flagged: z.number(),
+      pending: z.number(),
       remaining: z.number(),
+      noIp: z.number(),
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
-      const pending = and(
-        lt(schema.users.vpnChecked, 2),
+      const pendingWhere = and(
+        lt(schema.users.vpnChecked, VPN_CHECK_VERSION),
+        eq(schema.users.vpnSuspected, 0),
         isNotNull(schema.users.ip),
       );
       const rows = await db
         .select()
         .from(schema.users)
-        .where(pending)
+        .where(pendingWhere)
         .orderBy(asc(schema.users.id))
         .limit(args.limit);
+      let checked = 0;
       let flagged = 0;
+      let pending = 0;
       for (let i = 0; i < rows.length; i += 5) {
         const chunk = rows.slice(i, i + 5);
         const results = await Promise.all(
-          chunk.map(async (u) => ({ id: u.id, geo: await lookupGeo(u.ip) })),
+          chunk.map(async (u) => ({ user: u, geo: await lookupGeo(u.ip) })),
         );
-        for (const { id, geo } of results) {
+        for (const { user, geo } of results) {
+          const fields = vpnFieldsForObservation(user, geo, true);
+          if (fields.vpnChecked >= VPN_CHECK_VERSION) {
+            checked += 1;
+            if (fields.vpnSuspected === 1) flagged += 1;
+          } else {
+            pending += 1;
+          }
           await db
             .update(schema.users)
-            .set({
-              vpnSuspected: geo.vpnSuspected ? 1 : 0,
-              vpnChecked: 2,
-            })
-            .where(eq(schema.users.id, id));
-          if (geo.vpnSuspected) flagged += 1;
+            .set(fields)
+            .where(eq(schema.users.id, user.id));
         }
       }
       const remainingRows = await db
         .select({ n: sql<number>`count(*)` })
         .from(schema.users)
-        .where(pending);
+        .where(pendingWhere);
+      const noIpRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.users)
+        .where(
+          and(
+            lt(schema.users.vpnChecked, VPN_CHECK_VERSION),
+            eq(schema.users.vpnSuspected, 0),
+            isNull(schema.users.ip),
+          ),
+        );
       return {
-        checked: rows.length,
+        checked,
         flagged,
+        pending,
         remaining: Number(remainingRows[0]?.n ?? 0),
+        noIp: Number(noIpRows[0]?.n ?? 0),
       };
     },
   }),
@@ -19033,7 +19670,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminSetUserBlocked");
       const db = ctx.db<typeof schema>();
       // One batch (#43): block + session revoke commit together,
       // and sign-in's guarded insert refuses any login that
@@ -20191,7 +20828,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListWithdrawals");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
       const phrase = adminFtsPhrase(args.search);
@@ -20267,7 +20904,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDecideWithdrawal");
       await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
@@ -20808,7 +21445,7 @@ export const Actions = {
     }),
     response: z.object({ total: z.number(), items: z.array(adminContentShape) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminListContent");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
       const where = and(
@@ -20834,7 +21471,7 @@ export const Actions = {
         .orderBy(schema.contentItems.kind, schema.contentItems.sortOrder, desc(schema.contentItems.id))
         .limit(args.limit)
         .offset(clampedAdminOffset(args.offset, args.limit, total));
-      return { total, items: rows.map(adminContent) };
+      return { total, items: rows.map(actor.role === "owner" ? adminContent : helperContent) };
     },
   }),
 
@@ -20883,7 +21520,14 @@ export const Actions = {
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminUpsertContent");
+      // Helper roles (#24): a helper edits catalogue fields only.
+      // Partner/feed URLs and the feed secret are owner territory:
+      // whatever a helper sends for them is ignored and the stored
+      // values are preserved (new rows start with none).
+      if (actor.role === "helper") {
+        args = { ...args, url: "", feedUrl: null, feedSecret: undefined, clearFeedSecret: false, feedAuthKind: "none" };
+      }
       // Audit #30: the Items feed URL is fetched BY THE SERVER, so
       // it must be a public https address — an internal/private
       // address saved here would make the server call it (SSRF).
@@ -20903,6 +21547,9 @@ export const Actions = {
       // rule as partner-callback secrets); a new row starts empty.
       let storedFeedSecret = "";
       let storedFeedHost = "";
+      let storedUrl = "";
+      let storedFeedUrl: string | null = null;
+      let storedFeedAuthKind = "none";
       if (args.id) {
         const existing = await db
           .select()
@@ -20913,6 +21560,9 @@ export const Actions = {
           decryptSecretOrEmpty(existing[0]?.feedSecret ?? ""),
         );
         storedFeedSecret = parsed.secret;
+        storedUrl = existing[0]?.url ?? "";
+        storedFeedUrl = existing[0]?.feedUrl ?? null;
+        storedFeedAuthKind = existing[0]?.feedAuthKind ?? "none";
         storedFeedHost =
           parsed.host ||
           feedHostOf(
@@ -20949,7 +21599,7 @@ export const Actions = {
           : storedFeedSecret;
       if (args.feedAuthKind === "bearer" && !nextFeedSecret)
         throw new Error("Bearer feed auth needs a feed secret of at least 8 characters — or set feed auth to None.");
-      if (nextFeedSecret && nextFeedSecret.length < 8 && !args.clearFeedSecret)
+      if (actor.role === "owner" && nextFeedSecret && nextFeedSecret.length < 8 && !args.clearFeedSecret)
         throw new Error("Type a new feed secret of at least 8 characters — the saved one is too short.");
       const values = {
         kind: args.kind,
@@ -20964,9 +21614,18 @@ export const Actions = {
         // Retest #48: URLs can carry partner api_keys and the feed
         // secret is a credential — encrypted at rest, decrypted
         // on every read above; Admin still edits the real values.
-        url: encryptSecretValue(args.url),
-        feedUrl: args.feedUrl ? encryptSecretValue(args.feedUrl) : null,
-        feedAuthKind: args.feedAuthKind,
+        url:
+          actor.role === "helper" && args.id
+            ? storedUrl
+            : encryptSecretValue(args.url),
+        feedUrl:
+          actor.role === "helper" && args.id
+            ? storedFeedUrl
+            : args.feedUrl
+              ? encryptSecretValue(args.feedUrl)
+              : null,
+        feedAuthKind:
+          actor.role === "helper" && args.id ? storedFeedAuthKind : args.feedAuthKind,
         // Retest #55: bind the secret to this feed host at save.
         feedSecret: encryptSecretValue(
           bindFeedSecret(
@@ -21021,7 +21680,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminSetContentActive");
       const db = ctx.db<typeof schema>();
       const switched = await db
         .update(schema.contentItems)
@@ -21043,7 +21702,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDeleteContent");
       const db = ctx.db<typeof schema>();
       const deleted = await db
         .delete(schema.contentItems)
@@ -21082,7 +21741,7 @@ export const Actions = {
       unread: z.number(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListSupportMessages");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
       const where = pattern
@@ -21135,7 +21794,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminMarkSupportRead");
       const db = ctx.db<typeof schema>();
       await db
         .update(schema.supportMessages)
@@ -21171,7 +21830,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListThreads");
       const db = ctx.db<typeof schema>();
       // #28 + #21: aggregate per user in SQL — latest message id,
       // unread and pending counts — then page the THREADS (50 at a
@@ -21280,7 +21939,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetThread");
       const db = ctx.db<typeof schema>();
       const userRows = await db
         .select()
@@ -21332,7 +21991,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminReply");
       const db = ctx.db<typeof schema>();
       const userRows = await db
         .select()
@@ -21402,7 +22061,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminMessageUser");
       const db = ctx.db<typeof schema>();
       const userRows = await db
         .select()
@@ -21454,7 +22113,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminApproveHelpMessage");
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -21528,7 +22187,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetLiveChat");
       const db = ctx.db<typeof schema>();
       const { messages, blocked } = await loadChatMessages(db, 100);
       const blockedByUser = new Map(
@@ -21570,7 +22229,7 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({ ok: z.literal(true), lastReadId: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminMarkLiveChatRead");
       const db = ctx.db<typeof schema>();
       const newest = await db
         .select({ id: schema.chatMessages.id })
@@ -21600,7 +22259,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; id: number }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminSendChatMessage");
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.chatMessages)
@@ -21621,7 +22280,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminBlockChatUser");
       const db = ctx.db<typeof schema>();
       await blockChatUser(db, args.userId, -1, args.days);
       ctx.invalidateQueries();
@@ -21638,7 +22297,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminUnblockChatUser");
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.chatBlocks)
@@ -21657,7 +22316,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDeleteChatMessage");
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.chatMessages)
@@ -21722,7 +22381,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListPostbacks");
       const db = ctx.db<typeof schema>();
       // Retest #54: expire/scrub stale postbacks before listing.
       await prunePostbacks(db);
@@ -21783,7 +22442,7 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({ ok: z.literal(true), lastReviewedId: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminMarkPostbacksReviewed");
       const db = ctx.db<typeof schema>();
       const newest = await db
         .select({ id: schema.postbacks.id })
@@ -22421,7 +23080,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminGetUserStats");
       const db = ctx.db<typeof schema>();
       const allUsers = await db
         .select()
@@ -22740,7 +23399,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListNotifications");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
       const where = pattern
@@ -22799,7 +23458,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminMarkNotificationsRead");
       const db = ctx.db<typeof schema>();
       if (args.notificationId) {
         await db
@@ -22971,7 +23630,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListAnnouncements");
       const db = ctx.db<typeof schema>();
       // Broadcasts only — per-user withdraw notices are not admin
       // content and must never be listed, edited or deleted here.
@@ -23027,7 +23686,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminCreateAnnouncement");
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.announcements)
@@ -23059,7 +23718,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminUpdateAnnouncement");
       const db = ctx.db<typeof schema>();
       const updated = await db
         .update(schema.announcements)
@@ -23099,7 +23758,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDeleteAnnouncement");
       const db = ctx.db<typeof schema>();
       const deleted = await db
         .delete(schema.announcements)
@@ -23261,6 +23920,19 @@ export const Actions = {
         args.adminPassword !== undefined ||
         (args.adminUsername !== undefined &&
           args.adminUsername !== (currentSettings["admin_username"] ?? ""));
+      if (args.adminUsername !== undefined) {
+        const helperClash = await db
+          .select({ id: schema.adminHelpers.id })
+          .from(schema.adminHelpers)
+          .where(
+            sql`lower(${schema.adminHelpers.username}) = ${args.adminUsername.trim().toLowerCase()}`,
+          )
+          .limit(1);
+        if (helperClash[0])
+          throw new Error(
+            "A helper already uses this username — choose a different admin username.",
+          );
+      }
       if (args.adminPassword !== undefined)
         assertStrongPassword(args.adminPassword, [
           args.adminUsername ?? currentSettings["admin_username"] ?? "",
@@ -23570,7 +24242,8 @@ export const Actions = {
             .where(
               and(
                 eq(schema.sessions.userId, -1),
-                ne(schema.sessions.token, args.adminToken),
+                isNull(schema.sessions.helperId),
+                ne(schema.sessions.token, sessionTokenHash(args.adminToken)),
               ),
             ),
         );
@@ -24815,7 +25488,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminListFaceVerifications");
       const db = ctx.db<typeof schema>();
       // #37: pending first in SQL + server page + total — this
       // list refetches every 5s, so it must stay one page.
@@ -24930,7 +25603,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDecideFaceVerification");
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .select()
@@ -25095,7 +25768,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), deletedPhotos: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.adminToken);
+      await requireAdminPermission(ctx, args.adminToken, "adminDeleteFaceVerification");
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .select()
@@ -25876,7 +26549,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.promoterPanelSessions)
-        .where(eq(schema.promoterPanelSessions.token, args.panelToken));
+        .where(eq(schema.promoterPanelSessions.token, sessionTokenHash(args.panelToken)));
       return { ok: true };
     },
   }),

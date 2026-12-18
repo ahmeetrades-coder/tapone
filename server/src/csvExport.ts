@@ -142,6 +142,7 @@ interface UserCsvRow {
   country_name: string | null;
   country_code: string | null;
   vpn_suspected: number;
+  vpn_checked: number;
   login_method: string;
   balance_cents: number;
   total_earned_cents: number;
@@ -172,7 +173,7 @@ function* usersCsvChunks(sqlite: CsvSqlite, search: string): Generator<string> {
   const rows = iterateRows<UserCsvRow>(
     sqlite,
     `SELECT u.user_code, u.name, u.email, u.country_name,
-            u.country_code, u.vpn_suspected, u.login_method,
+            u.country_code, u.vpn_suspected, u.vpn_checked, u.login_method,
             u.balance_cents, u.total_earned_cents, u.level, u.blocked,
             u.face_verified, u.referral_code,
             r.user_code AS invited_by_code, u.created_at, u.last_seen_at
@@ -193,7 +194,8 @@ function* usersCsvChunks(sqlite: CsvSqlite, search: string): Generator<string> {
       for (const u of rows)
         yield [
           u.user_code, u.name, maskEmail(u.email),
-          u.country_name, u.country_code, yesNo(u.vpn_suspected),
+          u.country_name, u.country_code,
+          u.vpn_suspected === 1 ? "Yes" : u.vpn_checked >= 3 ? "No" : "Pending check",
           u.login_method, usd(u.balance_cents), usd(u.total_earned_cents),
           u.level, yesNo(u.blocked), yesNo(u.face_verified), u.referral_code,
           u.invited_by_code, iso(u.created_at), iso(u.last_seen_at),

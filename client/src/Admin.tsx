@@ -103,7 +103,57 @@ function AdminPager({
 const ADMIN_SEARCH_CLS =
   "w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--brand)]";
 
-type AdminTab = "overview" | "users" | "promoter-panels" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "audit-log";
+type AdminTab = "overview" | "users" | "promoter-panels" | "click-ads" | "withdrawals" | "methods" | "content" | "inventory-surveys" | "inventory-games" | "inbox" | "livechat" | "notifications" | "announcements" | "countries" | "postbacks" | "callbacks" | "settings" | "sitecontrols" | "redeem" | "proof" | "face" | "team" | "audit-log";
+
+// Helper roles (#24): who is signed in, and which tabs each tick
+// opens. UI only — the server re-checks every action, so hiding a
+// tab is convenience, never the lock itself.
+type AdminActorInfo = {
+  role: "owner" | "helper";
+  username: string;
+  permissions: string[];
+};
+const TAB_PERMISSIONS: Record<AdminTab, string[] | "owner"> = {
+  overview: ["reports"],
+  users: ["users_view", "users_manage"],
+  "promoter-panels": "owner",
+  "click-ads": ["reports"],
+  withdrawals: ["withdrawals_view", "withdrawals_approve"],
+  inbox: ["inbox"],
+  livechat: ["inbox"],
+  notifications: ["content"],
+  face: ["face_verify"],
+  proof: "owner",
+  announcements: ["content"],
+  redeem: "owner",
+  postbacks: ["reports"],
+  callbacks: "owner",
+  settings: "owner",
+  sitecontrols: "owner",
+  countries: "owner",
+  methods: "owner",
+  content: ["content"],
+  "inventory-surveys": ["content"],
+  "inventory-games": ["content"],
+  team: "owner",
+  "audit-log": "owner",
+};
+function actorCan(actor: AdminActorInfo | null, permission: string): boolean {
+  if (!actor) return false;
+  if (actor.role === "owner") return true;
+  if (actor.permissions.includes(permission)) return true;
+  if (permission === "users_view") return actor.permissions.includes("users_manage");
+  if (permission === "withdrawals_view")
+    return actor.permissions.includes("withdrawals_approve");
+  return false;
+}
+function tabVisible(actor: AdminActorInfo | null, tab: AdminTab): boolean {
+  if (!actor) return false;
+  if (actor.role === "owner") return true;
+  const need = TAB_PERMISSIONS[tab];
+  if (need === "owner") return false;
+  return need.some((perm) => actorCan(actor, perm));
+}
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -127,6 +177,7 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: "content", label: "Offerwalls / Surveys / Games" },
   { id: "inventory-surveys", label: "Surveys Inventory" },
   { id: "inventory-games", label: "Games Inventory" },
+  { id: "team", label: "Team" },
   { id: "audit-log", label: "Audit Log" },
 ];
 
@@ -347,7 +398,7 @@ function toMillicents(dollars: string): number | null {
   return Number.isSafeInteger(milli) ? milli : null;
 }
 
-// Admin search (owner order 2026-12-04): the panel has 22 tabs and
+// Admin search (owner order 2026-12-04): the panel has 23 tabs and
 // the owner had to open each one to find things. This bar sits at
 // the top of the panel; typing filters the static index in
 // adminSearch.ts, and picking a result jumps straight to that tab
@@ -589,6 +640,28 @@ export function Admin() {
     resetDisplayMoney();
   }, []);
 
+  // Helper roles (#24): who this session belongs to. A dead/expired
+  // session (or a helper switched off) fails here and returns to
+  // the sign-in screen instead of a half-broken panel.
+  const me = useQuery({
+    queryKey: ["admin-me", token],
+    queryFn: () => api.adminGetMe({ adminToken: token ?? "" }),
+    enabled: !!token,
+    retry: false,
+    refetchInterval: 60000,
+  });
+  const actor: AdminActorInfo | null = me.data ?? null;
+  const visibleTabs = ADMIN_TABS.filter((t) => tabVisible(actor, t.id));
+  const activeTab: AdminTab | undefined = tabVisible(actor, tab)
+    ? tab
+    : visibleTabs[0]?.id;
+  useEffect(() => {
+    if (me.isError && token) {
+      setAdminToken(null);
+      setToken(null);
+    }
+  }, [me.isError, token]);
+
   if (!token) {
     return (
       <AdminLogin
@@ -601,6 +674,9 @@ export function Admin() {
   }
 
   const signOut = () => {
+    // Server-side sign-out too (#24): the session row dies, not
+    // just this browser's copy of the token.
+    void api.adminLogout({ adminToken: token }).catch(() => {});
     setAdminToken(null);
     setToken(null);
     // Owner order 2026-11-20: logging out of the panel goes to the
@@ -610,7 +686,7 @@ export function Admin() {
   };
 
   // Admin background (owner order 2026-12-08): the whole Admin panel
-  // (all 22 tabs) sits on white (peach reverted 2026-12-08, owner order), same-to-same
+  // (all 23 tabs) sits on white (peach reverted 2026-12-08, owner order), same-to-same
   // as History / Survey Partners. Page background only — cards, header,
   // buttons, text and tables stay exactly as they are. The user
   // Dashboard is NOT touched (it keeps its Demo 7 white --dash-bg).
@@ -621,7 +697,9 @@ export function Admin() {
           <span className="flex items-center gap-3">
             <Wordmark />
             <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
-              OWNER PANEL
+              {actor?.role === "helper"
+                ? `HELPER · ${actor.username}`
+                : "OWNER PANEL"}
             </span>
           </span>
           <button
@@ -633,59 +711,79 @@ export function Admin() {
             {Icons.logout("h-4 w-4")} Logout
           </button>
         </div>
-        <div className="mx-auto max-w-6xl px-4 pb-3">
-          <AdminSearchBar onNavigate={goTo} />
-        </div>
+        {actor?.role === "owner" && (
+          <div className="mx-auto max-w-6xl px-4 pb-3">
+            <AdminSearchBar onNavigate={goTo} />
+          </div>
+        )}
         {/* Fix #63: tabs wrap onto as many rows as needed instead of
             hiding off the side behind a horizontal scroll with no
             hint — every tab is visible at once, mobile and laptop.
             Button size/labels/order unchanged. */}
         <nav className="mx-auto flex max-w-6xl flex-wrap gap-1.5 px-4 pb-3" aria-label="Admin">
-          {ADMIN_TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              aria-current={tab === t.id ? "page" : undefined}
+              aria-current={activeTab === t.id ? "page" : undefined}
               className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${
-                tab === t.id ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-[var(--text)]"
+                activeTab === t.id ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-[var(--text)]"
               }`}
             >
               {t.label}
               {t.id === "notifications" && <NotifBadge token={token} />}
-              {(t.id === "withdrawals" ||
-                t.id === "inbox" ||
-                t.id === "livechat" ||
-                t.id === "proof" ||
-                t.id === "postbacks") && <AdminSectionBadge token={token} tab={t.id} />}
+              {actorCan(actor, "reports") &&
+                (t.id === "withdrawals" ||
+                  t.id === "inbox" ||
+                  t.id === "livechat" ||
+                  t.id === "proof" ||
+                  t.id === "postbacks") && (
+                  <AdminSectionBadge token={token} tab={t.id} />
+                )}
             </button>
           ))}
         </nav>
       </header>
 
       <main className="mx-auto w-full max-w-6xl px-3 py-5 pb-16 sm:px-4 sm:py-6">
-        {tab === "overview" && <Overview token={token} onAuthFail={signOut} />}
-        {tab === "users" && <UsersTab token={token} />}
-        {tab === "promoter-panels" && <PromoterPanelsTab token={token} />}
-        {tab === "click-ads" && <ClickAdsAdminTab token={token} />}
-        {tab === "withdrawals" && <WithdrawalsTab token={token} onOpenFaceTab={() => setTab("face")} />}
-        {tab === "methods" && <WithdrawMethodsTab token={token} />}
-        {tab === "content" && <ContentTab token={token} />}
-        {tab === "inventory-surveys" && <SurveysInventoryTab token={token} />}
-        {tab === "inventory-games" && <GamesInventoryTab token={token} />}
-        {tab === "inbox" && <InboxTab token={token} />}
-        {tab === "livechat" && <LiveChatTab token={token} />}
-        {tab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
-        {tab === "announcements" && <AnnouncementsTab token={token} />}
-        {tab === "countries" && <CountriesTab token={token} />}
-        {tab === "postbacks" && <PostbacksTab token={token} />}
-        {tab === "callbacks" && <PartnerCallbacksTab token={token} />}
-        {tab === "settings" && <SettingsTab token={token} />}
-        {tab === "sitecontrols" && <SiteControlsTab token={token} />}
-        {tab === "redeem" && <RedeemCodesTab token={token} />}
-        {tab === "proof" && <ProofRewardsTab token={token} />}
-        {tab === "face" && <FaceVerificationTab token={token} />}
-        {tab === "audit-log" && <AuditLogTab token={token} />}
+        {!actor ? (
+          <p className="text-sm text-[var(--dim)]">Loading…</p>
+        ) : visibleTabs.length === 0 ? (
+          <section className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
+            <h1 className="font-display text-xl font-bold">
+              No section ticked yet
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+              Your helper account has no section switched on yet. Ask the
+              owner to tick your sections in Admin → Team, then sign in
+              again.
+            </p>
+          </section>
+        ) : null}
+        {activeTab === "overview" && <Overview token={token} onAuthFail={signOut} />}
+        {activeTab === "users" && <UsersTab token={token} actor={actor} />}
+        {activeTab === "promoter-panels" && <PromoterPanelsTab token={token} />}
+        {activeTab === "click-ads" && <ClickAdsAdminTab token={token} actor={actor} />}
+        {activeTab === "withdrawals" && <WithdrawalsTab token={token} actor={actor} onOpenFaceTab={() => setTab("face")} />}
+        {activeTab === "methods" && <WithdrawMethodsTab token={token} />}
+        {activeTab === "content" && <ContentTab token={token} actor={actor} />}
+        {activeTab === "inventory-surveys" && <SurveysInventoryTab token={token} />}
+        {activeTab === "inventory-games" && <GamesInventoryTab token={token} />}
+        {activeTab === "inbox" && <InboxTab token={token} />}
+        {activeTab === "livechat" && <LiveChatTab token={token} />}
+        {activeTab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
+        {activeTab === "announcements" && <AnnouncementsTab token={token} />}
+        {activeTab === "countries" && <CountriesTab token={token} />}
+        {activeTab === "postbacks" && <PostbacksTab token={token} actor={actor} />}
+        {activeTab === "callbacks" && <PartnerCallbacksTab token={token} />}
+        {activeTab === "settings" && <SettingsTab token={token} />}
+        {activeTab === "sitecontrols" && <SiteControlsTab token={token} />}
+        {activeTab === "redeem" && <RedeemCodesTab token={token} />}
+        {activeTab === "proof" && <ProofRewardsTab token={token} />}
+        {activeTab === "face" && <FaceVerificationTab token={token} />}
+        {activeTab === "team" && <TeamTab token={token} />}
+        {activeTab === "audit-log" && <AuditLogTab token={token} />}
 
         <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
           <button
@@ -1071,6 +1169,12 @@ function BackupSection({ token }: { token: string }) {
           <li>Keep the server encryption key saved separately from the backup file — without the key the backup cannot be opened.</li>
           <li>For true automatic offsite copies, point the server setting TAPONE_BACKUP_DIR at a mounted storage volume outside this server, then redeploy; this card will show copies going to the configured folder.</li>
         </ol>
+        <p className="mt-2">
+          Moving to a bigger server later? This same backup file restores
+          the whole site (users, money, history, photos, settings) on the
+          new server — the full step-by-step checklist is TRANSFER.md in
+          the code repository.
+        </p>
       </div>
       <div className="mt-5 border-t border-[var(--border)] pt-4">
         <p className="text-sm leading-relaxed text-[var(--dim)]">
@@ -1100,6 +1204,417 @@ function BackupSection({ token }: { token: string }) {
   );
 }
 
+
+// Admin Team (retest #24, owner order 2026-12-18): the owner
+// creates helpers here — own username + password, ticked sections
+// only. Everything is managed from Admin; the server enforces the
+// ticks on every request, this screen only sets them.
+const HELPER_PERMISSION_OPTIONS: { id: string; label: string }[] = [
+  { id: "inbox", label: "Inbox + Live Chat (read, reply, moderate)" },
+  { id: "users_view", label: "Users — view only" },
+  { id: "users_manage", label: "Users — block / unblock (no balance change)" },
+  { id: "withdrawals_view", label: "Withdrawals — view only" },
+  { id: "withdrawals_approve", label: "Withdrawals — approve / reject" },
+  {
+    id: "content",
+    label: "Announcements, notifications + offerwalls/games catalogue (no secrets)",
+  },
+  {
+    id: "reports",
+    label: "Overview, contests, postbacks + Click Ads reports (view only)",
+  },
+  { id: "face_verify", label: "Face verification (photos + approve / reject)" },
+];
+
+function PermissionTicks({
+  value,
+  onChange,
+  idPrefix,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  idPrefix: string;
+}) {
+  return (
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {HELPER_PERMISSION_OPTIONS.map((opt) => (
+        <label
+          key={opt.id}
+          htmlFor={`${idPrefix}-${opt.id}`}
+          className="flex cursor-pointer items-start gap-2 rounded-2xl bg-[var(--surface-2)] px-3 py-2.5 text-sm ring-1 ring-[var(--border)]"
+        >
+          <input
+            id={`${idPrefix}-${opt.id}`}
+            type="checkbox"
+            checked={value.includes(opt.id)}
+            onChange={(e) =>
+              onChange(
+                e.target.checked
+                  ? [...value, opt.id]
+                  : value.filter((v) => v !== opt.id),
+              )
+            }
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+          />
+          <span>{opt.label}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function TeamTab({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<
+    Record<number, { permissions: string[]; active: boolean }>
+  >({});
+  const [resetPasswords, setResetPasswords] = useState<Record<number, string>>(
+    {},
+  );
+
+  const team = useQuery({
+    queryKey: ["admin-team", token],
+    queryFn: () => api.adminListTeam({ adminToken: token }),
+    retry: false,
+  });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-team", token] });
+  };
+  const done = (message: string) => {
+    setError(null);
+    setOk(message);
+    refresh();
+  };
+  const fail = (e: Error) => {
+    setOk(null);
+    setError(e.message);
+  };
+
+  const create = useMutation({
+    mutationFn: () =>
+      api.adminCreateHelper({
+        adminToken: token,
+        username: username.trim(),
+        password,
+        permissions: permissions as never,
+      }),
+    onSuccess: (r) => {
+      setUsername("");
+      setPassword("");
+      setPermissions([]);
+      done(
+        `Helper "${r.username}" created. He signs in at this same Admin link with his own username + password.`,
+      );
+    },
+    onError: fail,
+  });
+  const update = useMutation({
+    mutationFn: (input: {
+      helperId: number;
+      permissions: string[];
+      active: boolean;
+    }) =>
+      api.adminUpdateHelper({
+        adminToken: token,
+        helperId: input.helperId,
+        permissions: input.permissions as never,
+        active: input.active,
+      }),
+    onSuccess: (_d, input) =>
+      done(
+        input.active
+          ? "Helper saved — new ticks apply from his next click."
+          : "Helper switched off and signed out everywhere.",
+      ),
+    onError: fail,
+  });
+  const reset = useMutation({
+    mutationFn: (helperId: number) =>
+      api.adminResetHelperPassword({
+        adminToken: token,
+        helperId,
+        password: resetPasswords[helperId] ?? "",
+      }),
+    onSuccess: (_d, helperId) => {
+      setResetPasswords((prev) => ({ ...prev, [helperId]: "" }));
+      done("Helper password changed — his old sign-ins are signed out.");
+    },
+    onError: fail,
+  });
+  const remove = useMutation({
+    mutationFn: (helperId: number) =>
+      api.adminDeleteHelper({ adminToken: token, helperId }),
+    onSuccess: () => done("Helper deleted and signed out everywhere."),
+    onError: fail,
+  });
+
+  const helpers = team.data?.helpers ?? [];
+  const activity = team.data?.activity ?? [];
+  const inputCls =
+    "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]";
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-bold">Team</h1>
+      <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+        Helpers sign in at this same Admin link with their own username +
+        password. They only see the sections you tick — Settings, money,
+        secrets and this Team page always stay with you only. Switching a
+        helper off, changing his password or deleting him signs him out at
+        once.
+      </p>
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+      {ok && <p className="mt-3 text-sm font-medium">{ok}</p>}
+
+      <section
+        id="team-create"
+        className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
+      >
+        <h2 className="font-display text-lg font-semibold">Add a helper</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="team-username" className="text-sm font-normal">
+              Helper username
+            </label>
+            <input
+              id="team-username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="off"
+              placeholder="e.g. ali-helper"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="team-password" className="text-sm font-normal">
+              Helper password (at least 8 characters)
+            </label>
+            <input
+              id="team-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              className={inputCls}
+            />
+          </div>
+        </div>
+        <p className="mt-4 text-sm font-semibold">
+          Sections he may use (tick only what he needs)
+        </p>
+        <PermissionTicks
+          value={permissions}
+          onChange={setPermissions}
+          idPrefix="team-new"
+        />
+        <button
+          type="button"
+          disabled={create.isPending || !username.trim() || password.length < 8}
+          onClick={() => {
+            setError(null);
+            setOk(null);
+            create.mutate();
+          }}
+          className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+        >
+          {create.isPending ? "Creating…" : "Create helper"}
+        </button>
+      </section>
+
+      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+        <h2 className="font-display text-lg font-semibold">Helpers</h2>
+        {team.isPending ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+        ) : team.isError ? (
+          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+            {team.error.message}
+          </p>
+        ) : helpers.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">
+            No helpers yet. Add one above when someone starts helping you run
+            the site.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-4">
+            {helpers.map((h) => {
+              const draft = drafts[h.id] ?? {
+                permissions: h.permissions,
+                active: h.active,
+              };
+              const dirty =
+                draft.active !== h.active ||
+                [...draft.permissions].sort().join(",") !==
+                  [...h.permissions].sort().join(",");
+              return (
+                <li
+                  key={h.id}
+                  className="rounded-2xl bg-[var(--surface-2)] px-4 py-4 ring-1 ring-[var(--border)]"
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <span className="font-display text-base font-bold">
+                      {h.username}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        h.active
+                          ? "bg-[var(--gold)] text-[var(--ink)]"
+                          : "bg-[var(--surface)] text-[var(--dim)] ring-1 ring-[var(--border)]"
+                      }`}
+                    >
+                      {h.active ? "ON" : "OFF"}
+                    </span>
+                    <span className="text-xs text-[var(--dim)]">
+                      Added {fmtDateTime(h.createdAt)}
+                      {h.lastLoginAt
+                        ? ` · last sign-in ${fmtDateTime(h.lastLoginAt)}`
+                        : " · never signed in"}
+                    </span>
+                  </div>
+                  <PermissionTicks
+                    value={draft.permissions}
+                    onChange={(next) =>
+                      setDrafts((prev) => ({
+                        ...prev,
+                        [h.id]: { ...draft, permissions: next },
+                      }))
+                    }
+                    idPrefix={`team-${h.id}`}
+                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor={`team-active-${h.id}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm font-semibold"
+                    >
+                      <input
+                        id={`team-active-${h.id}`}
+                        type="checkbox"
+                        checked={draft.active}
+                        onChange={(e) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [h.id]: { ...draft, active: e.target.checked },
+                          }))
+                        }
+                        className="h-4 w-4 accent-[var(--brand)]"
+                      />
+                      Helper ON
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!dirty || update.isPending}
+                      onClick={() =>
+                        update.mutate({
+                          helperId: h.id,
+                          permissions: draft.permissions,
+                          active: draft.active,
+                        })
+                      }
+                      className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
+                    >
+                      Save ticks
+                    </button>
+                    <button
+                      type="button"
+                      disabled={remove.isPending}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Delete helper "${h.username}"? He will be signed out at once and cannot sign in again.`,
+                          )
+                        )
+                          remove.mutate(h.id);
+                      }}
+                      className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold text-red-600 ring-1 ring-[var(--border)] disabled:opacity-50 dark:text-red-400"
+                    >
+                      Delete helper
+                    </button>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <div className="min-w-56 flex-1">
+                      <label
+                        htmlFor={`team-reset-${h.id}`}
+                        className="text-sm font-normal"
+                      >
+                        New password for {h.username}
+                      </label>
+                      <input
+                        id={`team-reset-${h.id}`}
+                        type="password"
+                        value={resetPasswords[h.id] ?? ""}
+                        onChange={(e) =>
+                          setResetPasswords((prev) => ({
+                            ...prev,
+                            [h.id]: e.target.value,
+                          }))
+                        }
+                        autoComplete="new-password"
+                        className={inputCls}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={
+                        reset.isPending ||
+                        (resetPasswords[h.id] ?? "").length < 8
+                      }
+                      onClick={() => reset.mutate(h.id)}
+                      className="rounded-full bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50"
+                    >
+                      Change password
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+        <h2 className="font-display text-lg font-semibold">Helper activity</h2>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Latest helper sign-ins and changes, newest first. The full record
+          is in Audit Log.
+        </p>
+        {activity.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--dim)]">
+            No helper activity yet.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {activity.map((r) => (
+              <li
+                key={r.id}
+                className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]"
+              >
+                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="min-w-0 flex-1 text-sm font-semibold">
+                    {r.summary}
+                  </span>
+                  <span className="text-xs text-[var(--dim)]">
+                    {fmtDateTime(r.createdAt)}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-xs text-[var(--dim)]">
+                  By {r.actor || "Admin"} · {r.action}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
 
 // Admin audit log (fix #40, owner order 2026-12-16): every change
 // made from this panel is recorded on the server — what changed,
@@ -1528,7 +2043,7 @@ const MESSAGE_TEMPLATES = [
   { key: "checkin", label: "Daily check-in", text: "📅 Don't forget your daily check-in — earn your reward every day! ✅" },
 ] as const;
 
-function UsersTab({ token }: { token: string }) {
+function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -1769,7 +2284,13 @@ function UsersTab({ token }: { token: string }) {
       api.adminBackfillVpnFlags({ adminToken: token, limit: 25 }),
     onSuccess: (d) => {
       setRowOk(
-        `Checked ${d.checked} users — ${d.flagged} use VPN, ${d.remaining} left to check.`,
+        `Checked ${d.checked} users — ${d.flagged} use VPN, ${d.remaining} left to check.` +
+          (d.pending > 0
+            ? ` ${d.pending} could not be strongly checked (free VPN-check quota finished or provider down) — they stay pending, press again tomorrow.`
+            : "") +
+          (d.noIp > 0
+            ? ` ${d.noIp} have no stored IP; their next sign-in decides.`
+            : ""),
       );
       refresh();
     },
@@ -1777,13 +2298,18 @@ function UsersTab({ token }: { token: string }) {
   });
 
   const filtered = users.data?.users ?? [];
+  // Helper roles (#24): buttons follow the ticks; server enforces.
+  const isOwner = actor?.role === "owner";
+  const canManage = actorCan(actor, "users_manage");
+  const canInbox = actorCan(actor, "inbox");
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Users</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          {isOwner && (
+<button
             type="button"
             onClick={() => {
               setRowError(null);
@@ -1795,12 +2321,15 @@ function UsersTab({ token }: { token: string }) {
           >
             {backfillVpn.isPending ? "Checking…" : "Recheck VPN flags"}
           </button>
-          <CsvDownloadButton
+)}
+          {isOwner && (
+<CsvDownloadButton
             token={token}
             kind="users"
             search={search}
             onError={setRowError}
           />
+)}
           <input
             aria-label="Search users"
             value={search}
@@ -1853,9 +2382,13 @@ function UsersTab({ token }: { token: string }) {
                         <span className="ml-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
                           VPN use
                         </span>
-                      ) : (
+                      ) : u.vpnChecked >= 3 ? (
                         <span className="ml-1 text-xs font-normal text-[var(--dim)]">
                           No VPN use
+                        </span>
+                      ) : (
+                        <span className="ml-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
+                          VPN check pending
                         </span>
                       )}
                     </p>
@@ -1888,7 +2421,8 @@ function UsersTab({ token }: { token: string }) {
                 ))}
               </dl>
               <div className="mt-4 flex flex-wrap gap-2">
-                <button
+                {canManage && (
+<button
                   type="button"
                   onClick={() => {
                     setRowError(null);
@@ -1902,21 +2436,27 @@ function UsersTab({ token }: { token: string }) {
                 >
                   {Icons.ban("h-4 w-4")} {u.blocked ? "Unblock account" : "Block account"}
                 </button>
-                <button
+)}
+                {isOwner && (
+<button
                   type="button"
                   onClick={() => setAdjustFor(adjustFor === u.id ? null : u.id)}
                   className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.dollar("h-4 w-4")} Adjust balance
                 </button>
-                <button
+)}
+                {isOwner && (
+<button
                   type="button"
                   onClick={() => setManualFor(manualFor === u.id ? null : u.id)}
                   className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold"
                 >
                   {Icons.trophy("h-4 w-4")} Check-in & contests
                 </button>
-                <button
+)}
+                {isOwner && (
+<button
                   type="button"
                   onClick={() => {
                     setCountryFor(countryFor === u.id ? null : u.id);
@@ -1926,7 +2466,9 @@ function UsersTab({ token }: { token: string }) {
                 >
                   {Icons.globe("h-4 w-4")} Fix country
                 </button>
-                <button
+)}
+                {canInbox && (
+<button
                   type="button"
                   onClick={() => {
                     setMessageFor(messageFor === u.id ? null : u.id);
@@ -1937,7 +2479,9 @@ function UsersTab({ token }: { token: string }) {
                 >
                   {Icons.mail("h-4 w-4")} Message
                 </button>
-                <button
+)}
+                {isOwner && (
+<button
                   type="button"
                   onClick={() => {
                     setRowError(null);
@@ -1960,6 +2504,7 @@ function UsersTab({ token }: { token: string }) {
                 >
                   {Icons.mail("h-4 w-4")} Reset login
                 </button>
+)}
               </div>
               {countryFor === u.id && (
                 <form
@@ -2856,7 +3401,7 @@ function ManualAdjustPanel({
 // ------------------------------------------------------------- withdrawals
 
 
-function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab: () => void }) {
+function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor: AdminActorInfo | null; onOpenFaceTab: () => void }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<"pending" | "approved" | "rejected" | "awaiting_verification" | "all">("pending");
   const [search, setSearch] = useState("");
@@ -2941,6 +3486,7 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
           placeholder="Search name, email, ID or method…"
           className={ADMIN_SEARCH_CLS}
         />
+        {actor?.role === "owner" && (
         <CsvDownloadButton
           token={token}
           kind="withdrawals"
@@ -2948,6 +3494,7 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
           status={status}
           onError={setError}
         />
+        )}
       </div>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -2992,10 +3539,13 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
               </dl>
               {w.status === "awaiting_verification" ? (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={onOpenFaceTab} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">
+                  {actorCan(actor, "face_verify") && (
+<button type="button" onClick={onOpenFaceTab} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">
                     Open Face verification
                   </button>
-                  <button
+)}
+                  {actorCan(actor, "withdrawals_approve") && (
+<button
                     type="button"
                     disabled={decide.isPending}
                     onClick={() => { setError(null); decide.mutate({ id: w.id, decision: "rejected" }); }}
@@ -3003,8 +3553,9 @@ function WithdrawalsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceTab
                   >
                     {Icons.x("h-4 w-4")} Reject &amp; refund
                   </button>
+)}
                 </div>
-              ) : w.status === "pending" ? (
+              ) : w.status === "pending" && actorCan(actor, "withdrawals_approve") ? (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <input
                     aria-label={`Payment reference for withdrawal ${w.id}`}
@@ -3774,7 +4325,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
   );
 }
 
-function ContentTab({ token }: { token: string }) {
+function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<ContentForm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -4062,11 +4613,18 @@ function ContentTab({ token }: { token: string }) {
               <label htmlFor="ct-desc" className="text-sm font-normal">Description</label>
               <textarea id="ct-desc" {...FIELDS.adminUpsertContent.description} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className={fieldCls} placeholder="What does the user do to earn?" />
             </div>
+            {actor?.role === "owner" ? (
             <div className="sm:col-span-2">
               <label htmlFor="ct-url" className="text-sm font-normal">Offer URL <span className="font-normal text-[var(--dim)]">(the partner link, with the user's ID if the partner supports it)</span></label>
               <input id="ct-url" {...FIELDS.adminUpsertContent.url} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://…" className={fieldCls} />
             </div>
-            {(form.kind === "survey" || form.kind === "game") && (
+            ) : (
+              <p className="text-sm text-[var(--dim)] sm:col-span-2">
+                Partner links and feed secrets are owner-only — saving here
+                keeps the saved link exactly as it is.
+              </p>
+            )}
+            {actor?.role === "owner" && (form.kind === "survey" || form.kind === "game") && (
               <div className="sm:col-span-2">
                 <label htmlFor="ct-feed" className="text-sm font-normal">Items feed URL <span className="font-normal text-[var(--dim)]">(optional — the partner's JSON feed of individual {form.kind === "game" ? "games" : "surveys"}; they list automatically in the {form.kind === "game" ? "Games" : "Surveys"} tab, matched to each user)</span></label>
                 <input id="ct-feed" {...FIELDS.adminUpsertContent.feedUrl} value={form.feedUrl} onChange={(e) => setForm({ ...form, feedUrl: e.target.value })} placeholder="https://…?user_id={user_id}&ip={ip}&country={country}" className={fieldCls} />
@@ -4609,7 +5167,8 @@ function LiveChatTab({ token }: { token: string }) {
   const chat = useQuery({
     queryKey: ["admin-live-chat", token],
     queryFn: () => api.adminGetLiveChat({ adminToken: token }),
-    refetchInterval: 5000,
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   });
 
   const messages = chat.data?.messages ?? [];
@@ -4960,7 +5519,7 @@ function LiveChatTab({ token }: { token: string }) {
 
 // --------------------------------------------------------- challenge stats
 
-function ClickAdsAdminTab({ token }: { token: string }) {
+function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const q = useQuery({
@@ -5017,6 +5576,7 @@ function ClickAdsAdminTab({ token }: { token: string }) {
         thousandths of a cent and whole cents reach the balance
         once they total $0.01.
       </p>
+      {actor?.role === "owner" && (
       <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
         <h2 className="font-display text-lg font-bold">Ad network codes</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Paste a Smartlink URL or a script code. Empty = no ads.</p>
@@ -5027,6 +5587,7 @@ function ClickAdsAdminTab({ token }: { token: string }) {
         <button type="button" disabled={saveCodes.isPending} onClick={() => saveCodes.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save codes</button>
         {codeMsg && <p className="mt-2 text-sm text-[var(--dim)]">{codeMsg}</p>}
       </div>
+      )}
       {totals && (
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
@@ -5058,6 +5619,8 @@ function ClickAdsAdminTab({ token }: { token: string }) {
           {stale && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: network hisaab {rec.reconciledAtMs === 0 ? "kabhi save nahi hua" : "7 din se purana hai"} — panel check karke update karein.</p>}
           {overpay && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: asal network per click ${(actualPerClick! / 100000).toFixed(4)} hai, assumed ${(rec.perClickGrossMillicents / 100000).toFixed(4)} — gross kam karein, warna nuqsan hai.</p>}
           {actualPerClick !== null && !overpay && <p className="mt-2 text-sm text-[var(--dim)]">Asal network per click ${(actualPerClick / 100000).toFixed(4)} — assumed theek hai.</p>}
+          {actor?.role === "owner" && (
+          <>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <label className="text-sm font-semibold">Network revenue ($)<input className={codeFieldCls} inputMode="decimal" value={netRevenue ?? (rec.networkRevenueMillicents / 100000).toFixed(4)} onChange={(e) => setNetRevenue(e.target.value)} /></label>
             <label className="text-sm font-semibold">Network clicks<input className={codeFieldCls} inputMode="numeric" value={netClicks ?? String(rec.networkClicks)} onChange={(e) => setNetClicks(e.target.value)} /></label>
@@ -5065,6 +5628,8 @@ function ClickAdsAdminTab({ token }: { token: string }) {
           </div>
           <button type="button" disabled={saveRec.isPending} onClick={() => saveRec.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save hisaab</button>
           {recMsg && <p className="mt-2 text-sm text-[var(--dim)]">{recMsg}</p>}
+          </>
+          )}
         </div>);
       })()}
       {q.isPending ? (
@@ -6100,7 +6665,7 @@ function partnerCallbackUrl(origin: string, p: {
 
 // -------------------------------------------------------------- postbacks
 
-function PostbacksTab({ token }: { token: string }) {
+function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -6275,7 +6840,7 @@ function PostbacksTab({ token }: { token: string }) {
                   </p>
                 </div>
               </div>
-              {(p.status === "unknown_user" || p.status === "held" || p.status === "credited") && !panel && (
+              {actor?.role === "owner" && (p.status === "unknown_user" || p.status === "held" || p.status === "credited") && !panel && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {(p.status === "unknown_user" || p.status === "held") && (
                     <button
@@ -7334,7 +7899,8 @@ function ProofRewardsTab({ token }: { token: string }) {
         offset: page * ADMIN_PAGE_SIZE,
         search,
       }),
-    refetchInterval: 5000,
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   });
   const submissions = list.data?.submissions ?? [];
 
@@ -7520,7 +8086,8 @@ function FaceVerificationTab({ token }: { token: string }) {
         limit: ADMIN_PAGE_SIZE,
         offset: page * ADMIN_PAGE_SIZE,
       }),
-    refetchInterval: 5000,
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   });
   const items = list.data?.items ?? [];
   const enabled = overview.data?.settings.faceVerificationEnabled ?? true;
@@ -8869,7 +9436,7 @@ function SettingsTab({ token }: { token: string }) {
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
       <div className="mt-5">
-        <RouteWordsCard token={token} />
+        <div id="set-route-words"><RouteWordsCard token={token} /></div>
       </div>
       <div className="mt-5">
         <HealthLinkCard token={token} />

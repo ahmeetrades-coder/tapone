@@ -20,6 +20,18 @@ import { PROXYCHECK_API_BASE } from "./siteConfig";
 //      or the service is down, detection falls back to signals
 //      1+2 and sign-up/login is never affected.
 //
+// Checked-version (owner order 2026-12-18, "VPN scene pakka"):
+// vpnChecked=3 means the verdict is KNOWN — either the user was
+// flagged on some connection (the flag is sticky: "VPN used" ever,
+// a later clean login never erases it), or the sign-up IP passed
+// the strong check clean (org/ASN keywords + proxycheck answered).
+// Anything below 3 is PENDING, never "No VPN": when the free
+// proxycheck quota (100/day, no key) is exhausted or a provider is
+// down, the user stays pending and Admin → Recheck VPN flags (or
+// their next sign-in) picks them up. Bumping this version after a
+// detection improvement makes every old user recheckable to 0 left.
+export const VPN_CHECK_VERSION = 3;
+
 // ip-api.com was evaluated and deliberately NOT used: its free
 // endpoint is HTTP-only and non-commercial-use-only, and TapOne
 // is a commercial site. ipapi.is free tier strips its is_vpn /
@@ -94,6 +106,7 @@ const VPN_KEYWORDS = [
   "akamai connected cloud",
   "hetzner",
   "ovh",
+  "ovhcloud",
   "leaseweb",
   "worldstream",
   "contabo",
@@ -137,6 +150,39 @@ const VPN_KEYWORDS = [
   "alibaba",
   "tencent",
   "cloudflare",
+  // residential-proxy sellers (exit IPs sold as "home-like")
+  "iproyal",
+  "bright data",
+  "oxylabs",
+  "smartproxy",
+  "webshare",
+  "dataimpulse",
+  "netnut",
+  "soax",
+  "infatica",
+  "luminati",
+  "geonode",
+  // more hosting operators VPNs exit through
+  "serverion",
+  "hostkey",
+  "aeza",
+  "gcore",
+  "zomro",
+  "racknerd",
+  "virmach",
+  "hosthatch",
+  "greencloud",
+  "terrahost",
+  "novogara",
+  "snel",
+  "hivelocity",
+  "dacentec",
+  "tzulo",
+  "nordsec",
+  "privatevpn",
+  "hide my ass",
+  "vyprvpn",
+  "hotspotshield",
 ];
 
 // ASNs of hosting/VPN-heavy networks. A home/mobile ISP ASN is
@@ -171,12 +217,36 @@ const HOSTING_ASNS = new Set([
   45102, // Alibaba
   132203, // Tencent
   31898, // Oracle Cloud
+  199524, // Gcore
 ]);
 
 export function isVpnOrg(org: string, asn?: number | null): boolean {
   if (asn != null && HOSTING_ASNS.has(asn)) return true;
-  const lower = ` ${org.toLowerCase()} `;
-  return VPN_KEYWORDS.some((k) => lower.includes(k));
+  const lower = org.toLowerCase();
+  if (!lower.trim()) return false;
+  // Token-boundary matching: a short brand must not fire inside an
+  // unrelated ISP word ("hola" in "Shola", "ovh" in "Novh..."),
+  // while real org names ("NordVPN S.A.", "M247 Europe") still hit.
+  // Any token containing "vpn"/"proxy" flags — no home ISP brands
+  // itself that way.
+  const tokens = lower.split(/[^a-z0-9.]+/).filter(Boolean);
+  if (tokens.some((t) => t.includes("vpn") || t.includes("proxy")))
+    return true;
+  return VPN_KEYWORDS.some((k) => {
+    if (k.includes(" ") || k.includes(".")) return lower.includes(k);
+    return tokens.some(
+      (t) => t === k || (k.length >= 5 && t.startsWith(k)),
+    );
+  });
+}
+
+/** One cache/check identity per address: IPv6 case and the
+ *  IPv4-mapped form of the same address must not double-burn the
+ *  free proxycheck quota or split the cache. */
+export function normalizeIpForCheck(ip: string): string {
+  const lower = ip.trim().toLowerCase().replace(/%.*$/, "");
+  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  return mapped?.[1] ?? lower;
 }
 
 const PROXYCHECK_FLAG_TYPES = new Set([
@@ -186,6 +256,7 @@ const PROXYCHECK_FLAG_TYPES = new Set([
   "hosting",
   "compromised server",
   "scraper",
+  "anonymous",
 ]);
 
 export function parseProxycheck(data: unknown, ip: string): boolean {
@@ -224,10 +295,11 @@ export function __resetProxycheckStateForTests(): void {
 }
 
 export async function checkProxycheckDetailed(
-  ip: string,
+  rawIp: string,
   fetchFn?: FetchFn,
   resolveFn?: (hostname: string) => Promise<string[]>,
 ): Promise<ProxycheckResult> {
+  const ip = normalizeIpForCheck(rawIp);
   const hit = pcCache.get(ip);
   if (hit && Date.now() - hit.at < PC_CACHE_TTL_MS)
     return { suspected: hit.suspected, degraded: false };

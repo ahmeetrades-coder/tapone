@@ -28,29 +28,103 @@
 // - Adding a language later = one dictionary here + one entry in
 //   SUPPORTED_LANGUAGES in server/src/languages.ts. The server only
 //   ever offers a language that has a dictionary.
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { WORLD_DICT } from "./worldDict";
+import { FULL_DICT_LOADERS } from "./worldFull/index";
 
-export type Lang = "en" | "ur-Latn" | "hi" | "ne" | "bn";
+export type Lang = "en" | "ur-Latn" | "hi" | "ne" | "bn" | "es" | "ar" | "fr" | "pt" | "zh" | "de" | "nl" | "it" | "fa" | "ms" | "ko" | "el" | "ro" | "sv" | "ru" | "ja" | "tr" | "id" | "vi" | "th" | "uk" | "pl" | "cs" | "da" | "fi" | "hu" | "no" | "sk" | "sl" | "hr" | "bs" | "sr" | "bg" | "mk" | "sq" | "ca" | "be" | "et" | "lv" | "lt" | "lb" | "mt" | "cnr" | "is" | "fo" | "hy" | "az" | "ka" | "kk" | "ky" | "tg" | "tk" | "uz" | "mn" | "he" | "fil" | "si" | "dv" | "dz" | "km" | "lo" | "my" | "am" | "ti" | "rn" | "rw" | "so" | "sw" | "mh" | "na" | "sm" | "to" | "bi" | "kl";
 
 export const LANGUAGE_META: Record<Lang, { name: string; flag: string }> = {
-  en: { name: "English", flag: "🇺🇸" },
+  "en": { name: "English", flag: "🇺🇸" },
   "ur-Latn": { name: "Roman Urdu", flag: "🇵🇰" },
-  hi: { name: "Hindi", flag: "🇮🇳" },
-  ne: { name: "Nepali", flag: "🇳🇵" },
-  bn: { name: "Bengali", flag: "🇧🇩" },
+  "hi": { name: "Hindi", flag: "🇮🇳" },
+  "ne": { name: "Nepali", flag: "🇳🇵" },
+  "bn": { name: "Bengali", flag: "🇧🇩" },
+  "es": { name: "Spanish", flag: "🇪🇸" },
+  "ar": { name: "Arabic", flag: "🇸🇦" },
+  "fr": { name: "French", flag: "🇫🇷" },
+  "pt": { name: "Portuguese", flag: "🇵🇹" },
+  "zh": { name: "Chinese", flag: "🇨🇳" },
+  "de": { name: "German", flag: "🇩🇪" },
+  "nl": { name: "Dutch", flag: "🇳🇱" },
+  "it": { name: "Italian", flag: "🇮🇹" },
+  "fa": { name: "Persian", flag: "🇮🇷" },
+  "ms": { name: "Malay", flag: "🇲🇾" },
+  "ko": { name: "Korean", flag: "🇰🇷" },
+  "el": { name: "Greek", flag: "🇬🇷" },
+  "ro": { name: "Romanian", flag: "🇷🇴" },
+  "sv": { name: "Swedish", flag: "🇸🇪" },
+  "ru": { name: "Russian", flag: "🇷🇺" },
+  "ja": { name: "Japanese", flag: "🇯🇵" },
+  "tr": { name: "Turkish", flag: "🇹🇷" },
+  "id": { name: "Indonesian", flag: "🇮🇩" },
+  "vi": { name: "Vietnamese", flag: "🇻🇳" },
+  "th": { name: "Thai", flag: "🇹🇭" },
+  "uk": { name: "Ukrainian", flag: "🇺🇦" },
+  "pl": { name: "Polish", flag: "🇵🇱" },
+  "cs": { name: "Czech", flag: "🇨🇿" },
+  "da": { name: "Danish", flag: "🇩🇰" },
+  "fi": { name: "Finnish", flag: "🇫🇮" },
+  "hu": { name: "Hungarian", flag: "🇭🇺" },
+  "no": { name: "Norwegian", flag: "🇳🇴" },
+  "sk": { name: "Slovak", flag: "🇸🇰" },
+  "sl": { name: "Slovenian", flag: "🇸🇮" },
+  "hr": { name: "Croatian", flag: "🇭🇷" },
+  "bs": { name: "Bosnian", flag: "🇧🇦" },
+  "sr": { name: "Serbian", flag: "🇷🇸" },
+  "bg": { name: "Bulgarian", flag: "🇧🇬" },
+  "mk": { name: "Macedonian", flag: "🇲🇰" },
+  "sq": { name: "Albanian", flag: "🇦🇱" },
+  "ca": { name: "Catalan", flag: "🇦🇩" },
+  "be": { name: "Belarusian", flag: "🇧🇾" },
+  "et": { name: "Estonian", flag: "🇪🇪" },
+  "lv": { name: "Latvian", flag: "🇱🇻" },
+  "lt": { name: "Lithuanian", flag: "🇱🇹" },
+  "lb": { name: "Luxembourgish", flag: "🇱🇺" },
+  "mt": { name: "Maltese", flag: "🇲🇹" },
+  "cnr": { name: "Montenegrin", flag: "🇲🇪" },
+  "is": { name: "Icelandic", flag: "🇮🇸" },
+  "fo": { name: "Faroese", flag: "🇫🇴" },
+  "hy": { name: "Armenian", flag: "🇦🇲" },
+  "az": { name: "Azerbaijani", flag: "🇦🇿" },
+  "ka": { name: "Georgian", flag: "🇬🇪" },
+  "kk": { name: "Kazakh", flag: "🇰🇿" },
+  "ky": { name: "Kyrgyz", flag: "🇰🇬" },
+  "tg": { name: "Tajik", flag: "🇹🇯" },
+  "tk": { name: "Turkmen", flag: "🇹🇲" },
+  "uz": { name: "Uzbek", flag: "🇺🇿" },
+  "mn": { name: "Mongolian", flag: "🇲🇳" },
+  "he": { name: "Hebrew", flag: "🇮🇱" },
+  "fil": { name: "Filipino", flag: "🇵🇭" },
+  "si": { name: "Sinhala", flag: "🇱🇰" },
+  "dv": { name: "Dhivehi", flag: "🇲🇻" },
+  "dz": { name: "Dzongkha", flag: "🇧🇹" },
+  "km": { name: "Khmer", flag: "🇰🇭" },
+  "lo": { name: "Lao", flag: "🇱🇦" },
+  "my": { name: "Burmese", flag: "🇲🇲" },
+  "am": { name: "Amharic", flag: "🇪🇹" },
+  "ti": { name: "Tigrinya", flag: "🇪🇷" },
+  "rn": { name: "Rundi", flag: "🇧🇮" },
+  "rw": { name: "Kinyarwanda", flag: "🇷🇼" },
+  "so": { name: "Somali", flag: "🇸🇴" },
+  "sw": { name: "Swahili", flag: "🇹🇿" },
+  "mh": { name: "Marshallese", flag: "🇲🇭" },
+  "na": { name: "Nauruan", flag: "🇳🇷" },
+  "sm": { name: "Samoan", flag: "🇼🇸" },
+  "to": { name: "Tongan", flag: "🇹🇴" },
+  "bi": { name: "Bislama", flag: "🇻🇺" },
+  "kl": { name: "Greenlandic", flag: "🇬🇱" },
 };
 
 export function normalizeLang(code: string | null | undefined): Lang {
-  return code === "ur-Latn" || code === "hi" || code === "ne" || code === "bn"
-    ? code
-    : "en";
+  return code && code in LANGUAGE_META ? (code as Lang) : "en";
 }
 
 // Dictionaries keyed by the English string. "en" has no dictionary:
 // t("en", s) returns s, and a missing key falls back to English.
 // Exported so the i18n unit test can check key coverage across
 // languages (every key must exist in every dictionary).
-export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
+export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> = {
   "ur-Latn": {
     // ---- shell / navigation ----
     Dashboard: "Dashboard",
@@ -625,6 +699,34 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Something went wrong.": "Kuch galat ho gaya.",
     "Could not send the photos — please try again.": "Photos nahi bheji ja sakin — dobara koshish karein.",
     "Could not take the photo — please try again.": "Photo nahi li ja saki — dobara koshish karein.",
+    // ---- sign-in page (full parity, owner order 2026-12-18) ----
+    "Sign in": "Sign in karein",
+    "Start earning": "Kamai shuru karein",
+    "Start earning now": "Abhi kamai shuru karein",
+    "Earn Smarter": "Samajhdari se kamayein",
+    "Earn more with high-paying games, apps, and surveys — built for real users": "Zyada paisay walay games, apps aur surveys se kamayein — asal users ke liye",
+    "Sign up / Log in": "Sign up / Log in",
+    "Email address": "Email address",
+    "Please wait…": "Thora intezaar karein…",
+    "or": "ya",
+    "Continue with Google": "Google se jaari rakhein",
+    "← Back": "← Wapis",
+    "Forgot password": "Password bhool gaye",
+    "Log in": "Log in karein",
+    "Sign up": "Sign up karein",
+    "(at least 8 characters)": "(kam se kam 8 characters)",
+    "Your password": "Aap ka password",
+    "Sign up with email": "Email se sign up karein",
+    "Log in with email": "Email se log in karein",
+    "Forgot password?": "Password bhool gaye?",
+    "6-digit code": "6 number wala code",
+    "Verify and continue": "Verify karke aagay barhein",
+    "Send a new code": "Naya code bhejein",
+    "Back": "Wapis",
+    "Send reset code": "Reset code bhejein",
+    "Back to log in": "Log in par wapis",
+    "Open dashboard": "Dashboard kholein",
+
   },
   hi: {
     // ---- shell / navigation ----
@@ -1199,6 +1301,34 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Something went wrong.": "कुछ गलत हो गया।",
     "Could not send the photos — please try again.": "फ़ोटो नहीं भेजी जा सकीं — फिर कोशिश करें।",
     "Could not take the photo — please try again.": "फ़ोटो नहीं ली जा सकी — फिर कोशिश करें।",
+    // ---- sign-in page (full parity, owner order 2026-12-18) ----
+    "Sign in": "साइन इन करें",
+    "Start earning": "कमाई शुरू करें",
+    "Start earning now": "अभी कमाई शुरू करें",
+    "Earn Smarter": "समझदारी से कमाएँ",
+    "Earn more with high-paying games, apps, and surveys — built for real users": "ज़्यादा पैसे वाले गेम, ऐप और सर्वे से कमाएँ — असली यूज़र के लिए",
+    "Sign up / Log in": "साइन अप / लॉग इन",
+    "Email address": "ईमेल पता",
+    "Please wait…": "कृपया प्रतीक्षा करें…",
+    "or": "या",
+    "Continue with Google": "Google से जारी रखें",
+    "← Back": "← वापस",
+    "Forgot password": "पासवर्ड भूल गए",
+    "Log in": "लॉग इन करें",
+    "Sign up": "साइन अप करें",
+    "(at least 8 characters)": "(कम से कम 8 अक्षर)",
+    "Your password": "आपका पासवर्ड",
+    "Sign up with email": "ईमेल से साइन अप करें",
+    "Log in with email": "ईमेल से लॉग इन करें",
+    "Forgot password?": "पासवर्ड भूल गए?",
+    "6-digit code": "6 अंकों का कोड",
+    "Verify and continue": "जाँच करके आगे बढ़ें",
+    "Send a new code": "नया कोड भेजें",
+    "Back": "वापस",
+    "Send reset code": "रीसेट कोड भेजें",
+    "Back to log in": "लॉग इन पर वापस",
+    "Open dashboard": "डैशबोर्ड खोलें",
+
   },
   ne: {
     // ---- shell / navigation ----
@@ -1773,6 +1903,34 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Something went wrong.": "केही गलत भयो।",
     "Could not send the photos — please try again.": "फोटोहरू पठाउन सकिएन — फेरि प्रयास गर्नुहोस्।",
     "Could not take the photo — please try again.": "फोटो लिन सकिएन — फेरि प्रयास गर्नुहोस्।",
+    // ---- sign-in page (full parity, owner order 2026-12-18) ----
+    "Sign in": "साइन इन गर्नुहोस्",
+    "Start earning": "कमाइ सुरु गर्नुहोस्",
+    "Start earning now": "अहिले कमाइ सुरु गर्नुहोस्",
+    "Earn Smarter": "बुद्धिमानीले कमाउनुहोस्",
+    "Earn more with high-paying games, apps, and surveys — built for real users": "बढी पैसा दिने गेम, एप र सर्वेबाट कमाउनुहोस् — वास्तविक प्रयोगकर्ताका लागि",
+    "Sign up / Log in": "साइन अप / लग इन",
+    "Email address": "इमेल ठेगाना",
+    "Please wait…": "कृपया पर्खनुहोस्…",
+    "or": "वा",
+    "Continue with Google": "Google बाट जारी राख्नुहोस्",
+    "← Back": "← फर्कनुहोस्",
+    "Forgot password": "पासवर्ड बिर्सनुभयो",
+    "Log in": "लग इन गर्नुहोस्",
+    "Sign up": "साइन अप गर्नुहोस्",
+    "(at least 8 characters)": "(कम्तीमा 8 अक्षर)",
+    "Your password": "तपाईंको पासवर्ड",
+    "Sign up with email": "इमेलबाट साइन अप गर्नुहोस्",
+    "Log in with email": "इमेलबाट लग इन गर्नुहोस्",
+    "Forgot password?": "पासवर्ड बिर्सनुभयो?",
+    "6-digit code": "6 अंकको कोड",
+    "Verify and continue": "जाँच गरेर अगाडि बढ्नुहोस्",
+    "Send a new code": "नयाँ कोड पठाउनुहोस्",
+    "Back": "फर्कनुहोस्",
+    "Send reset code": "रिसेट कोड पठाउनुहोस्",
+    "Back to log in": "लग इनमा फर्कनुहोस्",
+    "Open dashboard": "ड्यासबोर्ड खोल्नुहोस्",
+
   },
   bn: {
     // ---- shell / navigation ----
@@ -2347,15 +2505,87 @@ export const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Something went wrong.": "কিছু ভুল হয়েছে।",
     "Could not send the photos — please try again.": "ছবি পাঠানো যায়নি — আবার চেষ্টা করুন।",
     "Could not take the photo — please try again.": "ছবি তোলা যায়নি — আবার চেষ্টা করুন।",
+    // ---- sign-in page (full parity, owner order 2026-12-18) ----
+    "Sign in": "সাইন ইন করুন",
+    "Start earning": "আয় শুরু করুন",
+    "Start earning now": "এখনই আয় শুরু করুন",
+    "Earn Smarter": "বুদ্ধিমত্তায় আয় করুন",
+    "Earn more with high-paying games, apps, and surveys — built for real users": "বেশি টাকার গেম, অ্যাপ ও সার্ভে থেকে আয় করুন — আসল ব্যবহারকারীদের জন্য",
+    "Sign up / Log in": "সাইন আপ / লগ ইন",
+    "Email address": "ইমেল ঠিকানা",
+    "Please wait…": "অপেক্ষা করুন…",
+    "or": "অথবা",
+    "Continue with Google": "Google দিয়ে চালিয়ে যান",
+    "← Back": "← ফিরে যান",
+    "Forgot password": "পাসওয়ার্ড ভুলে গেছেন",
+    "Log in": "লগ ইন করুন",
+    "Sign up": "সাইন আপ করুন",
+    "(at least 8 characters)": "(কমপক্ষে 8 অক্ষর)",
+    "Your password": "আপনার পাসওয়ার্ড",
+    "Sign up with email": "ইমেল দিয়ে সাইন আপ করুন",
+    "Log in with email": "ইমেল দিয়ে লগ ইন করুন",
+    "Forgot password?": "পাসওয়ার্ড ভুলে গেছেন?",
+    "6-digit code": "6 সংখ্যার কোড",
+    "Verify and continue": "যাচাই করে এগিয়ে যান",
+    "Send a new code": "নতুন কোড পাঠান",
+    "Back": "ফিরে যান",
+    "Send reset code": "রিসেট কোড পাঠান",
+    "Back to log in": "লগ ইনে ফিরে যান",
+    "Open dashboard": "ড্যাশবোর্ড খুলুন",
+
   },
 };
+
+// Full world dictionaries (owner order 2026-12-18): the 74 world
+// languages carry the SAME full 531-key set as ur-Latn/hi/ne/bn,
+// one lazy-loaded file per language (client/src/worldFull/), so a
+// language change shows the whole signed-in website in that
+// language — no English lines left inside. Until the chosen
+// language's file arrives (one small chunk), the core dictionary
+// covers the main chrome and the rest falls back to English for
+// that moment only; useFullDict re-renders when it lands.
+const loadedFull: Partial<Record<Lang, Record<string, string>>> = {};
+const loadingFull: Partial<Record<Lang, Promise<void>>> = {};
+
+export function ensureFullDict(lang: Lang): Promise<void> {
+  if (lang === "en" || DICT[lang] || loadedFull[lang]) {
+    return Promise.resolve();
+  }
+  const loader = FULL_DICT_LOADERS[lang];
+  if (!loader) return Promise.resolve();
+  loadingFull[lang] ??= loader()
+    .then((m) => {
+      loadedFull[lang] = m.default;
+    })
+    .catch(() => {
+      // Chunk failed (offline): core dictionary still applies;
+      // allow a later retry instead of caching the failure.
+      delete loadingFull[lang];
+    });
+  return loadingFull[lang];
+}
+
+/** Load the full dictionary for `lang` and re-render when ready. */
+export function useFullDict(lang: Lang): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void ensureFullDict(lang).then(() => {
+      if (live) setTick((n) => n + 1);
+    });
+    return () => {
+      live = false;
+    };
+  }, [lang]);
+}
 
 /** Translate one English string into `lang`. English returns the
  *  string itself; a key missing from a language falls back to
  *  English, so a dictionary gap can never blank the UI. */
 export function t(lang: Lang, s: string): string {
   if (lang === "en") return s;
-  const exact = DICT[lang]?.[s];
+  const exact =
+    DICT[lang]?.[s] ?? loadedFull[lang]?.[s] ?? WORLD_DICT[lang]?.[s];
   if (exact) return exact;
   // Server errors with a dynamic tail (retest #12): translate the
   // fixed frame, keep the server-supplied label as-is.

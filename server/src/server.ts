@@ -123,7 +123,14 @@ import {
   recordAdminLoginAudit,
 } from "./auditLog";
 import * as schema from "./schema";
+import {
+  helperHasPermission,
+  parseAdminPermissions,
+} from "./adminPermissions";
 import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
+function sessionTokenHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
 import {
   encryptBackupStream,
   encryptSecretValue,
@@ -576,6 +583,7 @@ function sweepOrphanRows(): void {
     ["chat_blocks", "DELETE FROM chat_blocks WHERE user_id NOT IN (SELECT id FROM users)"],
     ["proof_notification_sends", "DELETE FROM proof_notification_sends WHERE user_id NOT IN (SELECT id FROM users)"],
     ["promoter_panel_sessions", "DELETE FROM promoter_panel_sessions WHERE panel_id NOT IN (SELECT id FROM promoter_panels)"],
+    ["admin_helpers", "DELETE FROM sessions WHERE helper_id IS NOT NULL AND helper_id NOT IN (SELECT id FROM admin_helpers)"],
     ["users", "UPDATE users SET referred_by_id = NULL WHERE referred_by_id IS NOT NULL AND referred_by_id NOT IN (SELECT id FROM users)"],
   ];
   for (const [table, sqlText] of sweeps) {
@@ -1413,7 +1421,7 @@ function serveNotFound(): Response {
     },
   });
 }
-async function serveStatic(pathname: string): Promise<Response> {
+async function serveStatic(pathname: string, req?: Request): Promise<Response> {
   const rel = pathname.replace(/^\/+/, "");
   const filePath = resolve(CLIENT_DIR, rel === "" ? "index.html" : rel);
   // Fresh audit #25: the prefix check needs a path separator —
@@ -1446,10 +1454,16 @@ async function serveStatic(pathname: string): Promise<Response> {
           ? "public, max-age=31536000, immutable"
           : "no-cache";
       if (rel === "" || rel === "index.html") return serveIndexHtml(filePath);
+      const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+      const lastModified = new Date(st.mtimeMs).toUTCString();
+      if (req?.headers.get("if-none-match") === etag)
+        return new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl, "last-modified": lastModified } });
       return new Response(Bun.file(filePath), {
         headers: {
           "content-type": mimeFor(ext),
           "cache-control": cacheControl,
+          etag,
+          "last-modified": lastModified,
         },
       });
     }
@@ -1467,10 +1481,17 @@ async function serveStatic(pathname: string): Promise<Response> {
     if (existsSync(sourcePath)) {
       const ext = sourcePath.slice(sourcePath.lastIndexOf("."));
       const maxAge = rel === "sitemap.xml" || rel === "robots.txt" ? 3600 : 86400;
+      const st2 = await stat(sourcePath);
+      const etag2 = `"${st2.size.toString(16)}-${Math.floor(st2.mtimeMs).toString(16)}"`;
+      const cache2 = `public, max-age=${maxAge}, must-revalidate`;
+      if (req?.headers.get("if-none-match") === etag2)
+        return new Response(null, { status: 304, headers: { etag: etag2, "cache-control": cache2, "last-modified": new Date(st2.mtimeMs).toUTCString() } });
       return new Response(Bun.file(sourcePath), {
         headers: {
           "content-type": mimeFor(ext),
-          "cache-control": `public, max-age=${maxAge}, must-revalidate`,
+          "cache-control": cache2,
+          etag: etag2,
+          "last-modified": new Date(st2.mtimeMs).toUTCString(),
         },
       });
     }
@@ -1834,10 +1855,10 @@ async function handleRequest(
                 .query(
                   `SELECT u.name AS name, u.id AS id FROM sessions s
                      JOIN users u ON u.id = s.user_id
-                    WHERE s.token = ? AND u.is_chat_manager = 1
+                    WHERE s.token IN (?, ?) AND u.is_chat_manager = 1
                       AND u.blocked = 0`,
                 )
-                .get(token) as { name: string; id: number } | null)
+                .get(sessionTokenHash(token), token) as { name: string; id: number } | null)
             : null;
           if (row) actor = `Manager: ${row.name} (${row.id})`;
         } else {
@@ -1846,16 +1867,33 @@ async function handleRequest(
           const row = token
             ? (sqlite
                 .query(
-                  "SELECT user_id, created_at FROM sessions WHERE token = ?",
+                  `SELECT s.user_id AS user_id, s.created_at AS created_at,
+                          s.helper_id AS helper_id, h.username AS helper_name,
+                          h.active AS helper_active
+                     FROM sessions s
+                     LEFT JOIN admin_helpers h ON h.id = s.helper_id
+                    WHERE s.token IN (?, ?)`,
                 )
-                .get(token) as { user_id: number; created_at: number } | null)
+                .get(sessionTokenHash(token), token) as {
+                user_id: number;
+                created_at: number;
+                helper_id: number | null;
+                helper_name: string | null;
+                helper_active: number | null;
+              } | null)
             : null;
           if (
             row &&
             row.user_id === -1 &&
             Date.now() - row.created_at <= 24 * 60 * 60 * 1000
           )
-            actor = "";
+            // Helper roles (#24): the record names the helper, so
+            // the owner sees who did what. A switched-off helper's
+            // refused attempt is still recorded under his name.
+            actor =
+              row.helper_id === null
+                ? ""
+                : `Helper: ${row.helper_name ?? "deleted"} (${row.helper_id})`;
         }
         if (actor !== null) {
           try {
@@ -1896,14 +1934,18 @@ async function handleRequest(
               args: body.args,
               ip: clientIp,
               outcome: token ? "succeeded" : "question",
+              adminUsername:
+                (data as { role?: unknown } | null)?.role === "helper"
+                  ? `Helper: ${String((data as { username?: unknown }).username ?? "")}`
+                  : undefined,
             });
           } catch (auditErr) {
             console.error("[tapone] audit log write failed:", auditErr);
             if (typeof token === "string" && token) {
               try {
                 sqlite
-                  .query("DELETE FROM sessions WHERE token = ? AND user_id = -1")
-                  .run(token);
+                  .query("DELETE FROM sessions WHERE token IN (?, ?) AND user_id = -1")
+                  .run(sessionTokenHash(token), token);
               } catch { /* refusal below still stands */ }
             }
             return Response.json(
@@ -1923,7 +1965,7 @@ async function handleRequest(
             console.error("[tapone] audit outcome write failed:", auditErr);
           }
         }
-        return Response.json({ data: data ?? null });
+        return Response.json({ data: data ?? null }, { headers: { "cache-control": "no-store" } });
       } catch (err) {
         if (body.action === "adminLogin") {
           // Coalesced failure row (fresh audit #33); best-effort —
@@ -2233,12 +2275,13 @@ async function handleRequest(
       const token = typeof body.adminToken === "string" ? body.adminToken : "";
       const row = token
         ? (sqlite
-            .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
-            .get(token) as { user_id: number; created_at: number } | null)
+            .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
+            .get(sessionTokenHash(token), token) as { user_id: number; created_at: number; helper_id: number | null } | null)
         : null;
       if (
         !row ||
         row.user_id !== -1 ||
+        row.helper_id !== null ||
         Date.now() - row.created_at > 24 * 60 * 60 * 1000
       ) {
         return new Response("Not found", { status: 404 });
@@ -2281,12 +2324,13 @@ async function handleRequest(
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       const row = token
         ? (sqlite
-            .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
-            .get(token) as { user_id: number; created_at: number } | null)
+            .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
+            .get(sessionTokenHash(token), token) as { user_id: number; created_at: number; helper_id: number | null } | null)
         : null;
       if (
         !row ||
         row.user_id !== -1 ||
+        row.helper_id !== null ||
         Date.now() - row.created_at > 24 * 60 * 60 * 1000
       ) {
         return new Response("Not found", { status: 404 });
@@ -2368,12 +2412,13 @@ async function handleRequest(
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       const row = token
         ? (sqlite
-            .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
-            .get(token) as { user_id: number; created_at: number } | null)
+            .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
+            .get(sessionTokenHash(token), token) as { user_id: number; created_at: number; helper_id: number | null } | null)
         : null;
       if (
         !row ||
         row.user_id !== -1 ||
+        row.helper_id !== null ||
         Date.now() - row.created_at > 24 * 60 * 60 * 1000
       ) {
         return new Response("Not found", { status: 404 });
@@ -2528,11 +2573,36 @@ async function handleRequest(
           let allowed = false;
           if (token) {
             const row = sqlite
-              .query("SELECT user_id, created_at FROM sessions WHERE token = ?")
-              .get(token) as { user_id: number; created_at: number } | null;
+              .query(
+                `SELECT s.user_id AS user_id, s.created_at AS created_at,
+                        s.helper_id AS helper_id, h.active AS helper_active,
+                        h.permissions_json AS permissions_json
+                   FROM sessions s
+                   LEFT JOIN admin_helpers h ON h.id = s.helper_id
+                  WHERE s.token IN (?, ?)`,
+              )
+              .get(sessionTokenHash(token), token) as {
+              user_id: number;
+              created_at: number;
+              helper_id: number | null;
+              helper_active: number | null;
+              permissions_json: string | null;
+            } | null;
             if (row) {
-              if (row.user_id === -1)
+              if (row.user_id === -1 && row.helper_id === null)
                 allowed = Date.now() - row.created_at <= 24 * 60 * 60 * 1000;
+              else if (row.user_id === -1 && row.helper_active === 1) {
+                // Helper roles (#24): face photos need the
+                // face_verify tick, Help screenshots the inbox
+                // tick; proof screenshots stay owner-only.
+                const perms = parseAdminPermissions(row.permissions_json);
+                allowed =
+                  Date.now() - row.created_at <= 24 * 60 * 60 * 1000 &&
+                  ((key.startsWith("face-verification/") &&
+                    helperHasPermission(perms, "face_verify")) ||
+                    (key.startsWith("help/") &&
+                      helperHasPermission(perms, "inbox")));
+              }
               else {
                 const owner = key.match(/user-(\d+)-/);
                 allowed = owner !== null && Number(owner[1]) === row.user_id;
@@ -2597,7 +2667,7 @@ async function handleRequest(
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });
     }
-    return serveStatic(url.pathname);
+    return serveStatic(url.pathname, req);
 }
 
 // Security headers (fix #57): sent on every response, tuned so
@@ -2645,6 +2715,8 @@ const PAGE_CSP = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'self'",
+  "manifest-src 'self'",
+  "prefetch-src 'none'",
 ].join("; ");
 
 function applySecurityHeaders(req: Request, response: Response): void {
@@ -2661,13 +2733,17 @@ function applySecurityHeaders(req: Request, response: Response): void {
     if (!response.headers.has(name)) response.headers.set(name, value);
   };
   setIfAbsent("x-content-type-options", "nosniff");
+  // #35 (2026-12-18): action responses (balances, sessions) are
+  // never cacheable, success or error.
+  if (pathname === "/actions" || pathname === "/actions/")
+    response.headers.set("cache-control", "no-store");
   // Same value browsers already default to: cross-origin links
   // (offerwalls, smartlink) still receive the site origin for
   // attribution, never the full path/query.
   setIfAbsent("referrer-policy", "strict-origin-when-cross-origin");
   setIfAbsent("x-permitted-cross-domain-policies", "none");
   if (isHttps)
-    setIfAbsent("strict-transport-security", "max-age=31536000");
+    setIfAbsent("strict-transport-security", "max-age=31536000; includeSubDomains");
   if (isClickAdsFrame) {
     // The frame already carries its own CSP + X-Frame-Options
     // (serveClickAdsFrame); adding the page policy, COOP or

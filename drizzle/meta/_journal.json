@@ -463,6 +463,27 @@
       "when": 1797074464311,
       "tag": "0066_google_sub",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797078064311,
+      "tag": "0067_retest_20261218",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797081664311,
+      "tag": "0068_admin_helpers",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797085264311,
+      "tag": "0069_scale_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -69,11 +69,10 @@ export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userCode: text("user_code").notNull().unique(),
   name: text("name").notNull(),
-  // How many times the user has changed their display name from the
-  // Profile page. Lifetime limit is 3 (MAX_NAME_CHANGES in actions.ts);
-  // at the limit the name is locked. Sign-in never resets it and never
-  // overwrites a name the user chose.
+  // Username changes in the current yearly window (owner order
+  // 2026-12-18: 3 changes per year, then the window resets).
   nameChanges: integer("name_changes").notNull().default(0),
+  nameChangeWindowStart: integer("name_change_window_start", { mode: "timestamp_ms" }),
   email: text("email").notNull().unique(),
   // Email + password accounts only: scrypt hash of the password
   // ("scrypt$v1$<salt hex>$<hash hex>"), null for Google accounts,
@@ -107,10 +106,12 @@ export const users = sqliteTable("users", {
   // account works normally. Set at sign-up; old rows are backfilled
   // by adminBackfillVpnFlags.
   vpnSuspected: integer("vpn_suspected").notNull().default(0),
-  // 1 once the sign-up connection has been checked for VPN use (at
-  // sign-up or by the admin backfill). Lets the backfill skip users
-  // it already checked, so its "remaining" count can reach 0 — a
-  // checked user with no VPN would otherwise look unchecked forever.
+  // Detection version that produced a KNOWN verdict (3 = org/ASN
+  // keywords + proxycheck strong check, 2026-12-18). Below the
+  // current version = pending: the strong check never ran (free
+  // quota exhausted / provider down) or an older detection ran.
+  // Pending is shown as pending in Admin, never as "No VPN", and
+  // the recheck button picks these users up until remaining is 0.
   vpnChecked: integer("vpn_checked").notNull().default(0),
   balanceCents: integer("balance_cents").notNull().default(0),
   totalEarnedCents: integer("total_earned_cents").notNull().default(0),
@@ -215,18 +216,34 @@ export const users = sqliteTable("users", {
   index("users_total_earned_idx").on(table.totalEarnedCents),
   index("users_created_idx").on(table.createdAt),
   index("users_verified_country_idx").on(table.emailVerified, table.countryCode),
+  // Scale (2026-12-18): Admin users page order + VPN pending count
+  // without sorting/scanning the whole users table.
+  index("users_verified_id_idx").on(table.emailVerified, table.id),
+  index("users_vpn_pending_idx").on(table.vpnChecked, table.vpnSuspected),
 ]);
 
 export const sessions = sqliteTable("sessions", {
+  // SHA-256 hash of the bearer token (2026-12-18): a DB leak no
+  // longer hands out usable sessions. Legacy plaintext rows are
+  // migrated to the hash on first use.
   token: text("token").primaryKey(),
   userId: integer("user_id").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+  // Idle logout (owner order 2026-12-18): 1 month without a visit
+  // ends the session. Touched at most hourly.
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }),
+  // Admin helper roles (retest #24, migration 0068): an Admin
+  // session is user_id -1; helper_id NULL = the owner, a helper id
+  // = that helper (permissions re-read from admin_helpers on every
+  // request). Disabling/resetting/deleting a helper deletes these
+  // rows, so his sign-in dies at once.
+  helperId: integer("helper_id"),
 }, (table) => [
-  // Audit fix #23: every index the migrations create is declared
-  // here too, so a database rebuilt from schema.ts keeps them.
   index("sessions_user_idx").on(table.userId),
+  index("sessions_last_seen_idx").on(table.lastSeenAt),
+  index("sessions_helper_idx").on(table.helperId),
 ]);
 
 // email_verifications — one row per 6-digit code sent to an email
@@ -417,12 +434,15 @@ export const clickAdClicks = sqliteTable("click_ad_clicks", {
     .notNull()
     .$defaultFn(() => new Date()),
   creditedAt: integer("credited_at", { mode: "timestamp_ms" }),
+  // Server-stamped moment the tab first went away (2026-12-18):
+  // credit needs a full server-timed 10s after this, never a
+  // client-reported away duration.
+  awayStartedAt: integer("away_started_at", { mode: "timestamp_ms" }),
 }, (table) => [
-  // Audit fix #23: every index the migrations create is declared
-  // here too, so a database rebuilt from schema.ts keeps them.
   index("click_ad_clicks_ip_idx").on(table.ip, table.status, table.creditedAt),
   index("click_ad_clicks_user_idx").on(table.userId, table.status),
   index("click_ad_clicks_status_user_idx").on(table.status, table.userId),
+  index("click_ad_clicks_user_status_credited_idx").on(table.userId, table.status, table.creditedAt),
 ]);
 
 export const withdrawals = sqliteTable("withdrawals", {
@@ -451,6 +471,7 @@ export const withdrawals = sqliteTable("withdrawals", {
   index("withdrawals_user_created_idx").on(table.userId, table.createdAt),
   uniqueIndex("withdrawals_one_held_per_user_idx").on(table.userId).where(sql`${table.status} = 'awaiting_verification'`),
   index("withdrawals_status_user_idx").on(table.status, table.userId),
+  index("withdrawals_status_amount_idx").on(table.status, table.amountCents),
   // One external payment can settle exactly one withdrawal.
   uniqueIndex("withdrawals_payment_reference_idx").on(table.paymentReference).where(sql`${table.paymentReference} <> ''`),
 ]);
@@ -648,6 +669,7 @@ export const postbacks = sqliteTable("postbacks", {
   // here too, so a database rebuilt from schema.ts keeps them.
   index("postbacks_live_idx").on(table.status, table.creditedCents, table.createdAt),
   index("postbacks_user_status_idx").on(table.userId, table.status),
+  index("postbacks_status_id_idx").on(table.status, table.id),
 ]);
 
 // redeem_codes — owner-created codes for the Redeem Code section
@@ -1186,10 +1208,10 @@ export const promoterPanelSessions = sqliteTable("promoter_panel_sessions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }),
 }, (table) => [
-  // Audit fix #23: every index the migrations create is declared
-  // here too, so a database rebuilt from schema.ts keeps them.
   index("promoter_panel_sessions_panel_idx").on(table.panelId),
+  index("promoter_panel_sessions_last_seen_idx").on(table.lastSeenAt),
 ]);
 
 // adminAuditLog — one row per change made from the Admin panel
@@ -1218,6 +1240,29 @@ export const adminAuditLog = sqliteTable("admin_audit_log", {
   index("admin_audit_log_action_idx").on(table.action, desc(table.id)),
   // Retest #63: login-failure coalescing window lookup.
   index("admin_audit_log_action_created_idx").on(table.action, desc(table.createdAt), desc(table.id)),
+]);
+
+// adminHelpers — Admin helper roles (retest #24, owner order
+// 2026-12-18, migration 0068). The owner creates helpers in
+// Admin -> Team with their own username + password (scrypt hash
+// only, never returned) and ticked permission groups (JSON list,
+// see adminPermissions.ts; empty = no section). A helper signs in
+// at the same Admin link; his session row carries helper_id.
+// active 0 = switched off by the owner: sign-in refused and live
+// sessions deleted. The activity record is admin_audit_log (actor
+// "Helper: <username> (<id>)"), written by the server dispatch.
+export const adminHelpers = sqliteTable("admin_helpers", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  username: text("username").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  permissionsJson: text("permissions_json").notNull().default("[]"),
+  active: integer("active").notNull().default(1),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
+}, (table) => [
+  uniqueIndex("admin_helpers_username_lower_idx").on(sql`lower(${table.username})`),
 ]);
 
 // abuseLimits — persistent login lockouts + rate-limit buckets
