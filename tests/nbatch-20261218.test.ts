@@ -136,13 +136,18 @@ describe("N1 partner template", () => {
   });
 });
 describe("N3 delete request roz kholna", () => {
-  test("24 ghantay baad activity par pending cancel", async () => {
+  test("fix 30: activity par pending cancel NAHI — wapis aane par dikhti hai, Cancel button se band hoti hai", async () => {
     const now = Date.now();
     sqlite.exec(`INSERT INTO account_delete_requests (user_id,reason,status,requested_at,delete_after) VALUES (3,'test','pending',${now - 48 * 3600000},${now + 28 * 86400000})`);
     sqlite.exec(`UPDATE sessions SET last_seen_at=${Date.now()-7200000} WHERE user_id=3`);
     await call("getMe", { token: "sessnb-3" });
     const row = sqlite.query("SELECT status FROM account_delete_requests WHERE user_id=3").get() as any;
-    expect(row.status).toBe("cancelled");
+    expect(row.status).toBe("pending");
+    const mine = await call("getMyDeleteRequest", { token: "sessnb-3" });
+    expect(mine.request?.deleteAfter).toBe(new Date(now + 28 * 86400000).toISOString());
+    await call("cancelAccountDeletion", { token: "sessnb-3" });
+    const after = sqlite.query("SELECT status FROM account_delete_requests WHERE user_id=3").get() as any;
+    expect(after.status).toBe("cancelled");
     const actions = readFileSync("server/src/actions.ts", "utf8");
     expect(actions).toContain("offerToken: `deleted-${req.userId}`");
   });

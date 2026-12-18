@@ -20,7 +20,7 @@ import {
 
 process.env.ADMIN_PASSWORD = "OwnerPass123!";
 // Imported after env is set (owner login reads it per attempt).
-const { Actions } = await import("../server/src/actions");
+const { Actions, clearSettingsCacheForTests } = await import("../server/src/actions");
 
 const sqlite = new Database(":memory:");
 for (const file of readdirSync("drizzle")
@@ -461,7 +461,7 @@ describe("step-up lasts the sign-in session (owner order 2026-12-18)", () => {
     // 2FA on + step-up marked 2 hours ago (same live session).
     setSetting("admin_totp_secret", "JBSWY3DPEHPK3PXP");
     setSetting(stepUpKey, String(Date.now() - 2 * 60 * 60 * 1000));
-    await Bun.sleep(2100); // settings cache TTL
+    clearSettingsCacheForTests(); // Fix1031 #20: TTL 30s, sleep nahi
     const created = (await call("adminCreateHelper", {
       adminToken: ownerToken,
       username: "stepup-helper",
@@ -471,7 +471,7 @@ describe("step-up lasts the sign-in session (owner order 2026-12-18)", () => {
     expect(created.id).toBeGreaterThan(0);
     // No mark at all: sensitive action refused.
     sqlite.exec(`DELETE FROM settings WHERE key = '${stepUpKey}'`);
-    await Bun.sleep(2100);
+    clearSettingsCacheForTests();
     await expect(
       call("adminCreateHelper", {
         adminToken: ownerToken,
@@ -482,7 +482,7 @@ describe("step-up lasts the sign-in session (owner order 2026-12-18)", () => {
     ).rejects.toThrow(/Step-up verification required/);
     // Cleanup: 2FA off again, remove the helper.
     sqlite.exec(`DELETE FROM settings WHERE key = 'admin_totp_secret'`);
-    await Bun.sleep(2100);
+    clearSettingsCacheForTests();
     await call("adminDeleteHelper", {
       adminToken: ownerToken,
       helperId: created.id,

@@ -6,7 +6,7 @@
 // Latin letters only, never Urdu/Arabic script.
 import { describe, expect, test } from "bun:test";
 import { DICT, LANGUAGE_META, type Lang } from "../client/src/i18n";
-import { WORLD_DICT } from "../client/src/worldDict";
+import { WORLD_DICT } from "../client/src/worldCoreDict";
 import { FULL_DICT_LOADERS } from "../client/src/worldFull/index";
 
 const placeholders = (s: string) =>
@@ -22,7 +22,7 @@ describe("language key parity (full website, no English left inside)", () => {
 
   test("every language has the exact same keys, no blanks, placeholder parity", async () => {
     const master = Object.keys(DICT["ur-Latn"]!).sort();
-    expect(master.length).toBe(608);
+    expect(master.length).toBe(652);
     const dicts: Record<string, Record<string, string>> = {};
     for (const lang of Object.keys(DICT)) dicts[lang] = DICT[lang as Lang]!;
     for (const [lang, load] of Object.entries(FULL_DICT_LOADERS)) {
