@@ -2,14 +2,14 @@
   "name": "hatch-ts-space-tapone-3",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.3.10",
+  "packageManager": "bun@1.4.4",
   "scripts": {
     "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json",
     "build": "bun run build:server && bun run build:client",
     "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
     "build:client": "bun ./client/build.mjs",
     "start": "bun run server/src/server.ts",
-    "test": "bun test tests/"
+    "test": "bun test --isolate tests/"
   },
   "dependencies": {
     "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
