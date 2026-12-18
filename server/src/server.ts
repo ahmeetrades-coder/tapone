@@ -91,13 +91,15 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { z, type BlobClient, type Ctx } from "@hatch/space-sdk";
 import {
   Actions,
+  actionLaneFor,
+  createActionLaneRunner,
   backfillContestPrizeLifetime,
   loadAbuseLimits,
   resolveClickAdGo,
@@ -107,12 +109,16 @@ import {
 } from "./actions";
 import {
   applyPendingRestore,
+  backupDownloadSet,
+  backupPartPlanPaths,
   backupPartsInfo,
+  diskQuotaBytes,
   getScheduledBackupStatus,
+  healthParts,
   migrateBlobLayout,
-  newBackupId,
+  saveUploadStreamToFile,
   serverUsage,
-  stageRestorePart,
+  stageRestorePartFile,
   startScheduledBackups,
   streamBackupPartZip,
   streamBackupZip,
@@ -133,12 +139,14 @@ import {
 } from "./auditLog";
 import * as schema from "./schema";
 import {
+  adminDownloadStepUpOk,
   helperHasPermission,
   parseAdminPermissions,
 } from "./adminPermissions";
 import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
 import { INFO_PAGES, renderInfoPage } from "./infoPages";
-import { isReadLaneAction, maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
+import { claimAdminAlertDaySync, releaseAdminAlertDaySync } from "./alertDedupe";
+import { maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
 function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -403,11 +411,22 @@ function noteBootError(stage: string, err: unknown): void {
     // outside logs/health link. Bell row (if the table exists) +
     // email to the business inbox, once per boot failure.
     const message = `Website health kharab hai: boot fail (${stage}) — site degraded mode mein hai, health link error de raha hai. Redeploy/restart se pehle wajah check karein.`;
+    // Fix1031 #21: restart/redeploy loop mein wohi boot alert
+    // har dafa dobara na jaye — DB claim, din mein ek dafa.
+    // Claim parh hi na sake (tooti DB) to purana rawaiya: ek
+    // dafa is boot par koshish, chup nahi.
+    let alertClaimed = true;
+    try {
+      alertClaimed = claimAdminAlertDaySync(sqlite, `boot:${stage}`);
+    } catch { /* table may not exist yet on a fresh/broken DB */ }
+    if (alertClaimed) {
     try {
       sqlite.query(
         "INSERT INTO admin_notifications (type, user_name, read, created_at) VALUES ('health_alert', ?, 0, ?)",
       ).run(message, Date.now());
-    } catch { /* table may not exist yet on a fresh/broken DB */ }
+    } catch {
+      releaseAdminAlertDaySync(sqlite, `boot:${stage}`);
+    }
     const apiKey = process.env.RESEND_API_KEY?.trim();
     if (apiKey) {
       void fetch(RESEND_API_URL, {
@@ -420,6 +439,7 @@ function noteBootError(stage: string, err: unknown): void {
           text: message,
         }),
       }).catch(() => {});
+    }
     }
   }
   console.error(
@@ -906,20 +926,38 @@ const PUBLIC_BOARD_CACHE_MS: Record<string, number> = {
 const publicBoardCache = new Map<string, { at: number; value: unknown }>();
 const publicBoardInFlight = new Map<string, Promise<unknown>>();
 
-// #63 one writer: mutating actions queue serially, reads parallel;
-// SQLITE_BUSY par short retry. WAL + busy_timeout upar set hai.
-// Nayi4: read lane policy.ts ke isReadLaneAction se — slow partner
-// feed reads (listContent/listSurveyFeed/listGameFeed) aur
-// get/adminList/adminGet/detect/search/check/resolve wali reads
-// write queue se bahar parallel chalti hain, taake ek slow feed
-// paisay wali serial queue ko na rokay. Baaki sab (money actions)
-// serial queue mein hi rehtay hain. adminOverview pehlay se read
-// lane mein tha, wo waisa hi rakha hai.
-let writeQueue: Promise<unknown> = Promise.resolve();
-function isReadAction(name: string): boolean {
-  return isReadLaneAction(name) || name === "adminOverview";
-}
+// #63 one writer + Fix19 #6 lanes: pehle har non-read action ek
+// hi serial line mein tha — ek slow email (10s x2 retry)
+// withdrawal/postback/login sab rok deti thi. Ab actionLaneFor
+// (actions.ts) har action ko lane deta hai:
+//   read parallel (policy.ts isReadLaneAction se, actionLaneFor
+//   ke andar), email bounded parallel (4), auth serial,
+//   admin serial (login/step-up/maintenance switch — switch
+//   band karna money line ke peechay nahi phansta), money
+//   serial (default; double-paisa race nahi).
+// Notification email money action ke andar await hi nahi hoti
+// (queueNotificationEmail peechay wali lane mein bhejta hai).
+// Time-limit sirf read (90s) aur email (45s) lane par hai:
+// caller ko jawab mil jata hai, chal raha kaam apni lane ki
+// jagah mukammal honay tak rakhta hai. Money/auth/admin par
+// caller-timeout nahi — jawab na milnay par retry double
+// paisa/session bana sakti hai; un ke network kaam pehle hi
+// safeFetch deadline (email 10s, geo 5s, Google 6s) mein band
+// hain. SQLITE_BUSY par short retry lane ke andar hi hota hai.
+const actionLanes = createActionLaneRunner();
+const LANE_TIMEOUT_MS: Partial<Record<string, number>> = {
+  read: 90_000,
+  email: 45_000,
+};
 async function dispatchQueued(actionName: string, rawArgs: unknown, clientIp: string | null): Promise<unknown> {
+  // Fix19 #5/#6: maintenance mein band action line mein khara
+  // hi nahi hoga — foran wahi jawab. dispatchInner phir bhi
+  // check karta hai (line mein kharay hotay switch on ho jaye
+  // to paisa wala kaam nahi chalega), aur read-path credit
+  // actions.ts ke andar bhi ruka hai.
+  if (maintenanceOn() && maintenanceBlocksAction(actionName))
+    throw Object.assign(new Error("Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga."), { status: 503 });
+  const lane = actionLaneFor(actionName);
   const run = async () => {
     let last: unknown;
     for (let i = 0; i < 4; i++) {
@@ -933,10 +971,7 @@ async function dispatchQueued(actionName: string, rawArgs: unknown, clientIp: st
     }
     throw last;
   };
-  if (isReadAction(actionName)) return run();
-  const next = writeQueue.then(run, run);
-  writeQueue = next.then(() => undefined, () => undefined);
-  return next;
+  return actionLanes.run(lane, run, { timeoutMs: LANE_TIMEOUT_MS[lane] });
 }
 async function dispatch(
   actionName: string,
@@ -1443,16 +1478,50 @@ function serveHealth(req: Request): Response {
   // even if the database still answers reads — detail (file
   // names, SQL) stays in the server log, never in this body.
   const migrationsOk = !bootError;
-  const ok = databaseOk && websiteOk && migrationsOk;
+  const coreOk = databaseOk && websiteOk && migrationsOk;
+  // Fix1031 #21: disk/email/backup band ho to "ok" jhoot nahi —
+  // status "degraded" dikhao, lekin site band na karo: core theek
+  // ho to HTTP 200 hi rahega (keep-alive/monitor site ko mara
+  // hua na samjhe), sirf core kharab ho to 503.
+  let parts = { disk: "degraded", email: "degraded", backup: "degraded" } as {
+    disk: "ok" | "degraded"; email: "ok" | "degraded"; backup: "ok" | "degraded";
+  };
+  try {
+    let diskFreeBytes: number | null = null;
+    try {
+      const fs = statfsSync(dirname(DB_PATH));
+      diskFreeBytes = Number(fs.bavail) * Number(fs.bsize);
+    } catch { /* statfs unavailable: healthParts sach bolega */ }
+    let dbBytes = 0;
+    try { dbBytes = statSync(DB_PATH).size; } catch { /* 0 */ }
+    const backup = getScheduledBackupStatus(DB_PATH);
+    parts = healthParts({
+      diskFreeBytes,
+      dataBytes: dbBytes,
+      quotaBytes: diskQuotaBytes(),
+      emailConfigured: Boolean(
+        process.env.RESEND_API_KEY?.trim() ||
+          (process.env.EMAIL_FALLBACK_API_URL?.trim() &&
+            process.env.EMAIL_FALLBACK_API_KEY?.trim()),
+      ),
+      backupConfigured: backup.encryptionConfigured,
+      backupStale: backup.stale,
+    });
+  } catch { /* hisse parhe na jayen to degraded hi sach hai */ }
+  const degraded =
+    parts.disk !== "ok" || parts.email !== "ok" || parts.backup !== "ok";
   const body = JSON.stringify({
-    status: ok ? "ok" : "error",
+    status: !coreOk ? "error" : degraded ? "degraded" : "ok",
     database: databaseOk ? "ok" : "error",
     website: websiteOk ? "ok" : "error",
     migrations: migrationsOk ? "ok" : "error",
+    disk: parts.disk,
+    email: parts.email,
+    backup: parts.backup,
     time: new Date().toISOString(),
   });
   return new Response(req.method === "HEAD" ? null : body, {
-    status: ok ? 200 : 503,
+    status: coreOk ? 200 : 503,
     headers: {
       "content-type": "application/json",
       "cache-control": "no-store",
@@ -2430,18 +2499,19 @@ async function handleRequest(
       });
     }
 
-    // #78 step-up: when Admin TOTP is on, sensitive downloads/
-    // restore need a fresh verification (10 min, set at login or
-    // Admin -> Settings). 2FA off = unchanged behaviour.
+    // #78 step-up, fix19 #9: when Admin TOTP is on, sensitive
+    // downloads/restore need the code entered ONCE for this sign-in
+    // session (at login or Admin -> Settings) — it then covers the
+    // whole session, exactly like the action-side step-up; the
+    // 10-minute re-asking is gone here too. 2FA off = unchanged.
+    // Fail-closed: any read error refuses the download, never opens it.
     const adminStepUpOk = (token: string): boolean => {
       try {
         const secret = sqlite.query("SELECT value FROM settings WHERE key='admin_totp_secret'").get() as {value:string}|null;
-        if (!secret?.value) return true;
         const key = "admin_stepup_" + createHash("sha256").update(token).digest("hex").slice(0,24);
         const row = sqlite.query("SELECT value FROM settings WHERE key=?").get(key) as {value:string}|null;
-        const at = Number.parseInt(row?.value ?? "0", 10);
-        return Number.isFinite(at) && Date.now() - at <= 10*60*1000;
-      } catch { return true; }
+        return adminDownloadStepUpOk(secret?.value, row?.value, Date.now());
+      } catch { return false; }
     };
     if (url.pathname === "/admin-csv") {
       // Admin CSV download (owner order 2026-12-17): Users /
@@ -2588,22 +2658,31 @@ async function handleRequest(
             { status: 500 },
           );
         }
+        const uploadTmp = join(
+          dirname(DB_PATH),
+          `.tapone-restore-upload-${Date.now()}-${randomBytes(6).toString("hex")}.enc`,
+        );
         try {
-          const bytes = await readBodyCapped(
-            req,
-            RESTORE_BODY_MAX,
-            15 * 60_000,
-            30_000,
-          );
-          if (bytes === "timeout") {
+          // Fix19 #4: the upload streams to a temp file and the
+          // restore decrypts/extracts chunk by chunk — a big
+          // backup is never held whole in memory.
+          const declared = Number(req.headers.get("content-length") ?? "");
+          const saved =
+            Number.isFinite(declared) && declared > RESTORE_BODY_MAX
+              ? null
+              : await saveUploadStreamToFile(req.body, uploadTmp, RESTORE_BODY_MAX, {
+                  totalMs: 15 * 60_000,
+                  idleMs: 30_000,
+                });
+          if (saved === "timeout") {
             markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
             return bodyTimeout();
           }
-          if (bytes === null) {
+          if (saved === null) {
             markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
             return bodyTooLarge();
           }
-          const staged = stageRestorePart(bytes, DB_PATH, req.headers.get("x-tapone-confirm-old-restore") === "1"); // #28 + #58 parts
+          const staged = await stageRestorePartFile(uploadTmp, DB_PATH, req.headers.get("x-tapone-confirm-old-restore") === "1"); // #28 + #58 parts
           const photos = staged.photos ?? 0;
           try {
             markAdminAuditOutcome(sqlite, restoreAuditId, "succeeded");
@@ -2636,6 +2715,8 @@ async function handleRequest(
             },
             { status: 400 },
           );
+        } finally {
+          await unlink(uploadTmp).catch(() => {});
         }
       }
       // Retest #67: backups are encrypted; without the env key no
@@ -2672,12 +2753,38 @@ async function handleRequest(
         sqlite.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
         // #58: ?part=N downloads that encrypted part only (photos
         // alag parts mein); no part = whole backup as before.
+        // Fix19 #1: every part of one set carries the SAME backupId
+        // + createdAt — Admin passes the set ID from backup status
+        // (survives a restart between parts); without it the
+        // server-side download set (stable until the data changes)
+        // supplies it. A fresh ID per part made restore impossible.
         const partParam = Number(url.searchParams.get("part") ?? "0");
-        const backupId = url.searchParams.get("backupId") ?? newBackupId();
-        const partInfo = partParam > 0 ? backupPartsInfo(tmp, BLOBS_DIR) : null;
+        const downloadSet = backupDownloadSet(DB_PATH, BLOBS_DIR);
+        const askedId = url.searchParams.get("backupId") ?? "";
+        const backupId = /^bk_[A-Za-z0-9_-]+$/.test(askedId)
+          ? askedId
+          : downloadSet.backupId;
+        const askedCreatedAt = url.searchParams.get("createdAt") ?? "";
+        const createdAt =
+          Number.isFinite(Date.parse(askedCreatedAt)) &&
+          Date.parse(askedCreatedAt) <= Date.now() + 60_000
+            ? askedCreatedAt
+            : downloadSet.createdAt;
+        if (partParam <= 0 && downloadSet.wholeTooLarge) {
+          // Past the restore ceiling the whole file could never be
+          // restored — refuse it instead of handing out a useless
+          // download; Admin offers the parts instead.
+          await unlink(tmp).catch(() => {});
+          try { markAdminAuditOutcome(sqlite, backupAuditId, "failed"); } catch { /* attempt row stored */ }
+          return Response.json(
+            { error: { message: "Backup bara hai — parts mein download karein (saaray parts ek saath rakhein, restore ke liye sab chahiye)." } },
+            { status: 413 },
+          );
+        }
+        const partInfo = partParam > 0 ? downloadSet : null;
         const zip = encryptBackupStream(
           partParam > 0
-            ? streamBackupPartZip(tmp, BLOBS_DIR, partParam, { backupId, onDone: () => { void unlink(tmp).catch(() => {}); } })
+            ? streamBackupPartZip(tmp, BLOBS_DIR, partParam, { backupId, createdAt, planPaths: backupPartPlanPaths(DB_PATH, BLOBS_DIR), onDone: () => { void unlink(tmp).catch(() => {}); } })
             : streamBackupZip(tmp, BLOBS_DIR, () => {
                 void unlink(tmp).catch(() => {});
               }),
@@ -3061,15 +3168,30 @@ if (!bootError) { try { migrateBlobLayout(BLOBS_DIR); } catch {} }
 // #61 pending VPN queue khud check: boot par + har ghantay (quota
 // khatam ho to pending rehte hain, aglay din khud uth jate hain).
 if (!bootError) {
-  const vpnTimer = setInterval(() => { void recheckPendingVpnUsers(db as never, 25).catch(() => {}); }, 60 * 60 * 1000);
+  const vpnTimer = setInterval(() => { void recheckPendingVpnUsers(db as never, 100).catch(() => {}); }, 60 * 60 * 1000);
+  // Fix1031b #15: quota khulne (naya din) par atki queued email
+  // khud jaye — har 5 minute flush; quota full ho to kuch nahi hota.
+  const emailTimer = setInterval(() => { void flushEmailQueue(db as never).catch(() => {}); }, 5 * 60 * 1000);
+  (emailTimer as unknown as { unref?: () => void }).unref?.();
+  setTimeout(() => { void flushEmailQueue(db as never).catch(() => {}); }, 20_000);
   (vpnTimer as unknown as { unref?: () => void }).unref?.();
-  setTimeout(() => { void recheckPendingVpnUsers(db as never, 25).catch(() => {}); }, 30_000);
+  setTimeout(() => { void recheckPendingVpnUsers(db as never, 100).catch(() => {}); }, 30_000);
 }
 if (!bootError) startScheduledBackups({ dbPath: DB_PATH, blobsDir: BLOBS_DIR, onAlert: (message) => {
   // #58 alert chup chaap nahi: Admin bell mein warning.
-  try {
-    sqlite.query("INSERT INTO admin_notifications (type, user_name, read, created_at) VALUES ('health_alert', ?, 0, ?)").run(message.slice(0, 500), Date.now());
-  } catch (err) { console.error("[tapone] backup alert bell failed:", err); }
+  // Fix1031 #21: restart par wohi backup alert dobara na jaye —
+  // DB claim, ek hi qisam ka alert din mein ek dafa.
+  const alertKey = `backup:${message.slice(0, 60)}`;
+  let claimed = true;
+  try { claimed = claimAdminAlertDaySync(sqlite, alertKey); } catch { /* purana rawaiya */ }
+  if (claimed) {
+    try {
+      sqlite.query("INSERT INTO admin_notifications (type, user_name, read, created_at) VALUES ('health_alert', ?, 0, ?)").run(message.slice(0, 500), Date.now());
+    } catch (err) {
+      releaseAdminAlertDaySync(sqlite, alertKey);
+      console.error("[tapone] backup alert bell failed:", err);
+    }
+  }
   console.error(`[tapone] BACKUP ALERT: ${message}`);
 } });
 else console.error("[tapone] scheduled backup skipped — degraded boot.");
