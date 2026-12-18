@@ -2,7 +2,7 @@
 // the IP country's main language when a dictionary exists. Small
 // dictionary only for the sign-in page so the homepage bundle stays
 // light (full app dictionaries load with the Dashboard).
-import { WORLD_DICT, WORLD_LANG_NAMES, type WorldLang } from "./worldDict";
+import { WORLD_LANG_NAMES, type WorldLang } from "./worldDict";
 export type PreLoginLang = WorldLang;
 export const PRE_LOGIN_LANG_KEY = "tapone.preLoginLanguage";
 export const PRE_LOGIN_LANG_NAMES: Record<PreLoginLang, string> = WORLD_LANG_NAMES;
@@ -151,5 +151,10 @@ export function setPreLoginFullDict(lang: string, dict: Record<string, string>):
   loadedFull[lang] = dict;
 }
 export function tp(lang: PreLoginLang, s: string): string {
-  return lang === "en" ? s : (loadedFull[lang]?.[s] ?? DICT[lang]?.[s] ?? WORLD_DICT[lang]?.[s] ?? s);
+  // Fix 31: the 74-language core dictionary no longer ships in the
+  // homepage chunk. The chosen language's full pre-login dictionary
+  // lazy-loads (preLoginFull/, contains every core string the
+  // sign-in page uses); until it lands, English shows briefly.
+  // ur-Latn/hi/ne/bn keep their small inline core above.
+  return lang === "en" ? s : (loadedFull[lang]?.[s] ?? DICT[lang]?.[s] ?? s);
 }
