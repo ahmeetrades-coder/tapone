@@ -21,19 +21,46 @@ kuch haath se dobara nahi banana padta.
 2. Naye server par yehi code lagayein (GitHub repo se), Bun
    install, phir server start karein. Pehli dafa khaali database
    khud ban jata hai.
-3. Naye server par ye env vars lagayein (sirf naam yahan hain,
-   values purane server se copy karein):
-   - `DATABASE_PATH` — database file ki jagah (persistent disk par)
-   - `PORT` / `HOST` — host jo de
-   - `TAPONE_SECRET_ENCRYPTION_KEY` — **wahi purani key** (upar dekhein)
-   - `RESEND_API_KEY` — email bhejne ke liye
-   - `CLOUDFLARE_ORIGIN_SECRET` — Cloudflare rule wala code
-   - `TAPONE_SITE_URL` — agar domain badla ho (warna zaroorat nahi)
-   - `TAPONE_MAIL_FROM_EMAIL` / `HELP_EMAIL` — agar email badla ho
-   - `TAPONE_BACKUP_DIR` — rozana backup ki jagah (optional)
-   - `PROXYCHECK_API_KEY` — optional, VPN check ki free limit barhata hai
-   - `ADMIN_PASSWORD` — sirf pehli setup ke liye; asal Admin
-     password database mein hai aur backup ke saath aata hai
+3. Naye server par ye env vars lagayein. **Yahan sirf naam
+   hain, value kabhi is file/chat mein nahi** — values purane
+   server ke env se seedha naye server ke env mein copy karein.
+   Jo naam purane server par set hi nahi tha, woh naye par bhi
+   na lagayein (default chalega):
+   - Lazmi / host walay: `DATABASE_PATH` (persistent disk par),
+     `PORT`, `HOST`, `CLIENT_DIR` (sirf agar client build ki
+     jagah aam se alag ho)
+   - Secret walay (value kabhi kahin likh kar na bhejein):
+     `TAPONE_SECRET_ENCRYPTION_KEY` (**wahi purani key**, upar
+     dekhein), `TAPONE_SECRET_ENCRYPTION_KEY_OLD` (sirf key
+     badli ho to purani key, purana backup kholne ke liye),
+     `RESEND_API_KEY`, `EMAIL_FALLBACK_API_URL`,
+     `EMAIL_FALLBACK_API_KEY`, `CLOUDFLARE_ORIGIN_SECRET`,
+     `PROXYCHECK_API_KEY` (optional, VPN check ki free limit
+     barhata hai)
+   - `ADMIN_PASSWORD` — sirf pehli setup/restore login ke liye;
+     asal Admin password database mein hai aur backup ke saath
+     aata hai. **Restore ho jaye to ye env hata dein**, server
+     par para na rahe.
+   - Site/email pehchan (domain ya inbox badla ho tabhi):
+     `TAPONE_SITE_URL`, `TAPONE_EMAIL_LOGO_URL`,
+     `TAPONE_MAIL_FROM_NAME`, `TAPONE_MAIL_FROM_EMAIL`,
+     `HELP_EMAIL`, `RESEND_API_URL`
+   - Bahar ki service ke pate (koi service apna pata badle
+     tabhi): `FX_RATES_URL`, `GEO_IP_URL_BASE`,
+     `SOCIAL_ICON_CDN_BASE`, `GEMIAD_OFFERS_URL`,
+     `PUBSCALE_OFFERS_URL`, `THEOREMREACH_API_BASE`,
+     `CPX_OFFERS_URL`, `PROXYCHECK_API_BASE`
+   - Chalane ki settings (optional): `TAPONE_BACKUP_DIR`
+     (rozana backup ki jagah), `TAPONE_DISK_QUOTA_BYTES` (host
+     disk quota de to uski hadd, usage warning usi se sach
+     bolegi), `TAPONE_EMAIL_DAILY_QUOTA`,
+     `TRUST_CLOUDFLARE_HEADERS` (sirf khaas host surat mein)
+   - Safai ki muddat, dinon mein (optional, default theek hain):
+     `TAPONE_EMAIL_CODE_RETENTION_DAYS`,
+     `TAPONE_ADMIN_NOTICE_RETENTION_DAYS`,
+     `TAPONE_BELL_RETENTION_DAYS`, `TAPONE_HELP_RETENTION_DAYS`,
+     `TAPONE_EMAIL_RECORD_RETENTION_DAYS`,
+     `TAPONE_CHAT_REPORT_RETENTION_DAYS`
 4. Naye server ke Admin mein login karke **Restore backup** se
    wahi `.zip.enc` file dein, phir ek dafa restart/redeploy
    karein. Users, balance, history, photos, settings, helper
@@ -96,9 +123,10 @@ kuch haath se dobara nahi banana padta.
 
 ## Scale ki sachhi hadd
 
-- Code 10–20 lakh registered users ke liye ready hai: har bari
-  list page-by-page aati hai, paisa/history/search sab indexed
-  hain, koi query poori table memory mein nahi laati.
+- Bari list page-by-page aati hai aur paisa/history/search
+  indexed hain, lekin koi pakki user-taadad ki guarantee nahi
+  hai — asal hadd server ki taqat aur ek waqt mein online log
+  hain, registered taadad akeli kuch nahi kehti.
 - **Free server ki CPU/RAM asal hadd hai**, code nahi. Users
   aur earning barhne par bara server lena hoga — upar wale
   steps se transfer asaani se ho jayega, data loss nahi hoga.
