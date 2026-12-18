@@ -1,4 +1,4 @@
-// Full Japanese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Japanese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ダッシュボード",
   "Offers": "オファー",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "削除リクエストを送信する",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "1か月間アカウントを開かない場合、永久に停止または削除されます。",
   "Your delete request is saved.": "削除リクエストが保存されました。",
+  "Change": "変更",
+  "Current password": "現在のパスワード",
+  "New password": "新しいパスワード",
+  "Change password": "パスワードを変更",
+  "Password changed.": "パスワードを変更しました。",
+  "New email": "新しいメール",
+  "Email changed.": "メールを変更しました。",
+  "Report": "報告",
+  "Reported — thank you.": "報告しました — ありがとうございます。",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ライブチャットではリンク、電話番号、@ユーザー名は禁止です — メッセージのみです。",
+  "Maximum withdrawal is {0} per request.": "1回の申請での最大出金額は{0}です。",
+  "For Google accounts, change email and password in your Google account.": "Googleアカウントの場合は、Googleアカウントでメールとパスワードを変更してください。",
 } as Record<string, string>;

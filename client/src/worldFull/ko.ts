@@ -1,4 +1,4 @@
-// Full Korean dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Korean dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "대시보드",
   "Offers": "오퍼",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "삭제 요청 제출",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "한 달 동안 계정을 열지 않으면 영구적으로 정지되거나 삭제됩니다.",
   "Your delete request is saved.": "삭제 요청이 저장되었습니다.",
+  "Change": "변경",
+  "Current password": "현재 비밀번호",
+  "New password": "새 비밀번호",
+  "Change password": "비밀번호 변경",
+  "Password changed.": "비밀번호가 변경되었습니다.",
+  "New email": "새 이메일",
+  "Email changed.": "이메일이 변경되었습니다.",
+  "Report": "신고",
+  "Reported — thank you.": "신고되었습니다 — 감사합니다.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "실시간 채팅에서는 링크, 전화번호, @사용자 이름을 사용할 수 없습니다 — 메시지만 가능합니다.",
+  "Maximum withdrawal is {0} per request.": "요청당 최대 출금은 {0}입니다.",
+  "For Google accounts, change email and password in your Google account.": "Google 계정의 경우 Google 계정에서 이메일과 비밀번호를 변경하세요.",
 } as Record<string, string>;

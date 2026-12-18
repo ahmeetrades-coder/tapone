@@ -1,4 +1,4 @@
-// Full Khmer dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Khmer dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ផ្ទាំងគ្រប់គ្រង",
   "Offers": "ការផ្តល់ជូន",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ផ្ញើសំណើលុប",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "ប្រសិនបើអ្នកមិនបើកគណនីរបស់អ្នករយៈពេលមួយខែ វានឹងត្រូវបានផ្អាក ឬលុបជាអចិន្ត្រៃយ៍។",
   "Your delete request is saved.": "សំណើលុបរបស់អ្នកត្រូវបានរក្សាទុក។",
+  "Change": "ផ្លាស់ប្តូរ",
+  "Current password": "ពាក្យសម្ងាត់បច្ចុប្បន្ន",
+  "New password": "ពាក្យសម្ងាត់ថ្មី",
+  "Change password": "ផ្លាស់ប្តូរពាក្យសម្ងាត់",
+  "Password changed.": "ពាក្យសម្ងាត់ត្រូវបានផ្លាស់ប្តូរ។",
+  "New email": "អ៊ីមែលថ្មី",
+  "Email changed.": "អ៊ីមែលត្រូវបានផ្លាស់ប្តូរ។",
+  "Report": "រាយការណ៍",
+  "Reported — thank you.": "បានរាយការណ៍ — អរគុណ។",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "តំណភ្ជាប់ លេខទូរស័ព្ទ និង @ឈ្មោះអ្នកប្រើ មិនត្រូវបានអនុញ្ញាតក្នុងការជជែកផ្ទាល់ទេ — សារតែប៉ុណ្ណោះ។",
+  "Maximum withdrawal is {0} per request.": "ការដកប្រាក់អតិបរមាគឺ {0} ក្នុងមួយសំណើ។",
+  "For Google accounts, change email and password in your Google account.": "សម្រាប់គណនី Google សូមផ្លាស់ប្តូរអ៊ីមែល និងពាក្យសម្ងាត់នៅក្នុងគណនី Google របស់អ្នក។",
 } as Record<string, string>;

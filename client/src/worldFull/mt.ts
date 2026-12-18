@@ -1,4 +1,4 @@
-// Full Maltese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Maltese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Offerti",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Ibgħat talba għat-tħassir",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jekk ma tiftaħx il-kont tiegħek għal xahar, jiġi sospiż jew imħassar b'mod permanenti.",
   "Your delete request is saved.": "It-talba tiegħek għat-tħassir hija ssejvjata.",
+  "Change": "Ibdel",
+  "Current password": "Password attwali",
+  "New password": "Password ġdida",
+  "Change password": "Ibdel il-password",
+  "Password changed.": "Il-password inbidlet.",
+  "New email": "Email ġdida",
+  "Email changed.": "L-email inbidlet.",
+  "Report": "Irrapporta",
+  "Reported — thank you.": "Irrapportat — grazzi.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Links, numri tat-telefon u @ismijiet tal-utenti mhumiex permessi fiċ-Chat Live — messaġġi biss.",
+  "Maximum withdrawal is {0} per request.": "Il-ġbid massimu huwa {0} għal kull talba.",
+  "For Google accounts, change email and password in your Google account.": "Għall-kontijiet Google, ibdel l-email u l-password fil-kont Google tiegħek.",
 } as Record<string, string>;

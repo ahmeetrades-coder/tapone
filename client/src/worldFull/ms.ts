@@ -1,4 +1,4 @@
-// Full Malay dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Malay dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
  "Dashboard": "Papan pemuka",
  "Offers": "Tawaran",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Hantar permintaan padam",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jika anda tidak membuka akaun anda selama sebulan, ia akan digantung atau dipadam secara kekal.",
   "Your delete request is saved.": "Permintaan padam anda disimpan.",
+  "Change": "Tukar",
+  "Current password": "Kata laluan semasa",
+  "New password": "Kata laluan baharu",
+  "Change password": "Tukar kata laluan",
+  "Password changed.": "Kata laluan ditukar.",
+  "New email": "E-mel baharu",
+  "Email changed.": "E-mel ditukar.",
+  "Report": "Lapor",
+  "Reported — thank you.": "Dilaporkan — terima kasih.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Pautan, nombor telefon dan @nama pengguna tidak dibenarkan dalam Sembang Langsung — mesej sahaja.",
+  "Maximum withdrawal is {0} per request.": "Pengeluaran maksimum ialah {0} setiap permintaan.",
+  "For Google accounts, change email and password in your Google account.": "Untuk akaun Google, tukar e-mel dan kata laluan dalam akaun Google anda.",
 } as Record<string, string>;

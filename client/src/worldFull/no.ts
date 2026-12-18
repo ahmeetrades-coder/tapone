@@ -1,4 +1,4 @@
-// Full Norwegian Bokmål dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Norwegian Bokmål dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashbord",
   "Offers": "Tilbud",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Send sletteforespørsel",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Hvis du ikke åpner kontoen din på en måned, vil den bli permanent suspendert eller slettet.",
   "Your delete request is saved.": "Sletteforespørselen din er lagret.",
+  "Change": "Endre",
+  "Current password": "Nåværende passord",
+  "New password": "Nytt passord",
+  "Change password": "Endre passord",
+  "Password changed.": "Passordet er endret.",
+  "New email": "Ny e-post",
+  "Email changed.": "E-posten er endret.",
+  "Report": "Rapporter",
+  "Reported — thank you.": "Rapportert — takk.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Lenker, telefonnumre og @brukernavn er ikke tillatt i Livechat — bare meldinger.",
+  "Maximum withdrawal is {0} per request.": "Maksimalt uttak er {0} per forespørsel.",
+  "For Google accounts, change email and password in your Google account.": "For Google-kontoer endrer du e-post og passord i Google-kontoen din.",
 } as Record<string, string>;

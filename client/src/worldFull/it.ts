@@ -1,4 +1,4 @@
-// Full Italian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Italian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Offerte",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Invia richiesta di eliminazione",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Se non apri il tuo account per un mese, verrà sospeso o eliminato definitivamente.",
   "Your delete request is saved.": "La tua richiesta di eliminazione è salvata.",
+  "Change": "Cambia",
+  "Current password": "Password attuale",
+  "New password": "Nuova password",
+  "Change password": "Cambia password",
+  "Password changed.": "Password cambiata.",
+  "New email": "Nuova email",
+  "Email changed.": "Email cambiata.",
+  "Report": "Segnala",
+  "Reported — thank you.": "Segnalato — grazie.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Link, numeri di telefono e @nomi utente non sono consentiti nella Chat live — solo messaggi.",
+  "Maximum withdrawal is {0} per request.": "Il prelievo massimo è {0} per richiesta.",
+  "For Google accounts, change email and password in your Google account.": "Per gli account Google, cambia email e password nel tuo account Google.",
 } as Record<string, string>;

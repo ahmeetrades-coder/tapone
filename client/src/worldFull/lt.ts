@@ -1,4 +1,4 @@
-// Full Lithuanian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Lithuanian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Valdymo skydelis",
   "Offers": "Pasiūlymai",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Siųsti ištrynimo prašymą",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jei mėnesį neatidarysite paskyros, ji bus visam laikui sustabdyta arba ištrinta.",
   "Your delete request is saved.": "Jūsų ištrynimo prašymas išsaugotas.",
+  "Change": "Keisti",
+  "Current password": "Dabartinis slaptažodis",
+  "New password": "Naujas slaptažodis",
+  "Change password": "Keisti slaptažodį",
+  "Password changed.": "Slaptažodis pakeistas.",
+  "New email": "Naujas el. paštas",
+  "Email changed.": "El. paštas pakeistas.",
+  "Report": "Pranešti",
+  "Reported — thank you.": "Pranešta — ačiū.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Nuorodos, telefono numeriai ir @vartotojų vardai Tiesioginiame pokalbyje neleidžiami — tik žinutės.",
+  "Maximum withdrawal is {0} per request.": "Didžiausias išėmimas yra {0} vienam prašymui.",
+  "For Google accounts, change email and password in your Google account.": "„Google“ paskyroms el. paštą ir slaptažodį keiskite savo „Google“ paskyroje.",
 } as Record<string, string>;

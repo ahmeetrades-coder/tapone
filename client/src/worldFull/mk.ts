@@ -1,4 +1,4 @@
-// Full Macedonian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Macedonian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Контролна табла",
   "Offers": "Понуди",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Испрати барање за бришење",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ако не ја отворите вашата сметка еден месец, таа ќе биде трајно суспендирана или избришана.",
   "Your delete request is saved.": "Вашето барање за бришење е зачувано.",
+  "Change": "Промени",
+  "Current password": "Тековна лозинка",
+  "New password": "Нова лозинка",
+  "Change password": "Промени ја лозинката",
+  "Password changed.": "Лозинката е променета.",
+  "New email": "Нова е-пошта",
+  "Email changed.": "Е-поштата е променета.",
+  "Report": "Пријави",
+  "Reported — thank you.": "Пријавено — благодариме.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Врските, телефонските броеви и @корисничките имиња не се дозволени во Разговор во живо — само пораки.",
+  "Maximum withdrawal is {0} per request.": "Максималната исплата е {0} по барање.",
+  "For Google accounts, change email and password in your Google account.": "За Google сметки, променете ги е-поштата и лозинката во вашата Google сметка.",
 } as Record<string, string>;

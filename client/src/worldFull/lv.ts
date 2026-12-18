@@ -1,4 +1,4 @@
-// Full Latvian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Latvian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Informācijas panelis",
   "Offers": "Piedāvājumi",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Nosūtīt dzēšanas pieprasījumu",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ja mēnesi neatvērsiet savu kontu, tas tiks neatgriezeniski apturēts vai dzēsts.",
   "Your delete request is saved.": "Jūsu dzēšanas pieprasījums ir saglabāts.",
+  "Change": "Mainīt",
+  "Current password": "Pašreizējā parole",
+  "New password": "Jauna parole",
+  "Change password": "Mainīt paroli",
+  "Password changed.": "Parole mainīta.",
+  "New email": "Jauns e-pasts",
+  "Email changed.": "E-pasts mainīts.",
+  "Report": "Ziņot",
+  "Reported — thank you.": "Ziņots — paldies.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Saites, tālruņu numuri un @lietotājvārdi Tiešraides tērzēšanā nav atļauti — tikai ziņojumi.",
+  "Maximum withdrawal is {0} per request.": "Maksimālā izmaksa ir {0} vienam pieprasījumam.",
+  "For Google accounts, change email and password in your Google account.": "Google kontiem e-pastu un paroli mainiet savā Google kontā.",
 } as Record<string, string>;

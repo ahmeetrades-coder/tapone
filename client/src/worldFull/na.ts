@@ -1,4 +1,4 @@
-// Full Nauruan dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Nauruan dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Offer ko",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Jilkinļọk kajjitōk in jolọk",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Eļan̄n̄e kwōj jab kōppeļļọk akaon eo am̧ ilo juon allōn̄, enaaj jako n̄an indeeo ak jolọk.",
   "Your delete request is saved.": "Kajjitōk in jolọk eo am̧ em̧ōj an pād.",
+  "Change": "Jenisim",
+  "Current password": "Password blong nao",
+  "New password": "Niu password",
+  "Change password": "Jenisim password",
+  "Password changed.": "Password i jenis finis.",
+  "New email": "Niu email",
+  "Email changed.": "Email i jenis finis.",
+  "Report": "Ripootem",
+  "Reported — thank you.": "Ripoot i go finis — tankyu.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Ol link, namba blong fon mo @nem oli no alao long Laef Jat — mesej nomo.",
+  "Maximum withdrawal is {0} per request.": "Maximum tekemaot mani hemi {0} long wan rikwes.",
+  "For Google accounts, change email and password in your Google account.": "Blong ol Google akaon, jenisim email mo password long Google akaon blong yu.",
 } as Record<string, string>;

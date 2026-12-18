@@ -1,4 +1,4 @@
-// Full Luxembourgish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Luxembourgish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Offeren",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Läschufro schécken",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Wann s du däi Konto ee Mount net opmaachs, gëtt en dauerhaft gespaart oder geläscht.",
   "Your delete request is saved.": "Deng Läschufro ass gespäichert.",
+  "Change": "Änneren",
+  "Current password": "Aktuellt Passwuert",
+  "New password": "Neit Passwuert",
+  "Change password": "Passwuert änneren",
+  "Password changed.": "Passwuert geännert.",
+  "New email": "Nei E-Mail",
+  "Email changed.": "E-Mail geännert.",
+  "Report": "Mellen",
+  "Reported — thank you.": "Gemellt — merci.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linken, Telefonsnummeren an @Benotzernimm sinn am Live-Chat net erlaabt — nëmme Messagen.",
+  "Maximum withdrawal is {0} per request.": "Déi maximal Ausbezuelung ass {0} pro Ufro.",
+  "For Google accounts, change email and password in your Google account.": "Bei Google-Konten ännert Dir E-Mail a Passwuert an Ärem Google-Konto.",
 } as Record<string, string>;

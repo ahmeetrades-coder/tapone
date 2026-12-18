@@ -1,4 +1,4 @@
-// Full Marshallese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Marshallese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Offer ko",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Jilkinļọk kajjitōk in jolọk",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Eļan̄n̄e kwōj jab kōppeļļọk account eo am̧ ilo juon allōn̄, enaaj jako n̄an indeeo ak jolọk.",
   "Your delete request is saved.": "Kajjitōk in jolọk eo am̧ em̧ōj an pād.",
+  "Change": "Kōkkāāl",
+  "Current password": "Password eo kiio",
+  "New password": "Password ekāāl",
+  "Change password": "Kōkkāāl password",
+  "Password changed.": "Password eo emōj kōkkāāl.",
+  "New email": "Email ekāāl",
+  "Email changed.": "Email eo emōj kōkkāāl.",
+  "Report": "Ripoot",
+  "Reported — thank you.": "Emōj ripoot — kōmmool.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Link ko, nōmba in talepon ko im @etan armej rejjab mālim ilo Chat ilo iien eo — message wōt.",
+  "Maximum withdrawal is {0} per request.": "Bōk jāān elap tata ej {0} ilo juon kajjitōk.",
+  "For Google accounts, change email and password in your Google account.": "Ñan Google account ko, kōkkāāl email im password ilo Google account eo am.",
 } as Record<string, string>;
