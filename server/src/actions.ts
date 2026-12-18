@@ -50,6 +50,7 @@ import {
   ADMIN_PERMISSIONS,
   helperMayRunAction,
   parseAdminPermissions,
+  serializeAdminPermissions,
   type AdminPermission,
 } from "./adminPermissions";
 import {
@@ -2752,9 +2753,11 @@ async function clearAdminSecurityQuestion(
 // Optional authenticator-app second factor. Secret encrypted at
 // rest via ENCRYPTED_SETTING_KEYS (env key when set). Recovery
 // codes: 8 one-time codes, scrypt hashes only, shown once.
-// Step-up: a fresh TOTP/recovery verification (login counts)
-// unlocks sensitive actions for 10 minutes, keyed by token hash.
-const ADMIN_STEP_UP_MS = 10 * 60 * 1000;
+// Step-up (owner order 2026-12-18): the authenticator code is
+// entered ONCE — at login, or in Settings — and then unlocks
+// sensitive actions for the whole sign-in session (the session
+// itself expires after 24h in resolveAdminActor), keyed by token
+// hash. No 10-minute re-asking while signed in.
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32Encode(buf: Buffer): string {
   let bits = 0, value = 0, out = "";
@@ -2831,7 +2834,7 @@ async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
   const settings = await getSettings(db);
   if (!adminTotpSecret(settings)) return; // 2FA off: optional
   const at = Number.parseInt(settings[stepUpKey(token)] ?? "0", 10);
-  if (!Number.isFinite(at) || Date.now() - at > ADMIN_STEP_UP_MS)
+  if (!Number.isFinite(at) || at <= 0)
     throw new Error("Step-up verification required: enter your authenticator code in Admin → Settings → Two-factor authentication, then try again.");
 }
 
@@ -18324,12 +18327,12 @@ export const Actions = {
 
   adminCreateHelper: defineAction({
     description:
-      "Owner only: creates an Admin helper with his own username + password and ticked permission groups (all default off). He signs in at the same Admin link.",
+      "Owner only: creates an Admin helper with his own username + password and ticked sections (all default off). He signs in at the same Admin link.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       username: z.string().trim().min(3).max(30),
       password: z.string().min(8).max(200),
-      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(8).default([]),
+      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(14).default([]),
     }),
     response: z.object({ id: z.number(), username: z.string() }),
     async handler(ctx, args) {
@@ -18358,7 +18361,7 @@ export const Actions = {
         .values({
           username,
           passwordHash: await hashPassword(args.password),
-          permissionsJson: JSON.stringify([...new Set(args.permissions)]),
+          permissionsJson: serializeAdminPermissions(args.permissions),
           active: 1,
         })
         .returning({ id: schema.adminHelpers.id });
@@ -18375,7 +18378,7 @@ export const Actions = {
     request: z.object({
       adminToken: z.string().min(1).max(200),
       helperId: z.number().int().positive(),
-      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(8),
+      permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(14),
       active: z.boolean(),
     }),
     response: z.object({ ok: z.literal(true) }),
@@ -18386,7 +18389,7 @@ export const Actions = {
       const updated = await db
         .update(schema.adminHelpers)
         .set({
-          permissionsJson: JSON.stringify([...new Set(args.permissions)]),
+          permissionsJson: serializeAdminPermissions(args.permissions),
           active: args.active ? 1 : 0,
         })
         .where(eq(schema.adminHelpers.id, args.helperId))
@@ -18647,10 +18650,10 @@ export const Actions = {
   }),
 
   adminStepUpVerify: defineAction({
-    description: "Step-up (#78): fresh authenticator/recovery code unlocks sensitive Admin actions for 10 minutes.",
+    description: "Step-up: authenticator/recovery code entered once unlocks sensitive Admin actions for this sign-in session.",
     request: z.object({ adminToken: z.string().min(1).max(200), code: z.string().min(6).max(60) }),
-    response: z.object({ ok: z.literal(true), unlockMinutes: z.number() }),
-    async handler(ctx, args): Promise<{ ok: true; unlockMinutes: number }> {
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
@@ -18662,7 +18665,7 @@ export const Actions = {
       if (step >= 0 && !(await claimTotpStep(db, settings, step))) throw new Error("Wrong authenticator code.");
       if (recIdx >= 0 && !(await claimTotpRecovery(db, settings, recIdx))) throw new Error("Wrong authenticator code.");
       await markAdminStepUp(db, args.adminToken);
-      return { ok: true, unlockMinutes: ADMIN_STEP_UP_MS / 60000 };
+      return { ok: true };
     },
   }),
 
