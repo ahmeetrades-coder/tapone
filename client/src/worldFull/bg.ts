@@ -1,4 +1,4 @@
-// Full Bulgarian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Bulgarian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Табло",
   "Offers": "Оферти",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Изпрати заявка за изтриване",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ако не отворите акаунта си в продължение на един месец, той ще бъде окончателно спрян или изтрит.",
   "Your delete request is saved.": "Заявката ви за изтриване е запазена.",
+  "Change": "Промяна",
+  "Current password": "Текуща парола",
+  "New password": "Нова парола",
+  "Change password": "Промяна на паролата",
+  "Password changed.": "Паролата е променена.",
+  "New email": "Нов имейл",
+  "Email changed.": "Имейлът е променен.",
+  "Report": "Докладвай",
+  "Reported — thank you.": "Докладвано — благодарим.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Връзките, телефонните номера и @потребителските имена не са позволени в Чат на живо — само съобщения.",
+  "Maximum withdrawal is {0} per request.": "Максималното теглене е {0} на заявка.",
+  "For Google accounts, change email and password in your Google account.": "За Google акаунти променяйте имейла и паролата в своя Google акаунт.",
 } as Record<string, string>;

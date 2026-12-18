@@ -1,4 +1,4 @@
-// Full Dzongkha dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Dzongkha dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ཚོད་ལྟའི་སྒྲོམ།",
   "Offers": "གྲོས་འཆར།",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "བསུབ་ཞུ་བ་གཏང་།",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "ཟླ་བ་གཅིག་རིང་རྩིས་ཁྲ་མ་ཕྱེ་བ་ཡིན་ན་ རྟག་ཏུ་བཀག་འགོག་འབད་ནི་དང་བསུབ་ནི་ཨིན།",
   "Your delete request is saved.": "ཁྱེད་རའི་བསུབ་ཞུ་བ་ཉར་ཚགས་འབད་ཡོདཔ་ཨིན།",
+  "Change": "བསྒྱུར་བཅོས།",
+  "Current password": "ད་ལྟོའི་གསང་ཨང་།",
+  "New password": "གསང་ཨང་གསརཔ།",
+  "Change password": "གསང་ཨང་བསྒྱུར་བཅོས།",
+  "Password changed.": "གསང་ཨང་བསྒྱུར་བཅོས་འབད་ཡོད།",
+  "New email": "གློག་འཕྲིན་གསརཔ།",
+  "Email changed.": "གློག་འཕྲིན་བསྒྱུར་བཅོས་འབད་ཡོད།",
+  "Report": "སྙན་ཞུ།",
+  "Reported — thank you.": "སྙན་ཞུ་འབད་ཡོད — བཀའ་དྲིན་ཆེ།",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "དངོས་གཏོང་གླེང་མོལ་ནང་ འབྲེལ་ལམ་དང་ ཁ་པར་ཨང་ དེ་ལས་ @མིང་ཚུ་ཆོགཔ་མེད — འཕྲིན་དོན་རྐྱངམ་གཅིག།",
+  "Maximum withdrawal is {0} per request.": "ཞུ་བ་རེ་རེར་ཕྱིར་འཐེན་མང་ཤོས་ {0} ཨིན།",
+  "For Google accounts, change email and password in your Google account.": "Google རྩིས་ཐོ་ཚུ་གི་དོན་ལུ་ གློག་འཕྲིན་དང་གསང་ཨང་ རང་གི་ Google རྩིས་ཐོ་ནང་བསྒྱུར་བཅོས་འབད།",
 } as Record<string, string>;

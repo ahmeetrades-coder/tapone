@@ -1,4 +1,4 @@
-// Full Catalan dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Catalan dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Tauler",
   "Offers": "Ofertes",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Envia la sol·licitud d'eliminació",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Si no obres el teu compte durant un mes, se suspendrà o s'eliminarà permanentment.",
   "Your delete request is saved.": "La teva sol·licitud d'eliminació s'ha desat.",
+  "Change": "Canvia",
+  "Current password": "Contrasenya actual",
+  "New password": "Contrasenya nova",
+  "Change password": "Canvia la contrasenya",
+  "Password changed.": "Contrasenya canviada.",
+  "New email": "Correu electrònic nou",
+  "Email changed.": "Correu electrònic canviat.",
+  "Report": "Denuncia",
+  "Reported — thank you.": "Denunciat — gràcies.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Els enllaços, números de telèfon i @noms d'usuari no estan permesos al Xat en directe — només missatges.",
+  "Maximum withdrawal is {0} per request.": "La retirada màxima és de {0} per sol·licitud.",
+  "For Google accounts, change email and password in your Google account.": "Per als comptes de Google, canvia el correu electrònic i la contrasenya al teu compte de Google.",
 } as Record<string, string>;

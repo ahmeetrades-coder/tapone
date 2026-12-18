@@ -1,4 +1,4 @@
-// Full Croatian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Croatian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Nadzorna ploča",
   "Offers": "Ponude",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Pošalji zahtjev za brisanje",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ako ne otvorite svoj račun mjesec dana, bit će trajno suspendiran ili obrisan.",
   "Your delete request is saved.": "Vaš zahtjev za brisanje je spremljen.",
+  "Change": "Promijeni",
+  "Current password": "Trenutna lozinka",
+  "New password": "Nova lozinka",
+  "Change password": "Promijeni lozinku",
+  "Password changed.": "Lozinka je promijenjena.",
+  "New email": "Nova e-pošta",
+  "Email changed.": "E-pošta je promijenjena.",
+  "Report": "Prijavi",
+  "Reported — thank you.": "Prijavljeno — hvala.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Poveznice, brojevi telefona i @korisnička imena nisu dopušteni u Razgovoru uživo — samo poruke.",
+  "Maximum withdrawal is {0} per request.": "Maksimalna isplata je {0} po zahtjevu.",
+  "For Google accounts, change email and password in your Google account.": "Za Google račune promijenite e-poštu i lozinku u svom Google računu.",
 } as Record<string, string>;

@@ -1,4 +1,4 @@
-// Full Bislama dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Bislama dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Ol ofa",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Sendem rikwes blong dilit",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Sipos yu no openem akaon blong yu long wan manis, bae oli saspendem o dilitim hem blong oltaem.",
   "Your delete request is saved.": "Rikwes blong dilit blong yu i sev finis.",
+  "Change": "Jenisim",
+  "Current password": "Paswod blong nao",
+  "New password": "Niu paswod",
+  "Change password": "Jenisim paswod",
+  "Password changed.": "Paswod i jenis finis.",
+  "New email": "Niu imeil",
+  "Email changed.": "Imeil i jenis finis.",
+  "Report": "Ripotem",
+  "Reported — thank you.": "Ripot i go finis — tankyu.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Ol link, namba blong fon mo @nem oli no alao long Laef Jat — mesej nomo.",
+  "Maximum withdrawal is {0} per request.": "Maksimum tekemaot mani hemi {0} long wan rikwes.",
+  "For Google accounts, change email and password in your Google account.": "Blong ol Google akaon, jenisim imeil mo paswod long Google akaon blong yu.",
 } as Record<string, string>;

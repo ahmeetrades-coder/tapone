@@ -1,4 +1,4 @@
-// Full Arabic dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Arabic dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "لوحة التحكم",
   "Offers": "العروض",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "إرسال طلب الحذف",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "إذا لم تفتح حسابك لمدة شهر واحد، فسيتم تعليقه أو حذفه نهائيًا.",
   "Your delete request is saved.": "تم حفظ طلب الحذف الخاص بك.",
+  "Change": "تغيير",
+  "Current password": "كلمة المرور الحالية",
+  "New password": "كلمة المرور الجديدة",
+  "Change password": "تغيير كلمة المرور",
+  "Password changed.": "تم تغيير كلمة المرور.",
+  "New email": "البريد الإلكتروني الجديد",
+  "Email changed.": "تم تغيير البريد الإلكتروني.",
+  "Report": "إبلاغ",
+  "Reported — thank you.": "تم الإبلاغ — شكرًا لك.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "الروابط وأرقام الهواتف و@الأسماء غير مسموح بها في الدردشة المباشرة — الرسائل فقط.",
+  "Maximum withdrawal is {0} per request.": "الحد الأقصى للسحب هو {0} لكل طلب.",
+  "For Google accounts, change email and password in your Google account.": "بالنسبة لحسابات Google، غيّر البريد الإلكتروني وكلمة المرور في حساب Google الخاص بك.",
 } as Record<string, string>;

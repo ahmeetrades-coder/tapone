@@ -1,4 +1,4 @@
-// Full French dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full French dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Tableau de bord",
   "Offers": "Offres",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Envoyer la demande de suppression",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Si vous n'ouvrez pas votre compte pendant un mois, il sera définitivement suspendu ou supprimé.",
   "Your delete request is saved.": "Votre demande de suppression est enregistrée.",
+  "Change": "Changer",
+  "Current password": "Mot de passe actuel",
+  "New password": "Nouveau mot de passe",
+  "Change password": "Changer le mot de passe",
+  "Password changed.": "Mot de passe changé.",
+  "New email": "Nouvel e-mail",
+  "Email changed.": "E-mail changé.",
+  "Report": "Signaler",
+  "Reported — thank you.": "Signalé — merci.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Les liens, numéros de téléphone et @noms d'utilisateur ne sont pas autorisés dans le Chat en direct — messages uniquement.",
+  "Maximum withdrawal is {0} per request.": "Le retrait maximum est de {0} par demande.",
+  "For Google accounts, change email and password in your Google account.": "Pour les comptes Google, changez l'e-mail et le mot de passe dans votre compte Google.",
 } as Record<string, string>;

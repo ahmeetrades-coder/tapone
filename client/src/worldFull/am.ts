@@ -1,4 +1,4 @@
-// Full Amharic dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Amharic dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ዳሽቦርድ",
   "Offers": "ቅናሾች",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "የመሰረዝ ጥያቄ ላክ",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "መለያዎን ለአንድ ወር ካልከፈቱት፣ ለዘላለም ይታገዳል ወይም ይሰረዛል።",
   "Your delete request is saved.": "የመሰረዝ ጥያቄዎ ተቀምጧል።",
+  "Change": "ቀይር",
+  "Current password": "የአሁኑ የይለፍ ቃል",
+  "New password": "አዲስ የይለፍ ቃል",
+  "Change password": "የይለፍ ቃል ቀይር",
+  "Password changed.": "የይለፍ ቃሉ ተቀይሯል።",
+  "New email": "አዲስ ኢሜይል",
+  "Email changed.": "ኢሜይሉ ተቀይሯል።",
+  "Report": "ሪፖርት አድርግ",
+  "Reported — thank you.": "ሪፖርት ተደርጓል — አመሰግናለሁ።",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "በየቀጥታ ውይይት ውስጥ አገናኞች፣ የስልክ ቁጥሮች እና @ስሞች አይፈቀዱም — መልእክት ብቻ።",
+  "Maximum withdrawal is {0} per request.": "በእያንዳንዱ ጥያቄ ከፍተኛው ማውጣት {0} ነው።",
+  "For Google accounts, change email and password in your Google account.": "ለGoogle መለያዎች ኢሜይልን እና የይለፍ ቃልን በGoogle መለያዎ ውስጥ ይቀይሩ።",
 } as Record<string, string>;

@@ -1,4 +1,4 @@
-// Full Finnish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Finnish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Koontinäyttö",
   "Offers": "Tarjoukset",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Lähetä poistopyyntö",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jos et avaa tiliäsi kuukauteen, se jäädytetään tai poistetaan pysyvästi.",
   "Your delete request is saved.": "Poistopyyntösi on tallennettu.",
+  "Change": "Vaihda",
+  "Current password": "Nykyinen salasana",
+  "New password": "Uusi salasana",
+  "Change password": "Vaihda salasana",
+  "Password changed.": "Salasana vaihdettu.",
+  "New email": "Uusi sähköposti",
+  "Email changed.": "Sähköposti vaihdettu.",
+  "Report": "Ilmoita",
+  "Reported — thank you.": "Ilmoitettu — kiitos.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linkit, puhelinnumerot ja @käyttäjänimet eivät ole sallittuja Live-chatissa — vain viestit.",
+  "Maximum withdrawal is {0} per request.": "Enimmäisnosto on {0} pyyntöä kohden.",
+  "For Google accounts, change email and password in your Google account.": "Google-tileillä vaihda sähköposti ja salasana Google-tililläsi.",
 } as Record<string, string>;

@@ -1,4 +1,4 @@
-// Full Dhivehi dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Dhivehi dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ޑޭޝްބޯޑް",
   "Offers": "އޮފަރތައް",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ޑިލީޓް ރިކުއެސްޓް ފޮނުވާ",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "އެއް މަހު ތިޔަ އެކައުންޓް ނުހުޅުވާނަމަ، އެއީ ދާއިމީގޮތެއްގައި ހުއްޓާލެވޭނެ ނުވަތަ ޑިލީޓްކުރެވޭނެ އެވެ.",
   "Your delete request is saved.": "ތިޔަ ޑިލީޓް ރިކުއެސްޓް ރައްކާކުރެވިއްޖެ އެވެ.",
+  "Change": "ބަދަލުކުރޭ",
+  "Current password": "މިހާރުގެ ޕާސްވޯޑް",
+  "New password": "އައު ޕާސްވޯޑް",
+  "Change password": "ޕާސްވޯޑް ބަދަލުކުރޭ",
+  "Password changed.": "ޕާސްވޯޑް ބަދަލުވެއްޖެ.",
+  "New email": "އައު އީމެއިލް",
+  "Email changed.": "އީމެއިލް ބަދަލުވެއްޖެ.",
+  "Report": "ރިޕޯޓްކުރޭ",
+  "Reported — thank you.": "ރިޕޯޓްކުރެވިއްޖެ — ޝުކުރިއްޔާ.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ލައިވް ޗެޓްގައި ލިންކް، ފޯނު ނަންބަރު އަދި @ނަން ހުއްދަ ނެތެވެ — މެސެޖް އެކަނި.",
+  "Maximum withdrawal is {0} per request.": "އެއް އެދުމަކަށް އެންމެ ގިނަ ނެގުމަކީ {0} އެވެ.",
+  "For Google accounts, change email and password in your Google account.": "Google އެކައުންޓްތަކަށް އީމެއިލް އަދި ޕާސްވޯޑް ތިބާގެ Google އެކައުންޓުން ބަދަލުކުރޭ.",
 } as Record<string, string>;

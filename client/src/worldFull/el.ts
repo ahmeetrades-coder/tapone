@@ -1,4 +1,4 @@
-// Full Greek dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Greek dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Πίνακας ελέγχου",
   "Offers": "Προσφορές",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Υποβολή αιτήματος διαγραφής",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Αν δεν ανοίξετε τον λογαριασμό σας για έναν μήνα, θα ανασταλεί ή θα διαγραφεί οριστικά.",
   "Your delete request is saved.": "Το αίτημα διαγραφής σας αποθηκεύτηκε.",
+  "Change": "Αλλαγή",
+  "Current password": "Τρέχων κωδικός πρόσβασης",
+  "New password": "Νέος κωδικός πρόσβασης",
+  "Change password": "Αλλαγή κωδικού πρόσβασης",
+  "Password changed.": "Ο κωδικός πρόσβασης άλλαξε.",
+  "New email": "Νέο email",
+  "Email changed.": "Το email άλλαξε.",
+  "Report": "Αναφορά",
+  "Reported — thank you.": "Αναφέρθηκε — ευχαριστούμε.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Οι σύνδεσμοι, οι αριθμοί τηλεφώνου και τα @ονόματα χρήστη δεν επιτρέπονται στη Ζωντανή συνομιλία — μόνο μηνύματα.",
+  "Maximum withdrawal is {0} per request.": "Η μέγιστη ανάληψη είναι {0} ανά αίτημα.",
+  "For Google accounts, change email and password in your Google account.": "Για λογαριασμούς Google, αλλάξτε το email και τον κωδικό πρόσβασης στον λογαριασμό Google σας.",
 } as Record<string, string>;

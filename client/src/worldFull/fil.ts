@@ -1,4 +1,4 @@
-// Full Filipino dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Filipino dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
  "Dashboard": "Dashboard",
  "Offers": "Mga alok",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Isumite ang kahilingan sa pag-delete",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Kung hindi mo bubuksan ang iyong account sa loob ng isang buwan, ito ay permanenteng masususpinde o made-delete.",
   "Your delete request is saved.": "Na-save ang iyong kahilingan sa pag-delete.",
+  "Change": "Palitan",
+  "Current password": "Kasalukuyang password",
+  "New password": "Bagong password",
+  "Change password": "Palitan ang password",
+  "Password changed.": "Napalitan na ang password.",
+  "New email": "Bagong email",
+  "Email changed.": "Napalitan na ang email.",
+  "Report": "I-report",
+  "Reported — thank you.": "Na-report na — salamat.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Hindi pinapayagan ang mga link, numero ng telepono at @username sa Live Chat — mensahe lang.",
+  "Maximum withdrawal is {0} per request.": "Ang maximum na withdrawal ay {0} bawat request.",
+  "For Google accounts, change email and password in your Google account.": "Para sa mga Google account, palitan ang email at password sa iyong Google account.",
 } as Record<string, string>;
