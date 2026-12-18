@@ -5622,9 +5622,9 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
           {actor?.role === "owner" && (
           <>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <label className="text-sm font-semibold">Network revenue ($)<input className={codeFieldCls} inputMode="decimal" value={netRevenue ?? (rec.networkRevenueMillicents / 100000).toFixed(4)} onChange={(e) => setNetRevenue(e.target.value)} /></label>
-            <label className="text-sm font-semibold">Network clicks<input className={codeFieldCls} inputMode="numeric" value={netClicks ?? String(rec.networkClicks)} onChange={(e) => setNetClicks(e.target.value)} /></label>
-            <label className="text-sm font-semibold">Global daily cap (0 = off)<input className={codeFieldCls} inputMode="numeric" value={globalCap ?? String(rec.globalDailyCap)} onChange={(e) => setGlobalCap(e.target.value)} /></label>
+            <label className="text-sm font-semibold">Network revenue ($)<input className={codeFieldCls} inputMode="decimal" value={netRevenue ?? (rec.networkRevenueMillicents / 100000).toFixed(4)} onChange={(e) => setNetRevenue(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Adsterra panel se asal dollar, example 1000 clicks par $2 bane to 2 likhen</span></label>
+            <label className="text-sm font-semibold">Network clicks<input className={codeFieldCls} inputMode="numeric" value={netClicks ?? String(rec.networkClicks)} onChange={(e) => setNetClicks(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Adsterra panel ke clicks, example 1000</span></label>
+            <label className="text-sm font-semibold">Global daily cap (0 = off)<input className={codeFieldCls} inputMode="numeric" value={globalCap ?? String(rec.globalDailyCap)} onChange={(e) => setGlobalCap(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Ek din mein poori website ke zyada se zyada clicks, 0 = band, example 20000</span></label>
           </div>
           <button type="button" disabled={saveRec.isPending} onClick={() => saveRec.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save hisaab</button>
           {recMsg && <p className="mt-2 text-sm text-[var(--dim)]">{recMsg}</p>}
