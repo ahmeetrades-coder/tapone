@@ -1,0 +1,3 @@
+ALTER TABLE admin_helpers ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_helpers ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE admin_helpers ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT -1;
