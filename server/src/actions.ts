@@ -12443,11 +12443,16 @@ export const Actions = {
     request: z.object({}),
     response: z.object({
       countryCode: z.string().nullable(),
+      currency: z.string(),
+      currencyRate: z.number(),
       options: z.array(z.object({ code: z.enum(["en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl"]), flag: z.string() })),
     }),
     async handler(ctx) {
       const geo = await lookupGeoForRequest(ctx, { vpnCheck: false });
-      return { countryCode: geo.countryCode, options: languageOptionsForUser(geo.countryCode, geo.flagEmoji) };
+      const db = ctx.db<typeof schema>();
+      const currency = normalizeCurrency(geo.countryCode ? COUNTRY_MAIN_CURRENCY[geo.countryCode.toUpperCase()] : "USD");
+      const fxRates = await getFxRates(db, await getSettings(db));
+      return { countryCode: geo.countryCode, currency, currencyRate: rateForCurrency(fxRates, currency), options: languageOptionsForUser(geo.countryCode, geo.flagEmoji) };
     },
   }),
   detectNetwork: defineAction({
