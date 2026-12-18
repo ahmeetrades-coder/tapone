@@ -1,4 +1,4 @@
-// Full Thai dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Thai dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
  "Dashboard": "แดชบอร์ด",
  "Offers": "ข้อเสนอ",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ส่งคำขอลบ",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "หากคุณไม่เปิดบัญชีของคุณเป็นเวลาหนึ่งเดือน บัญชีจะถูกระงับหรือลบอย่างถาวร",
   "Your delete request is saved.": "คำขอลบของคุณถูกบันทึกแล้ว",
+  "Change": "เปลี่ยน",
+  "Current password": "รหัสผ่านปัจจุบัน",
+  "New password": "รหัสผ่านใหม่",
+  "Change password": "เปลี่ยนรหัสผ่าน",
+  "Password changed.": "เปลี่ยนรหัสผ่านแล้ว",
+  "New email": "อีเมลใหม่",
+  "Email changed.": "เปลี่ยนอีเมลแล้ว",
+  "Report": "รายงาน",
+  "Reported — thank you.": "รายงานแล้ว — ขอบคุณ",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ไม่อนุญาตให้ใช้ลิงก์ หมายเลขโทรศัพท์ และ @ชื่อผู้ใช้ในแชทสด — ข้อความเท่านั้น",
+  "Maximum withdrawal is {0} per request.": "การถอนสูงสุดคือ {0} ต่อคำขอ",
+  "For Google accounts, change email and password in your Google account.": "สำหรับบัญชี Google ให้เปลี่ยนอีเมลและรหัสผ่านในบัญชี Google ของคุณ",
 } as Record<string, string>;

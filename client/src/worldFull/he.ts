@@ -1,4 +1,4 @@
-// Full Hebrew dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Hebrew dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "לוח בקרה",
   "Offers": "הצעות",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "שלח בקשת מחיקה",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "אם לא תפתח את החשבון שלך במשך חודש, הוא יושעה או יימחק לצמיתות.",
   "Your delete request is saved.": "בקשת המחיקה שלך נשמרה.",
+  "Change": "שנה",
+  "Current password": "סיסמה נוכחית",
+  "New password": "סיסמה חדשה",
+  "Change password": "שנה סיסמה",
+  "Password changed.": "הסיסמה שונתה.",
+  "New email": "אימייל חדש",
+  "Email changed.": "האימייל שונה.",
+  "Report": "דווח",
+  "Reported — thank you.": "דווח — תודה.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "קישורים, מספרי טלפון ו-@שמות משתמש אינם מותרים בצ'אט חי — הודעות בלבד.",
+  "Maximum withdrawal is {0} per request.": "המשיכה המקסימלית היא {0} לבקשה.",
+  "For Google accounts, change email and password in your Google account.": "בחשבונות Google, שנה את האימייל והסיסמה בחשבון Google שלך.",
 } as Record<string, string>;

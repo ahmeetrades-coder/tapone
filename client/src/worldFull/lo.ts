@@ -1,4 +1,4 @@
-// Full Lao dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Lao dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ແຜງຄວບຄຸມ",
   "Offers": "ຂໍ້ສະເໜີ",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ສົ່ງຄຳຮ້ອງຂໍລຶບ",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "ຖ້າເຈົ້າບໍ່ເປີດບັນຊີຂອງເຈົ້າເປັນເວລາໜຶ່ງເດືອນ, ມັນຈະຖືກລະງັບ ຫຼື ລຶບຢ່າງຖາວອນ.",
   "Your delete request is saved.": "ຄຳຮ້ອງຂໍລຶບຂອງເຈົ້າຖືກບັນທຶກແລ້ວ.",
+  "Change": "ປ່ຽນ",
+  "Current password": "ລະຫັດຜ່ານປັດຈຸບັນ",
+  "New password": "ລະຫັດຜ່ານໃໝ່",
+  "Change password": "ປ່ຽນລະຫັດຜ່ານ",
+  "Password changed.": "ປ່ຽນລະຫັດຜ່ານແລ້ວ.",
+  "New email": "ອີເມວໃໝ່",
+  "Email changed.": "ປ່ຽນອີເມວແລ້ວ.",
+  "Report": "ລາຍງານ",
+  "Reported — thank you.": "ລາຍງານແລ້ວ — ຂອບໃຈ.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ລິ້ງ, ເບີໂທລະສັບ ແລະ @ຊື່ຜູ້ໃຊ້ ບໍ່ອະນຸຍາດໃນແຊັດສົດ — ຂໍ້ຄວາມເທົ່ານັ້ນ.",
+  "Maximum withdrawal is {0} per request.": "ການຖອນເງິນສູງສຸດແມ່ນ {0} ຕໍ່ຄຳຮ້ອງ.",
+  "For Google accounts, change email and password in your Google account.": "ສຳລັບບັນຊີ Google, ປ່ຽນອີເມວ ແລະ ລະຫັດຜ່ານໃນບັນຊີ Google ຂອງທ່ານ.",
 } as Record<string, string>;

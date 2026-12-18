@@ -1,4 +1,4 @@
-// Full Romanian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Romanian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Panou de control",
   "Offers": "Oferte",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Trimite cererea de ștergere",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Dacă nu îți deschizi contul timp de o lună, acesta va fi suspendat sau șters definitiv.",
   "Your delete request is saved.": "Cererea ta de ștergere este salvată.",
+  "Change": "Schimbă",
+  "Current password": "Parola actuală",
+  "New password": "Parolă nouă",
+  "Change password": "Schimbă parola",
+  "Password changed.": "Parola a fost schimbată.",
+  "New email": "E-mail nou",
+  "Email changed.": "E-mailul a fost schimbat.",
+  "Report": "Raportează",
+  "Reported — thank you.": "Raportat — mulțumim.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linkurile, numerele de telefon și @numele de utilizator nu sunt permise în Chatul live — doar mesaje.",
+  "Maximum withdrawal is {0} per request.": "Retragerea maximă este {0} per cerere.",
+  "For Google accounts, change email and password in your Google account.": "Pentru conturile Google, schimbă e-mailul și parola în contul tău Google.",
 } as Record<string, string>;

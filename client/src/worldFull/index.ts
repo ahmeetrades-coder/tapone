@@ -2,7 +2,7 @@
 // WHOLE website in that language, no English lines left inside).
 // One file per language, lazy-loaded only when that language is
 // chosen, so the homepage and other languages stay light. Every
-// file carries the full 596-key set (tests/i18n-parity.test.ts).
+// file carries the full 608-key set (tests/i18n-parity.test.ts).
 export const FULL_DICT_LOADERS: Record<
   string,
   () => Promise<{ default: Record<string, string> }>

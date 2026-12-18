@@ -1009,45 +1009,7 @@ export function getGoogleRedirectUri(): string {
 
 const GOOGLE_STATE_KEY = "tapone3.gstate";
 
-function randomStateToken(): string {
-  const bytes = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
 
-/**
- * Full-page Google sign-in (OAuth 2.0 implicit flow) — the fallback for
- * when the embedded GIS button cannot render on this address. Navigates
- * the top frame to Google and returns here with the ID token in the URL
- * fragment; `consumeGoogleRedirectResult` picks it up. Google only honours
- * this when the redirect URI above is registered in the OAuth client.
- * Returns false when navigation could not even be started.
- */
-export function startGoogleRedirectSignIn(clientId: string): boolean {
-  if (!clientId) return false;
-  try {
-    const state = randomStateToken();
-    window.sessionStorage.setItem(GOOGLE_STATE_KEY, state);
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: getGoogleRedirectUri(),
-      response_type: "id_token",
-      scope: "openid email profile",
-      nonce: state,
-      state,
-      prompt: "select_account",
-    });
-    const url = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-    try {
-      (window.top ?? window).location.href = url;
-    } catch {
-      window.location.href = url;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Reads a full-page Google sign-in result out of the URL fragment

@@ -1,4 +1,4 @@
-// Full Faroese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Faroese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Stjórnborð",
   "Offers": "Tilboð",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Send umbøn um strikning",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Um tú ikki opnar konto tín í ein mánað, verður hann varandi steðgaður ella strikaður.",
   "Your delete request is saved.": "Umbøn tín um strikning er goymd.",
+  "Change": "Broyt",
+  "Current password": "Núverandi loyniorð",
+  "New password": "Nýtt loyniorð",
+  "Change password": "Broyt loyniorð",
+  "Password changed.": "Loyniorðið er broytt.",
+  "New email": "Nýggjur teldupostur",
+  "Email changed.": "Telduposturin er broyttur.",
+  "Report": "Meld frá",
+  "Reported — thank you.": "Fráboðað — takk.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Leinkjur, telefonnummur og @brúkaranøvn eru ikki loyvd í Beinleiðis kjatti — bert boð.",
+  "Maximum withdrawal is {0} per request.": "Mesta úttøka er {0} fyri hvørja áheitan.",
+  "For Google accounts, change email and password in your Google account.": "Fyri Google-kontur, broyt teldupost og loyniorð í Google-kontuni hjá tær.",
 } as Record<string, string>;

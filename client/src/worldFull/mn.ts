@@ -1,4 +1,4 @@
-// Full Mongolian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Mongolian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Хяналтын самбар",
   "Offers": "Саналууд",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Устгах хүсэлт илгээх",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Хэрэв та бүртгэлээ нэг сар нээхгүй бол байнга түдгэлзүүлэх эсвэл устгана.",
   "Your delete request is saved.": "Таны устгах хүсэлт хадгалагдсан.",
+  "Change": "Өөрчлөх",
+  "Current password": "Одоогийн нууц үг",
+  "New password": "Шинэ нууц үг",
+  "Change password": "Нууц үг өөрчлөх",
+  "Password changed.": "Нууц үг өөрчлөгдлөө.",
+  "New email": "Шинэ имэйл",
+  "Email changed.": "Имэйл өөрчлөгдлөө.",
+  "Report": "Мэдээлэх",
+  "Reported — thank you.": "Мэдээлэгдлээ — баярлалаа.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Шууд чатад холбоос, утасны дугаар болон @хэрэглэгчийн нэр хориотой — зөвхөн зурвас.",
+  "Maximum withdrawal is {0} per request.": "Нэг хүсэлтээр хамгийн их татах хэмжээ {0} байна.",
+  "For Google accounts, change email and password in your Google account.": "Google бүртгэлийн хувьд имэйл болон нууц үгээ Google бүртгэлдээ өөрчилнө үү.",
 } as Record<string, string>;

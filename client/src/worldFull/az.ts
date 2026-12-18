@@ -1,4 +1,4 @@
-// Full Azerbaijani dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Azerbaijani dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "İdarə paneli",
   "Offers": "Təkliflər",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Silmə sorğusu göndər",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Hesabınızı bir ay açmasanız, o, həmişəlik dayandırılacaq və ya silinəcək.",
   "Your delete request is saved.": "Silmə sorğunuz yadda saxlanıldı.",
+  "Change": "Dəyiş",
+  "Current password": "Cari şifrə",
+  "New password": "Yeni şifrə",
+  "Change password": "Şifrəni dəyiş",
+  "Password changed.": "Şifrə dəyişdirildi.",
+  "New email": "Yeni e-poçt",
+  "Email changed.": "E-poçt dəyişdirildi.",
+  "Report": "Şikayət et",
+  "Reported — thank you.": "Şikayət edildi — təşəkkürlər.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Canlı Söhbətdə keçidlərə, telefon nömrələrinə və @istifadəçi adlarına icazə verilmir — yalnız mesaj.",
+  "Maximum withdrawal is {0} per request.": "Hər sorğu üzrə maksimum çıxarış {0}-dir.",
+  "For Google accounts, change email and password in your Google account.": "Google hesabları üçün e-poçtu və şifrəni Google hesabınızda dəyişin.",
 } as Record<string, string>;

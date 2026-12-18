@@ -1,4 +1,4 @@
-// Full Russian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Russian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Панель управления",
   "Offers": "Предложения",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Отправить запрос на удаление",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Если вы не откроете свой аккаунт в течение месяца, он будет навсегда приостановлен или удалён.",
   "Your delete request is saved.": "Ваш запрос на удаление сохранён.",
+  "Change": "Изменить",
+  "Current password": "Текущий пароль",
+  "New password": "Новый пароль",
+  "Change password": "Изменить пароль",
+  "Password changed.": "Пароль изменён.",
+  "New email": "Новая электронная почта",
+  "Email changed.": "Электронная почта изменена.",
+  "Report": "Пожаловаться",
+  "Reported — thank you.": "Жалоба отправлена — спасибо.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Ссылки, номера телефонов и @имена пользователей запрещены в Живом чате — только сообщения.",
+  "Maximum withdrawal is {0} per request.": "Максимальный вывод — {0} за один запрос.",
+  "For Google accounts, change email and password in your Google account.": "Для аккаунтов Google меняйте электронную почту и пароль в своём аккаунте Google.",
 } as Record<string, string>;

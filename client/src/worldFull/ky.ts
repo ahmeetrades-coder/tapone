@@ -1,4 +1,4 @@
-// Full Kyrgyz dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Kyrgyz dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Башкаруу панели",
   "Offers": "Сунуштар",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Өчүрүү өтүнүчүн жөнөтүү",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Эгер эсебиңизди бир ай ачпасаңыз, ал биротоло токтотулат же өчүрүлөт.",
   "Your delete request is saved.": "Өчүрүү өтүнүчүңүз сакталды.",
+  "Change": "Өзгөртүү",
+  "Current password": "Учурдагы сырсөз",
+  "New password": "Жаңы сырсөз",
+  "Change password": "Сырсөздү өзгөртүү",
+  "Password changed.": "Сырсөз өзгөртүлдү.",
+  "New email": "Жаңы электрондук почта",
+  "Email changed.": "Электрондук почта өзгөртүлдү.",
+  "Report": "Даттануу",
+  "Reported — thank you.": "Даттануу жөнөтүлдү — рахмат.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Түз чатта шилтемелерге, телефон номерлерине жана @колдонуучу аттарына уруксат жок — билдирүүлөр гана.",
+  "Maximum withdrawal is {0} per request.": "Бир суроо-талап боюнча эң көп чыгаруу {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google эсептери үчүн электрондук почта менен сырсөздү Google эсебиңизде өзгөртүңүз.",
 } as Record<string, string>;

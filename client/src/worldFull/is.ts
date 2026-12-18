@@ -1,4 +1,4 @@
-// Full Icelandic dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Icelandic dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Stjórnborð",
   "Offers": "Tilboð",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Senda eyðingarbeiðni",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ef þú opnar ekki reikninginn þinn í einn mánuð verður hann varanlega stöðvaður eða eytt.",
   "Your delete request is saved.": "Eyðingarbeiðnin þín er vistuð.",
+  "Change": "Breyta",
+  "Current password": "Núverandi lykilorð",
+  "New password": "Nýtt lykilorð",
+  "Change password": "Breyta lykilorði",
+  "Password changed.": "Lykilorði breytt.",
+  "New email": "Nýtt netfang",
+  "Email changed.": "Netfangi breytt.",
+  "Report": "Tilkynna",
+  "Reported — thank you.": "Tilkynnt — takk.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Tenglar, símanúmer og @notendanöfn eru ekki leyfð í Beinu spjalli — aðeins skilaboð.",
+  "Maximum withdrawal is {0} per request.": "Hámarksúttekt er {0} á hverja beiðni.",
+  "For Google accounts, change email and password in your Google account.": "Fyrir Google-reikninga skaltu breyta netfangi og lykilorði í Google-reikningnum þínum.",
 } as Record<string, string>;

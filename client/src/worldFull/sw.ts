@@ -1,4 +1,4 @@
-// Full Swahili dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Swahili dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashibodi",
   "Offers": "Ofa",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Tuma ombi la kufuta",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Usipofungua akaunti yako kwa mwezi mmoja, itasitishwa au kufutwa kabisa.",
   "Your delete request is saved.": "Ombi lako la kufuta limehifadhiwa.",
+  "Change": "Badilisha",
+  "Current password": "Nenosiri la sasa",
+  "New password": "Nenosiri jipya",
+  "Change password": "Badilisha nenosiri",
+  "Password changed.": "Nenosiri limebadilishwa.",
+  "New email": "Barua pepe mpya",
+  "Email changed.": "Barua pepe imebadilishwa.",
+  "Report": "Ripoti",
+  "Reported — thank you.": "Imerepotiwa — asante.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Viungo, nambari za simu na @majina ya watumiaji haviruhusiwi katika Mazungumzo ya Moja kwa Moja — ujumbe pekee.",
+  "Maximum withdrawal is {0} per request.": "Utoaji wa juu zaidi ni {0} kwa kila ombi.",
+  "For Google accounts, change email and password in your Google account.": "Kwa akaunti za Google, badilisha barua pepe na nenosiri katika akaunti yako ya Google.",
 } as Record<string, string>;

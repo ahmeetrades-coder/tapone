@@ -1,4 +1,4 @@
-// Full Hungarian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Hungarian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Irányítópult",
   "Offers": "Ajánlatok",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Törlési kérelem elküldése",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Ha egy hónapig nem nyitod meg a fiókodat, véglegesen felfüggesztjük vagy töröljük.",
   "Your delete request is saved.": "A törlési kérelmed mentve van.",
+  "Change": "Módosítás",
+  "Current password": "Jelenlegi jelszó",
+  "New password": "Új jelszó",
+  "Change password": "Jelszó módosítása",
+  "Password changed.": "A jelszó módosítva.",
+  "New email": "Új e-mail",
+  "Email changed.": "Az e-mail módosítva.",
+  "Report": "Jelentés",
+  "Reported — thank you.": "Jelentve — köszönjük.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linkek, telefonszámok és @felhasználónevek nem engedélyezettek az Élő csevegésben — csak üzenetek.",
+  "Maximum withdrawal is {0} per request.": "A maximális kifizetés kérésenként {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google-fiókok esetén az e-mailt és a jelszót a Google-fiókodban módosítsd.",
 } as Record<string, string>;

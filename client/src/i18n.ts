@@ -803,6 +803,18 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Submit delete request": "Delete request bhejein",
     "If you do not open your account for one month, it will be permanently suspended or deleted.": "Agar aap ek maheene tak apna account nahi kholte, to woh hamesha ke liye suspend ya delete kar diya jayega.",
     "Your delete request is saved.": "Aap ki delete request mehfooz kar li gayi hai.",
+    "Change": "Tabdeel karein",
+    "Current password": "Maujooda password",
+    "New password": "Naya password",
+    "Change password": "Password tabdeel karein",
+    "Password changed.": "Password tabdeel ho gaya.",
+    "New email": "Nayi email",
+    "Email changed.": "Email tabdeel ho gayi.",
+    "Report": "Report karein",
+    "Reported — thank you.": "Report kar diya — shukriya.",
+    "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat mein links, phone numbers aur @handles ki ijazat nahi hai — sirf message likhein.",
+    "Maximum withdrawal is {0} per request.": "Har request mein zyada se zyada {0} nikale ja sakte hain.",
+    "For Google accounts, change email and password in your Google account.": "Google accounts ke liye email aur password apne Google account mein tabdeel karein.",
   },
   hi: {
     // ---- shell / navigation ----
@@ -1470,6 +1482,18 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Submit delete request": "हटाने का अनुरोध भेजें",
     "If you do not open your account for one month, it will be permanently suspended or deleted.": "यदि आप एक महीने तक अपना खाता नहीं खोलते हैं, तो वह स्थायी रूप से निलंबित या हटाया जाएगा।",
     "Your delete request is saved.": "आपका हटाने का अनुरोध सहेज लिया गया है।",
+    "Change": "बदलें",
+    "Current password": "वर्तमान पासवर्ड",
+    "New password": "नया पासवर्ड",
+    "Change password": "पासवर्ड बदलें",
+    "Password changed.": "पासवर्ड बदल गया।",
+    "New email": "नया ईमेल",
+    "Email changed.": "ईमेल बदल गया।",
+    "Report": "रिपोर्ट करें",
+    "Reported — thank you.": "रिपोर्ट कर दी — धन्यवाद।",
+    "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat में लिंक, फ़ोन नंबर और @हैंडल की अनुमति नहीं है — केवल संदेश लिखें।",
+    "Maximum withdrawal is {0} per request.": "हर अनुरोध में अधिकतम निकासी {0} है।",
+    "For Google accounts, change email and password in your Google account.": "Google खातों के लिए ईमेल और पासवर्ड अपने Google खाते में बदलें।",
   },
   ne: {
     // ---- shell / navigation ----
@@ -2137,6 +2161,18 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Submit delete request": "मेटाउने अनुरोध पठाउनुहोस्",
     "If you do not open your account for one month, it will be permanently suspended or deleted.": "यदि तपाईंले एक महिनासम्म आफ्नो खाता खोल्नुभएन भने, यो स्थायी रूपमा निलम्बन वा मेटाइनेछ।",
     "Your delete request is saved.": "तपाईंको मेटाउने अनुरोध सुरक्षित गरिएको छ।",
+    "Change": "परिवर्तन गर्नुहोस्",
+    "Current password": "हालको पासवर्ड",
+    "New password": "नयाँ पासवर्ड",
+    "Change password": "पासवर्ड परिवर्तन गर्नुहोस्",
+    "Password changed.": "पासवर्ड परिवर्तन भयो।",
+    "New email": "नयाँ इमेल",
+    "Email changed.": "इमेल परिवर्तन भयो।",
+    "Report": "रिपोर्ट गर्नुहोस्",
+    "Reported — thank you.": "रिपोर्ट गरियो — धन्यवाद।",
+    "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat मा लिङ्क, फोन नम्बर र @ह्यान्डल अनुमति छैन — सन्देश मात्र लेख्नुहोस्।",
+    "Maximum withdrawal is {0} per request.": "प्रति अनुरोध अधिकतम निकासी {0} हो।",
+    "For Google accounts, change email and password in your Google account.": "Google खाताहरूका लागि इमेल र पासवर्ड आफ्नो Google खातामा परिवर्तन गर्नुहोस्।",
   },
   bn: {
     // ---- shell / navigation ----
@@ -2804,11 +2840,23 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Submit delete request": "মোছার অনুরোধ পাঠান",
     "If you do not open your account for one month, it will be permanently suspended or deleted.": "আপনি যদি এক মাস আপনার অ্যাকাউন্ট না খোলেন, তবে এটি স্থায়ীভাবে স্থগিত বা মুছে ফেলা হবে।",
     "Your delete request is saved.": "আপনার মোছার অনুরোধ সংরক্ষিত হয়েছে।",
+    "Change": "পরিবর্তন করুন",
+    "Current password": "বর্তমান পাসওয়ার্ড",
+    "New password": "নতুন পাসওয়ার্ড",
+    "Change password": "পাসওয়ার্ড পরিবর্তন করুন",
+    "Password changed.": "পাসওয়ার্ড পরিবর্তন হয়েছে।",
+    "New email": "নতুন ইমেল",
+    "Email changed.": "ইমেল পরিবর্তন হয়েছে।",
+    "Report": "রিপোর্ট করুন",
+    "Reported — thank you.": "রিপোর্ট করা হয়েছে — ধন্যবাদ।",
+    "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Live Chat-এ লিঙ্ক, ফোন নম্বর ও @হ্যান্ডেল অনুমোদিত নয় — শুধু বার্তা লিখুন।",
+    "Maximum withdrawal is {0} per request.": "প্রতি অনুরোধে সর্বোচ্চ উত্তোলন {0}।",
+    "For Google accounts, change email and password in your Google account.": "Google অ্যাকাউন্টের জন্য ইমেল ও পাসওয়ার্ড আপনার Google অ্যাকাউন্টে পরিবর্তন করুন।",
   },
 };
 
 // Full world dictionaries (owner order 2026-12-18): the 74 world
-// languages carry the SAME full 596-key set as ur-Latn/hi/ne/bn,
+// languages carry the SAME full 608-key set as ur-Latn/hi/ne/bn,
 // one lazy-loaded file per language (client/src/worldFull/), so a
 // language change shows the whole signed-in website in that
 // language — no English lines left inside. Until the chosen

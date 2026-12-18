@@ -1,4 +1,4 @@
-// Full Simplified Chinese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Simplified Chinese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "仪表板",
   "Offers": "优惠",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "提交删除请求",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "如果您一个月不打开账户，它将被永久暂停或删除。",
   "Your delete request is saved.": "您的删除请求已保存。",
+  "Change": "更改",
+  "Current password": "当前密码",
+  "New password": "新密码",
+  "Change password": "更改密码",
+  "Password changed.": "密码已更改。",
+  "New email": "新电子邮件",
+  "Email changed.": "电子邮件已更改。",
+  "Report": "举报",
+  "Reported — thank you.": "已举报 — 谢谢。",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "实时聊天中不允许链接、电话号码和 @用户名 — 只能发送消息。",
+  "Maximum withdrawal is {0} per request.": "每次申请的最高提现金额为 {0}。",
+  "For Google accounts, change email and password in your Google account.": "对于 Google 账户，请在您的 Google 账户中更改电子邮件和密码。",
 } as Record<string, string>;

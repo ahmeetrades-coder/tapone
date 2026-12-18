@@ -1,4 +1,4 @@
-// Full Greenlandic dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Greenlandic dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Neqeroorutit",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Peerusunnermut qinnuteqaat nassiuguk",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Konto-t qaammat ataaseq ammarnagu, ataavartumik unitsinneqassaaq imaluunniit peerneqassaaq.",
   "Your delete request is saved.": "Peerusunnermut qinnuteqaatit toqqorneqarpoq.",
+  "Change": "Allanngortit",
+  "Current password": "Isissutissat maanna atorneqartoq",
+  "New password": "Isissutissat nutaaq",
+  "Change password": "Isissutissat allanngortit",
+  "Password changed.": "Isissutissat allanngortinneqarpoq.",
+  "New email": "Email nutaaq",
+  "Email changed.": "Email allanngortinneqarpoq.",
+  "Report": "Nalunaarutigiuk",
+  "Reported — thank you.": "Nalunaarutigineqarpoq — qujanaq.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Linkit, oqarasuaatip normui aamma @ateq Oqaloqatigiinnermi toqqaannartumi akuerineqanngillat — nalunaarutit kisimik.",
+  "Maximum withdrawal is {0} per request.": "Aningaasanik tigusineq annersaq qinnuteqaammut ataatsimut {0}-uvoq.",
+  "For Google accounts, change email and password in your Google account.": "Google konto-nut email aamma isissutissat Google konto-nni allanngortikkit.",
 } as Record<string, string>;

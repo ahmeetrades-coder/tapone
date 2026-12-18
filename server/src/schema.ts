@@ -123,6 +123,9 @@ export const users = sqliteTable("users", {
   // the high-water mark so the same millicents are never paid
   // twice.
   clickAdsPaidCents: integer("click_ads_paid_cents").notNull().default(0),
+  // Nayi2: sub-cent partner kamai ka accumulator high-water mark
+  // (whole cents jo balance mein ja chuke), microcents postbacks par.
+  subcentPaidCents: integer("subcent_paid_cents").notNull().default(0),
   // Contest unlock gate (owner order 2026-12-04): 1 once the user has
   // unlocked the Daily + Affiliate contests by reaching the Admin-set
   // lifetime amount (default $1.00). Stays 1 forever — raising the
@@ -668,6 +671,8 @@ export const postbacks = sqliteTable("postbacks", {
   userId: integer("user_id"),
   payout: real("payout").notNull().default(0),
   creditedCents: integer("credited_cents").notNull().default(0),
+  // Nayi2: 1 cent se kam share microcents mein (1 cent = 1,000,000).
+  subcentMicrocents: integer("subcent_microcents").notNull().default(0),
   status: text("status", {
     // "reversed" (fix #44, owner order 2026-12-16): Admin manually
     // took a credited postback's money back from Admin → Postbacks.
@@ -706,6 +711,8 @@ export const redeemCodes = sqliteTable("redeem_codes", {
   maxUses: integer("max_uses").notNull(),
   usedCount: integer("used_count").notNull().default(0),
   active: integer("active").notNull().default(1),
+  // Nayi16: expiry (null = purana code, kabhi expire nahi).
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -1422,4 +1429,19 @@ export const accountDeleteRequests = sqliteTable("account_delete_requests", {
 }, (table) => [
   uniqueIndex("account_delete_requests_pending_user_idx").on(table.userId).where(sql`${table.status} = 'pending'`),
   index("account_delete_requests_status_idx").on(table.status, table.deleteAfter),
+]);
+
+// Nayi10: Live Chat report — snapshot lazmi, chat 24 ghantay baad
+// delete ho jati hai, report us ke baad bhi Admin ko dikhe.
+export const chatReports = sqliteTable("chat_reports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  messageId: integer("message_id").notNull(),
+  reporterId: integer("reporter_id").notNull(),
+  reportedUserId: integer("reported_user_id").notNull(),
+  bodySnapshot: text("body_snapshot").notNull().default(""),
+  senderNameSnapshot: text("sender_name_snapshot").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  uniqueIndex("chat_reports_message_reporter_idx").on(table.messageId, table.reporterId),
+  index("chat_reports_created_idx").on(table.createdAt),
 ]);

@@ -1,4 +1,4 @@
-// Full Kazakh dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Kazakh dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Басқару тақтасы",
   "Offers": "Ұсыныстар",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Жою сұрауын жіберу",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Егер тіркелгіңізді бір ай ашпасаңыз, ол біржола тоқтатылады немесе жойылады.",
   "Your delete request is saved.": "Жою сұрауыңыз сақталды.",
+  "Change": "Өзгерту",
+  "Current password": "Қазіргі құпия сөз",
+  "New password": "Жаңа құпия сөз",
+  "Change password": "Құпия сөзді өзгерту",
+  "Password changed.": "Құпия сөз өзгертілді.",
+  "New email": "Жаңа электрондық пошта",
+  "Email changed.": "Электрондық пошта өзгертілді.",
+  "Report": "Шағымдану",
+  "Reported — thank you.": "Шағым жіберілді — рахмет.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Тікелей чатта сілтемелерге, телефон нөмірлеріне және @пайдаланушы аттарына рұқсат жоқ — тек хабарламалар.",
+  "Maximum withdrawal is {0} per request.": "Бір сұраныс бойынша ең көп шығару {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google тіркелгілері үшін электрондық пошта мен құпия сөзді Google тіркелгіңізде өзгертіңіз.",
 } as Record<string, string>;

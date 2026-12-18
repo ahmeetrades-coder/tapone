@@ -24,7 +24,6 @@ useMenuKeyboard,
   SkipLink,
   PasswordInput,
   scrollBehavior,
-  responsiveSrcSet,
 } from "./lib";
 import type { DashboardTab } from "./Dashboard";
 import { PRE_LOGIN_LANG_KEY, PRE_LOGIN_LANG_NAMES, normalizePreLoginLang, setPreLoginFullDict, tp, type PreLoginLang } from "./preLoginI18n";
@@ -43,8 +42,6 @@ const PromoterPanel = lazy(() =>
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
 
 
-type HomeData = ApiResponse<typeof api, "getPublicHome">;
-type ContentItem = HomeData["featuredGames"][number];
 
 export type StaticPage = "about" | "privacy" | "terms" | "contact" | "faq" | "cookies" | "forum" | "testimonials" | "careers";
 
@@ -1165,26 +1162,6 @@ export function GoogleMark() {
 }
 
 
-// ---------------------------------------------------------- theme toggle
-
-export function ThemeToggle() {
-  const [mode, setMode] = useState<"light" | "dark">(() => getThemeMode());
-  return (
-    <button
-      type="button"
-      aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-      title={mode === "dark" ? "Light mode" : "Dark mode"}
-      onClick={() => {
-        const next = mode === "dark" ? "light" : "dark";
-        applyThemeMode(next);
-        setMode(next);
-      }}
-      className="touch-hit relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--dim)] ring-1 ring-[var(--border)] transition hover:text-[var(--text)]"
-    >
-      {mode === "dark" ? Icons.sun("h-5 w-5") : Icons.moon("h-5 w-5")}
-    </button>
-  );
-}
 
 
 // ------------------------------------------- footer dark/light pill
@@ -1274,80 +1251,6 @@ export function Wordmark({
   );
 }
 
-// ------------------------------------------------------------ game cards
-
-export function ContentCard({ item, big }: { item: ContentItem; big?: boolean }) {
-  const [imgOk, setImgOk] = useState(true);
-  return (
-    <article
-      className={`flex flex-col overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)] ${
-        big ? "sm:flex-row" : ""
-      }`}
-    >
-      <div
-        className={`relative flex items-center justify-center bg-[var(--surface-2)] text-[var(--brand)] ${
-          big ? "h-36 sm:h-auto sm:w-56" : "h-32"
-        }`}
-      >
-        {item.imageUrl && imgOk ? (
-          <img
-            src={item.imageUrl}
-            srcSet={responsiveSrcSet(item.imageUrl, [224, 448, 672])}
-            sizes={big ? "(max-width: 639px) 100vw, 224px" : "(max-width: 639px) 100vw, 33vw"}
-            alt={item.title}
-            className="absolute inset-0 h-full w-full object-cover"
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgOk(false)}
-          />
-        ) : item.kind === "game" ? (
-          Icons.game("h-12 w-12")
-        ) : item.kind === "survey" ? (
-          Icons.survey("h-12 w-12")
-        ) : (
-          Icons.grid("h-12 w-12")
-        )}
-        {item.featured === true && (
-          <span className="absolute left-3 top-3 rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-bold text-[var(--ink)]">
-            Featured
-          </span>
-        )}
-      </div>
-      <div className="flex flex-1 flex-col p-4">
-        <h3 className="font-display text-base font-bold text-[var(--text)]">{item.title}</h3>
-        {item.provider && (
-          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
-            {item.provider}
-          </p>
-        )}
-        {item.description && (
-          <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-[var(--dim)]">
-            {item.description}
-          </p>
-        )}
-        <div className="mt-auto flex items-center justify-between pt-4">
-          <span className="text-xs font-semibold text-[var(--dim)]">
-            {item.countries === "ALL" ? "🌍 Worldwide" : `Available in ${item.countries}`}
-          </span>
-          {item.url ? (
-            <a
-              href={item.url}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-full bg-[var(--brand)] px-4 py-2 text-sm font-bold text-white transition hover:bg-[var(--brand-deep)]"
-            >
-              Open
-            </a>
-          ) : (
-            <span className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-bold text-[var(--dim)]">
-              Coming soon
-            </span>
-          )}
-        </div>
-      </div>
-    </article>
-  );
-}
 
 // ------------------------------------------------------------ static text
 

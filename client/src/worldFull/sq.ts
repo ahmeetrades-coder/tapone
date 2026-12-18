@@ -1,4 +1,4 @@
-// Full Albanian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Albanian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Paneli",
   "Offers": "Oferta",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Dërgo kërkesën për fshirje",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Nëse nuk e hap llogarinë për një muaj, ajo do të pezullohet ose fshihet përgjithmonë.",
   "Your delete request is saved.": "Kërkesa jote për fshirje është ruajtur.",
+  "Change": "Ndrysho",
+  "Current password": "Fjalëkalimi aktual",
+  "New password": "Fjalëkalim i ri",
+  "Change password": "Ndrysho fjalëkalimin",
+  "Password changed.": "Fjalëkalimi u ndryshua.",
+  "New email": "Email i ri",
+  "Email changed.": "Email-i u ndryshua.",
+  "Report": "Raporto",
+  "Reported — thank you.": "U raportua — faleminderit.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Lidhjet, numrat e telefonit dhe @emrat e përdoruesve nuk lejohen në Bisedën live — vetëm mesazhe.",
+  "Maximum withdrawal is {0} per request.": "Tërheqja maksimale është {0} për kërkesë.",
+  "For Google accounts, change email and password in your Google account.": "Për llogaritë Google, ndrysho email-in dhe fjalëkalimin në llogarinë tënde Google.",
 } as Record<string, string>;

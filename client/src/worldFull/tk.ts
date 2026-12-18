@@ -1,4 +1,4 @@
-// Full Turkmen dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Turkmen dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dolandyryş paneli",
   "Offers": "Teklipler",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Öçürmek haýyşyny iber",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Hasabyňyzy bir aý açmasaňyz, ol hemişelik togtadylýar ýa-da öçürilýär.",
   "Your delete request is saved.": "Öçürmek haýyşyňyz saklandy.",
+  "Change": "Üýtget",
+  "Current password": "Häzirki parol",
+  "New password": "Täze parol",
+  "Change password": "Paroly üýtget",
+  "Password changed.": "Parol üýtgedildi.",
+  "New email": "Täze e-poçta",
+  "Email changed.": "E-poçta üýtgedildi.",
+  "Report": "Şikaýat et",
+  "Reported — thank you.": "Şikaýat edildi — sag boluň.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Janly çatda salgylara, telefon belgilerine we @ulanyjy atlaryna rugsat berilmeýär — diňe habarlar.",
+  "Maximum withdrawal is {0} per request.": "Bir haýyş boýunça iň köp çykarmak {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google hasaplary üçin e-poçtany we paroly Google hasabyňyzda üýtgediň.",
 } as Record<string, string>;

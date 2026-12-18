@@ -1,4 +1,4 @@
-// Full Czech dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Czech dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Přehled",
   "Offers": "Nabídky",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Odeslat žádost o smazání",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Pokud svůj účet měsíc neotevřete, bude trvale pozastaven nebo smazán.",
   "Your delete request is saved.": "Vaše žádost o smazání byla uložena.",
+  "Change": "Změnit",
+  "Current password": "Současné heslo",
+  "New password": "Nové heslo",
+  "Change password": "Změnit heslo",
+  "Password changed.": "Heslo bylo změněno.",
+  "New email": "Nový e-mail",
+  "Email changed.": "E-mail byl změněn.",
+  "Report": "Nahlásit",
+  "Reported — thank you.": "Nahlášeno — děkujeme.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Odkazy, telefonní čísla a @uživatelská jména nejsou v Živém chatu povoleny — pouze zprávy.",
+  "Maximum withdrawal is {0} per request.": "Maximální výběr je {0} na žádost.",
+  "For Google accounts, change email and password in your Google account.": "U účtů Google změňte e-mail a heslo ve svém účtu Google.",
 } as Record<string, string>;

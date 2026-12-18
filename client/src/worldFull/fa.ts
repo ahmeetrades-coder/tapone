@@ -1,4 +1,4 @@
-// Full Persian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Persian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "داشبورد",
   "Offers": "پیشنهادها",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ارسال درخواست حذف",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "اگر به مدت یک ماه حساب خود را باز نکنید، برای همیشه تعلیق یا حذف خواهد شد.",
   "Your delete request is saved.": "درخواست حذف شما ذخیره شد.",
+  "Change": "تغییر",
+  "Current password": "رمز عبور فعلی",
+  "New password": "رمز عبور جدید",
+  "Change password": "تغییر رمز عبور",
+  "Password changed.": "رمز عبور تغییر کرد.",
+  "New email": "ایمیل جدید",
+  "Email changed.": "ایمیل تغییر کرد.",
+  "Report": "گزارش",
+  "Reported — thank you.": "گزارش شد — ممنون.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "پیوندها، شماره‌های تلفن و @نام‌های کاربری در گفت‌وگوی زنده مجاز نیستند — فقط پیام.",
+  "Maximum withdrawal is {0} per request.": "حداکثر برداشت در هر درخواست {0} است.",
+  "For Google accounts, change email and password in your Google account.": "برای حساب‌های Google، ایمیل و رمز عبور را در حساب Google خود تغییر دهید.",
 } as Record<string, string>;

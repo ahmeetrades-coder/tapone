@@ -1,4 +1,4 @@
-// Full Danish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Danish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Tilbud",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Send anmodning om sletning",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Hvis du ikke åbner din konto i en måned, vil den blive permanent suspenderet eller slettet.",
   "Your delete request is saved.": "Din anmodning om sletning er gemt.",
+  "Change": "Skift",
+  "Current password": "Nuværende adgangskode",
+  "New password": "Ny adgangskode",
+  "Change password": "Skift adgangskode",
+  "Password changed.": "Adgangskoden er skiftet.",
+  "New email": "Ny e-mail",
+  "Email changed.": "E-mailen er skiftet.",
+  "Report": "Anmeld",
+  "Reported — thank you.": "Anmeldt — tak.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Links, telefonnumre og @brugernavne er ikke tilladt i Livechat — kun beskeder.",
+  "Maximum withdrawal is {0} per request.": "Maksimal udbetaling er {0} pr. anmodning.",
+  "For Google accounts, change email and password in your Google account.": "For Google-konti skal du skifte e-mail og adgangskode i din Google-konto.",
 } as Record<string, string>;

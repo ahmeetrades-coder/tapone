@@ -1,4 +1,4 @@
-// Full Tigrinya dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Tigrinya dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ዳሽቦርድ",
   "Offers": "ቅናሽታት",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ሕቶ ምስራዝ ስደድ",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "ሒሳብካ ንሓደ ወርሒ እንተዘይከፊትካዮ፣ ንዘልኣለም ክዕገት ወይ ክስረዝ እዩ።",
   "Your delete request is saved.": "ሕቶ ምስራዝካ ተዓቂቡ ኣሎ።",
+  "Change": "ቀይር",
+  "Current password": "ናይ ሕጂ መሕለፊ ቃል",
+  "New password": "ሓድሽ መሕለፊ ቃል",
+  "Change password": "መሕለፊ ቃል ቀይር",
+  "Password changed.": "መሕለፊ ቃል ተቐይሩ።",
+  "New email": "ሓድሽ ኢመይል",
+  "Email changed.": "ኢመይል ተቐይሩ።",
+  "Report": "ሪፖርት ግበር",
+  "Reported — thank you.": "ሪፖርት ተገይሩ — የቕንየለይ።",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ኣብ ቀጥታ ዝርርብ መላግቦታት፣ ቁጽሪ ተሌፎንን @ስማት ተጠቀምትን ኣይፍቀዱን — መልእኽቲ ጥራይ።",
+  "Maximum withdrawal is {0} per request.": "ኣብ ሓደ ሕቶ ዝለዓለ ምውጻእ {0} እዩ።",
+  "For Google accounts, change email and password in your Google account.": "ንGoogle ሕሳባት ኢመይልን መሕለፊ ቃልን ኣብ Google ሕሳብካ ቀይር።",
 } as Record<string, string>;

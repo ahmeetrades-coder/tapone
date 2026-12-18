@@ -1,4 +1,4 @@
-// Full Indonesian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Indonesian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
  "Dashboard": "Dasbor",
  "Offers": "Penawaran",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Kirim permintaan hapus",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Jika Anda tidak membuka akun selama satu bulan, akun akan ditangguhkan atau dihapus secara permanen.",
   "Your delete request is saved.": "Permintaan hapus Anda tersimpan.",
+  "Change": "Ubah",
+  "Current password": "Kata sandi saat ini",
+  "New password": "Kata sandi baru",
+  "Change password": "Ubah kata sandi",
+  "Password changed.": "Kata sandi diubah.",
+  "New email": "Email baru",
+  "Email changed.": "Email diubah.",
+  "Report": "Laporkan",
+  "Reported — thank you.": "Dilaporkan — terima kasih.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Tautan, nomor telepon, dan @nama pengguna tidak diizinkan di Obrolan Langsung — hanya pesan.",
+  "Maximum withdrawal is {0} per request.": "Penarikan maksimum adalah {0} per permintaan.",
+  "For Google accounts, change email and password in your Google account.": "Untuk akun Google, ubah email dan kata sandi di akun Google Anda.",
 } as Record<string, string>;

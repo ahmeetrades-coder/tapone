@@ -211,10 +211,6 @@ export function streamUsersCsv(
   return csvStream(usersCsvChunks(sqlite, search));
 }
 
-export function buildUsersCsv(sqlite: CsvSqlite, search: string): string {
-  return [...usersCsvChunks(sqlite, search)].join("");
-}
-
 // Built-in method labels (mirror METHODS in actions.ts; custom
 // methods the owner added live in withdraw_methods as custom_<id>).
 const BUILTIN_METHOD_LABELS: Record<string, string> = {
@@ -343,12 +339,4 @@ export function streamWithdrawalsCsv(
   search: string,
 ): ReadableStream<Uint8Array> {
   return csvStream(withdrawalsCsvChunks(sqlite, status, search));
-}
-
-export function buildWithdrawalsCsv(
-  sqlite: CsvSqlite,
-  status: string,
-  search: string,
-): string {
-  return [...withdrawalsCsvChunks(sqlite, status, search)].join("");
 }

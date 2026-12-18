@@ -1,4 +1,4 @@
-// Full Spanish dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Spanish dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Panel",
   "Offers": "Ofertas",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Enviar solicitud de eliminación",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Si no abres tu cuenta durante un mes, se suspenderá o eliminará permanentemente.",
   "Your delete request is saved.": "Tu solicitud de eliminación está guardada.",
+  "Change": "Cambiar",
+  "Current password": "Contraseña actual",
+  "New password": "Contraseña nueva",
+  "Change password": "Cambiar contraseña",
+  "Password changed.": "Contraseña cambiada.",
+  "New email": "Correo electrónico nuevo",
+  "Email changed.": "Correo electrónico cambiado.",
+  "Report": "Denunciar",
+  "Reported — thank you.": "Denunciado — gracias.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Los enlaces, números de teléfono y @nombres de usuario no están permitidos en el Chat en vivo — solo mensajes.",
+  "Maximum withdrawal is {0} per request.": "El retiro máximo es {0} por solicitud.",
+  "For Google accounts, change email and password in your Google account.": "Para cuentas de Google, cambia el correo electrónico y la contraseña en tu cuenta de Google.",
 } as Record<string, string>;

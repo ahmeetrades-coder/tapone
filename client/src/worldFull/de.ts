@@ -1,4 +1,4 @@
-// Full German dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full German dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Angebote",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Löschanfrage senden",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Wenn du dein Konto einen Monat lang nicht öffnest, wird es dauerhaft gesperrt oder gelöscht.",
   "Your delete request is saved.": "Deine Löschanfrage ist gespeichert.",
+  "Change": "Ändern",
+  "Current password": "Aktuelles Passwort",
+  "New password": "Neues Passwort",
+  "Change password": "Passwort ändern",
+  "Password changed.": "Passwort geändert.",
+  "New email": "Neue E-Mail",
+  "Email changed.": "E-Mail geändert.",
+  "Report": "Melden",
+  "Reported — thank you.": "Gemeldet — danke.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Links, Telefonnummern und @Benutzernamen sind im Live-Chat nicht erlaubt — nur Nachrichten.",
+  "Maximum withdrawal is {0} per request.": "Die maximale Auszahlung beträgt {0} pro Anfrage.",
+  "For Google accounts, change email and password in your Google account.": "Bei Google-Konten änderst du E-Mail und Passwort in deinem Google-Konto.",
 } as Record<string, string>;

@@ -296,3 +296,43 @@ export function maintenanceBlocksAction(actionName: string): boolean {
 export function fxRateStale(fetchedAtMs:number,nowMs:number):boolean{
   return !fetchedAtMs||nowMs-fetchedAtMs>24*60*60*1000;
 }
+
+// Nayi10: chat mein phone number / @handle bhi band (sirf link
+// nahi). 9+ digits ki musalsal sequence phone hai; amount/date/
+// level (10000) false-positive nahi. Sirf lafz telegram/whatsapp
+// band nahi — TapOne ke apne channel ki baat chalegi.
+export function containsChatContact(body: string): boolean {
+  if (containsChatLink(body)) return true;
+  if (/(^|[\s(])@[a-z0-9_]{3,}/i.test(body)) return true;
+  for (const run of body.match(/\+?[\d][\d\s().-]{7,}\d/g) ?? []) {
+    if (run.replace(/\D/g, "").length >= 9) return true;
+  }
+  // Haroof ke darmiyan phailay digits: "0 3 0 0 1 2 3 4 5 6 7"
+  const spaced = body.match(/(?:\b\d\b[\s.-]*){9,}/g) ?? [];
+  if (spaced.length > 0) return true;
+  return false;
+}
+
+// 46: ek withdrawal request zyada se zyada $100.
+export const MAX_WITHDRAW_CENTS = 10_000;
+
+// Nayi4: slow partner feed wali read actions write queue se bahar.
+export function isReadLaneAction(actionName: string): boolean {
+  if (["listContent", "listSurveyFeed", "listGameFeed"].includes(actionName)) return true;
+  return /^(get|adminList|adminGet|detect|search|check|resolve)/.test(actionName);
+}
+
+// Nayi11: nakli admin naam — leet/homoglyph normalize.
+export function normalizeNameForReserved(name: string): string {
+  const homoglyph: Record<string, string> = {
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
+    "і": "i", "ї": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
+    "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p",
+    "τ": "t", "υ": "u", "χ": "x", "ı": "i", "ß": "ss",
+  };
+  let out = name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  out = [...out].map((c) => homoglyph[c] ?? c).join("");
+  out = out.replace(/0/g, "o").replace(/1/g, "i").replace(/3/g, "e")
+    .replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t").replace(/@/g, "a");
+  return out;
+}

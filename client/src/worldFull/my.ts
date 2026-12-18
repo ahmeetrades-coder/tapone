@@ -1,4 +1,4 @@
-// Full Burmese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Burmese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "ဒက်ရှ်ဘုတ်",
   "Offers": "ကမ်းလှမ်းချက်များ",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "ဖျက်ရန်တောင်းဆိုချက် ပို့ရန်",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "တစ်လအတွင်း သင့်အကောင့်ကို မဖွင့်ပါက ၎င်းကို အမြဲတမ်း ဆိုင်းငံ့မည် သို့မဟုတ် ဖျက်မည်။",
   "Your delete request is saved.": "သင့်ဖျက်ရန်တောင်းဆိုချက်ကို သိမ်းဆည်းပြီးပါပြီ။",
+  "Change": "ပြောင်းရန်",
+  "Current password": "လက်ရှိ စကားဝှက်",
+  "New password": "စကားဝှက် အသစ်",
+  "Change password": "စကားဝှက် ပြောင်းရန်",
+  "Password changed.": "စကားဝှက် ပြောင်းပြီးပါပြီ။",
+  "New email": "အီးမေးလ် အသစ်",
+  "Email changed.": "အီးမေးလ် ပြောင်းပြီးပါပြီ။",
+  "Report": "တိုင်ကြားရန်",
+  "Reported — thank you.": "တိုင်ကြားပြီးပါပြီ — ကျေးဇူးတင်ပါသည်။",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "တိုက်ရိုက်ချတ်တွင် လင့်ခ်များ၊ ဖုန်းနံပါတ်များနှင့် @အသုံးပြုသူအမည်များကို ခွင့်မပြုပါ — မက်ဆေ့ချ်သာ။",
+  "Maximum withdrawal is {0} per request.": "တောင်းဆိုမှုတစ်ခုလျှင် အများဆုံး ငွေထုတ်မှုမှာ {0} ဖြစ်သည်။",
+  "For Google accounts, change email and password in your Google account.": "Google အကောင့်များအတွက် အီးမေးလ်နှင့် စကားဝှက်ကို သင်၏ Google အကောင့်တွင် ပြောင်းပါ။",
 } as Record<string, string>;

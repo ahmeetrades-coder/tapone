@@ -1,4 +1,4 @@
-// Full Vietnamese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Vietnamese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
  "Dashboard": "Bảng điều khiển",
  "Offers": "Ưu đãi",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Gửi yêu cầu xóa",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Nếu bạn không mở tài khoản trong một tháng, tài khoản sẽ bị đình chỉ hoặc xóa vĩnh viễn.",
   "Your delete request is saved.": "Yêu cầu xóa của bạn đã được lưu.",
+  "Change": "Thay đổi",
+  "Current password": "Mật khẩu hiện tại",
+  "New password": "Mật khẩu mới",
+  "Change password": "Thay đổi mật khẩu",
+  "Password changed.": "Đã thay đổi mật khẩu.",
+  "New email": "Email mới",
+  "Email changed.": "Đã thay đổi email.",
+  "Report": "Báo cáo",
+  "Reported — thank you.": "Đã báo cáo — cảm ơn bạn.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Liên kết, số điện thoại và @tên người dùng không được phép trong Trò chuyện trực tiếp — chỉ tin nhắn.",
+  "Maximum withdrawal is {0} per request.": "Khoản rút tối đa là {0} cho mỗi yêu cầu.",
+  "For Google accounts, change email and password in your Google account.": "Đối với tài khoản Google, hãy thay đổi email và mật khẩu trong tài khoản Google của bạn.",
 } as Record<string, string>;

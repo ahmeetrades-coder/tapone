@@ -1,4 +1,4 @@
-// Full Uzbek dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Uzbek dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Boshqaruv paneli",
   "Offers": "Takliflar",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "O'chirish so'rovini yuborish",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Agar hisobingizni bir oy ochmasangiz, u butunlay to'xtatiladi yoki o'chiriladi.",
   "Your delete request is saved.": "O'chirish so'rovingiz saqlandi.",
+  "Change": "O'zgartirish",
+  "Current password": "Joriy parol",
+  "New password": "Yangi parol",
+  "Change password": "Parolni o'zgartirish",
+  "Password changed.": "Parol o'zgartirildi.",
+  "New email": "Yangi elektron pochta",
+  "Email changed.": "Elektron pochta o'zgartirildi.",
+  "Report": "Shikoyat qilish",
+  "Reported — thank you.": "Shikoyat yuborildi — rahmat.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Jonli chatda havolalar, telefon raqamlari va @foydalanuvchi nomlariga ruxsat berilmaydi — faqat xabarlar.",
+  "Maximum withdrawal is {0} per request.": "Bitta so'rov bo'yicha eng ko'p yechib olish {0}.",
+  "For Google accounts, change email and password in your Google account.": "Google hisoblari uchun elektron pochta va parolni Google hisobingizda o'zgartiring.",
 } as Record<string, string>;

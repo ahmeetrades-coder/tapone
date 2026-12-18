@@ -1,4 +1,4 @@
-// Full Georgian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Georgian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "მართვის პანელი",
   "Offers": "შეთავაზებები",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "წაშლის მოთხოვნის გაგზავნა",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "თუ ერთი თვის განმავლობაში არ გახსნით თქვენს ანგარიშს, ის სამუდამოდ შეჩერდება ან წაიშლება.",
   "Your delete request is saved.": "თქვენი წაშლის მოთხოვნა შენახულია.",
+  "Change": "შეცვლა",
+  "Current password": "მიმდინარე პაროლი",
+  "New password": "ახალი პაროლი",
+  "Change password": "პაროლის შეცვლა",
+  "Password changed.": "პაროლი შეიცვალა.",
+  "New email": "ახალი ელფოსტა",
+  "Email changed.": "ელფოსტა შეიცვალა.",
+  "Report": "ჩივილი",
+  "Reported — thank you.": "გაჩივლდა — მადლობა.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "ბმულები, ტელეფონის ნომრები და @მომხმარებლის სახელები ცოცხალ ჩატში აკრძალულია — მხოლოდ შეტყობინებები.",
+  "Maximum withdrawal is {0} per request.": "მაქსიმალური გატანა ერთ მოთხოვნაზე {0}-ია.",
+  "For Google accounts, change email and password in your Google account.": "Google ანგარიშებისთვის ელფოსტა და პაროლი თქვენს Google ანგარიშში შეცვალეთ.",
 } as Record<string, string>;

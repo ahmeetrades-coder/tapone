@@ -1,4 +1,4 @@
-// Full Portuguese dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Portuguese dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Painel",
   "Offers": "Ofertas",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Enviar solicitação de exclusão",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Se você não abrir sua conta por um mês, ela será suspensa ou excluída permanentemente.",
   "Your delete request is saved.": "Sua solicitação de exclusão foi salva.",
+  "Change": "Alterar",
+  "Current password": "Senha atual",
+  "New password": "Nova senha",
+  "Change password": "Alterar senha",
+  "Password changed.": "Senha alterada.",
+  "New email": "Novo e-mail",
+  "Email changed.": "E-mail alterado.",
+  "Report": "Denunciar",
+  "Reported — thank you.": "Denunciado — obrigado.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Links, números de telefone e @nomes de usuário não são permitidos no Chat ao vivo — apenas mensagens.",
+  "Maximum withdrawal is {0} per request.": "O saque máximo é {0} por solicitação.",
+  "For Google accounts, change email and password in your Google account.": "Para contas Google, altere o e-mail e a senha na sua conta Google.",
 } as Record<string, string>;

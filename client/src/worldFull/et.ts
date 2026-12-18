@@ -1,4 +1,4 @@
-// Full Estonian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Estonian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Armatuurlaud",
   "Offers": "Pakkumised",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Saada kustutamistaotlus",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Kui sa ei ava oma kontot ühe kuu jooksul, see peatatakse või kustutatakse jäädavalt.",
   "Your delete request is saved.": "Sinu kustutamistaotlus on salvestatud.",
+  "Change": "Muuda",
+  "Current password": "Praegune parool",
+  "New password": "Uus parool",
+  "Change password": "Muuda parooli",
+  "Password changed.": "Parool on muudetud.",
+  "New email": "Uus e-post",
+  "Email changed.": "E-post on muudetud.",
+  "Report": "Teata",
+  "Reported — thank you.": "Teatatud — aitäh.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Lingid, telefoninumbrid ja @kasutajanimed pole Live-vestluses lubatud — ainult sõnumid.",
+  "Maximum withdrawal is {0} per request.": "Maksimaalne väljamakse on {0} ühe taotluse kohta.",
+  "For Google accounts, change email and password in your Google account.": "Google'i kontode puhul muuda e-posti ja parooli oma Google'i kontol.",
 } as Record<string, string>;

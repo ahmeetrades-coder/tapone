@@ -1,4 +1,4 @@
-// Full Dutch dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Dutch dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Dashboard",
   "Offers": "Aanbiedingen",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Verwijderverzoek indienen",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Als je je account een maand niet opent, wordt het permanent geschorst of verwijderd.",
   "Your delete request is saved.": "Je verwijderverzoek is opgeslagen.",
+  "Change": "Wijzigen",
+  "Current password": "Huidig wachtwoord",
+  "New password": "Nieuw wachtwoord",
+  "Change password": "Wachtwoord wijzigen",
+  "Password changed.": "Wachtwoord gewijzigd.",
+  "New email": "Nieuw e-mailadres",
+  "Email changed.": "E-mailadres gewijzigd.",
+  "Report": "Melden",
+  "Reported — thank you.": "Gemeld — bedankt.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Links, telefoonnummers en @gebruikersnamen zijn niet toegestaan in de Livechat — alleen berichten.",
+  "Maximum withdrawal is {0} per request.": "De maximale opname is {0} per verzoek.",
+  "For Google accounts, change email and password in your Google account.": "Voor Google-accounts wijzig je e-mailadres en wachtwoord in je Google-account.",
 } as Record<string, string>;

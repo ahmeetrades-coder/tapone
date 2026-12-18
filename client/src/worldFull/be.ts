@@ -1,4 +1,4 @@
-// Full Belarusian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Belarusian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Панэль",
   "Offers": "Прапановы",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Даслаць запыт на выдаленне",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Калі вы не адкрыеце свой уліковы запіс на працягу месяца, ён будзе назаўсёды прыпынены або выдалены.",
   "Your delete request is saved.": "Ваш запыт на выдаленне захаваны.",
+  "Change": "Змяніць",
+  "Current password": "Бягучы пароль",
+  "New password": "Новы пароль",
+  "Change password": "Змяніць пароль",
+  "Password changed.": "Пароль зменены.",
+  "New email": "Новая электронная пошта",
+  "Email changed.": "Электронная пошта зменена.",
+  "Report": "Паведаміць",
+  "Reported — thank you.": "Паведамлена — дзякуй.",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Спасылкі, нумары тэлефонаў і @імя карыстальнікаў у Жывым чаце забаронены — толькі паведамленні.",
+  "Maximum withdrawal is {0} per request.": "Максімальная выплата — {0} за адзін запыт.",
+  "For Google accounts, change email and password in your Google account.": "Для ўліковых запісаў Google змяняйце электронную пошту і пароль у сваім уліковым запісе Google.",
 } as Record<string, string>;

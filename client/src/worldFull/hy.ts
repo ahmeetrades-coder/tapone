@@ -1,4 +1,4 @@
-// Full Armenian dictionary — 596 keys, parity with ur-Latn/hi/ne/bn.
+// Full Armenian dictionary — 608 keys, parity with ur-Latn/hi/ne/bn.
 export default {
   "Dashboard": "Վահանակ",
   "Offers": "Առաջարկներ",
@@ -596,4 +596,16 @@ export default {
   "Submit delete request": "Ուղարկել ջնջման հարցում",
   "If you do not open your account for one month, it will be permanently suspended or deleted.": "Եթե մեկ ամիս չբացեք ձեր հաշիվը, այն մշտապես կկասեցվի կամ կջնջվի։",
   "Your delete request is saved.": "Ձեր ջնջման հարցումը պահպանված է։",
+  "Change": "Փոխել",
+  "Current password": "Ընթացիկ գաղտնաբառ",
+  "New password": "Նոր գաղտնաբառ",
+  "Change password": "Փոխել գաղտնաբառը",
+  "Password changed.": "Գաղտնաբառը փոխվեց։",
+  "New email": "Նոր էլ. փոստ",
+  "Email changed.": "Էլ. փոստը փոխվեց։",
+  "Report": "Բողոքել",
+  "Reported — thank you.": "Բողոքը ուղարկվեց — շնորհակալություն։",
+  "Links, phone numbers and @handles are not allowed in Live Chat — message only.": "Հղումները, հեռախոսահամարները և @օգտանունները թույլատրված չեն Ուղիղ չաթում — միայն հաղորդագրություններ։",
+  "Maximum withdrawal is {0} per request.": "Առավելագույն կանխիկացումը մեկ հարցման համար {0} է։",
+  "For Google accounts, change email and password in your Google account.": "Google հաշիվների համար էլ. փոստը և գաղտնաբառը փոխեք ձեր Google հաշվում։",
 } as Record<string, string>;
