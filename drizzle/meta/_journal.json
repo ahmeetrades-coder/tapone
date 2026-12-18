@@ -568,6 +568,13 @@
       "when": 1797128464311,
       "tag": "0081_nayi_batch",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1797132064311,
+      "tag": "0082_partner_receipt_idempotency",
+      "breakpoints": true
     }
   ]
 }
