@@ -9,6 +9,7 @@ import {
   LangContext,
   normalizeLang,
   t as translate,
+  useFullDict,
   useLang,
   useT,
   useTf,
@@ -757,6 +758,9 @@ export function Dashboard({
   // above displayTabs below — displayTabs calls translate(lang, …)
   // while it renders, so `lang` has to exist before that line runs.
   const lang = normalizeLang(user?.language);
+  // Full dictionary for the chosen language (lazy chunk); the whole
+  // dashboard re-renders in that language when it lands.
+  useFullDict(lang);
   setDisplayLocale(lang);
   // Keep <html lang> truthful for screen readers / browser translate.
   useEffect(() => {
@@ -798,6 +802,22 @@ export function Dashboard({
   useEffect(() => {
     document.title = `${effectiveLabel} | TapOne`;
   }, [effectiveLabel]);
+  // Owner bug 2026-12-18: changing section/tab left the page
+  // scrolled down — the new section must open at the top. Only the
+  // tab change triggers this; intentional in-page scrolls (chat,
+  // anchors, carousel) are untouched.
+  const firstTabRender = useRef(true);
+  useEffect(() => {
+    if (firstTabRender.current) {
+      firstTabRender.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+    const scroller =
+      document.querySelector<HTMLElement>("[data-generated-space-root]") ??
+      (document.scrollingElement as HTMLElement | null);
+    if (scroller) scroller.scrollTop = 0;
+  }, [effectiveTab]);
   const customLinks = controls.customLinks;
   // Mobile bottom bar: the 4 favourite sections first, filled from
   // the rest so the bar always has 4 buttons + More — even when some
@@ -2568,7 +2588,7 @@ function ClickAdsSection({ token }: { token: string }) {
       // returns at exactly 10s away can be a few hundred ms
       // short of the server's 10s session age — wait that out
       // instead of rejecting a full stay.
-      const settleMs = active.startedAtMs + 10200 - Date.now();
+      const settleMs = Math.max(active.startedAtMs, active.leftAtMs || active.startedAtMs) + 10800 - Date.now();
       if (stayedAwayMs >= 10000 && settleMs > 0)
         await new Promise((r) => window.setTimeout(r, settleMs));
       if (activeClickRef.current !== active) return;
@@ -2626,6 +2646,17 @@ function ClickAdsSection({ token }: { token: string }) {
         active.left = true;
         active.leftAtMs = Date.now();
         active.leftViaHidden = viaHidden;
+        // Server-timed away stamp (2026-12-18): credit needs a
+        // full server-timed 10s after this. Mint runs parallel to
+        // the tap, so wait for it, then stamp. Best-effort: a lost
+        // stamp simply earns nothing, never double-credits.
+        void (async () => {
+          try {
+            const session = active.mint ? await active.mint : null;
+            if (session?.available && session.sessionId)
+              await api.markClickAdAway({ token, sessionId: session.sessionId });
+          } catch { /* no stamp, no credit */ }
+        })();
       }
       if (active.awaySinceMs === 0) active.awaySinceMs = Date.now();
     };

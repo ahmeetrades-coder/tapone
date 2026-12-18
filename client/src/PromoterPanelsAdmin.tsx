@@ -260,7 +260,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           </div>
         )}
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div id="promoter-create" className="mt-4 grid gap-3 sm:grid-cols-2">
           <label>
             <span className={labelCls}>Panel ID (you set this)</span>
             <input

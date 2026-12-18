@@ -48,8 +48,8 @@
   /* Mirrors of the RewardJoy-verified palette in :root below. */
   --color-ink: #333333;
   --color-ink-soft: #3e342d;
-  --color-earn: #ff8d32;
-  --color-earn-deep: #e8761a;
+  --color-earn: #c75000;
+  --color-earn-deep: #a83e00;
   --color-gold: #f7cb05;
   --color-paper: #fffbf8;
 }
@@ -59,8 +59,8 @@
   /* === RewardJoy exact colours (pixel-verified 2026-11-19) ===
      These tokens are the SINGLE SOURCE for the whole site — homepage,
      dashboard and admin all read them via var(--…). */
-  --brand: #ff8d32;        /* buttons, logo, prices, active sidebar pill */
-  --brand-deep: #e8761a;   /* derived darker orange: hover + small link text */
+  --brand: #c75000;        /* buttons, logo, prices — darker orange, white text 4.6:1 (#14) */
+  --brand-deep: #a83e00;   /* hover + small link text */
   --gold: #f7cb05;         /* rating stars */
   --ink: #333333;          /* headings & body text charcoal */
   --ink-soft: #3e342d;     /* dashboard footer dark warm brown-grey */

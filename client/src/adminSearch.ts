@@ -1,5 +1,5 @@
 // Admin search index (owner order 2026-12-04): the owner panel has
-// 22 tabs and the owner had to open each one to find things. This
+// 23 tabs and the owner had to open each one to find things. This
 // static client-side index lists every tab plus the important items
 // inside tabs — typing in the search bar filters it, and clicking a
 // result jumps straight to that tab (and scrolls to the field or
@@ -46,6 +46,7 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Redeem Codes", keywords: "redeem code coupon social links facebook trustpilot proof", tab: "redeem" },
   { label: "Proof Rewards", keywords: "proof rewards facebook follow trustpilot review approve", tab: "proof" },
   { label: "Face verification", keywords: "face verification scan withdraw approve photos", tab: "face" },
+  { label: "Team", keywords: "team helper helpers staff roles permissions tick add helper password on off activity", tab: "team" },
   { label: "Audit Log", keywords: "audit log record history changes who changed admin activity", tab: "audit-log" },
 
   // ---- Overview ----
@@ -109,6 +110,9 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Dashboard sections", keywords: "site controls dashboard sections show hide rename", tab: "sitecontrols", anchor: "sc-sections" },
   { label: "Dashboard home blocks", keywords: "site controls dashboard home blocks", tab: "sitecontrols", anchor: "sc-blocks" },
   { label: "Custom menu links", keywords: "site controls custom menu links", tab: "sitecontrols", anchor: "sc-links" },
+
+  // ---- Team ----
+  { label: "Add a helper", keywords: "team add helper username password permissions sections tick", tab: "team", anchor: "team-create" },
 
   // ---- Redeem Codes ----
   { label: "Create a code", keywords: "redeem create code", tab: "redeem", anchor: "redeem-create" },

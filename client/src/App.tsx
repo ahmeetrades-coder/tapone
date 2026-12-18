@@ -28,6 +28,7 @@ useMenuKeyboard,
 } from "./lib";
 import type { DashboardTab } from "./Dashboard";
 import { ensureClickAdsArmed } from "./clickAds";
+import { PRE_LOGIN_LANG_KEY, PRE_LOGIN_LANG_NAMES, normalizePreLoginLang, tp, type PreLoginLang } from "./preLoginI18n";
 // Retest #20: Dashboard (with i18n dictionaries + LiveFeed) loads
 // only after sign-in, so homepage visitors no longer download it.
 // Click Ads preload stays via the small clickAds module above.
@@ -354,7 +355,9 @@ export function SignInCard({
   compact,
   signupCount24h,
   signupsEnabled,
+  lang = "en",
 }: {
+  lang?: PreLoginLang;
   // null = home data still loading (reserve the button space);
   // "" = loaded, Google not configured.
   googleClientId: string | null;
@@ -393,6 +396,7 @@ export function SignInCard({
       return api.signInWithGoogle({
         ...input,
         referralCode,
+        language: lang,
       });
     },
     onSuccess: (result) => {
@@ -478,6 +482,7 @@ export function SignInCard({
         password: emailPass,
         name: emailUsername.trim() || undefined,
         referralCode,
+        language: lang,
       });
     },
     onSuccess: (result) => {
@@ -828,7 +833,7 @@ export function SignInCard({
           step is the email field; the check routes to log-in or
           sign-up. Space is left below Google for future buttons. */}
       <p className="text-center font-display text-[28px] font-bold leading-tight text-[var(--text)]">
-        Start earning now
+        {tp(lang, "Start earning now")}
       </p>
       {!showEmail ? (
         <div className="mt-5">
@@ -841,7 +846,7 @@ export function SignInCard({
             onKeyDown={(e) => {
               if (e.key === "Enter") submitEntryEmail();
             }}
-            placeholder="Email address"
+            placeholder={tp(lang, "Email address")}
             autoComplete="email"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--brand)]"
           />
@@ -856,11 +861,11 @@ export function SignInCard({
             disabled={checkEmail.isPending}
             className="mt-3 w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
-            {checkEmail.isPending ? "Please wait…" : "Start earning now"}
+            {checkEmail.isPending ? tp(lang, "Please wait…") : tp(lang, "Start earning now")}
           </button>
           <div className="mt-4 flex items-center gap-3" aria-hidden="true">
             <span className="h-px flex-1 bg-[var(--border)]" />
-            <span className="text-sm text-[var(--dim)]">or</span>
+            <span className="text-sm text-[var(--dim)]">{tp(lang, "or")}</span>
             <span className="h-px flex-1 bg-[var(--border)]" />
           </div>
           {/* Fixed 44px-tall, max-400px-wide slot reserved from the
@@ -886,7 +891,7 @@ export function SignInCard({
                 className="absolute inset-x-0 top-0 mx-auto flex h-[44px] w-full max-w-[400px] items-center justify-center gap-3 rounded border border-[#dadce0] bg-white px-4 text-[15px] font-medium text-[#3c4043]"
               >
                 <GoogleMark />
-                Continue with Google
+                {tp(lang, "Continue with Google")}
               </button>
             )}
           </div>
@@ -913,14 +918,14 @@ export function SignInCard({
             }}
             className="text-sm font-normal text-[var(--dim)]"
           >
-            ← Back
+            {tp(lang, "← Back")}
           </button>
           <p className="mt-2 font-display text-base font-semibold text-[var(--text)]">
             {emailView === "forgot"
-              ? "Forgot password"
+              ? tp(lang, "Forgot password")
               : emailMode === "login"
-                ? "Log in"
-                : "Sign up"}
+                ? tp(lang, "Log in")
+                : tp(lang, "Sign up")}
           </p>
         </div>
       )}
@@ -939,17 +944,17 @@ export function SignInCard({
           <div className="space-y-3">
             {emailMode === "signup" && (
               <div>
-                <label htmlFor="email-username" className="text-sm font-normal">Username</label>
-                <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder="Username" autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+                <label htmlFor="email-username" className="text-sm font-normal">{tp(lang, "Username")}</label>
+                <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder={tp(lang, "Username")} autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
-              <label htmlFor="email-addr" className="text-sm font-normal">Email</label>
+              <label htmlFor="email-addr" className="text-sm font-normal">{tp(lang, "Email")}</label>
               <input id="email-addr" {...errProps("email-addr")} type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
             </div>
             <div>
-              <label htmlFor="email-pass" className="text-sm font-normal">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span>}</label>
-              <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder="Your password" autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <label htmlFor="email-pass" className="text-sm font-normal">Password {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span>}</label>
+              <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder={tp(lang, "Your password")} autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               {emailMode === "signup" && (
                 <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
@@ -963,10 +968,10 @@ export function SignInCard({
               className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
             >
               {emailSignUp.isPending || emailSignIn.isPending
-                ? "Please wait…"
+                ? tp(lang, "Please wait…")
                 : emailMode === "signup"
-                  ? "Sign up with email"
-                  : "Log in with email"}
+                  ? tp(lang, "Sign up with email")
+                  : tp(lang, "Log in with email")}
             </button>
             {emailMode === "login" && (
               <p className="text-center text-sm">
@@ -995,7 +1000,7 @@ export function SignInCard({
               : `Enter the 6-digit code sent to ${codeEmail}.`}
           </p>
           <div>
-            <label htmlFor="email-code" className="text-sm font-normal">6-digit code</label>
+            <label htmlFor="email-code" className="text-sm font-normal">{tp(lang, "6-digit code")}</label>
             <input
               id="email-code" {...errProps("email-code")}
               type="text"
@@ -1013,7 +1018,7 @@ export function SignInCard({
           </div>
           {codePurpose === "reset" && (
             <div>
-              <label htmlFor="email-newpass" className="text-sm font-normal">New password <span className="font-normal text-[var(--dim)]">(at least 8 characters)</span></label>
+              <label htmlFor="email-newpass" className="text-sm font-normal">New password <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></label>
               <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="New password" autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
@@ -1044,7 +1049,7 @@ export function SignInCard({
                 disabled={resendCode.isPending}
                 className="font-normal text-[#f77419] underline disabled:opacity-50"
               >
-                Send a new code
+                {tp(lang, "Send a new code")}
               </button>
             ) : (
               <button
@@ -1057,7 +1062,7 @@ export function SignInCard({
                 }}
                 className="font-normal text-[#f77419] underline"
               >
-                Send a new code
+                {tp(lang, "Send a new code")}
               </button>
             )}
             {" · "}
@@ -1081,7 +1086,7 @@ export function SignInCard({
             Enter the email of your account. If it uses email sign-in, a reset code will be sent.
           </p>
           <div>
-            <label htmlFor="forgot-email" className="text-sm font-normal">Email</label>
+            <label htmlFor="forgot-email" className="text-sm font-normal">{tp(lang, "Email")}</label>
             <input id="forgot-email" {...errProps("forgot-email")} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
           </div>
           <button
@@ -1110,7 +1115,7 @@ export function SignInCard({
               }}
               className="font-normal text-[#f77419] underline"
             >
-              Back to log in
+              {tp(lang, "Back to log in")}
             </button>
           </p>
         </div>
@@ -1462,7 +1467,7 @@ type StaticPageContent = { title: string; body: string[]; sections?: { heading: 
   terms: {
     title: "Terms of Service",
     body: [
-      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in your lifetime. After that the option locks. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of their first withdrawal, then 5% of every later withdrawal for life.", ], },
+      "Last updated: 23 November 2026. TapOne launched on 19 November 2026. By signing in to TapOne you agree to these terms. If you have any question, contact us at info@tapone.store or through Help inside your account.", ], sections: [ { heading: "1. What TapOne is", body: [ "TapOne is a rewards website. Members complete surveys, offers and games from our partner networks (offerwalls), and earn real money for every completed task. All amounts are shown in your own currency — there are no coins, points or other currencies.", "TapOne has no deposits and no gambling. You can only withdraw money you earned. There are no gift cards.", ], }, { heading: "2. Your account", body: [ "One person, one account. You sign up and log in with Google, or with your email and a password. Email accounts are verified with a code sent to your email.", "You must give accurate details. Using an emulator or fake details to fake your location or complete offers is not allowed and leads to a blocked account.", "You can change your username up to 3 times in a year. Your country is detected automatically from your sign-in connection and cannot be changed.", ], }, { heading: "3. How earnings work", body: [ "Offer, survey and game payouts are paid to you in your own currency.", "Offer payouts are credited only when our partner confirms the completion through the postback system. Reversed or fraudulent completions are removed from your balance.", "Level rewards and the weekly check-in bonus are credited automatically as shown in your account. When someone signs up with your invite code, you earn 8% of their first withdrawal, then 5% of every later withdrawal for life.", ], },
       { heading: "4. Withdrawals", body: [ "The minimum withdrawal is $5.00. Withdrawals are reviewed and paid manually by the TapOne team.", "Payment methods are matched to your account from your sign-in connection, so the methods you see depend on your country — for example Airtm, UPI in India, and PayPal, bank transfer, Wise, Payoneer or Binance USDT in other countries. Every method is shown with its logo.", "Make sure your payment details are correct — payments sent to wrong details entered by you cannot be recovered.", ], }, { heading: "5. Fair use", body: [ "Do not create multiple accounts, do not complete offers for other people, and do not use bots, scripts or any other trick to fake completions. Accounts that break these rules can be blocked by the TapOne team, and unpaid earnings on a blocked account are not paid out.", "The TapOne team can also ban a country, in which case no account can be created from that country at all.", ], }, { heading: "6. Content and availability", body: [ "Offers, surveys and games come from our partners, so availability, payouts and payment methods can change at any time. A partner may stop an offer or reverse a completion, and TapOne cannot pay for completions a partner does not confirm.", "TapOne is provided as-is. We do our best to keep the site running, but we are not responsible for partner offers that change or disappear.", ], },
       { heading: "7. Changes to these terms", body: [ "We may update these terms when TapOne changes. The date at the top of this page shows the latest version. If you keep using TapOne after a change, you accept the updated terms.", ], },
        
@@ -1695,6 +1700,31 @@ export function App() {
   );
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  // Pre-login language (owner order 2026-12-18): opens in English;
+  // the globe button (demo side: left of Sign in) offers English +
+  // the IP country's language. Choice persists on this device and
+  // carries into a new account's language on signup.
+  const [lang, setLang] = useState<PreLoginLang>(() => {
+    try { return normalizePreLoginLang(window.localStorage.getItem(PRE_LOGIN_LANG_KEY)); } catch { return "en"; }
+  });
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const visitorLang = useQuery({
+    queryKey: ["visitor-language"],
+    queryFn: () => api.getVisitorLanguage({}),
+    staleTime: 60 * 60 * 1000,
+    retry: false,
+  });
+  const langOptions = visitorLang.data?.options ?? [{ code: "en" as const, flag: "🇺🇸" }];
+  useEffect(() => {
+    // A saved choice from another country is not offered here.
+    if (visitorLang.data && !langOptions.some((o) => o.code === lang)) setLang("en");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visitorLang.data]);
+  const pickLang = (code: PreLoginLang) => {
+    setLang(code);
+    setLangMenuOpen(false);
+    try { window.localStorage.setItem(PRE_LOGIN_LANG_KEY, code); } catch { /* ignore */ }
+  };
 
   // Navigation NEVER relies on the `hashchange` event alone: the hash
   // state is set directly in the same tap handler that changes the
@@ -1994,7 +2024,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             >
               ← Back to home
             </button>
-            <SignInCard
+            <SignInCard lang={lang}
               googleClientId={home.data ? home.data.googleClientId : null}
             googleLoadError={home.isError && !home.isFetching}
             onRetryGoogleLoad={() => void home.refetch()}
@@ -2083,21 +2113,49 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               onClick={() => goApp()}
               className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-3 py-2 font-display text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
             >
-              Open dashboard
+              {tp(lang, "Open dashboard")}
             </button>
           ) : (
-            <div className="flex shrink-0 items-center gap-1.5 min-[400px]:gap-2">
+            <div className="relative flex shrink-0 items-center gap-1.5 min-[400px]:gap-2">
+              <button
+                type="button"
+                aria-label={tp(lang, "Language")}
+                aria-haspopup="menu"
+                aria-expanded={langMenuOpen}
+                onClick={() => setLangMenuOpen((v) => !v)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50 min-[400px]:h-10 min-[400px]:w-10"
+              >
+                {Icons.globe("h-5 w-5")}
+              </button>
+              {langMenuOpen && (
+                <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-48 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
+                  {langOptions.map((o) => (
+                    <button
+                      key={o.code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={lang === o.code}
+                      onClick={() => pickLang(o.code)}
+                      className={`flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold ${lang === o.code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
+                    >
+                      <span aria-hidden="true">{o.flag}</span>
+                      {PRE_LOGIN_LANG_NAMES[o.code]}
+                      {lang === o.code && <span className="ml-auto" aria-hidden="true">✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
               <a
                 href="#signup"
                 className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[400px]:px-4 min-[400px]:text-sm"
               >
-                Sign in
+                {tp(lang, "Sign in")}
               </a>
               <a
                 href="#signup"
                 className="flex shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--brand)] px-2 py-2 font-display text-[11px] min-[340px]:px-2.5 min-[340px]:text-xs font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[400px]:px-4 min-[400px]:text-sm"
               >
-                Start earning<span className="hidden min-[340px]:inline">&nbsp;now</span>
+                {tp(lang, "Start earning")}<span className="hidden min-[340px]:inline">&nbsp;{lang === "en" ? "now" : ""}</span>
               </a>
             </div>
           )}
@@ -2111,11 +2169,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         <div className="text-center lg:text-left">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
           <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl lg:text-7xl">
-            Earn Smarter
+            {tp(lang, "Earn Smarter")}
           </h1>
           <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)] lg:mx-0 lg:max-w-lg lg:text-lg">
-            Earn more with high-paying games, apps, and surveys — built for
-            real users
+            {tp(lang, "Earn more with high-paying games, apps, and surveys — built for real users")}
           </p>
           {/* 3-games showcase (owner order 2026-12-13): the hero
               "Start earning now" button + "Min. withdrawal" pill
@@ -2127,9 +2184,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
           <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
-            Sign up / Log in
+            {tp(lang, "Sign up / Log in")}
           </p>
-          <SignInCard
+          <SignInCard lang={lang}
             googleClientId={home.data ? home.data.googleClientId : null}
             googleLoadError={home.isError && !home.isFetching}
             onRetryGoogleLoad={() => void home.refetch()}
@@ -2164,7 +2221,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               onClick={goBackFromFooterPage}
               className="mb-5 text-sm font-semibold text-[var(--dim)]"
             >
-              ← Back
+              {tp(lang, "← Back")}
             </button>
             <h1 className="font-display text-3xl font-extrabold">{STATIC_PAGES[shownStaticPage].title}</h1>
             <div className="mt-5 max-w-2xl space-y-4">
