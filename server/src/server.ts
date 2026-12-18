@@ -100,13 +100,21 @@ import {
   Actions,
   backfillContestPrizeLifetime,
   loadAbuseLimits,
+  resolveClickAdGo,
   resolvePartnerOpenUrl,
+  recheckPendingVpnUsers,
+  flushEmailQueue,
 } from "./actions";
 import {
   applyPendingRestore,
+  backupPartsInfo,
   getScheduledBackupStatus,
-  stageRestore,
+  migrateBlobLayout,
+  newBackupId,
+  serverUsage,
+  stageRestorePart,
   startScheduledBackups,
+  streamBackupPartZip,
   streamBackupZip,
 } from "./backup";
 import {
@@ -117,6 +125,7 @@ import {
 import {
   ensureAuditTable,
   isAuditedAdminAction,
+  isReadOnlyAdminAction,
   listAdminAudit,
   markAdminAuditOutcome,
   recordAdminAudit,
@@ -128,6 +137,8 @@ import {
   parseAdminPermissions,
 } from "./adminPermissions";
 import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
+import { INFO_PAGES, renderInfoPage } from "./infoPages";
+import { privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
 function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -208,10 +219,11 @@ sqlite.exec("PRAGMA journal_mode = WAL;");
 // (durable across process crash; only an OS/power loss can drop
 // the last commit), and the page cache is sized for the contest/
 // history scans instead of SQLite's tiny default.
-sqlite.exec("PRAGMA busy_timeout = 5000;");
+sqlite.exec("PRAGMA busy_timeout = 15000;");
+sqlite.exec("PRAGMA wal_autocheckpoint = 1000;");
 sqlite.exec("PRAGMA synchronous = NORMAL;");
 sqlite.exec("PRAGMA cache_size = -16000;");
-sqlite.exec("PRAGMA temp_store = MEMORY;");
+sqlite.exec("PRAGMA temp_store = FILE;"); // #59 small RAM: big sorts disk par, RAM nahi bharti
 sqlite.exec("PRAGMA foreign_keys = ON;");
 
 // Apply any drizzle/*.sql migration that has not run yet, in filename
@@ -686,15 +698,22 @@ const db = new Proxy(rawDb, {
 // ------------------------------------------------------------------- blobs
 
 function blobFile(key: string): string {
-  // Keys are server-generated (avatar_<userId>_<rand>.<ext>); hash anyway
-  // so no key can ever escape the blobs directory.
+  // #67 hash subfolder: ek folder mein lakhon photos nahi.
+  const digest = createHash("sha256").update(key).digest("hex");
+  return join(BLOBS_DIR, digest.slice(0, 2), digest);
+}
+function legacyBlobFile(key: string): string {
   const digest = createHash("sha256").update(key).digest("hex");
   return join(BLOBS_DIR, digest);
+}
+function existingBlobFile(key: string): string {
+  const current = blobFile(key);
+  return existsSync(current) ? current : legacyBlobFile(key);
 }
 
 const blobs: BlobClient = {
   async put(key, data, options) {
-    await mkdir(BLOBS_DIR, { recursive: true });
+    await mkdir(dirname(blobFile(key)), { recursive: true });
     let bytes: Uint8Array;
     if (typeof data === "string") bytes = new TextEncoder().encode(data);
     else if (data instanceof Blob) bytes = new Uint8Array(await data.arrayBuffer());
@@ -714,14 +733,17 @@ const blobs: BlobClient = {
     return `/blobs/${encodeURIComponent(key)}`;
   },
   async delete(key) {
-    await unlink(blobFile(key)).catch(() => {});
-    await unlink(`${blobFile(key)}.meta.json`).catch(() => {});
+    for (const f of [blobFile(key), legacyBlobFile(key)]) {
+      await unlink(f).catch(() => {});
+      await unlink(`${f}.meta.json`).catch(() => {});
+    }
   },
   async head(key) {
     try {
-      const st = await stat(blobFile(key));
+      const file = existingBlobFile(key);
+      const st = await stat(file);
       const meta = JSON.parse(
-        await readFile(`${blobFile(key)}.meta.json`, "utf8").catch(() => "{}"),
+        await readFile(`${file}.meta.json`, "utf8").catch(() => "{}"),
       ) as { contentType?: string; public?: boolean };
       return {
         key,
@@ -741,9 +763,18 @@ const blobs: BlobClient = {
   async list(prefix) {
     if (!existsSync(BLOBS_DIR)) return [];
     const out = [];
-    for (const name of await readdir(BLOBS_DIR)) {
-      if (!name.endsWith(".meta.json")) continue;
-      const meta = JSON.parse(await readFile(join(BLOBS_DIR, name), "utf8")) as {
+    const metaFiles: string[] = [];
+    const walkBlobs = async (dir: string): Promise<void> => {
+      for (const name of await readdir(dir)) {
+        const full = join(dir, name);
+        const st = await stat(full).catch(() => null);
+        if (st?.isDirectory()) await walkBlobs(full);
+        else if (name.endsWith(".meta.json")) metaFiles.push(full);
+      }
+    };
+    await walkBlobs(BLOBS_DIR);
+    for (const metaPath of metaFiles) {
+      const meta = JSON.parse(await readFile(metaPath, "utf8")) as {
         key: string;
       };
       if (prefix && !meta.key.startsWith(prefix)) continue;
@@ -875,7 +906,44 @@ const PUBLIC_BOARD_CACHE_MS: Record<string, number> = {
 const publicBoardCache = new Map<string, { at: number; value: unknown }>();
 const publicBoardInFlight = new Map<string, Promise<unknown>>();
 
+// #63 one writer: mutating actions queue serially, reads parallel;
+// SQLITE_BUSY par short retry. WAL + busy_timeout upar set hai.
+let writeQueue: Promise<unknown> = Promise.resolve();
+function isReadAction(name: string): boolean {
+  return /^(get|adminList|adminGet|detect|search|check|resolve)/.test(name) || name === "adminOverview";
+}
+async function dispatchQueued(actionName: string, rawArgs: unknown, clientIp: string | null): Promise<unknown> {
+  const run = async () => {
+    let last: unknown;
+    for (let i = 0; i < 4; i++) {
+      try { return await dispatchInner(actionName, rawArgs, clientIp); }
+      catch (e) {
+        last = e;
+        const m = e instanceof Error ? e.message : String(e);
+        if (!/database is locked|database table is locked|SQLITE_BUSY/i.test(m) || i === 3) throw e;
+        await new Promise((r) => setTimeout(r, 120 * (i + 1) * (i + 1)));
+      }
+    }
+    throw last;
+  };
+  if (isReadAction(actionName)) return run();
+  const next = writeQueue.then(run, run);
+  writeQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
 async function dispatch(
+  actionName: string,
+  rawArgs: unknown,
+  clientIp: string | null = null,
+): Promise<unknown> {
+  return dispatchQueued(actionName, rawArgs, clientIp);
+}
+let lastWakeCatchUp = 0;
+let lastHealthStamp = 0;
+function maintenanceOn(): boolean {
+  try { const r = sqlite.query("SELECT value FROM settings WHERE key='maintenance_mode'").get() as {value:string}|null; return r?.value === "1"; } catch { return false; }
+}
+async function dispatchInner(
   actionName: string,
   rawArgs: unknown,
   clientIp: string | null = null,
@@ -908,6 +976,8 @@ async function dispatch(
         ),
       });
     }
+    if (maintenanceOn() && !/^(get|admin|detect|search|check|resolve|settleDueContests)/.test(actionName))
+      throw Object.assign(new Error("Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga."), { status: 503 });
     const boardTtl = PUBLIC_BOARD_CACHE_MS[actionName];
     if (boardTtl) {
       const cached = publicBoardCache.get(actionName);
@@ -1346,6 +1416,15 @@ function isHealthWord(word: string): boolean {
   return word === healthLinkWord() || (word === "health" && healthGraceUntil() !== null);
 }
 function serveHealth(req: Request): Response {
+  const nowMs = Date.now();
+  if (!bootError && nowMs - lastHealthStamp > 60_000) {
+    lastHealthStamp = nowMs;
+    try { sqlite.query("INSERT INTO settings (key,value) VALUES ('last_health_visit_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(nowMs)); } catch {}
+  }
+  if (!bootError && nowMs - lastWakeCatchUp > 5 * 60_000) {
+    lastWakeCatchUp = nowMs;
+    setTimeout(() => { void dispatch("settleDueContests", {}).catch(() => {}); void flushEmailQueue(db as never).catch(() => {}); }, 0);
+  }
   let databaseOk = false;
   try {
     sqlite.query("SELECT key FROM settings LIMIT 1").get();
@@ -1476,7 +1555,7 @@ async function serveStatic(pathname: string, req?: Request): Promise<Response> {
   // cached under the asset URL (cache poisoning). The og:image
   // meta URL is versioned (?v=2) to bypass the already-poisoned
   // unversioned cache entry without an owner Cloudflare purge.
-  if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon-96.png" || rel === "favicon.ico" || rel === "og-image.png" || rel === "manifest.webmanifest") {
+  if (rel === "sitemap.xml" || rel === "robots.txt" || rel === "favicon.png" || rel === "favicon-96.png" || rel === "icon-192.png" || rel === "icon-512.png" || rel === "icon-maskable-512.png" || rel === "favicon.ico" || rel === "og-image.png" || rel === "manifest.webmanifest") {
     const sourcePath = join(process.cwd(), "client", rel);
     if (existsSync(sourcePath)) {
       const ext = sourcePath.slice(sourcePath.lastIndexOf("."));
@@ -1507,13 +1586,15 @@ async function serveStatic(pathname: string, req?: Request): Promise<Response> {
   // page-not-found body instead of the homepage at 200 (which
   // search engines index as a duplicate homepage). Hash routes
   // never reach the server, so they are unaffected.
-  const knownPage =
-    rel === "" ||
-    rel === "index.html" ||
-    rel === "terms" ||
-    rel === "terms/" ||
-    rel === "privacy" ||
-    rel === "privacy/";
+  // Server-rendered info pages (#15): /privacy /terms /faq etc.
+  // are real pages with their own title/meta for Google; the hash
+  // routes in the app keep working for old links.
+  const infoSlug = rel.replace(/\/$/, "");
+  if (INFO_PAGES[infoSlug]) {
+    const html = renderInfoPage(infoSlug);
+    if (html) return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600, must-revalidate" } });
+  }
+  const knownPage = rel === "" || rel === "index.html";
   if (!knownPage) return serveNotFound();
   const indexPath = join(CLIENT_DIR, "index.html");
   if (existsSync(indexPath)) return serveIndexHtml(indexPath);
@@ -1842,8 +1923,9 @@ async function handleRequest(
       // #33): it is recorded AFTER the outcome is known, with
       // failures coalesced, so a stranger guessing passwords
       // cannot grow the audit table one row per attempt.
-      // Read-only list/get/search actions are skipped; secrets
-      // are redacted inside recordAdminAudit.
+      // #31 list/get/search reads are recorded too, coalesced
+      // per action+IP for 60s so Admin polling cannot flood the
+      // log; secrets are redacted inside recordAdminAudit.
       let auditRowId: number | null = null;
       if (isAuditedAdminAction(body.action) && body.action !== "adminLogin") {
         const args = (body.args ?? {}) as Record<string, unknown>;
@@ -1896,7 +1978,17 @@ async function handleRequest(
                 : `Helper: ${row.helper_name ?? "deleted"} (${row.helper_id})`;
         }
         if (actor !== null) {
-          try {
+          // #31 read coalescing: one row per read action + IP per minute.
+          let coalesceRead = false;
+          if (isReadOnlyAdminAction(body.action)) {
+            try {
+              const recent = sqlite.query(
+                "SELECT id FROM admin_audit_log WHERE action = ? AND ip IS ? AND created_at >= ? LIMIT 1",
+              ).get(body.action, clientIp, Date.now() - 60_000) as { id: number } | null;
+              coalesceRead = !!recent;
+            } catch { coalesceRead = false; }
+          }
+          if (!coalesceRead) try {
             auditRowId = recordAdminAudit(sqlite, {
               action: body.action,
               args: body.args,
@@ -2006,6 +2098,42 @@ async function handleRequest(
       if (!target)
         return new Response(
           "This link has expired. Go back to TapOne and tap the card again.",
+          {
+            status: 410,
+            headers: {
+              "content-type": "text/plain; charset=utf-8",
+              "cache-control": "no-store",
+              "referrer-policy": "no-referrer",
+            },
+          },
+        );
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target,
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+        },
+      });
+    }
+    if (url.pathname === "/click-ad-go") {
+      // Click Ads proof (#18): the Smartlink button opens THIS
+      // one-time server redirect, so the ad-open is observed by
+      // the server (challenge + IP + user-agent checked) before
+      // the 302 to the network. No hit = no proof = no credit.
+      if (req.method !== "GET")
+        return new Response("Method not allowed", { status: 405 });
+      if (httpRateLimited(`click-ad-go:${requestClientIp(req, srv) ?? "unknown"}`, 600))
+        return rateLimitedResponse();
+      const target = await resolveClickAdGo(
+        makeCtx().db<typeof schema>(),
+        url.searchParams.get("t") ?? "",
+        requestClientIp(req, srv),
+        req.headers.get("user-agent") ?? "",
+      );
+      if (!target)
+        return new Response(
+          "This ad link has expired. Go back to TapOne and tap the ad again.",
           {
             status: 410,
             headers: {
@@ -2428,8 +2556,10 @@ async function handleRequest(
       if (url.pathname === "/admin-backup-status") {
         if (req.method !== "GET")
           return Response.json({ error: { message: "Backup status is read with GET." } }, { status: 405 });
+        let parts: ReturnType<typeof backupPartsInfo> | null = null;
+        try { parts = backupPartsInfo(DB_PATH, BLOBS_DIR); } catch { parts = null; }
         return Response.json(
-          { data: getScheduledBackupStatus(DB_PATH) },
+          { data: { ...getScheduledBackupStatus(DB_PATH), usage: serverUsage(DB_PATH, BLOBS_DIR), backupParts: parts } },
           { headers: { "cache-control": "private, no-store" } },
         );
       }
@@ -2466,8 +2596,8 @@ async function handleRequest(
             markAdminAuditOutcome(sqlite, restoreAuditId, "failed");
             return bodyTooLarge();
           }
-          const { photos } = stageRestore(bytes, DB_PATH);
-          void photos;
+          const staged = stageRestorePart(bytes, DB_PATH, req.headers.get("x-tapone-confirm-old-restore") === "1"); // #28 + #58 parts
+          const photos = staged.photos ?? 0;
           try {
             markAdminAuditOutcome(sqlite, restoreAuditId, "succeeded");
           } catch (auditErr) {
@@ -2476,8 +2606,12 @@ async function handleRequest(
           return Response.json({
             ok: true,
             photos,
-            message:
-              "Backup checked and ready. Restart/redeploy the site once within 24 hours to apply it; the current data is kept as a safety copy.",
+            complete: staged.complete,
+            received: staged.received,
+            total: staged.total,
+            message: staged.complete
+              ? "Backup checked and ready. Restart/redeploy the site once within 24 hours to apply it; the current data is kept as a safety copy."
+              : `Part ${staged.received} of ${staged.total} received. Upload the remaining part file(s) — restore stages only when every part has arrived.`,
           });
         } catch (err) {
           try {
@@ -2529,18 +2663,23 @@ async function handleRequest(
       }
       try {
         sqlite.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-        // #22: streamed in 64 KB chunks (bounded memory at any site
-        // size); the temp database copy is deleted when the stream
-        // ends/cancels, not before it is read.
+        // #58: ?part=N downloads that encrypted part only (photos
+        // alag parts mein); no part = whole backup as before.
+        const partParam = Number(url.searchParams.get("part") ?? "0");
+        const backupId = url.searchParams.get("backupId") ?? newBackupId();
+        const partInfo = partParam > 0 ? backupPartsInfo(tmp, BLOBS_DIR) : null;
         const zip = encryptBackupStream(
-          streamBackupZip(tmp, BLOBS_DIR, () => {
-            void unlink(tmp).catch(() => {});
-          }),
+          partParam > 0
+            ? streamBackupPartZip(tmp, BLOBS_DIR, partParam, { backupId, onDone: () => { void unlink(tmp).catch(() => {}); } })
+            : streamBackupZip(tmp, BLOBS_DIR, () => {
+                void unlink(tmp).catch(() => {});
+              }),
         );
+        try { sqlite.query("INSERT INTO settings (key,value) VALUES ('last_backup_download_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Date.now())); } catch {}
         return new Response(auditOutcomeStream(zip, sqlite, backupAuditId), {
           headers: {
             "content-type": "application/octet-stream",
-            "content-disposition": `attachment; filename="tapone-backup-${stamp}.zip.enc"`,
+            "content-disposition": `attachment; filename="tapone-backup-${stamp}${partParam > 0 ? `.part${partParam}of${partInfo?.parts.length ?? partParam}` : ""}.zip.enc"`,
             "cache-control": "private, no-store",
             "x-content-type-options": "nosniff",
           },
@@ -2552,7 +2691,7 @@ async function handleRequest(
     }
     if (url.pathname.startsWith("/blobs/")) {
       const key = decodeURIComponent(url.pathname.slice("/blobs/".length));
-      const file = Bun.file(blobFile(key));
+      const file = Bun.file(existingBlobFile(key));
       if (await file.exists()) {
         const meta = await blobs.head(key);
         // Private uploads: face-verification photos, Help screenshots
@@ -2575,10 +2714,14 @@ async function handleRequest(
             const row = sqlite
               .query(
                 `SELECT s.user_id AS user_id, s.created_at AS created_at,
+                        s.last_seen_at AS last_seen_at,
                         s.helper_id AS helper_id, h.active AS helper_active,
-                        h.permissions_json AS permissions_json
+                        h.permissions_json AS permissions_json,
+                        u.blocked AS user_blocked,
+                        u.email_verified AS user_email_verified
                    FROM sessions s
                    LEFT JOIN admin_helpers h ON h.id = s.helper_id
+                   LEFT JOIN users u ON u.id = s.user_id
                   WHERE s.token IN (?, ?)`,
               )
               .get(sessionTokenHash(token), token) as {
@@ -2587,6 +2730,9 @@ async function handleRequest(
               helper_id: number | null;
               helper_active: number | null;
               permissions_json: string | null;
+              last_seen_at: number | null;
+              user_blocked: number | null;
+              user_email_verified: number | null;
             } | null;
             if (row) {
               if (row.user_id === -1 && row.helper_id === null)
@@ -2604,8 +2750,23 @@ async function handleRequest(
                       helperHasPermission(perms, "inbox")));
               }
               else {
+                // #29 blocked / idle-expired / unverified user:
+                // old token cannot open face/help/proof photos.
                 const owner = key.match(/user-(\d+)-/);
-                allowed = owner !== null && Number(owner[1]) === row.user_id;
+                const lastSeenMs = row.last_seen_at ?? row.created_at;
+                allowed = privateBlobOwnerAllowed({
+                  ownerId: owner ? Number(owner[1]) : null,
+                  sessionUserId: row.user_id,
+                  blocked: row.user_blocked === 1,
+                  emailVerified: row.user_email_verified === 1,
+                  lastSeenMs,
+                  nowMs: Date.now(),
+                });
+                if (!allowed && row.user_id > 0 && sessionIdleExpired(lastSeenMs, Date.now())) {
+                  try {
+                    sqlite.query("DELETE FROM sessions WHERE token IN (?, ?)").run(sessionTokenHash(token), token);
+                  } catch { /* refusal stands */ }
+                }
               }
             }
           }
@@ -2889,5 +3050,19 @@ scheduleContestSettle();
 
 // Retest #68: daily scheduled encrypted backup (keep 7, byte-capped).
 // Skipped on a degraded boot — never back up a half-migrated DB.
-if (!bootError) startScheduledBackups({ dbPath: DB_PATH, blobsDir: BLOBS_DIR });
+if (!bootError) { try { migrateBlobLayout(BLOBS_DIR); } catch {} }
+// #61 pending VPN queue khud check: boot par + har ghantay (quota
+// khatam ho to pending rehte hain, aglay din khud uth jate hain).
+if (!bootError) {
+  const vpnTimer = setInterval(() => { void recheckPendingVpnUsers(db as never, 25).catch(() => {}); }, 60 * 60 * 1000);
+  (vpnTimer as unknown as { unref?: () => void }).unref?.();
+  setTimeout(() => { void recheckPendingVpnUsers(db as never, 25).catch(() => {}); }, 30_000);
+}
+if (!bootError) startScheduledBackups({ dbPath: DB_PATH, blobsDir: BLOBS_DIR, onAlert: (message) => {
+  // #58 alert chup chaap nahi: Admin bell mein warning.
+  try {
+    sqlite.query("INSERT INTO admin_notifications (type, user_name, read, created_at) VALUES ('health_alert', ?, 0, ?)").run(message.slice(0, 500), Date.now());
+  } catch (err) { console.error("[tapone] backup alert bell failed:", err); }
+  console.error(`[tapone] BACKUP ALERT: ${message}`);
+} });
 else console.error("[tapone] scheduled backup skipped — degraded boot.");

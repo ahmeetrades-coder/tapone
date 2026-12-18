@@ -39,20 +39,20 @@ export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
 /** Plain labels for the Admin -> Team tick boxes. */
 export const ADMIN_PERMISSION_LABELS: Record<AdminPermission, string> = {
-  inbox: "Inbox (read + reply)",
+  inbox: "Inbox (read + reply in existing thread only)",
   live_chat: "Live Chat (read, reply, moderate)",
-  users_view: "Users — view only",
+  users_view: "Users — view only (email / Offer Token / IP hidden)",
   users_manage: "Users — block / unblock (no balance change)",
   withdrawals_view: "Withdrawals — view only",
-  withdrawals_approve: "Withdrawals — approve / reject",
+  withdrawals_approve: "Withdrawals — approve / reject (approve up to $10, never own)",
   announcements: "Announcements",
   notifications: "Notifications",
-  catalogue: "Offerwalls / Surveys / Games catalogue (no secrets)",
-  overview: "Overview (view only)",
+  catalogue: "Offerwalls / Surveys / Games catalogue (no secrets, no delete, reward up to $10)",
+  overview: "Overview (view only, security info hidden)",
   contests: "Contests (view only)",
   postbacks: "Postbacks (view only)",
   click_ads: "Click Ads (view only)",
-  face_verify: "Face verification (photos + approve / reject)",
+  face_verify: "Face verification (photos + approve / reject, no delete)",
 };
 
 export function isAdminPermission(v: unknown): v is AdminPermission {
@@ -150,6 +150,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
 
   // Team management: owner-only.
   adminListTeam: null,
+  adminSetHelperTotp: null,
   adminCreateHelper: null,
   adminUpdateHelper: null,
   adminResetHelperPassword: null,
@@ -160,8 +161,12 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminGetDailyContest: "contests",
   adminGetAffiliateContest: "contests",
   adminListClickAds: "click_ads",
+  adminSetEmailProvider: null,
+  adminSetMaintenance: null,
+  adminPartnerLedger: null,
+  adminAddPartnerReceipt: null,
   adminListPostbacks: "postbacks",
-  adminMarkPostbacksReviewed: "postbacks",
+  adminMarkPostbacksReviewed: null, // #21 view tick cannot clear held badge
 
   // Click Ads network codes + money reconcile: owner-only.
   adminUpdateClickAdsCodes: null,
@@ -173,7 +178,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminListContent: "catalogue",
   adminUpsertContent: "catalogue",
   adminSetContentActive: "catalogue",
-  adminDeleteContent: "catalogue",
+  adminDeleteContent: null, // #21 delete owner-only
   adminListAnnouncements: "announcements",
   adminCreateAnnouncement: "announcements",
   adminUpdateAnnouncement: "announcements",
@@ -198,6 +203,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
 
   // Withdrawals.
   adminListWithdrawals: "withdrawals_view",
+  adminBulkApproveWithdrawals: null,
   adminDecideWithdrawal: "withdrawals_approve",
 
   // Withdraw methods: owner-only.
@@ -213,7 +219,9 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminListThreads: "inbox",
   adminGetThread: "inbox",
   adminReply: "inbox",
-  adminMessageUser: "inbox",
+  adminEmailDeliveries: "inbox",
+  adminResendEmail: "inbox",
+  adminMessageUser: null, // #21 proactive TapOne message owner-only
   adminApproveHelpMessage: "inbox",
   adminGetLiveChat: "live_chat",
   adminMarkLiveChatRead: "live_chat",
@@ -229,6 +237,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminReversePostback: null,
 
   // Partner callbacks carry secrets: owner-only.
+  adminTestPartnerCallback: null,
   adminListPartnerCallbacks: null,
   adminUpsertPartnerCallback: null,
   adminSetPartnerCallbackActive: null,
@@ -255,7 +264,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   // Face verification: its own sensitive tick.
   adminListFaceVerifications: "face_verify",
   adminDecideFaceVerification: "face_verify",
-  adminDeleteFaceVerification: "face_verify",
+  adminDeleteFaceVerification: null, // #21 photo delete owner-only
 
   // Secret link words: owner-only.
   adminGetRouteWords: null,
@@ -270,6 +279,10 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminChangePromoterPanelPassword: null,
   adminSetPromoterPanelSuspended: null,
   adminDeletePromoterPanel: null,
+
+  // #44 delete requests: owner-only control.
+  adminListDeleteRequests: null,
+  adminDecideDeleteRequest: null,
 };
 
 /**
