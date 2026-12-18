@@ -7,6 +7,7 @@ import {
   LANGUAGE_META,
   LangContext,
   normalizeLang,
+  dirForLang,
   useFullDict,
   useT,
   useTf,
@@ -48,19 +49,48 @@ function LanguageSelect({
   onChange: (lang: Lang) => void;
 }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
+  // Custom menu (not a native <select>): flag must be an IMAGE —
+  // Windows laptop cannot render flag emoji in option text.
   return (
-    <select
-      aria-label={t("Language")}
-      value={lang}
-      onChange={(e) => onChange(normalizeLang(e.target.value))}
-      className="shrink-0 rounded-full bg-[var(--surface-2)] px-2 py-1.5 text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)]"
-    >
-      {(Object.keys(LANGUAGE_META) as Lang[]).map((code) => (
-        <option key={code} value={code}>
-          {LANGUAGE_META[code].flag} {LANGUAGE_META[code].name}
-        </option>
-      ))}
-    </select>
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        aria-label={t("Language")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] ring-1 ring-[var(--border)]"
+      >
+        <FlagImg flagEmoji={LANGUAGE_META[lang].flag} />
+        {LANGUAGE_META[lang].name}
+        <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute end-0 top-full z-50 mt-2 max-h-72 w-52 overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+        >
+          {(Object.keys(LANGUAGE_META) as Lang[]).map((code) => (
+            <button
+              key={code}
+              type="button"
+              role="menuitemradio"
+              aria-checked={lang === code}
+              onClick={() => {
+                onChange(code);
+                setOpen(false);
+              }}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-start text-xs font-semibold ${lang === code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
+            >
+              <FlagImg flagEmoji={LANGUAGE_META[code].flag} />
+              {LANGUAGE_META[code].name}
+              {lang === code && <span className="ms-auto" aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -97,7 +127,8 @@ export function PromoterPanel() {
   setDisplayLocale(lang);
   useEffect(() => {
     document.documentElement.lang = lang;
-    return () => { document.documentElement.lang = "en"; };
+    document.documentElement.dir = dirForLang(lang);
+    return () => { document.documentElement.lang = "en"; document.documentElement.dir = "ltr"; };
   }, [lang]);
   const changeLang = (next: Lang) => {
     setLang(next);
@@ -110,6 +141,7 @@ export function PromoterPanel() {
 
   return (
     <LangContext.Provider value={lang}>
+    <div dir={dirForLang(lang)}>
       {!panelToken ? (
         <PanelLogin
           lang={lang}
@@ -130,6 +162,7 @@ export function PromoterPanel() {
           }}
         />
       )}
+    </div>
     </LangContext.Provider>
   );
 }
@@ -170,7 +203,7 @@ function PanelLogin({
           <span className="whitespace-nowrap rounded-full bg-[var(--gold)] px-2 py-1 text-xs font-semibold text-[var(--ink)] sm:px-2.5">
             PROMOTER<span className="hidden min-[340px]:inline"> PANEL</span>
           </span>
-          <span className="ml-auto">
+          <span className="ms-auto">
             <LanguageSelect lang={lang} onChange={onLangChange} />
           </span>
         </div>
@@ -269,11 +302,11 @@ function StatCard({
 function ValidPill({ valid }: { valid: boolean }) {
   const t = useT();
   return valid ? (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#fff3e5] px-2.5 py-1 text-left text-xs font-semibold leading-snug text-[#f77419] ring-1 ring-[#ffd9b8]">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#fff3e5] px-2.5 py-1 text-start text-xs font-semibold leading-snug text-[#f77419] ring-1 ring-[#ffd9b8]">
       <span className="shrink-0">{Icons.check("h-3.5 w-3.5")}</span> {t("Valid invite")}
     </span>
   ) : (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-left text-xs font-medium leading-snug text-[var(--dim)] ring-1 ring-[var(--border)]">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-start text-xs font-medium leading-snug text-[var(--dim)] ring-1 ring-[var(--border)]">
       <span className="shrink-0">{Icons.clock("h-3.5 w-3.5")}</span> {t("Not valid yet — first withdrawal pending")}
     </span>
   );
@@ -304,7 +337,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
             <ValidPill valid={invitee.valid} />
           </div>
         </div>
-        <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-14 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
+        <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 ps-14 sm:block sm:w-auto sm:shrink-0 sm:ps-0 sm:text-end">
           <div>
             <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
             <p className="mt-0.5 break-all text-sm font-semibold">
@@ -341,7 +374,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-[var(--brand-deep)]"
+            className="flex w-full items-center justify-between gap-2 text-start text-sm font-semibold text-[var(--brand-deep)]"
           >
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {tf("{0}'s invites ({1}) — shown for information, not counted", invitee.name, invitee.invites.length)}
@@ -389,7 +422,7 @@ function Level2Row({ invitee }: { invitee: Level2 }) {
           <ValidPill valid={invitee.valid} />
         </div>
       </div>
-      <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 pl-12 sm:block sm:w-auto sm:shrink-0 sm:pl-0 sm:text-right">
+      <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 ps-12 sm:block sm:w-auto sm:shrink-0 sm:ps-0 sm:text-end">
         <div>
           <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
           <p className="mt-0.5 break-all text-sm font-semibold">

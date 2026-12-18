@@ -352,16 +352,16 @@ export function FlagBadge({
         : "h-[8px] w-[11px]";
   const code = flagEmojiToCode(flagEmoji);
   if (!code || failed) {
-    return (
+    // Fallback is the country CODE text, never the emoji (Windows
+    // laptop cannot render flag emoji) and never a broken icon.
+    return code ? (
       <span
         aria-hidden="true"
-        className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center leading-none ${dims} ${
-          size === "lg" ? "text-[10px]" : size === "md" ? "text-[9px]" : "text-[8px]"
-        }`}
+        className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-[2px] bg-white font-bold leading-none text-[var(--ink)] ${dims} text-[5px]`}
       >
-        {flagEmoji}
+        {code.toUpperCase()}
       </span>
-    );
+    ) : null;
   }
   return (
     <span
@@ -395,14 +395,31 @@ export function FlagBadge({
 // to load, the raw emoji shows as a last resort.
 export function FlagImg({
   flagEmoji,
+  countryCode,
   className,
 }: {
-  flagEmoji: string | null | undefined;
+  flagEmoji?: string | null | undefined;
+  countryCode?: string | null | undefined;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const code = flagEmoji ? flagEmojiToCode(flagEmoji) : null;
+  const cc = countryCode?.trim().toLowerCase();
+  const code =
+    cc && /^[a-z]{2}$/.test(cc)
+      ? cc
+      : flagEmoji
+        ? flagEmojiToCode(flagEmoji)
+        : null;
   if (!code || failed) {
+    // Fallback: country code text (never flag emoji — Windows laptop
+    // shows no flag for it — and never a broken-image icon). A
+    // non-flag symbol (e.g. globe) still shows as itself.
+    if (code)
+      return (
+        <span aria-hidden="true" className="text-xs font-bold">
+          {code.toUpperCase()}
+        </span>
+      );
     return flagEmoji ? <span aria-hidden="true">{flagEmoji}</span> : null;
   }
   return (

@@ -485,3 +485,10 @@ label:has(> input[type="file"]:focus-visible) {
     scroll-behavior: auto !important;
   }
 }
+
+/* RTL (owner order 2026-12-18): directional icons mirror in
+   Arabic/Persian/Hebrew/Dhivehi; LTR languages untouched. */
+[dir="rtl"] .rtl-flip { transform: scaleX(-1); }
+
+/* Tap size (owner order 2026-12-18 #12): tick boxes at least 24px. */
+input[type="checkbox"] { min-width: 24px; min-height: 24px; cursor: pointer; }

@@ -8,6 +8,7 @@ import {
   LANGUAGE_META,
   LangContext,
   normalizeLang,
+  dirForLang,
   t as translate,
   useFullDict,
   useLang,
@@ -25,7 +26,6 @@ import {
   isTooDark,
   measureFacePose,
   sampleVideoBrightness,
-  FACE_STEP_IDS,
   type FacePose,
   type PoseBaseline,
 } from "./facePose";
@@ -85,6 +85,16 @@ export function tabFromHash(hash: string): DashboardTab | null {
 type MeData = ApiResponse<typeof api, "getMe">;
 type User = MeData["user"];
 
+const MONEY_BACK_REASON_LABELS: Record<string, string> = {
+  illegal_activity: "Illegal activity",
+  multiple_accounts: "Multiple accounts",
+  partner_refund: "Partner refund",
+  wrong_credit: "Wrong credit",
+  duplicate_credit: "Duplicate credit",
+  fake_activity: "Fake activity",
+  policy_violation: "Policy violation",
+  other_reason: "Other reason",
+};
 const KIND_LABELS: Record<string, string> = {
   offer_credit: "Offer earning",
   affiliate_earning: "Affiliate commission",
@@ -134,6 +144,17 @@ const FACE_SCAN_STEPS = [
   "Slowly tilt your head up",
   "Slowly tilt your head down",
 ] as const;
+// #19 server challenge: direction order is random per scan
+// (closer first); prompts follow the server order, same circle.
+const FACE_STEP_PROMPTS: Record<string, string> = {
+  closer: FACE_SCAN_STEPS[0],
+  left: FACE_SCAN_STEPS[1],
+  right: FACE_SCAN_STEPS[2],
+  up: FACE_SCAN_STEPS[3],
+  down: FACE_SCAN_STEPS[4],
+};
+const FACE_KEY_LANDMARKS = [1, 10, 33, 61, 133, 152, 172, 234, 263, 291, 362, 397, 454];
+type FaceStepId = "closer" | "left" | "right" | "up" | "down";
 
 // On-device face detection for the liveness check (MediaPipe Face
 // Landmarker). Loaded at runtime from the MediaPipe CDN — NO new npm
@@ -236,7 +257,12 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   const tooDarkRef = useRef(false);
   // Captured direction photos, in step order (left, right, up, down).
   // The closer step takes no photo. Sent together at the end.
-  const photosRef = useRef<{ direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash?: string }[]>([]);
+  const photosRef = useRef<{ direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash: string }[]>([]);
+  const challengeRef = useRef<{ challengeId: string; challenge: string } | null>(null);
+  const orderRef = useRef<FaceStepId[]>(["closer", "left", "right", "up", "down"]);
+  const [order, setOrder] = useState<FaceStepId[]>(orderRef.current);
+  const lastLandmarksRef = useRef<Array<{ x: number; y: number }> | null>(null);
+  const recordingRef = useRef(false);
   const [step, setStep] = useState(0);
   const [started, setStarted] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -261,6 +287,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     holdSinceRef.current = null;
     finishedRef.current = false;
     photosRef.current = [];
+    recordingRef.current = false;
   };
   useEffect(() => stopCamera, []);
   // Escape closes the face popup like "Not now" / "Done" — except
@@ -279,7 +306,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
 
   // Takes ONE still photo from the live camera (no submit). Used at the
   // end of each direction step, once that step's movement is verified.
-  const capturePhoto = async (): Promise<{ dataBase64: string; mimeType: string; perceptualHash?: string }> => {
+  const capturePhoto = async (): Promise<{ dataBase64: string; mimeType: string; perceptualHash: string }> => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.videoWidth === 0)
@@ -317,6 +344,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
         perceptualHash = bits.toString(16).padStart(16, "0");
       }
     } catch { perceptualHash = undefined; }
+    if (!perceptualHash) throw new Error("Could not take the photo — please try again.");
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     const base64 = dataUrl.split(",")[1] ?? "";
     if (!base64) throw new Error("Could not take the photo — please try again.");
@@ -327,14 +355,18 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
   // are kept, so "Try sending again" re-sends them without re-doing
   // the scan.
   const submitPhotos = async (
-    photos: { direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash?: string }[],
+    photos: { direction: "left" | "right" | "up" | "down"; dataBase64: string; mimeType: string; perceptualHash: string }[],
   ) => {
     setSending(true);
     setError(null);
     setSendFailed(false);
     try {
+      if (!challengeRef.current) throw new Error("This scan has expired — please do a fresh face scan.");
       await api.submitFaceVerification({
         token,
+        challengeId: challengeRef.current.challengeId,
+        challenge: challengeRef.current.challenge,
+        deviceSignal: navigator.userAgent,
         photos: photos.map((p) => ({ direction: p.direction, imageDataBase64: p.dataBase64, imageMimeType: p.mimeType, perceptualHash: p.perceptualHash })),
       });
       stopCamera();
@@ -402,6 +434,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     } catch {
       return; // Detection hiccup: keep waiting, never advance.
     }
+    if (landmarks) lastLandmarksRef.current = landmarks;
     const pose = landmarks ? measureFacePose(landmarks) : null;
     if (!pose) {
       setFaceFound(false);
@@ -417,7 +450,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
       }
       return;
     }
-    const stepId = FACE_STEP_IDS[stepRef.current] ?? FACE_STEP_IDS[0]!;
+    const stepId = orderRef.current[stepRef.current] ?? "closer";
     const check = checkFaceStep(stepId, pose, baselineRef.current);
     if (check !== "ok") {
       // "too-far" (face too small for a turn) gets a hint; anything
@@ -433,29 +466,53 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     if (holdSinceRef.current == null) holdSinceRef.current = now;
     if (!isHoldComplete(holdSinceRef.current, now)) return;
     holdSinceRef.current = null;
-    // Movement verified + held: for a direction step, capture its
-    // photo now; the closer step takes no photo.
-    if (stepId !== "closer") {
-      void capturePhoto()
-        .then((photo) => {
-          if (!streamRef.current) return; // cancelled mid-capture
-          photosRef.current.push({ direction: stepId, ...photo });
-          const next = stepRef.current + 1;
-          if (next >= FACE_SCAN_STEPS.length) finishScan();
-          else goToStep(next);
-        })
-        .catch((e) => {
-          if (!streamRef.current) return; // cancelled mid-capture
-          // Photo failed: stay on this step — the movement is still
-          // verified, so the loop re-holds and re-tries the capture
-          // on its own.
-          setError(t(e instanceof Error ? e.message : "Could not take the photo — please try again."));
+    if (recordingRef.current) return;
+    // Movement verified + held: record the step against the
+    // server challenge (#19) — direction steps capture + hash the
+    // photo first. Only a server-accepted step advances.
+    recordingRef.current = true;
+    const landmarksSnapshot = lastLandmarksRef.current;
+    void (async () => {
+      try {
+        if (!challengeRef.current || !landmarksSnapshot)
+          throw new Error("This scan has expired — please do a fresh face scan.");
+        const keyLandmarks: Record<string, { x: number; y: number }> = {};
+        for (const idx of FACE_KEY_LANDMARKS) {
+          const pt = landmarksSnapshot[idx];
+          if (pt) keyLandmarks[String(idx)] = { x: pt.x, y: pt.y };
+        }
+        let photo: { dataBase64: string; mimeType: string; perceptualHash: string } | null = null;
+        let photoHash: string | undefined;
+        if (stepId !== "closer") {
+          photo = await capturePhoto();
+          const bytes = Uint8Array.from(atob(photo.dataBase64), (c) => c.charCodeAt(0));
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          photoHash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+        }
+        await api.recordFaceStep({
+          token,
+          challengeId: challengeRef.current.challengeId,
+          challenge: challengeRef.current.challenge,
+          direction: stepId,
+          landmarks: keyLandmarks,
+          photoHash,
+          perceptualHash: photo?.perceptualHash,
+          deviceSignal: navigator.userAgent,
         });
-      return;
-    }
-    const next = stepRef.current + 1;
-    if (next >= FACE_SCAN_STEPS.length) finishScan();
-    else goToStep(next);
+        if (!streamRef.current) return;
+        if (photo && stepId !== "closer")
+          photosRef.current.push({ direction: stepId, ...photo });
+        setError(null);
+        const next = stepRef.current + 1;
+        if (next >= orderRef.current.length) finishScan();
+        else goToStep(next);
+      } catch (e) {
+        if (!streamRef.current) return;
+        setError(t(e instanceof Error ? e.message : "Could not verify this step — please try again."));
+      } finally {
+        recordingRef.current = false;
+      }
+    })();
   };
 
   const startLoop = () => {
@@ -475,6 +532,12 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
     setTooDark(false);
     setStepHint(null);
     try {
+      // #19 fresh server challenge + random order for this scan.
+      const startedScan = await api.startFaceScan({ token, deviceSignal: navigator.userAgent });
+      if (gen !== scanGenRef.current) return;
+      challengeRef.current = { challengeId: startedScan.challengeId, challenge: startedScan.challenge };
+      orderRef.current = startedScan.order as FaceStepId[];
+      setOrder(orderRef.current);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
         audio: false,
@@ -581,7 +644,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
                   ? t("Loading face detection…")
                   : modelState === "error"
                     ? t("Face detection could not load.")
-                    : t(FACE_SCAN_STEPS[step] ?? FACE_SCAN_STEPS[0])}
+                    : t(FACE_STEP_PROMPTS[order[step] ?? "closer"] ?? FACE_SCAN_STEPS[0])}
             </p>
             <p className="mt-1 text-xs text-[var(--dim)]">{tf("Step {0} of 4 — centre your face in the circle.", String(step + 1))}</p>
             {modelState === "ready" && !faceFound && !tooDark && (
@@ -598,7 +661,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
               <p className="mt-2 text-sm font-medium text-[var(--dim)]">{t(stepHint)}</p>
             )}
             <div className="mx-auto mt-4 flex w-64 gap-1">
-              {FACE_SCAN_STEPS.map((_, i) => (
+              {order.map((_, i) => (
                 <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= step ? "bg-[var(--brand)]" : "bg-[var(--border)]"}`} />
               ))}
             </div>
@@ -765,7 +828,11 @@ export function Dashboard({
   // Keep <html lang> truthful for screen readers / browser translate.
   useEffect(() => {
     document.documentElement.lang = lang;
-    return () => { document.documentElement.lang = "en"; };
+    document.documentElement.dir = dirForLang(lang);
+    return () => {
+      document.documentElement.lang = "en";
+      document.documentElement.dir = "ltr";
+    };
   }, [lang]);
 
   // Site Controls (Admin → Site Controls): which dashboard sections
@@ -1049,7 +1116,7 @@ export function Dashboard({
 
   return (
     <LangContext.Provider value={lang}>
-    <div className="min-h-screen bg-[var(--dash-bg)] text-[var(--text)] lg:flex">
+    <div dir={dirForLang(lang)} className="min-h-screen bg-[var(--dash-bg)] text-[var(--text)] lg:flex">
       <SkipLink label={translate(lang, "Skip to main content")} />
       <p className="sr-only" role="status" aria-live="polite">{effectiveLabel}</p>
       {/* desktop sidebar — light grey, orange active pill */}
@@ -1067,7 +1134,7 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-left font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
+              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
               <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
             </span>
           </div>
@@ -1150,10 +1217,10 @@ export function Dashboard({
                       />
                     <span
                       role="menu"
-                      className="absolute right-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]"
+                      className="absolute end-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
-                        <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-left font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
+                        <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
                         <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
                       </span>
                       <button
@@ -1756,14 +1823,14 @@ function DashboardHistorySection({
                 <button
                   type="button"
                   onClick={() => go("history")}
-                  className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
+                  className="flex w-full items-center gap-3 px-3.5 py-2.5 text-start transition hover:bg-[var(--surface-2)]"
                 >
                   <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
                     <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">
-                      {e.note || t(KIND_LABELS[e.kind] ?? e.kind)}
+                      {e.reasonCode ? `${t("Money taken back")} — ${t(MONEY_BACK_REASON_LABELS[e.reasonCode] ?? "Other reason")}` : e.note ? t(e.note) : t(KIND_LABELS[e.kind] ?? e.kind)}
                     </span>
                     <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt, lang)}</span>
                   </span>
@@ -1786,7 +1853,7 @@ function DashboardHistorySection({
               <button
                 type="button"
                 onClick={s.onClick}
-                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--surface-2)]"
+                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-start transition hover:bg-[var(--surface-2)]"
               >
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${s.box}`}>
                   <span className="text-xl leading-none" aria-hidden="true">{s.emoji}</span>
@@ -1834,9 +1901,9 @@ function CheckinBonus({ token }: { token: string }) {
     d?.waitingForNext && d.nextDayStartsAt
       ? Date.parse(d.nextDayStartsAt)
       : null;
-  // Deadline countdown for the currently OPEN day: the server sends
-  // todayEndsAt only on open days Day 2–7 (null while waiting and on
-  // open Day 1). Same 1-second tick; when it hits zero the state is
+  // Deadline countdown for the currently OPEN day, Day 1 included
+  // (owner order 2026-12-18 #11): server sends todayEndsAt on every
+  // open day. Same 1-second tick; when it hits zero the state is
   // refetched once so the reset to Day 1 shows immediately.
   const deadlineEndsAt =
     !d?.waitingForNext && d?.todayEndsAt
@@ -1951,6 +2018,11 @@ function CheckinBonus({ token }: { token: string }) {
               </span>
             ) : null}
           </div>
+          {!d.waitingForNext && (
+            <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+              {tf("Earn {0} within 24 hours", fmt(d.goalCents))}
+            </p>
+          )}
           <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#fdeeda]">
             <div
               className="h-full rounded-full"
@@ -1989,7 +2061,7 @@ function CheckinBonus({ token }: { token: string }) {
                   className={`flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 text-center sm:px-1 ${cls}`}
                 >
                   <span className="max-w-full truncate text-xs font-bold tracking-wide">
-                    {day.label}
+                    {tf("Day {0}", i + 1)}
                   </span>
                   <Money
                     cents={day.rewardCents}
@@ -2452,6 +2524,10 @@ function ClickAdsSection({ token }: { token: string }) {
     sessionId: string | null;
     mint: Promise<ApiResponse<typeof api, "startClickAd"> | null> | null;
     mintError: unknown;
+    // Proof sequence (#18): rotated one-time challenges.
+    challenge: string;
+    heartbeatChallenge: string;
+    completeChallenge: string;
   };
   const activeClickRef = useRef<ActiveClick | null>(null);
   const clickSeqRef = useRef(0);
@@ -2467,6 +2543,45 @@ function ClickAdsSection({ token }: { token: string }) {
   const startClickRef = useRef<(eventType?: string) => boolean>(() => false);
   const rewardsKnownOffRef = useRef(false);
   rewardsKnownOffRef.current = stats.data !== undefined && perClickMillicents <= 0;
+  // Proof sequence (#18): the click session + one-time challenge
+  // are minted BEFORE the tap (section open / after each click),
+  // so the tap itself can open TapOne's /click-ad-go redirect —
+  // the server-observed ad-open proof — with no async gap and no
+  // popup-blocker fight. Refreshed before the 5-minute TTL.
+  type PreparedClick = {
+    session: ApiResponse<typeof api, "startClickAd">;
+    preparedAtMs: number;
+  };
+  const preparedRef = useRef<PreparedClick | null>(null);
+  const preparingRef = useRef(false);
+  const heartbeatTimerRef = useRef<number | null>(null);
+  const prepareClick = async () => {
+    if (preparingRef.current || activeClickRef.current) return;
+    if (clicksLeftRef.current === 0 || rewardsKnownOffRef.current) return;
+    const cur = preparedRef.current;
+    if (cur && Date.now() - cur.preparedAtMs < 4 * 60_000) return;
+    preparingRef.current = true;
+    try {
+      const session = await api.startClickAd({
+        token,
+        deviceSignal: navigator.userAgent,
+      });
+      preparedRef.current = session.available
+        ? { session, preparedAtMs: Date.now() }
+        : null;
+    } catch {
+      preparedRef.current = null;
+    } finally {
+      preparingRef.current = false;
+    }
+  };
+  const prepareRef = useRef(prepareClick);
+  prepareRef.current = prepareClick;
+  useEffect(() => {
+    void prepareRef.current();
+    const id = window.setInterval(() => void prepareRef.current(), 30_000);
+    return () => window.clearInterval(id);
+  }, [status.data?.remaining, stats.data?.perClickUserMillicents]);
 
   // The frame was armed when the dashboard mounted; the section
   // registers its tap handler while open. If a
@@ -2596,6 +2711,9 @@ function ClickAdsSection({ token }: { token: string }) {
         api.completeClickAd({
           token,
           sessionId: session.sessionId,
+          challenge: active.completeChallenge,
+          deviceSignal: navigator.userAgent,
+          returnedVisible: document.visibilityState === "visible",
           stayedAwayMs: Math.round(stayedAwayMs),
         }),
         10000,
@@ -2623,8 +2741,14 @@ function ClickAdsSection({ token }: { token: string }) {
       }
     } finally {
       completingRef.current = false;
-      // Fresh script loaded during idle time, ready for next tap.
+      if (heartbeatTimerRef.current !== null) {
+        window.clearTimeout(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+      // Fresh script + fresh proof session ready for next tap.
       rearmClickAdsScript();
+      preparedRef.current = null;
+      void prepareRef.current();
     }
   };
   const finishRef = useRef(finishClick);
@@ -2653,8 +2777,44 @@ function ClickAdsSection({ token }: { token: string }) {
         void (async () => {
           try {
             const session = active.mint ? await active.mint : null;
-            if (session?.available && session.sessionId)
-              await api.markClickAdAway({ token, sessionId: session.sessionId });
+            if (!session?.available || !session.sessionId) return;
+            const away = await api.markClickAdAway({
+              token,
+              sessionId: session.sessionId,
+              challenge: active.challenge,
+              deviceSignal: navigator.userAgent,
+              popSignalAtMs: getClickAdsPopSignalAtMs(),
+              visibility: viaHidden ? "hidden" : "blurred",
+            });
+            if (!away.ok) return;
+            active.heartbeatChallenge = away.heartbeatChallenge;
+            // Mid-away heartbeat (#18) at ~3s, retrying each
+            // second inside the server's 2.5-9.5s window.
+            const beat = async (attempt: number) => {
+              if (activeClickRef.current !== active || active.completeChallenge)
+                return;
+              try {
+                const hb = await api.clickAdHeartbeat({
+                  token,
+                  sessionId: session.sessionId,
+                  challenge: active.heartbeatChallenge,
+                  deviceSignal: navigator.userAgent,
+                });
+                if (hb.ok) {
+                  active.completeChallenge = hb.completeChallenge;
+                  return;
+                }
+              } catch { /* retry below */ }
+              if (attempt < 6)
+                heartbeatTimerRef.current = window.setTimeout(
+                  () => void beat(attempt + 1),
+                  1000,
+                );
+            };
+            heartbeatTimerRef.current = window.setTimeout(
+              () => void beat(0),
+              3000,
+            );
           } catch { /* no stamp, no credit */ }
         })();
       }
@@ -2765,10 +2925,23 @@ function ClickAdsSection({ token }: { token: string }) {
     // keeps starting on pointerdown so its tap sequence is ready.
     if (getClickAdsConfig()?.kind === "link" && eventType === "pointerdown")
       return false;
+    // Proof sequence (#18): no prepared session = no ad open.
+    // Opening the raw Smartlink without the server challenge
+    // would earn nothing, so wait for the pre-mint instead of
+    // sending the user to an ad that cannot credit.
+    const prepared = preparedRef.current;
+    if (!prepared || Date.now() - prepared.preparedAtMs > 4.5 * 60_000) {
+      preparedRef.current = null;
+      void prepareRef.current();
+      return false;
+    }
+    preparedRef.current = null;
     const startedAtMs = Date.now();
     const clickAdsCfg = getClickAdsConfig();
     if (clickAdsCfg?.kind === "link") {
-      const opened = window.open(clickAdsCfg.url, "_blank");
+      // Open TapOne's one-time redirect: the server stamps the
+      // ad-open, then 302s to the Smartlink (#18).
+      const opened = window.open(prepared.session.adGoPath, "_blank");
       if (opened) {
         try { opened.opener = null; } catch { /* cross-origin */ }
         noteClickAdsPopSignal();
@@ -2784,14 +2957,17 @@ function ClickAdsSection({ token }: { token: string }) {
       awaySinceMs: 0,
       isHidden: false,
       isBlurred: false,
-      sessionId: null,
-      mint: null,
+      sessionId: prepared.session.sessionId,
+      mint: Promise.resolve(prepared.session),
       mintError: null,
+      challenge: prepared.session.challenge,
+      heartbeatChallenge: "",
+      completeChallenge: "",
     };
     activeClickRef.current = active;
     markClickAdsScriptSpent();
     passedButtonEventsRef.current = new Set();
-    amountRef.current = perClickMillicents;
+    amountRef.current = prepared.session.perClickUserMillicents;
     setWaitEndsAtMs(startedAtMs + 10000);
     setWaitNowMs(startedAtMs);
     setPhase("waiting");
@@ -2822,28 +2998,6 @@ function ClickAdsSection({ token }: { token: string }) {
       )
         void finishRef.current();
     }, 2500);
-    // Parallel mint — never blocks the ad opening.
-    active.mint = (async () => {
-      try {
-        const session = await api.startClickAd({ token });
-        if (activeClickRef.current !== active) return session;
-        if (session.available) {
-          active.sessionId = session.sessionId;
-          amountRef.current = session.perClickUserMillicents;
-        }
-        // Refused (limit race / rewards off): do NOT cancel the
-        // countdown mid-tap — the ad may already be open and the
-        // seconds vanishing looked broken in the owner's live
-        // test. finishClick (return or 10.2s auto-finish) shows
-        // the limit/empty state with no credit.
-        return session;
-      } catch (e) {
-        // Same rule on mint failure: countdown runs its full
-        // 10 seconds, then finishClick shows the error.
-        active.mintError = e;
-        return null;
-      }
-    })();
     return true;
   };
   startClickRef.current = startClick;
@@ -3055,7 +3209,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
           className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-[#f77419] text-white"
           aria-hidden="true"
         >
-          {Icons.chevronRight("h-5 w-5")}
+          {Icons.chevronRight("h-5 w-5 rtl-flip")}
         </span>
       </span>
       {survey.minutes != null && (
@@ -3289,7 +3443,7 @@ function GameCard({
       role="listitem"
       onClick={onOpen}
       aria-label={tf("{0} — earn up to {1}", item.title, fmt(total))}
-      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
+      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
@@ -3365,7 +3519,7 @@ function FeedGameCard({
       onClick={onOpen}
       role="listitem"
       aria-label={tf("{0} — earn {1}", title, fmt(game.payoutCents))}
-      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
+      className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
       <span className="relative block aspect-square w-full overflow-hidden">
         {art && imgOk ? (
@@ -3685,12 +3839,12 @@ function FeedGamePopup({
                     <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
                       {m.event}
                       {m.optional && (
-                        <span className="ml-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
+                        <span className="ms-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
                           {t("Bonus")}
                         </span>
                       )}
                       {done && (
-                        <span className="ml-2 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-semibold text-white">
+                        <span className="ms-2 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-semibold text-white">
                           {t("✓ Done")}
                         </span>
                       )}
@@ -4384,7 +4538,7 @@ function HistoryTab({ token }: { token: string }) {
                         <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[t.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{t.note || tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
+                        <p className="truncate text-sm font-semibold">{t.reasonCode ? `${tr("Money taken back")} — ${tr(MONEY_BACK_REASON_LABELS[t.reasonCode] ?? "Other reason")}` : t.note ? tr(t.note) : tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
                         <p className="text-xs text-[var(--dim)]">
                           {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
                         </p>
@@ -4528,6 +4682,7 @@ function ContestLaurel({ flip }: { flip?: boolean }) {
 // mobile and desktop: text-4xl everywhere, py-3, ~99px tall like the
 // reference's 198px strip.)
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
+  const t = useT();
   return (
     <div
       className="relative bg-white px-6 py-3 text-center dark:bg-[#2b2118]"
@@ -4539,7 +4694,7 @@ function ContestBanner({ totalCents, period }: { totalCents: number; period: str
         <Money cents={totalCents} size="4xl" />
       </p>
       <p className="mt-1 font-display text-lg font-semibold tracking-[0.25em] text-[var(--brand)] opacity-70">
-        {period}
+        {t(period)}
       </p>
     </div>
   );
@@ -4815,7 +4970,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
         if (lvl.isError && !d) void lvl.refetch();
         else go("level");
       }}
-      className="mt-3 block w-full rounded-3xl bg-[var(--surface)] p-3 text-left ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+      className="mt-3 block w-full rounded-3xl bg-[var(--surface)] p-3 text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
       aria-label={t("Your level and progress")}
     >
       <span className="flex items-center justify-between gap-3">
@@ -4823,11 +4978,11 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           {/* Demo 7 approved picture: solid gold star, sampled #f0b22e —
               the ⭐ emoji renders a different gold on each phone, so the
               star is drawn inline to match the demo on every device. */}
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="mr-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="me-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
           </svg>
           Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ml-2 text-base font-semibold text-[var(--text)]">{d.title}</span>}
+          {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{d.title}</span>}
         </span>
         <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
       </span>
@@ -5312,7 +5467,7 @@ function AffiliateTab({ token }: { token: string }) {
                         {t("First withdrawal:")} {r.firstWithdrawalDone ? t("Done ✓") : t("Pending")}
                       </span>
                     </div>
-                    <div className="shrink-0 text-right">
+                    <div className="shrink-0 text-end">
                       <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
                       <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
                       <p className="mt-2 text-xs font-normal text-[var(--dim)]">{t("Your commission")}</p>
@@ -5448,6 +5603,29 @@ async function shrinkAvatar(file: File): Promise<{ dataBase64: string; mimeType:
 // enough for Admin to read every word full-size. If the result is
 // still heavy, step quality/size down; never upload something bigger
 // than the original. Any decode failure falls back to the original.
+// #30 perceptual dHash (9x8) of a screenshot for Admin duplicate
+// warning. Best-effort: failure omits it, exact hash still works.
+async function imagePerceptualHash(file: File): Promise<string | undefined> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = 9; canvas.height = 8;
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    if (!g) return undefined;
+    g.drawImage(bmp, 0, 0, 9, 8);
+    bmp.close();
+    const px = g.getImageData(0, 0, 9, 8).data;
+    const gray: number[] = [];
+    for (let i = 0; i < 72; i++)
+      gray.push(0.299 * px[i * 4]! + 0.587 * px[i * 4 + 1]! + 0.114 * px[i * 4 + 2]!);
+    let bits = 0n;
+    for (let y = 0; y < 8; y++)
+      for (let x = 0; x < 8; x++)
+        bits = (bits << 1n) | (gray[y * 9 + x]! > gray[y * 9 + x + 1]! ? 1n : 0n);
+    return bits.toString(16).padStart(16, "0");
+  } catch { return undefined; }
+}
+
 async function shrinkScreenshot(
   file: File,
 ): Promise<{ dataBase64: string; mimeType: string; bytes: number }> {
@@ -5544,6 +5722,16 @@ function ProfileTab({
     onError: (e) => setNameError(t(e.message)),
   });
   const { copyState: tokenCopyState, copy: copyToken } = useCopyFeedback();
+  // #44 delete account: wajah share, submit par 1 mahina message.
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteDone, setDeleteDone] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteAccount = useMutation({
+    mutationFn: async () => api.requestAccountDeletion({ token, reason: deleteReason.trim() }),
+    onSuccess: () => { setDeleteDone(true); setDeleteError(null); },
+    onError: (e) => setDeleteError(t(e.message)),
+  });
   // Profile shows NO IP address and NO login method — those stay
   // admin-only (never even sent to this client). Country + flag ARE
   // shown here (owner order 2026-11-30, display only — the user
@@ -5710,7 +5898,7 @@ function ProfileTab({
                 saveName.mutate();
               }}
             >
-              <label htmlFor="profile-display-name" className="sr-only">{t("Username")}</label>
+              <label htmlFor="profile-display-name" className="mb-1 block text-sm font-semibold">{t("Username")}</label>
               <input
                 id="profile-display-name"
                 {...FIELDS.updateDisplayName.name}
@@ -5757,7 +5945,7 @@ function ProfileTab({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
               Lv.{d?.level ?? user.level}
-              {d?.title && <span className="ml-2 text-[#626262]">{d.title}</span>}
+              {d?.title && <span className="ms-2 text-[#626262]">{d.title}</span>}
             </p>
             <button
               type="button"
@@ -5844,7 +6032,7 @@ function ProfileTab({
                 <span className="shrink-0 text-base leading-none" aria-hidden="true">{rowIcons[label]}</span>
                 {t(label)}
               </dt>
-              <dd className="min-w-0 break-words text-right font-display text-[13.5px] font-semibold text-[#1a1a1a]">
+              <dd className="min-w-0 break-words text-end font-display text-[13.5px] font-semibold text-[#1a1a1a]">
                 {label === "Email" ? (
                   <span className={`block break-all leading-snug no-underline ${emailFitCls(user.email)}`}>{value}</span>
                 ) : label === "Offer Token" ? (
@@ -5910,7 +6098,7 @@ function ProfileTab({
                     />
                   <span
                     role="listbox"
-                    className="absolute right-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
+                    className="absolute end-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {languageOptions.map((opt) => (
                       <button
@@ -5928,7 +6116,7 @@ function ProfileTab({
                         }`}
                       >
                         <FlagImg flagEmoji={opt.flag} />
-                        <span className="flex-1 text-left">{LANGUAGE_META[normalizeLang(opt.code)].name}</span>
+                        <span className="flex-1 text-start">{LANGUAGE_META[normalizeLang(opt.code)].name}</span>
                         {lang === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
                     ))}
@@ -5936,7 +6124,7 @@ function ProfileTab({
                 </>
               )}
               {langError && (
-                <p role="alert" className="mt-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
+                <p role="alert" className="mt-2 text-end text-xs font-medium text-red-600 dark:text-red-400">
                   {langError}
                 </p>
               )}
@@ -5978,7 +6166,7 @@ function ProfileTab({
                     />
                   <span
                     role="listbox"
-                    className="absolute right-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
+                    className="absolute end-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {currencyOptions.map((opt) => (
                       <button
@@ -5997,7 +6185,7 @@ function ProfileTab({
                       >
                         <FlagImg flagEmoji={opt.flag} />
                         <span className="font-semibold">{opt.code}</span>
-                        <span className="flex-1 text-left font-normal text-[var(--dim)]">{opt.name}</span>
+                        <span className="flex-1 text-start font-normal text-[var(--dim)]">{opt.name}</span>
                         {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
                     ))}
@@ -6005,7 +6193,7 @@ function ProfileTab({
                 </>
               )}
               {curError && (
-                <p role="alert" className="mt-2 text-right text-xs font-medium text-red-600 dark:text-red-400">
+                <p role="alert" className="mt-2 text-end text-xs font-medium text-red-600 dark:text-red-400">
                   {curError}
                 </p>
               )}
@@ -6015,14 +6203,45 @@ function ProfileTab({
         {/* Demo 6 (owner order 2026-12-08): big full-width Sign out
             button, directly below the Currency row. The Offer Token
             note line and the whole Settings card are removed. */}
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="mt-5 flex h-[52px] w-full items-center justify-center rounded-full text-base font-bold text-white"
-          style={{ background: "linear-gradient(90deg,#f472b6 0%,#e11d48 100%)" }}
-        >
-          {t("Sign out")}
-        </button>
+        {/* #44 owner design: Sign out thoda bara, right side Delete
+            account website yellow/orange (#ff8d32) mein. */}
+        <div className="mt-5 flex gap-3">
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex h-[52px] flex-[1.4] items-center justify-center rounded-full text-base font-bold text-white"
+            style={{ background: "linear-gradient(90deg,#f472b6 0%,#e11d48 100%)" }}
+          >
+            {t("Sign out")}
+          </button>
+          {!deleteDone && (
+            <button type="button" onClick={() => setDeleteOpen(true)}
+              className="flex h-[52px] flex-1 items-center justify-center rounded-full px-2 text-sm font-bold text-white"
+              style={{ background: "linear-gradient(90deg,#ff8d32 0%,#e8761a 100%)" }}>
+              {t("Delete account")}
+            </button>
+          )}
+        </div>
+        <div className="mt-4">
+          {deleteOpen && !deleteDone && (
+            <form onSubmit={(e) => { e.preventDefault(); if (!deleteReason.trim()) { setDeleteError(t("Why do you want to delete your account?")); return; } deleteAccount.mutate(); }}>
+              <label htmlFor="delete-reason" className="text-sm font-semibold">{t("Why do you want to delete your account?")}</label>
+              <textarea id="delete-reason" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
+                rows={4} maxLength={1000}
+                className="mt-1 w-full rounded-xl border border-red-200 bg-white px-3 py-2.5 outline-none focus:border-red-400" />
+              {deleteError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{deleteError}</p>}
+              <button type="submit" disabled={deleteAccount.isPending}
+                className="mt-3 w-full rounded-full bg-red-600 py-3 text-sm font-bold text-white disabled:opacity-60">
+                {t("Submit delete request")}
+              </button>
+            </form>
+          )}
+          {deleteDone && (
+            <p role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+              {t("Your delete request is saved.")} {t("If you do not open your account for one month, it will be permanently suspended or deleted.")}
+            </p>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -6180,12 +6399,14 @@ function RedeemTab({ token }: { token: string }) {
     preview: string;
     dataBase64: string;
     mimeType: string;
+    perceptualHash?: string;
   } | null>(null);
   const [tpImage, setTpImage] = useState<{
     fileName: string;
     preview: string;
     dataBase64: string;
     mimeType: string;
+    perceptualHash?: string;
   } | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
   const [proofSent, setProofSent] = useState<string | null>(null);
@@ -6214,6 +6435,7 @@ function RedeemTab({ token }: { token: string }) {
       preview: URL.createObjectURL(file),
       dataBase64,
       mimeType,
+      perceptualHash: await imagePerceptualHash(file),
     };
     if (kind === "facebook_follow") setFbImage(shot);
     else setTpImage(shot);
@@ -6232,6 +6454,7 @@ function RedeemTab({ token }: { token: string }) {
         ...(kind === "facebook_follow" ? { username: fbUsername.trim() } : {}),
         imageDataBase64: image.dataBase64,
         imageMimeType: image.mimeType,
+        perceptualHash: image.perceptualHash,
       });
     },
     onSuccess: (_r, kind) => {
@@ -6303,7 +6526,7 @@ function RedeemTab({ token }: { token: string }) {
           {t("Type the code exactly as it was shared.")}
         </p>
         <form
-          className="mt-3 flex flex-col gap-2 sm:flex-row"
+          className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap"
           onSubmit={(e) => {
             e.preventDefault();
             setError(null);
@@ -6315,7 +6538,9 @@ function RedeemTab({ token }: { token: string }) {
             redeem.mutate();
           }}
         >
+          <label htmlFor="redeem-code" className="w-full text-sm font-semibold">{t("Redeem code")}</label>
           <input
+            id="redeem-code"
             {...FIELDS.redeemCode.code}
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -6406,7 +6631,9 @@ function RedeemTab({ token }: { token: string }) {
                         {t("Your last proof was not accepted — you can send a new one.")}
                       </p>
                     )}
+                    <label htmlFor="fb-username" className="block text-sm font-semibold">{t("Facebook username")}</label>
                     <input
+                      id="fb-username"
                       value={fbUsername}
                       onChange={(e) => setFbUsername(e.target.value)}
                       placeholder={t("Your Facebook username")}
@@ -6419,6 +6646,7 @@ function RedeemTab({ token }: { token: string }) {
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
                         className="sr-only"
+                        aria-label={t("Choose screenshot")}
                         onChange={(e) => void pickProofImage("facebook_follow", e.target.files?.[0])}
                       />
                     </label>
@@ -6487,6 +6715,7 @@ function RedeemTab({ token }: { token: string }) {
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
                         className="sr-only"
+                        aria-label={t("Choose screenshot")}
                         onChange={(e) => void pickProofImage("trustpilot_review", e.target.files?.[0])}
                       />
                     </label>
@@ -6617,7 +6846,7 @@ function NotificationBell({
             className="fixed inset-0 z-10 cursor-default"
             onClick={() => setOpen(false)}
             />
-          <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-left shadow-xl ring-1 ring-[var(--border)]">
+          <span className="absolute end-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <span className="font-display text-sm font-semibold">{t("Notifications")}</span>
               {/* Always visible (fix round 1): it used to render only
@@ -6671,7 +6900,7 @@ function NotificationBell({
                         onOpenTab(a.target as DashboardTab);
                       }
                     }}
-                    className={`block w-full border-b border-[var(--border)] px-4 py-3 text-left last:border-b-0 ${
+                    className={`block w-full border-b border-[var(--border)] px-4 py-3 text-start last:border-b-0 ${
                       a.read ? "" : "bg-[var(--pill)]"
                     }`}
                   >
@@ -6704,7 +6933,7 @@ function NotificationBell({
                           {t("NEW")}
                         </span>
                       )}
-                      <span className="ml-auto shrink-0 text-xs text-[var(--dim)]">
+                      <span className="ms-auto shrink-0 text-xs text-[var(--dim)]">
                         {fmtDate(a.createdAt)}
                       </span>
                     </span>
@@ -6740,14 +6969,14 @@ function NotificationBell({
                           {Icons.mail("h-4 w-4")}
                         </span>
                       )}
-                      <span>{a.title}</span>
+                      <span>{t(a.title)}</span>
                     </span>
                     {/* Title-only notifications (fix round 2): when
                         the body is empty there is no description line
                         at all — no stray blank line. */}
                     {a.body ? (
                       <span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
-                        {a.body}
+                        {t(a.body)}
                       </span>
                     ) : null}
                   </button>
@@ -6811,7 +7040,7 @@ function HelpTab({ token }: { token: string }) {
       if (!imageData) throw new Error("Please add a photo.");
       return api.sendHelpMessage({
         token,
-        subject: subject.trim(),
+        subject: subject.trim() as never,
         offerToken: offerToken.trim(),
         body: body.trim(),
         imageDataBase64: imageData.dataBase64,
@@ -6891,6 +7120,10 @@ function HelpTab({ token }: { token: string }) {
             <option value="Reward not received">{t("Reward not received")}</option>
             <option value="Offer or survey not credited">{t("Offer or survey not credited")}</option>
             <option value="Account or login issue">{t("Account or login issue")}</option>
+            <option value="Change my country">{t("Change my country")}</option>
+            <option value="Change my email">{t("Change my email")}</option>
+            <option value="Face verification issue">{t("Face verification issue")}</option>
+            <option value="Referral issue">{t("Referral issue")}</option>
             <option value="Game not working">{t("Game not working")}</option>
             <option value="Offerwall not working">{t("Offerwall not working")}</option>
             <option value="Other question">{t("Other question")}</option>
@@ -7124,7 +7357,7 @@ function LiveChatPanel({ token }: { token: string }) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 text-left"
+        className="flex w-full items-center gap-3 text-start"
       >
         <span
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f77419] text-xl"
@@ -7289,7 +7522,7 @@ function LiveChatPanel({ token }: { token: string }) {
                 </p>
               ) : (
                 <form
-                  className="mt-3 flex gap-2"
+                  className="mt-3 flex flex-wrap gap-2"
                   onSubmit={(e) => {
                     e.preventDefault();
                     setSendError(null);
@@ -7297,7 +7530,9 @@ function LiveChatPanel({ token }: { token: string }) {
                     send.mutate();
                   }}
                 >
+                  <label htmlFor="live-chat-message" className="w-full text-sm font-semibold">{t("Live Chat message")}</label>
                   <input
+                    id="live-chat-message"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder={t("Write a message…")}
