@@ -1,1 +1,50 @@
-{"background_color":"#fff8f1","description":"TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5.","display":"standalone","icons":[{"purpose":"any","sizes":"256x256","src":"/favicon.png","type":"image/png"},{"purpose":"any","sizes":"96x96","src":"/favicon-96.png","type":"image/png"}],"name":"TapOne - Earn Money by Surveys, Offers & Games","scope":"/","short_name":"TapOne","start_url":"/","theme_color":"#fff8f1"}
+{
+  "id": "/",
+  "name": "TapOne - Earn Money by Surveys, Offers & Games",
+  "short_name": "TapOne",
+  "description": "TapOne is a rewards website where users earn money by completing surveys, offers and games, with a minimum withdrawal of $5.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fff8f1",
+  "theme_color": "#ff8d32",
+  "categories": [
+    "finance",
+    "entertainment"
+  ],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-96.png",
+      "sizes": "96x96",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
