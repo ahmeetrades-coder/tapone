@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, PasswordInput, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -4087,12 +4087,22 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
   const enteredUsdCents = Number.isFinite(enteredAmount)
     ? Math.round(fromDisplayAmount(enteredAmount, curRate) * 100)
     : null;
+  // #46: the maximum is never written on the page up front — the
+  // warning appears only once the typed amount (in USD cents) goes
+  // over it, shown converted into the display currency.
+  const maxWithdrawCents = info.data?.maxWithdrawCents ?? null;
+  const overMax =
+    maxWithdrawCents != null && enteredUsdCents != null && enteredUsdCents > maxWithdrawCents;
+  const maxWarning = overMax && maxWithdrawCents != null
+    ? tf("Maximum withdrawal is {0} per request.", fmtIn(maxWithdrawCents, cur, curRate))
+    : null;
 
   const request = useMutation({
     mutationFn: async () => {
       if (!selected) throw new Error("No payment method is available.");
       if (!Number.isFinite(enteredAmount) || enteredAmount <= 0)
         throw new Error("Enter a valid amount.");
+      if (overMax && maxWarning) throw new Error(maxWarning);
       return api.requestWithdrawal({
         token,
         amountCents: Math.round(fromDisplayAmount(enteredAmount, curRate) * 100),
@@ -4187,6 +4197,10 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
             setFormError(t("No payment method is available for your account yet."));
             return;
           }
+          if (overMax && maxWarning) {
+            setFormError(maxWarning);
+            return;
+          }
           for (const field of selected.fields) {
             if (!details[field.key]?.trim()) {
               setFormError(tf("Please fill in: {0}", field.label));
@@ -4261,6 +4275,11 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
               {cur !== "USD" && enteredUsdCents != null && enteredUsdCents > 0 && (
                 <p className="mt-1 text-xs text-[var(--dim)]">
                   ≈ {fmtIn(enteredUsdCents, "USD", 1)}
+                </p>
+              )}
+              {maxWarning && (
+                <p role="alert" className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">
+                  {maxWarning}
                 </p>
               )}
             </div>
@@ -5732,6 +5751,25 @@ function ProfileTab({
     onSuccess: () => { setDeleteDone(true); setDeleteError(null); },
     onError: (e) => setDeleteError(t(e.message)),
   });
+  // #51 password change only (owner 2026-12-18: email change
+  // feature nahi rakhna). Password row Currency ke neechay hai.
+  const isEmailLogin = user.loginMethod === "email";
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordDone, setPasswordDone] = useState(false);
+  const changePassword = useMutation({
+    mutationFn: async () => api.changePassword({ token, currentPassword, newPassword }),
+    onSuccess: () => {
+      setPasswordError(null);
+      setPasswordOpen(false);
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordDone(true);
+    },
+    onError: (e) => setPasswordError(t(e.message)),
+  });
   // Profile shows NO IP address and NO login method — those stay
   // admin-only (never even sent to this client). Country + flag ARE
   // shown here (owner order 2026-11-30, display only — the user
@@ -5840,6 +5878,11 @@ function ProfileTab({
               {t(greeting)}, {firstName}
             </p>
             <p className={`break-all leading-snug text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
+            {!isEmailLogin && (
+              <p className="mt-0.5 text-xs leading-snug text-[#666]">
+                {t("For Google accounts, change email and password in your Google account.")}
+              </p>
+            )}
             <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
@@ -6199,7 +6242,93 @@ function ProfileTab({
               )}
             </dd>
           </div>
+          {/* Owner order 2026-12-18: Password row Currency ke neechay,
+              lock icon ke saath — ek hi saaf line: icon + Password
+              left, sirf Change button right (dots nahi). */}
+          {isEmailLogin && (
+          <div>
+            <div className="flex items-center justify-between gap-4 py-3">
+              <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+                <span className="shrink-0 text-base leading-none" aria-hidden="true">🔒</span>
+                {t("Password")}
+              </dt>
+              <dd className="flex items-center gap-3">
+                <button
+                  type="button"
+                  aria-expanded={passwordOpen}
+                  onClick={() => { setPasswordDone(false); setPasswordError(null); setPasswordOpen((v) => !v); }}
+                  className="shrink-0 rounded-full border border-[#ff8d32] bg-[rgba(255,255,255,0.85)] px-4 py-1.5 text-[13.5px] font-bold text-[#ff8d32]"
+                >
+                  {t("Change")}
+                </button>
+              </dd>
+            </div>
+            {passwordDone && (
+              <p role="status" className="mt-1.5 text-[13px] font-semibold text-[#1a1a1a]">{t("Password changed.")}</p>
+            )}
+            {passwordOpen && (
+              <form
+                className="mt-3 rounded-2xl border border-[#ffd9b3] bg-[rgba(255,255,255,0.75)] p-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setPasswordError(null);
+                  if (!currentPassword) {
+                    setPasswordError(t("Current password"));
+                    return;
+                  }
+                  if (newPassword.length < 8) {
+                    setPasswordError(t("New password must be at least 8 characters."));
+                    return;
+                  }
+                  changePassword.mutate();
+                }}
+              >
+                <p className="font-display text-[15px] font-bold text-[#1a1a1a]">{t("Change password")}</p>
+                <label htmlFor="profile-current-password" className="mt-3 block text-sm font-semibold">{t("Current password")}</label>
+                <PasswordInput
+                  id="profile-current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                  maxLength={200}
+                  className="mt-1 w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#ff8d32]"
+                  placeholder={t("Current password")}
+                />
+                <label htmlFor="profile-new-password" className="mt-3 block text-sm font-semibold">{t("New password")}</label>
+                <PasswordInput
+                  id="profile-new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  maxLength={200}
+                  className="mt-1 w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#ff8d32]"
+                  placeholder={t("New password")}
+                />
+                {passwordError && (
+                  <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{passwordError}</p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={changePassword.isPending}
+                    className="flex-1 rounded-full bg-[#ff8d32] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                  >
+                    {changePassword.isPending ? t("Saving…") : t("Change password")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPasswordOpen(false); setPasswordError(null); }}
+                    className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-5 py-2.5 text-sm font-semibold text-[#1a1a1a]"
+                  >
+                    {t("Cancel")}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+          )}
         </dl>
+
         {/* Demo 6 (owner order 2026-12-08): big full-width Sign out
             button, directly below the Currency row. The Offer Token
             note line and the whole Settings card are removed. */}
@@ -7259,6 +7388,9 @@ function LiveChatPanel({ token }: { token: string }) {
   const [blockError, setBlockError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reportedIds, setReportedIds] = useState<ReadonlySet<number>>(new Set());
+  const [reportBusy, setReportBusy] = useState<number | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const chat = useQuery({
@@ -7345,6 +7477,22 @@ function LiveChatPanel({ token }: { token: string }) {
     onError: (e) => {
       setDeleteBusy(null);
       setDeleteError(t(e.message));
+    },
+  });
+
+  // Nayi10: report someone else's message to the Admin Live Chat
+  // reports list. Never on my own or the owner's messages.
+  const reportMsg = useMutation({
+    mutationFn: async (messageId: number) =>
+      api.reportChatMessage({ token, messageId }),
+    onSuccess: (_data, messageId) => {
+      setReportBusy(null);
+      setReportError(null);
+      setReportedIds((prev) => new Set(prev).add(messageId));
+    },
+    onError: (e) => {
+      setReportBusy(null);
+      setReportError(t(e.message));
     },
   });
 
@@ -7435,6 +7583,26 @@ function LiveChatPanel({ token }: { token: string }) {
                           <p className="whitespace-pre-wrap text-[13.5px] leading-[1.45] text-[#333]">
                             {m.body}
                           </p>
+                          {!isMe && m.role !== "owner" && (
+                            reportedIds.has(m.id) ? (
+                              <p role="status" className="mt-0.5 text-xs font-semibold text-[#8a7a6a]">
+                                {t("Reported — thank you.")}
+                              </p>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={reportBusy === m.id}
+                                onClick={() => {
+                                  setReportBusy(m.id);
+                                  setReportError(null);
+                                  reportMsg.mutate(m.id);
+                                }}
+                                className="mt-0.5 text-xs font-semibold text-[#8a7a6a] underline underline-offset-2 disabled:opacity-60"
+                              >
+                                {t("Report")}
+                              </button>
+                            )
+                          )}
                           {canModerate && (
                             <span className="mt-1 flex flex-wrap items-center gap-2">
                               {isBlocked ? (
@@ -7511,6 +7679,11 @@ function LiveChatPanel({ token }: { token: string }) {
               {deleteError && (
                 <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
                   {deleteError}
+                </p>
+              )}
+              {reportError && (
+                <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
+                  {reportError}
                 </p>
               )}
               {chat.data && !chat.data.canSend ? (

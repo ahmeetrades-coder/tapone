@@ -49,8 +49,6 @@ export interface PoseBaseline {
 
 export type FaceStepId = "closer" | "left" | "right" | "up" | "down";
 
-/** The guided steps, in order. Must stay in the same order as FACE_SCAN_STEPS in Dashboard.tsx. */
-export const FACE_STEP_IDS: readonly FaceStepId[] = ["closer", "left", "right", "up", "down"] as const;
 
 /** What a step check reports: ok = movement verified; not-yet = face seen, movement not done; no-face = no face in frame; too-far = face too small to judge a turn reliably. */
 export type StepCheck = "ok" | "not-yet" | "no-face" | "too-far";

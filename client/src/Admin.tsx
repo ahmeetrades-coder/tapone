@@ -812,7 +812,7 @@ export function Admin() {
         {activeTab === "inbox" && <InboxTab token={token} />}
         {activeTab === "livechat" && <LiveChatTab token={token} />}
         {activeTab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
-        {activeTab === "announcements" && <AnnouncementsTab token={token} />}
+        {activeTab === "announcements" && <AnnouncementsTab token={token} actor={actor} />}
         {activeTab === "countries" && <CountriesTab token={token} />}
         {activeTab === "postbacks" && <PostbacksTab token={token} actor={actor} />}
         {activeTab === "callbacks" && <PartnerCallbacksTab token={token} />}
@@ -4723,17 +4723,21 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Content</h1>
-        <button
-          type="button"
-          onClick={() => {
-            setError(null);
-            setOkMsg(null);
-            setForm({ ...EMPTY_FORM });
-          }}
-          className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-semibold text-white"
-        >
-          {Icons.plus("h-4 w-4")} Add item
-        </button>
+        {/* Nayi5: creating catalogue items is owner-only on the
+            server — helpers do not see the button at all. */}
+        {actor?.role === "owner" && (
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setOkMsg(null);
+              setForm({ ...EMPTY_FORM });
+            }}
+            className="flex items-center gap-1.5 rounded-full bg-[var(--brand)] px-4 py-2.5 text-sm font-semibold text-white"
+          >
+            {Icons.plus("h-4 w-4")} Add item
+          </button>
+        )}
       </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Everything saved here goes live for all users immediately — add an offerwall,
@@ -4967,10 +4971,12 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
               <input id="ct-sort" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: e.target.value })} inputMode="numeric" className={fieldCls} />
             </div>
             <div className="flex flex-wrap items-end gap-5 pb-1">
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
-                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
-                Active (visible to users)
-              </label>
+              {actor?.role === "owner" && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
+                  <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
+                  Active (visible to users)
+                </label>
+              )}
               <label className="flex cursor-pointer items-center gap-2 text-sm font-normal">
                 <input type="checkbox" checked={form.featured} onChange={(e) => setForm({ ...form, featured: e.target.checked })} className="h-6 w-6 accent-[var(--brand)]" />
                 Featured (games: home page)
@@ -5016,14 +5022,18 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
                   {item.feedUrl ? ` · feed: ${item.feedAuthKind === "bearer" ? "bearer" : "open"}${item.feedSecretSet ? " · feed key set" : ""}${item.feedCategory ? ` · category ${item.feedCategoryMode === "exclude" ? "excludes" : "only"} ${item.feedCategory}` : ""}` : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={setActive.isPending}
-                onClick={() => setActive.mutate({ id: item.id, active: !item.active, title: item.title })}
-                className={`rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-60 ${item.active ? "bg-red-500/10 text-red-600 dark:text-red-400" : "bg-[var(--brand)] text-white"}`}
-              >
-                {item.active ? "Switch OFF" : "Switch ON"}
-              </button>
+              {/* Nayi5: the active ON/OFF switch is owner-only on
+                  the server — helpers do not see it. */}
+              {actor?.role === "owner" && (
+                <button
+                  type="button"
+                  disabled={setActive.isPending}
+                  onClick={() => setActive.mutate({ id: item.id, active: !item.active, title: item.title })}
+                  className={`rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-60 ${item.active ? "bg-red-500/10 text-red-600 dark:text-red-400" : "bg-[var(--brand)] text-white"}`}
+                >
+                  {item.active ? "Switch OFF" : "Switch ON"}
+                </button>
+              )}
               <button type="button" onClick={() => setForm(editForm(item))} className="flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold">
                 {Icons.edit("h-4 w-4")} Edit
               </button>
@@ -5475,6 +5485,7 @@ function LiveChatTab({ token }: { token: string }) {
   });
 
   const messages = chat.data?.messages ?? [];
+  const reports = chat.data?.reports ?? [];
   const blockedByUser = new Map(
     (chat.data?.blocked ?? []).map((b) => [b.userId, b.expiresAt]),
   );
@@ -5591,6 +5602,97 @@ function LiveChatTab({ token }: { token: string }) {
         </p>
       ) : (
         <>
+          {reports.length > 0 && (
+            <section
+              className="mt-5 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-red-500/40"
+              aria-label="Reported messages"
+            >
+              <h2 className="font-display text-base font-bold">
+                Reported messages ({reports.length})
+              </h2>
+              <ul className="mt-3 space-y-3">
+                {reports.map((r) => {
+                  const reportedUserId = r.reportedUserId;
+                  const reporterName =
+                    (chat.data?.people ?? []).find((person) => person.userId === r.reporterId)?.name ??
+                    messages.find((m) => m.userId === r.reporterId)?.name ??
+                    `user #${r.reporterId}`;
+                  const isBlocked = blockedByUser.has(reportedUserId);
+                  return (
+                    <li key={r.id} className="rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+                      <p className="flex flex-wrap items-center gap-1.5 text-sm">
+                        <span className="font-semibold">{r.senderNameSnapshot}</span>
+                        <span className="text-xs text-[var(--dim)]">
+                          reported by {reporterName} · {fmtDateTime(r.createdAt)}
+                        </span>
+                      </p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{r.bodySnapshot}</p>
+                      <span className="mt-2 flex flex-wrap items-center gap-2">
+                        {isBlocked ? (
+                            <button
+                              type="button"
+                              disabled={busyUser === reportedUserId}
+                              onClick={() => {
+                                setBusyUser(reportedUserId);
+                                unblockUser.mutate(reportedUserId);
+                              }}
+                              className="rounded-full bg-[#f77419] px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                            >
+                              Unblock
+                            </button>
+                          ) : (
+                            <>
+                              <select
+                                value={blockDays[reportedUserId] ?? "permanent"}
+                                onChange={(e) =>
+                                  setBlockDays((prev) => ({
+                                    ...prev,
+                                    [reportedUserId]: e.target.value,
+                                  }))
+                                }
+                                aria-label="Block length"
+                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs font-semibold outline-none"
+                              >
+                                <option value="permanent">Permanent</option>
+                                <option value="1">1 day</option>
+                                <option value="7">7 days</option>
+                                <option value="30">30 days</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busyUser === reportedUserId}
+                                onClick={() => {
+                                  setBusyUser(reportedUserId);
+                                  const v = blockDays[reportedUserId] ?? "permanent";
+                                  blockUser.mutate({
+                                    userId: reportedUserId,
+                                    ...(v === "permanent" ? {} : { days: Number(v) }),
+                                  });
+                                }}
+                                className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                              >
+                                Block
+                              </button>
+                            </>
+                          )}
+                        <button
+                          type="button"
+                          disabled={deleteBusy === r.messageId}
+                          onClick={() => {
+                            setDeleteBusy(r.messageId);
+                            deleteMsg.mutate(r.messageId);
+                          }}
+                          className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
           <section
             className="mt-5 space-y-3 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]"
             aria-label="Live Chat messages"
@@ -6497,7 +6599,7 @@ function ExpiryDaysPicker({
   );
 }
 
-function AnnouncementsTab({ token }: { token: string }) {
+function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
   const [kind, setKind] = useState<AnnouncementKind>("announcement");
   const [templateId, setTemplateId] = useState<string>("custom");
@@ -6854,6 +6956,10 @@ function AnnouncementsTab({ token }: { token: string }) {
                           : " · no expiry"}
                       </p>
                     </div>
+                    {/* Nayi5: editing/deleting announcements is
+                        owner-only on the server — helpers do not
+                        see these buttons. */}
+                    {actor?.role === "owner" && (
                     <span className="flex shrink-0 gap-2">
                       <button
                         type="button"
@@ -6899,6 +7005,7 @@ function AnnouncementsTab({ token }: { token: string }) {
                         Delete
                       </button>
                     </span>
+                    )}
                   </div>
                 </>
               )}
@@ -8794,6 +8901,7 @@ function RedeemCodesTab({ token }: { token: string }) {
   const [code, setCode] = useState("");
   const [amount, setAmount] = useState("");
   const [maxUses, setMaxUses] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -8827,17 +8935,24 @@ function RedeemCodesTab({ token }: { token: string }) {
       const uses = Number.parseInt(maxUses, 10);
       if (!Number.isFinite(uses) || uses < 1)
         throw new Error("Max uses must be a whole number above 0 (e.g. 10 or 20).");
+      // Nayi16: optional expiry — blank means the code never expires.
+      const expiryText = expiresInDays.trim();
+      const expiryDays = expiryText === "" ? null : Number.parseInt(expiryText, 10);
+      if (expiryDays !== null && (!/^\d+$/.test(expiryText) || expiryDays < 1 || expiryDays > 365))
+        throw new Error("Expiry days must be a whole number from 1 to 365, or blank for no expiry.");
       return api.adminCreateRedeemCode({
         adminToken: token,
         ...(code.trim() !== "" ? { code: code.trim() } : {}),
         amountCents,
         maxUses: uses,
+        ...(expiryDays !== null ? { expiresInDays: expiryDays } : {}),
       });
     },
     onSuccess: (r) => {
       setCode("");
       setAmount("");
       setMaxUses("");
+      setExpiresInDays("");
       setError(null);
       setOkMsg(`Code ${r.code} created — share it and users can redeem it.`);
       refresh();
@@ -8946,7 +9061,20 @@ function RedeemCodesTab({ token }: { token: string }) {
               className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
             />
           </div>
-          <div className="sm:col-span-3">
+          <div>
+            <label htmlFor="redeem-expiry" className="text-sm font-normal">Expiry days (optional)</label>
+            <input
+              id="redeem-expiry"
+              value={expiresInDays}
+              onChange={(e) => setExpiresInDays(e.target.value)}
+              placeholder="1–365, blank = never expires"
+              inputMode="numeric"
+              min={1}
+              max={365}
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
+            />
+          </div>
+          <div className="sm:col-span-2">
             <button
               type="submit"
               disabled={create.isPending}
@@ -8994,6 +9122,11 @@ function RedeemCodesTab({ token }: { token: string }) {
                     {fmt(c.amountCents)} · used {c.usedCount} of {c.maxUses}
                     {c.usedCount >= c.maxUses ? " — used up" : ""} · created{" "}
                     {fmtDate(c.createdAt)}
+                    {c.expiresAt
+                      ? new Date(c.expiresAt).getTime() <= Date.now()
+                        ? ` · expired ${fmtDateTime(c.expiresAt)}`
+                        : ` · expires ${fmtDateTime(c.expiresAt)}`
+                      : " · never expires"}
                   </span>
                 </span>
                 <span
