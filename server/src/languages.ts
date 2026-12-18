@@ -3,7 +3,10 @@
 //
 // Rules the owner set:
 // - The website ALWAYS opens in English for everyone, any country.
-//   Sign-in/login pages stay English.
+// - Sign-in/login pages have a pre-login language picker (owner
+//   order 2026-12-18): English first, plus ONE more option — the
+//   main language of the visitor's IP country, shown with that
+//   country's flag. English-main country → English only.
 // - In Profile, the Language dropdown shows English (US flag) pre-
 //   selected, plus ONE more option: the main language of the user's
 //   account country — the LOCKED signup-IP country (users.countryCode).
@@ -15,13 +18,15 @@
 // - The choice is saved per user (users.language) and persists across
 //   devices and sessions. Currency stays dollars only.
 //
-// The country → main-language map covers EVERY country (ISO 3166-1
-// alpha-2). Only languages with a client dictionary are ever offered
-// (SUPPORTED_LANGUAGES) — a country whose main language has no
-// dictionary yet gets English only, and adding a language later is
+// The country → main-language map covers ALL 249 ISO 3166-1
+// alpha-2 countries/territories (owner order 2026-12-18: "249 karo,
+// ek country nahi chhootni") — tests/money-paths.test.ts asserts
+// the exact 249-code set, no missing, no extra. Territories use
+// their parent/main language. Only languages with a client
+// dictionary are ever offered (SUPPORTED_LANGUAGES); every map
+// value is a supported language, and adding a language later is
 // one dictionary in client/src/i18n.ts + one entry in
-// SUPPORTED_LANGUAGES below. The map itself never needs to change
-// for a new language.
+// SUPPORTED_LANGUAGES below.
 //
 // Flags: the Language dropdown shows each option's country flag next
 // to its name (English → US flag, second language → the user's own
@@ -31,11 +36,7 @@
 // fallback when a user row has no stored flag.
 
 export const SUPPORTED_LANGUAGES = [
-  "en",
-  "ur-Latn",
-  "hi",
-  "ne",
-  "bn",
+  "en", "ur-Latn", "hi", "ne", "bn", "es", "ar", "fr", "pt", "zh", "de", "nl", "it", "fa", "ms", "ko", "el", "ro", "sv", "ru", "ja", "tr", "id", "vi", "th", "uk", "pl", "cs", "da", "fi", "hu", "no", "sk", "sl", "hr", "bs", "sr", "bg", "mk", "sq", "ca", "be", "et", "lv", "lt", "lb", "mt", "cnr", "is", "fo", "hy", "az", "ka", "kk", "ky", "tg", "tk", "uz", "mn", "he", "fil", "si", "dv", "dz", "km", "lo", "my", "am", "ti", "rn", "rw", "so", "sw", "mh", "na", "sm", "to", "bi", "kl",
 ] as const;
 
 export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number];
@@ -44,19 +45,92 @@ export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number];
 // has no stored flagEmoji). The live flag for the second option is
 // the user's own stored flagEmoji — see languageOptionsForUser.
 export const LANGUAGE_FLAG: Record<LanguageCode, string> = {
-  en: "🇺🇸",
+  "en": "🇺🇸",
   "ur-Latn": "🇵🇰",
-  hi: "🇮🇳",
-  ne: "🇳🇵",
-  bn: "🇧🇩",
+  "hi": "🇮🇳",
+  "ne": "🇳🇵",
+  "bn": "🇧🇩",
+  "es": "🇪🇸",
+  "ar": "🇸🇦",
+  "fr": "🇫🇷",
+  "pt": "🇵🇹",
+  "zh": "🇨🇳",
+  "de": "🇩🇪",
+  "nl": "🇳🇱",
+  "it": "🇮🇹",
+  "fa": "🇮🇷",
+  "ms": "🇲🇾",
+  "ko": "🇰🇷",
+  "el": "🇬🇷",
+  "ro": "🇷🇴",
+  "sv": "🇸🇪",
+  "ru": "🇷🇺",
+  "ja": "🇯🇵",
+  "tr": "🇹🇷",
+  "id": "🇮🇩",
+  "vi": "🇻🇳",
+  "th": "🇹🇭",
+  "uk": "🇺🇦",
+  "pl": "🇵🇱",
+  "cs": "🇨🇿",
+  "da": "🇩🇰",
+  "fi": "🇫🇮",
+  "hu": "🇭🇺",
+  "no": "🇳🇴",
+  "sk": "🇸🇰",
+  "sl": "🇸🇮",
+  "hr": "🇭🇷",
+  "bs": "🇧🇦",
+  "sr": "🇷🇸",
+  "bg": "🇧🇬",
+  "mk": "🇲🇰",
+  "sq": "🇦🇱",
+  "ca": "🇦🇩",
+  "be": "🇧🇾",
+  "et": "🇪🇪",
+  "lv": "🇱🇻",
+  "lt": "🇱🇹",
+  "lb": "🇱🇺",
+  "mt": "🇲🇹",
+  "cnr": "🇲🇪",
+  "is": "🇮🇸",
+  "fo": "🇫🇴",
+  "hy": "🇦🇲",
+  "az": "🇦🇿",
+  "ka": "🇬🇪",
+  "kk": "🇰🇿",
+  "ky": "🇰🇬",
+  "tg": "🇹🇯",
+  "tk": "🇹🇲",
+  "uz": "🇺🇿",
+  "mn": "🇲🇳",
+  "he": "🇮🇱",
+  "fil": "🇵🇭",
+  "si": "🇱🇰",
+  "dv": "🇲🇻",
+  "dz": "🇧🇹",
+  "km": "🇰🇭",
+  "lo": "🇱🇦",
+  "my": "🇲🇲",
+  "am": "🇪🇹",
+  "ti": "🇪🇷",
+  "rn": "🇧🇮",
+  "rw": "🇷🇼",
+  "so": "🇸🇴",
+  "sw": "🇹🇿",
+  "mh": "🇲🇭",
+  "na": "🇳🇷",
+  "sm": "🇼🇸",
+  "to": "🇹🇴",
+  "bi": "🇻🇺",
+  "kl": "🇬🇱",
 };
 
-// Country → its main language. "en" = English is the main language
-// (USA, UK, …) or no single main language applies. Roman Urdu is
-// "ur-Latn" (Latin letters — never Urdu script). Values that are not
-// in SUPPORTED_LANGUAGES are real main languages without a client
-// dictionary yet — those countries get English only until their
-// dictionary ships.
+// Country → its main language, all 249 ISO 3166-1 alpha-2 codes.
+// "en" = English is the main language (USA, UK, …) or no single
+// main language applies. Territories use their parent/main
+// language. Roman Urdu is "ur-Latn" (Latin letters — never Urdu
+// script). Every value is in SUPPORTED_LANGUAGES (test-asserted).
 export const COUNTRY_MAIN_LANGUAGE: Record<string, string> = {
   // Africa
   DZ: "ar", AO: "pt", BJ: "fr", BW: "en", BF: "fr", BI: "rn", CM: "fr",
@@ -94,9 +168,16 @@ export const COUNTRY_MAIN_LANGUAGE: Record<string, string> = {
   // Oceania
   AU: "en", FJ: "en", KI: "en", MH: "mh", FM: "en", NR: "na", NZ: "en",
   PW: "en", PG: "en", WS: "sm", SB: "en", TO: "to", TV: "en", VU: "bi",
-  // Territories / other
+  // Territories / other (parent/main language)
   HK: "zh", MO: "zh", PR: "es", GL: "kl", FO: "fo", GI: "en", AX: "sv",
   GG: "en", JE: "en", IM: "en",
+  AI: "en", AQ: "en", AS: "sm", AW: "nl", BL: "fr", BM: "en", BQ: "nl",
+  BV: "no", CC: "en", CK: "en", CW: "nl", CX: "en", EH: "ar", FK: "en",
+  GF: "fr", GP: "fr", GS: "en", GU: "en", HM: "en", IO: "en", KY: "en",
+  MF: "fr", MP: "en", MQ: "fr", MS: "en", NC: "fr", NF: "en", NU: "en",
+  PF: "fr", PM: "fr", PN: "en", RE: "fr", SH: "en", SJ: "no", SX: "nl",
+  TC: "en", TF: "fr", TK: "en", UM: "en", VG: "en", VI: "en", WF: "fr",
+  YT: "fr",
 };
 
 export function isSupportedLanguage(code: string): code is LanguageCode {

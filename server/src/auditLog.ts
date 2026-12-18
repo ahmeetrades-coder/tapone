@@ -169,6 +169,10 @@ const ACTION_LABELS: Record<string, string> = {
   managerBlockChatUser: "Live Chat user blocked by manager",
   managerUnblockChatUser: "Live Chat user unblocked by manager",
   managerDeleteChatMessage: "Live Chat message deleted by manager",
+  adminCreateHelper: "Admin helper created",
+  adminUpdateHelper: "Admin helper permissions / on-off changed",
+  adminResetHelperPassword: "Admin helper password reset",
+  adminDeleteHelper: "Admin helper deleted",
   adminBackupDownload: "Full backup downloaded",
   adminCsvDownload: "CSV downloaded",
   adminRestoreStage: "Backup restore staged",
@@ -197,6 +201,9 @@ export function auditSummary(action: string, args: unknown): string {
   };
   pick("user", a.userId);
   pick("id", a.id ?? a.withdrawalId ?? a.messageId ?? a.postbackId);
+  pick("helper", a.helperId);
+  if (action === "adminCreateHelper" && typeof a.username === "string" && a.username.trim())
+    hints.push(`helper ${a.username.trim().toLowerCase().slice(0, 60)}`);
   pick("decision", a.decision ?? a.status);
   pick("country", a.countryCode);
   if (typeof a.newEmail === "string" && a.newEmail.trim())
@@ -395,6 +402,8 @@ export function recordAdminLoginAudit(
     args?: unknown;
     ip?: string | null;
     outcome: "succeeded" | "failed" | "question";
+    /** Helper roles (#24): "Helper: <username>" for a helper sign-in. */
+    adminUsername?: string;
   },
 ): number {
   if (entry.outcome !== "failed") {
@@ -402,6 +411,7 @@ export function recordAdminLoginAudit(
       action: "adminLogin",
       args: entry.args,
       ip: entry.ip,
+      adminUsername: entry.adminUsername,
       outcome: entry.outcome === "question" ? "attempted" : "succeeded",
     });
     if (entry.outcome === "question")
