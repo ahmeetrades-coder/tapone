@@ -468,6 +468,14 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
             </p>
             <p className="text-xs text-[var(--dim)]">Commission</p>
           </div>
+          {panel.heldCommissionCents > 0 && (
+            <div>
+              <p className="font-display text-lg font-bold text-[var(--brand)]">
+                {fmt(panel.heldCommissionCents)}
+              </p>
+              <p className="text-xs text-[var(--dim)]">Held</p>
+            </div>
+          )}
         </div>
       </div>
 

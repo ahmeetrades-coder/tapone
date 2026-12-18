@@ -7,7 +7,7 @@
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, SafeImage, fmt, letterAvatarBg, type LetterAvatar } from "./lib";
+import { FlagBadge, SafeImage, fmt, letterAvatarBg, localeForLang, type LetterAvatar } from "./lib";
 import { tf, useLang, useT, useTf, type Lang } from "./i18n";
 
 // Relative time ("28m ago") — Latest completed rows ONLY, matching the
@@ -22,11 +22,14 @@ export function fmtTimeAgo(iso: string, lang: Lang = "en"): string {
   if (!Number.isFinite(diffMs)) return "";
   const mins = Math.floor(diffMs / 60000);
   if (mins < 1) return tf(lang, "just now");
-  if (mins < 60) return tf(lang, "{0}m ago", mins);
+  // Fix 28: the number in the language's own digits/andaaz.
+  const num = (n: number) =>
+    new Intl.NumberFormat(localeForLang(lang)).format(n);
+  if (mins < 60) return tf(lang, "{0}m ago", num(mins));
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return tf(lang, "{0}h ago", hours);
+  if (hours < 24) return tf(lang, "{0}h ago", num(hours));
   const days = Math.floor(hours / 24);
-  return tf(lang, "{0}d ago", days);
+  return tf(lang, "{0}d ago", num(days));
 }
 
 // Error + retry (fresh audit #15): a failed load must never look

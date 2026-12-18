@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, PasswordInput, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, PasswordInput, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, fmtPadded, currencyNameFor, languageNameFor, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -17,6 +17,7 @@ import {
   type Lang,
 } from "./i18n";
 import { contestUnlockProgress, isContestUnlocked } from "./contestGate";
+import { chatPollIntervalMs } from "./chatPoll";
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import {
@@ -623,7 +624,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
               {t("Start face scan")}
             </button>
             {cameraError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{cameraError}</p>
+              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{t(cameraError)}</p>
             )}
           </>
         ) : (
@@ -687,7 +688,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
           </>
         )}
         {error && (
-          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+          <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{t(error)}</p>
         )}
         {/* Fresh audit #18: cancel stays visible after Start too —
             if the camera or model stalls on mobile there was no
@@ -1354,7 +1355,7 @@ export function Dashboard({
           </div>
           <span className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
             <FooterThemePill token={token} />
-            <span>© 2026 TapOne. All rights reserved. · Launched 19 November 2026 · All amounts in {user?.currency ?? "USD"}.</span>
+            <span>{translate(lang, "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.")} {translate(lang, "All amounts in {0}.").replace("{0}", user?.currency ?? "USD")}</span>
           </span>
         </footer>
         )}
@@ -4203,7 +4204,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
           }
           for (const field of selected.fields) {
             if (!details[field.key]?.trim()) {
-              setFormError(tf("Please fill in: {0}", field.label));
+              setFormError(tf("Please fill in: {0}", t(field.label)));
               return;
             }
             if (
@@ -4235,8 +4236,8 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
                   : "bg-[var(--surface)] ring-[var(--border)] hover:ring-[var(--brand)]"
               }`}
             >
-              <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={m.label} />
-              {m.label}
+              <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={t(m.label)} />
+              {t(m.label)}
             </button>
           ))}
         </div>
@@ -4246,7 +4247,7 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
             {selected.fields.map((field) => (
               <div key={field.key}>
                 <label htmlFor={`wd-${field.key}`} className="text-sm font-semibold">
-                  {field.label}
+                  {t(field.label)}
                 </label>
                 <input
                   id={`wd-${field.key}`}
@@ -4748,7 +4749,7 @@ function ContestBoardRow({
       className={`flex items-center gap-3 px-3 py-2 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
     >
       <span className="w-8 shrink-0 text-center font-display text-base font-semibold tabular-nums text-[var(--dim)]">
-        {String(rank).padStart(2, "0")}
+        {fmtPadded(rank)}
       </span>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
         <span className="relative">
@@ -4793,8 +4794,7 @@ function ContestCountdown({ endsAt, weekly }: { endsAt: string; weekly?: boolean
   const hh = Math.floor((leftMs % 86400000) / 3600000);
   const mm = Math.floor((leftMs % 3600000) / 60000);
   const ss = Math.floor((leftMs % 60000) / 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return <>{weekly ? `${dd}d ${pad(hh)}:${pad(mm)}:${pad(ss)}` : `${pad(hh)}:${pad(mm)}:${pad(ss)}`}</>;
+  return <>{weekly ? `${fmtNumber(dd)}d ${fmtPadded(hh)}:${fmtPadded(mm)}:${fmtPadded(ss)}` : `${fmtPadded(hh)}:${fmtPadded(mm)}:${fmtPadded(ss)}`}</>;
 }
 
 function DailyContestTab({ token, user }: { token: string; user: User }) {
@@ -5000,8 +5000,8 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           <svg aria-hidden="true" viewBox="0 0 24 24" className="me-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
           </svg>
-          Lv.{d?.level ?? "–"}
-          {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{d.title}</span>}
+          Lv.{d ? fmtNumber(d.level) : "–"}
+          {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{t(d.title)}</span>}
         </span>
         <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
       </span>
@@ -5016,7 +5016,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       <span className="mt-1.5 block text-xs font-normal text-[var(--dim)]">
         {d
           ? d.nextTitle
-            ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), d.nextTitle.name, d.progressPct)
+            ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), t(d.nextTitle.name), fmtNumber(d.progressPct))
             : tf("{0} earned · Highest title reached", fmt(d.totalEarnedCents))
           : lvl.isError
             ? `${t("This could not be loaded just now.")} ${t("Try again")}`
@@ -5112,6 +5112,7 @@ const TITLE_THEME_FALLBACK: TitleTheme = {
 // the middle; a white facet highlight gives the bevelled look.
 function TitleBadge({ name, size = 68 }: { name: string; size?: number }) {
   const tf = useTf();
+  const tr = useT();
   const t = TITLE_THEMES[name] ?? TITLE_THEME_FALLBACK;
   const gem =
     name === "Bronze" ? (
@@ -5140,7 +5141,7 @@ function TitleBadge({ name, size = 68 }: { name: string; size?: number }) {
       <polygon points="60,36 76,60 60,84 44,60" fill={t.gem} />
     );
   return (
-    <svg width={size} height={size} viewBox="0 0 120 120" role="img" aria-label={tf("{0} badge", name)}>
+    <svg width={size} height={size} viewBox="0 0 120 120" role="img" aria-label={tf("{0} badge", tr(name))}>
       <polygon points="112,60 86,105 34,105 8,60 34,15 86,15" fill={t.badgeOuter} />
       <polygon points="100,60 80,95 40,95 20,60 40,25 80,25" fill={t.badgeInner} />
       <polygon points="34,15 86,15 80,25 40,25" fill="#ffffff" opacity={0.3} />
@@ -5233,25 +5234,25 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 ›
               </button>
               <p className="font-display text-2xl font-bold uppercase tracking-wide text-white">
-                {shown.name}
+                {t(shown.name)}
               </p>
               <div className="mt-2 flex justify-center">
                 <TitleBadge name={shown.name} />
               </div>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
                 {shown.current && (
-                  <span className="font-display text-lg font-semibold">Lv.{d.level}</span>
+                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}</span>
                 )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
                   {tf("Unlocks at Level {0}", fmtNumber(shown.level))}
                 </span>
               </p>
               <div className="mt-3 flex items-center justify-center gap-3">
-                {titles.map((t, i) => (
+                {titles.map((tt, i) => (
                   <button
-                    key={t.name}
+                    key={tt.name}
                     type="button"
-                    aria-label={tf("Show {0}", t.name)}
+                    aria-label={tf("Show {0}", t(tt.name))}
                     onClick={() => setTitleIdx(i)}
                     className={`touch-dot h-2.5 w-2.5 rounded-full ${i === titleIdx ? "bg-white" : "bg-white/40"}`}
                   />
@@ -5263,7 +5264,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 <span>
                   <span className="block text-sm font-normal text-[var(--dim)]">{t("One-time reward")}</span>
                   <span className="block text-xs text-[var(--dim)]">
-                    {tf("Paid once, the moment you reach {0}", shown.name)}
+                    {tf("Paid once, the moment you reach {0}", t(shown.name))}
                   </span>
                 </span>
                 <span className="font-display text-2xl font-extrabold" style={{ color: theme.accentDark }}>
@@ -5279,7 +5280,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                     <span>
                       {shown.reached
                         ? tf("Level {0} reached", fmtNumber(shown.level))
-                        : `Lv.${d.level}`}
+                        : `Lv.${fmtNumber(d.level)}`}
                     </span>
                     <span>{shownPct}%</span>
                   </p>
@@ -5330,7 +5331,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                     <TitleBadge name={titleName} size={40} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm font-semibold">{h.note}</span>
+                    <span className="block break-words text-sm font-semibold">{t(h.note)}</span>
                     <span className="mt-0.5 block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
                   </span>
                   <span className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
@@ -5345,7 +5346,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             {(() => {
               const first = d?.titles.find((t) => t.rewardCents > 0);
               return first
-                ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), first.name, fmtNumber(first.level))
+                ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), t(first.name), fmtNumber(first.level))
                 : t("No Level Rewards yet — rewards are credited the moment you reach a title.");
             })()}
           </p>
@@ -5742,13 +5743,35 @@ function ProfileTab({
   });
   const { copyState: tokenCopyState, copy: copyToken } = useCopyFeedback();
   // #44 delete account: wajah share, submit par 1 mahina message.
+  // Fix 30: pending request server se wapis aane par bhi dikhti hai
+  // (getMyDeleteRequest), Cancel button se user khud cancel kar
+  // sakta hai, aur dobara submit se mahine ki ghari restart nahi
+  // hoti (server pehli deleteAfter hi rakhta hai).
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteDone, setDeleteDone] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteQueryClient = useQueryClient();
+  const myDeleteRequest = useQuery({
+    queryKey: ["my-delete-request", token],
+    queryFn: () => api.getMyDeleteRequest({ token }),
+  });
+  const pendingDelete = myDeleteRequest.data?.request ?? null;
+  const deleteSaved = deleteDone || pendingDelete !== null;
   const deleteAccount = useMutation({
     mutationFn: async () => api.requestAccountDeletion({ token, reason: deleteReason.trim() }),
-    onSuccess: () => { setDeleteDone(true); setDeleteError(null); },
+    onSuccess: () => {
+      setDeleteDone(true); setDeleteError(null);
+      void deleteQueryClient.invalidateQueries({ queryKey: ["my-delete-request", token] });
+    },
+    onError: (e) => setDeleteError(t(e.message)),
+  });
+  const cancelDelete = useMutation({
+    mutationFn: async () => api.cancelAccountDeletion({ token }),
+    onSuccess: () => {
+      setDeleteDone(false); setDeleteOpen(false); setDeleteReason(""); setDeleteError(null);
+      void deleteQueryClient.invalidateQueries({ queryKey: ["my-delete-request", token] });
+    },
     onError: (e) => setDeleteError(t(e.message)),
   });
   // #51 password change only (owner 2026-12-18: email change
@@ -5878,11 +5901,6 @@ function ProfileTab({
               {t(greeting)}, {firstName}
             </p>
             <p className={`break-all leading-snug text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
-            {!isEmailLogin && (
-              <p className="mt-0.5 text-xs leading-snug text-[#666]">
-                {t("For Google accounts, change email and password in your Google account.")}
-              </p>
-            )}
             <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
@@ -5987,7 +6005,7 @@ function ProfileTab({
         <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
-              Lv.{d?.level ?? user.level}
+              Lv.{fmtNumber(d?.level ?? user.level)}
               {d?.title && <span className="ms-2 text-[#626262]">{d.title}</span>}
             </p>
             <button
@@ -6003,7 +6021,7 @@ function ProfileTab({
           </div>
           <p className="mt-1.5 text-xs font-normal text-[#666]">
             {d?.nextTitle
-              ? tf("Progress to {0} — {1}%", d.nextTitle.name, d.progressPct)
+              ? tf("Progress to {0} — {1}%", t(d.nextTitle.name), fmtNumber(d.progressPct))
               : t("Highest title reached")}
           </p>
         </div>
@@ -6129,7 +6147,7 @@ function ProfileTab({
                 className="flex items-center gap-2 rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
               >
                 <FlagImg flagEmoji={currentLangOption?.flag ?? "🇺🇸"} />
-                <span>{LANGUAGE_META[normalizeLang(currentLangOption?.code)].name}</span>
+                <span>{languageNameFor(normalizeLang(currentLangOption?.code), lang, LANGUAGE_META[normalizeLang(currentLangOption?.code)].name)}</span>
                 {Icons.chevronDown("h-4 w-4")}
               </button>
               {langOpen && (
@@ -6159,7 +6177,7 @@ function ProfileTab({
                         }`}
                       >
                         <FlagImg flagEmoji={opt.flag} />
-                        <span className="flex-1 text-start">{LANGUAGE_META[normalizeLang(opt.code)].name}</span>
+                        <span className="flex-1 text-start">{languageNameFor(normalizeLang(opt.code), lang, LANGUAGE_META[normalizeLang(opt.code)].name)}</span>
                         {lang === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
                     ))}
@@ -6197,7 +6215,7 @@ function ProfileTab({
               >
                 <FlagImg flagEmoji={currentCurrencyOption?.flag ?? "🇺🇸"} />
                 <span>{currentCurrencyOption?.code ?? "USD"}</span>
-                <span className="font-normal text-[#666]">{currentCurrencyOption?.name ?? ""}</span>
+                <span className="font-normal text-[#666]">{currentCurrencyOption ? currencyNameFor(currentCurrencyOption.code, lang, currentCurrencyOption.name) : ""}</span>
                 {Icons.chevronDown("h-4 w-4")}
               </button>
               {curOpen && (
@@ -6228,7 +6246,7 @@ function ProfileTab({
                       >
                         <FlagImg flagEmoji={opt.flag} />
                         <span className="font-semibold">{opt.code}</span>
-                        <span className="flex-1 text-start font-normal text-[var(--dim)]">{opt.name}</span>
+                        <span className="flex-1 text-start font-normal text-[var(--dim)]">{currencyNameFor(opt.code, lang, opt.name)}</span>
                         {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
                       </button>
                     ))}
@@ -6273,7 +6291,7 @@ function ProfileTab({
                   e.preventDefault();
                   setPasswordError(null);
                   if (!currentPassword) {
-                    setPasswordError(t("Current password"));
+                    setPasswordError(t("Enter your current password."));
                     return;
                   }
                   if (newPassword.length < 8) {
@@ -6343,7 +6361,7 @@ function ProfileTab({
           >
             {t("Sign out")}
           </button>
-          {!deleteDone && (
+          {!deleteSaved && (
             <button type="button" onClick={() => setDeleteOpen(true)}
               className="flex h-[52px] flex-1 items-center justify-center rounded-full px-2 text-sm font-bold text-white"
               style={{ background: "linear-gradient(90deg,#ff8d32 0%,#e8761a 100%)" }}>
@@ -6352,7 +6370,7 @@ function ProfileTab({
           )}
         </div>
         <div className="mt-4">
-          {deleteOpen && !deleteDone && (
+          {deleteOpen && !deleteSaved && (
             <form onSubmit={(e) => { e.preventDefault(); if (!deleteReason.trim()) { setDeleteError(t("Why do you want to delete your account?")); return; } deleteAccount.mutate(); }}>
               <label htmlFor="delete-reason" className="text-sm font-semibold">{t("Why do you want to delete your account?")}</label>
               <textarea id="delete-reason" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
@@ -6365,10 +6383,19 @@ function ProfileTab({
               </button>
             </form>
           )}
-          {deleteDone && (
-            <p role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-              {t("Your delete request is saved.")} {t("If you do not open your account for one month, it will be permanently suspended or deleted.")}
-            </p>
+          {deleteSaved && (
+            <div role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+              <p>
+                {t("Your delete request is saved.")} {t("If you do not open your account for one month, it will be permanently suspended or deleted.")}
+                {pendingDelete ? <> {fmtDate(pendingDelete.deleteAfter)}</> : null}
+              </p>
+              <button type="button" disabled={cancelDelete.isPending}
+                onClick={() => cancelDelete.mutate()}
+                className="mt-3 w-full rounded-full bg-white py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-300 disabled:opacity-60">
+                {t("Cancel")}
+              </button>
+              {deleteError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{deleteError}</p>}
+            </div>
           )}
         </div>
       </section>
@@ -7250,7 +7277,6 @@ function HelpTab({ token }: { token: string }) {
             <option value="Offer or survey not credited">{t("Offer or survey not credited")}</option>
             <option value="Account or login issue">{t("Account or login issue")}</option>
             <option value="Change my country">{t("Change my country")}</option>
-            <option value="Change my email">{t("Change my email")}</option>
             <option value="Face verification issue">{t("Face verification issue")}</option>
             <option value="Referral issue">{t("Referral issue")}</option>
             <option value="Game not working">{t("Game not working")}</option>
@@ -7393,12 +7419,30 @@ function LiveChatPanel({ token }: { token: string }) {
   const [reportError, setReportError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  // Fix1031 #20: polling backoff — baat chal rahi ho to 5s waisa
+  // hi, khaamoshi par interval barhta hai, hidden tab par band.
+  // Look/mobile bilkul same, sirf khaali polls kam.
+  const chatIdleRef = useRef({ lastId: 0, changedAt: Date.now() });
   const chat = useQuery({
     queryKey: ["live-chat", token],
     queryFn: () => api.getLiveChat({ token }),
     enabled: open,
-    refetchInterval: open ? 5000 : false,
+    refetchInterval: (query) =>
+      chatPollIntervalMs({
+        open,
+        hidden: typeof document !== "undefined" && document.hidden,
+        error: query.state.status === "error",
+        idleMs: Date.now() - chatIdleRef.current.changedAt,
+        baseMs: 5000,
+      }),
+    refetchIntervalInBackground: false,
   });
+  useEffect(() => {
+    const msgs = chat.data?.messages ?? [];
+    const lastId = msgs[msgs.length - 1]?.id ?? 0;
+    if (lastId !== chatIdleRef.current.lastId)
+      chatIdleRef.current = { lastId, changedAt: Date.now() };
+  }, [chat.data]);
 
   const messages = chat.data?.messages ?? [];
   const blockedByUser = new Map(

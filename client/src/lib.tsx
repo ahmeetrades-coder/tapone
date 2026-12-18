@@ -38,9 +38,14 @@ export function scrollBehavior(): ScrollBehavior {
 let displayCurrency = "USD";
 let displayRate = 1;
 
-// Display locale (retest #11): dates/numbers/money follow the
-// selected app language, set by Dashboard/PromoterPanel alongside
-// display currency. Roman Urdu keeps Latin digits (ur-Latn).
+// Display locale (retest #11, fix 28): dates/numbers/money follow
+// the selected app language in EVERY language, set by
+// Dashboard/PromoterPanel alongside display currency. The language
+// code itself is the Intl locale (de -> 18. Dez. 2026 / 1.234,56;
+// ar/fa/he -> their own month names and digits), so no per-language
+// table can fall behind. Exceptions: English keeps en-US exactly,
+// and Roman Urdu keeps Latin month names/digits (en-PK) — never
+// Urdu script. A code Intl does not know falls back to en-US.
 let displayLocale = "en-US";
 const LOCALE_FOR_LANG: Record<string, string> = {
   en: "en-US",
@@ -49,14 +54,68 @@ const LOCALE_FOR_LANG: Record<string, string> = {
   ne: "ne-NP",
   bn: "bn-BD",
 };
+export function localeForLang(lang: string): string {
+  const mapped = LOCALE_FOR_LANG[lang];
+  if (mapped) return mapped;
+  if (!/^[a-z]{2,3}(-[A-Za-z]{4})?$/.test(lang)) return "en-US";
+  try {
+    return new Intl.DateTimeFormat(lang).resolvedOptions().locale;
+  } catch {
+    return "en-US";
+  }
+}
 export function setDisplayLocale(lang: string): void {
-  displayLocale = LOCALE_FOR_LANG[lang] ?? "en-US";
+  displayLocale = localeForLang(lang);
 }
 export function getDisplayLocale(): string {
   return displayLocale;
 }
 export function fmtNumber(n: number): string {
   return n.toLocaleString(displayLocale);
+}
+/** Zero-padded number in the language's own digits (rank 07, clock). */
+export function fmtPadded(n: number, width = 2): string {
+  try {
+    return new Intl.NumberFormat(displayLocale, {
+      minimumIntegerDigits: width,
+      useGrouping: false,
+    }).format(n);
+  } catch {
+    return String(n).padStart(width, "0");
+  }
+}
+
+// Small names in the chosen language (fix 29): currency / country /
+// language names come from Intl.DisplayNames in that language
+// instead of staying English inside a translated page. The English
+// fallback (server name / dictionary name) is kept when Intl has no
+// name for the code in that language. Roman Urdu keeps its own
+// name — Intl would call it "Urdu (Latin)" / Urdu script.
+function displayName(
+  type: "currency" | "region" | "language",
+  code: string,
+  lang: string | undefined,
+  fallback: string,
+): string {
+  if (!code) return fallback;
+  try {
+    const name = new Intl.DisplayNames([localeForLang(lang ?? "en")], {
+      type,
+    }).of(code);
+    return name && name !== code ? name : fallback;
+  } catch {
+    return fallback;
+  }
+}
+export function currencyNameFor(code: string, lang: string, fallback: string): string {
+  return displayName("currency", code, lang, fallback);
+}
+export function countryNameFor(code: string, lang: string, fallback: string): string {
+  return displayName("region", code, lang, fallback);
+}
+export function languageNameFor(code: string, lang: string, fallback: string): string {
+  if (code === "ur-Latn") return fallback;
+  return displayName("language", code, lang, fallback);
 }
 
 /** Called by the signed-in Dashboard from the user's saved choice. */
@@ -126,7 +185,15 @@ export function fmt(cents: number): string {
 // at these sizes a conversion would only add noise, and the balance
 // itself only ever moves in whole cents.
 export function fmtMillicents(millicents: number): string {
-  return `$${(millicents / 100000).toFixed(3)}`;
+  const value = millicents / 100000;
+  try {
+    return `$${new Intl.NumberFormat(displayLocale, {
+      minimumFractionDigits: 3,
+      maximumFractionDigits: 3,
+    }).format(value)}`;
+  } catch {
+    return `$${value.toFixed(3)}`;
+  }
 }
 
 // Length-adaptive money sizing (owner order 2026-12-02 — currency
@@ -260,7 +327,7 @@ export function fmtTime(iso: string): string {
 // the platform's own region names (Intl.DisplayNames) so the list is
 // complete without shipping a name table; sorted by name.
 const COUNTRY_CODES =
-  "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(
+  "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(
     " ",
   );
 

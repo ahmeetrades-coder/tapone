@@ -22,6 +22,10 @@ useEscapeClose,
 useMenuKeyboard,
   SafeImage,
   SkipLink,
+  countryNameFor,
+  languageNameFor,
+  localeForLang,
+  setDisplayLocale,
   PasswordInput,
   scrollBehavior,
 } from "./lib";
@@ -62,20 +66,31 @@ const STATIC_HASH_PAGES: Record<string, StaticPage> = {
 // Pre-login amounts are always USD (owner order 2026-12-02) — the
 // carousel shows dollars, with trailing zeros
 // trimmed the way Playtime card prices are shown ($10, $2.45).
-function fmtGamePrice(cents: number): string {
-  const v = (cents / 100).toFixed(2);
-  return "$" + v.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+function fmtGamePrice(cents: number, lang = "en"): string {
+  if (lang === "en") {
+    const v = (cents / 100).toFixed(2);
+    return "$" + v.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+  }
+  // Fix 28: same trimmed price, the language's own number andaaz.
+  try {
+    return new Intl.NumberFormat(localeForLang(lang), {
+      style: "currency", currency: "USD",
+      minimumFractionDigits: 0, maximumFractionDigits: 2,
+    }).format(cents / 100).replace(/\u00A0/g, " ");
+  } catch {
+    return fmtGamePrice(cents, lang);
+  }
 }
 // Pre-login display money (owner order 2026-12-18): English = USD;
 // choosing the IP country's language shows that country's currency
 // converted at the real FX rate (server, fallback snapshot). Stored
 // amounts stay USD cents — display only.
 export type PreMoney = { currency: string; rate: number };
-export function fmtPreMoney(cents: number, money: PreMoney | null): string {
-  if (!money || money.currency === "USD" || !(money.rate > 0)) return fmtGamePrice(cents);
+export function fmtPreMoney(cents: number, money: PreMoney | null, lang = "en"): string {
+  if (!money || money.currency === "USD" || !(money.rate > 0)) return fmtGamePrice(cents, lang);
   try {
     const converted = (cents / 100) * money.rate;
-    return new Intl.NumberFormat("en", {
+    return new Intl.NumberFormat(localeForLang(lang), {
       style: "currency", currency: money.currency,
       minimumFractionDigits: 0,
       maximumFractionDigits: converted >= 100 ? 0 : 2,
@@ -110,7 +125,7 @@ type ManyWaysGame = ApiResponse<typeof api, "getManyWaysGames">["games"][number]
 // phone fires touchcancel, not touchend, so it never resumed early;
 // a cancelled touch now resumes in 500ms too. Laptop was fine because
 // it has no touch, so nothing paused it.
-function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMoney | null }) {
+function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: PreMoney | null; lang: PreLoginLang }) {
   // Smooth endless auto-scroll (owner order 2026-12-13): on laptop
   // all 12 cards fit in one row, so the old step carousel never moved
   // and looked static. Now the row glides continuously on every
@@ -229,12 +244,22 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
   // NO heading on this section (owner correction 2026-12-02): the
   // carousel shows with no title text at all above it.
   const tripled = [...games, ...games, ...games];
+  // Fix 26 (RTL patti): in ar/fa/he/dv the page is dir=rtl, where
+  // browsers run scrollLeft backwards (0 to negative, or reversed
+  // in Safari) and ignore the negative margin-left below — the
+  // glide stood still and empty space showed on one side. The
+  // strip itself is pinned dir=ltr so the glide + full-bleed math
+  // is identical in every language; each card keeps the page
+  // direction so its title/price alignment is unchanged. LTR
+  // languages render exactly as before.
+  const cardDir = lang === "ar" || lang === "fa" || lang === "he" || lang === "dv" ? "rtl" : "ltr";
   return (
     // Option A full-bleed (owner 2026-12-15): the row breaks out of
     // the page padding and runs edge to edge on mobile and laptop,
     // so no white space shows at the left/right. Card size and the
     // glide loop are unchanged; nothing else on the page moves.
     <div
+      dir="ltr"
       className="overflow-hidden"
       style={{
         width: "var(--tapone-client-w, 100vw)",
@@ -264,6 +289,7 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
           <button
             key={`${g.key}-${i}`}
             type="button"
+            dir={cardDir}
             aria-hidden={i >= games.length || undefined}
             tabIndex={i >= games.length ? -1 : undefined}
             onClick={goSignup}
@@ -283,7 +309,7 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
               {g.title}
             </p>
             <p className="mt-0.5 truncate text-sm font-semibold text-[var(--brand)]">
-              {fmtPreMoney(g.payoutCents, money)}
+              {fmtPreMoney(g.payoutCents, money, lang)}
             </p>
           </button>
         ))}
@@ -303,7 +329,7 @@ function ManyWaysToEarn({ games, money }: { games: ManyWaysGame[]; money: PreMon
 // cards (owner chose this first version 2026-12-13). Tapping a card scrolls
 // to the sign-up card — earning needs an account. No ratings, no
 // user counts, prices are the games' real feed prices.
-function HeroGamesShowcase({ games, money }: { games: ManyWaysGame[]; money: PreMoney | null }) {
+function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; money: PreMoney | null; lang: PreLoginLang }) {
   const top = games.slice(0, 3);
   if (top.length === 0) return null;
   const ordered: ManyWaysGame[] =
@@ -350,7 +376,7 @@ function HeroGamesShowcase({ games, money }: { games: ManyWaysGame[]; money: Pre
                 centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"
               }`}
             >
-              {fmtPreMoney(g.payoutCents, money)}
+              {fmtPreMoney(g.payoutCents, money, lang)}
             </p>
           </button>
         );
@@ -504,7 +530,7 @@ export function SignInCard({
         setCodePurpose("signup");
         setCodeEmail(emailAddr.trim().toLowerCase());
         setCode("");
-        setEmailInfo(`We sent a 6-digit code to ${emailAddr.trim()} — enter it below to activate your account.`);
+        setEmailInfo(tp(lang, "We sent a 6-digit code to {0} — enter it below to activate your account.").replace("{0}", emailAddr.trim()));
         setEmailView("code");
       } else if (result.status === "email_unavailable") {
         setEmailError(tp(lang, "We could not send the verification email right now — please try again later."));
@@ -995,7 +1021,7 @@ export function SignInCard({
                   }}
                   className="font-normal text-[#f77419] underline"
                 >
-                  Forgot password?
+                  {tp(lang, "Forgot password?")}
                 </button>
               </p>
             )}
@@ -1006,8 +1032,8 @@ export function SignInCard({
         <div className="mt-4 space-y-3">
           <p className="text-sm leading-relaxed text-[var(--dim)]">
             {codePurpose === "reset"
-              ? `Enter the reset code sent to ${codeEmail} and choose a new password.`
-              : `Enter the 6-digit code sent to ${codeEmail}.`}
+              ? tp(lang, "Enter the reset code sent to {0} and choose a new password.").replace("{0}", codeEmail)
+              : tp(lang, "Enter the 6-digit code sent to {0}.").replace("{0}", codeEmail)}
           </p>
           <div>
             <label htmlFor="email-code" className="text-sm font-normal">{tp(lang, "6-digit code")}</label>
@@ -1023,7 +1049,7 @@ export function SignInCard({
               className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-semibold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
             />
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-              Check your inbox or spam folder.
+              {tp(lang, "Check your inbox or spam folder.")}
             </p>
           </div>
           {codePurpose === "reset" && (
@@ -1031,7 +1057,7 @@ export function SignInCard({
               <label htmlFor="email-newpass" className="text-sm font-normal">{tp(lang, "New password")} <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></label>
               <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder={tp(lang, "New password")} autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
-                {newPass.length >= 8 ? "✓ Password is long enough" : "✗ Password must be at least 8 characters"}
+                {newPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
               </p>
             </div>
           )}
@@ -1093,7 +1119,7 @@ export function SignInCard({
       {showEmail && emailView === "forgot" && (
         <div className="mt-4 space-y-3">
           <p className="text-sm leading-relaxed text-[var(--dim)]">
-            Enter the email of your account. If it uses email sign-in, a reset code will be sent.
+            {tp(lang, "Enter the email of your account. If it uses email sign-in, a reset code will be sent.")}
           </p>
           <div>
             <label htmlFor="forgot-email" className="text-sm font-normal">{tp(lang, "Email")}</label>
@@ -1132,12 +1158,12 @@ export function SignInCard({
       )}
       {!showEmail && googleClientId === "" && (
         <p className="mt-3 text-center text-sm leading-relaxed text-[var(--dim)]">
-          Google sign-in is being set up — please check back shortly.
+          {tp(lang, "Google sign-in is being set up — please check back shortly.")}
         </p>
       )}
       {!showEmail && signupsEnabled === false && (
         <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-center text-sm font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900">
-          New signups are paused right now. Existing users can still sign in.
+          {tp(lang, "New signups are paused right now. Existing users can still sign in.")}
         </p>
       )}
       {!showEmail && signupCount24h != null && (
@@ -1272,6 +1298,12 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  // Fix 29: country names in the chosen language (Intl), sorted by
+  // that name; the name sent to the server stays the English one.
+  const countryOptions = COUNTRIES.map((c) => ({
+    ...c,
+    label: countryNameFor(c.code, lang, c.name),
+  })).sort((a, b) => a.label.localeCompare(b.label, localeForLang(lang)));
 
   const send = useMutation({
     mutationFn: async () => {
@@ -1337,7 +1369,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                       fallbackText={countryCode}
                       className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                     />
-                    <span className="min-w-0 flex-1 truncate">{COUNTRIES.find((c) => c.code === countryCode)?.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{countryOptions.find((c) => c.code === countryCode)?.label}</span>
                   </>
                 ) : (
                   <span className="flex-1 text-[var(--dim)]">{tp(lang, "Choose your country")}</span>
@@ -1346,7 +1378,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
               </button>
               {countryOpen && (
                 <ul className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg" role="listbox" aria-label={tp(lang, "Countries")}>
-                  {COUNTRIES.map((c) => (
+                  {countryOptions.map((c) => (
                     <li key={c.code}>
                       <button
                         type="button"
@@ -1366,7 +1398,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                           decoding="async"
                           className="h-[15px] w-[20px] shrink-0 rounded-[2px] object-cover ring-1 ring-[var(--border)]"
                         />
-                        <span className="min-w-0 truncate">{c.name}</span>
+                        <span className="min-w-0 truncate">{c.label}</span>
                       </button>
                     </li>
                   ))}
@@ -1419,7 +1451,8 @@ export function App() {
   useEffect(() => {
     document.documentElement.dir = preDir;
     document.documentElement.lang = lang;
-    return () => { document.documentElement.dir = "ltr"; document.documentElement.lang = "en"; };
+    setDisplayLocale(lang);
+    return () => { document.documentElement.dir = "ltr"; document.documentElement.lang = "en"; setDisplayLocale("en"); };
   }, [lang, preDir]);
   const visitorLang = useQuery({
     queryKey: ["visitor-language"],
@@ -1909,7 +1942,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                       className={`flex w-full items-center gap-2 px-4 py-3 text-start text-sm font-semibold ${lang === o.code ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}
                     >
                       <FlagImg flagEmoji={o.flag} />
-                      {PRE_LOGIN_LANG_NAMES[o.code]}
+                      {languageNameFor(o.code, lang, PRE_LOGIN_LANG_NAMES[o.code])}
                       {lang === o.code && <span className="ms-auto" aria-hidden="true">✓</span>}
                     </button>
                   ))}
@@ -1949,7 +1982,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               stood here — replaced by the first 3 Admin-chosen
               sign-in games, centre card bigger. */}
           {manyWays.data && manyWays.data.topGames.length > 0 && (
-            <HeroGamesShowcase games={manyWays.data.topGames} money={preMoney} />
+            <HeroGamesShowcase games={manyWays.data.topGames} money={preMoney} lang={lang} />
           )}
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
@@ -1975,7 +2008,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             empty rather than showing a broken section. */}
         <div className="mx-auto w-full max-w-sm lg:col-span-2 lg:max-w-none">
           {manyWays.data && manyWays.data.games.length > 0 && (
-            <ManyWaysToEarn games={manyWays.data.games} money={preMoney} />
+            <ManyWaysToEarn games={manyWays.data.games} money={preMoney} lang={lang} />
           )}
         </div>
       </section>
@@ -1997,9 +2030,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             <div className="mt-5 max-w-2xl space-y-4">
               {(staticPages?.[shownStaticPage].body ?? []).map((para) => (
                 <p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">
-                  {tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney))}
+                  {tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney, lang))}
                 </p>
-              ))}{staticPages?.[shownStaticPage].sections?.map((section) => (<div key={section.heading} className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney))}</p>))}</div></div>))}
+              ))}{staticPages?.[shownStaticPage].sections?.map((section) => (<div key={section.heading} className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney, lang))}</p>))}</div></div>))}
             </div>
           </section>
         ) : (
@@ -2103,7 +2136,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                       </span>
                       <span className="min-w-0 flex-1 truncate text-base font-normal">{p.name}</span>
                       <span className="min-w-0 shrink truncate border-s border-[var(--border)] ps-4 font-display text-base font-semibold sm:text-lg">
-                        {fmtPreMoney(p.amountCents, preMoney)}
+                        {fmtPreMoney(p.amountCents, preMoney, lang)}
                       </span>
                     </li>
                   ))}
