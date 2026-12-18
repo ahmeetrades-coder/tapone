@@ -705,6 +705,10 @@ async function pruneRetention(db: DB): Promise<void> {
       sql`user_id IS NOT NULL AND created_at < ${beforeMs(retentionDays("TAPONE_BELL_RETENTION_DAYS", 365, 90))} AND exists (select 1 from announcement_reads where announcement_reads.announcement_id = announcements.id and announcement_reads.user_id = announcements.user_id)`);
     deleted += await deleteChunked(db, "click_ad_clicks",
       sql`status <> 'credited' AND created_at < ${beforeMs(90)}`);
+    // N8: Admin login ke puranay record (180 din se puranay) saaf —
+    // baaki audit record hamesha rehta hai.
+    try { deleted += await deleteChunked(db, "admin_audit_log",
+      sql`action = 'adminLogin' AND created_at < ${beforeMs(180)}`); } catch {}
     deleted += await deleteChunked(db, "messages",
       sql`status = 'approved' AND read_by_admin = 1 AND created_at < ${beforeMs(retentionDays("TAPONE_HELP_RETENTION_DAYS", 365, 90))}`);
     if (deleted > 0) await shrinkDatabaseIfNeeded(db);
@@ -2247,9 +2251,16 @@ async function requireUser(ctx: Ctx, token: string): Promise<UserRow> {
       .where(eq(schema.sessions.token, sessionTokenHash(token)));
     throw new Error("Please sign in again.");
   }
-  if (sessionNeedsTouch(lastSeenMs, Date.now()))
+  if (sessionNeedsTouch(lastSeenMs, Date.now())) {
     await db.update(schema.sessions).set({ lastSeenAt: new Date() })
       .where(eq(schema.sessions.token, sessionTokenHash(token)));
+    // N3: roz website kholna = delete request cancel. Request ke
+    // 24 ghantay baad ki activity par pending request cancel ho
+    // jati hai (request walay din ki aam activity cancel nahi karti).
+    try {
+      await db.run(sql`UPDATE account_delete_requests SET status = 'cancelled', decided_at = ${Date.now()}, admin_note = 'Cancelled — user kept using the account' WHERE user_id = ${session.userId} AND status = 'pending' AND delete_after > ${Date.now()} AND requested_at < ${Date.now() - 24 * 60 * 60 * 1000}`);
+    } catch { /* table may lag in old test DBs */ }
+  }
   const userRows = await db
     .select()
     .from(schema.users)
@@ -9502,6 +9513,18 @@ function resolveSigTemplate(
  * (user / transaction / payout / status — never the secret
  * parameter, which must never be part of the signed string).
  */
+// N1: md5/sha1/sha256 template lazmi {secret}+{user}+{tx}+{amount}
+// (+ status ho to {status}) rakhe. Warna purani khabar dobara chala
+// kar, ya user/amount badal kar, kisi ko bhi paisa dilwaya ja sakta tha.
+function hashTemplateError(template: string, statusParam: string): string | null {
+  const t = template || "{user}:{tx}:{amount}:{secret}";
+  const used = new Set([...t.matchAll(/\{([^{}]+)\}/g)].map((m) => (m[1] ?? "").trim()));
+  const missing = ["secret", "user", "tx", "amount"].filter((k) => !used.has(k));
+  if (statusParam && !used.has("status")) missing.push("status");
+  if (missing.length)
+    return `The signature template must include ${missing.map((k) => `{${k}}`).join(", ")} — warna purani khabar dobara chala kar paisa dilwaya ja sakta hai.`;
+  return null;
+}
 function sigTemplateError(
   template: string,
   paramNames: string[],
@@ -10384,10 +10407,9 @@ function publicWithdrawal(
     const parsed: unknown = JSON.parse(row.detailsJson);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       details = Object.fromEntries(
-        Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [
-          k,
-          String(v),
-        ]),
+        Object.entries(parsed as Record<string, unknown>)
+          .filter(([k]) => !/admin|note/i.test(k))
+          .map(([k, v]) => [k, String(v)]),
       );
     }
   } catch {
@@ -15184,8 +15206,13 @@ export const Actions = {
       const method = allowed.find((m) => m.id === args.method);
       if (!method)
         throw new Error("That payment method is not available for your account.");
+      // N6: sirf method ke asal fields save hon — extra jhooti
+      // line (jaise "Admin note: double paisa do") andar nahi jayegi.
+      const cleanDetails: Record<string, string> = {};
+      for (const field of method.fields)
+        if (args.details[field.key]?.trim()) cleanDetails[field.key] = args.details[field.key]!.trim();
       for (const field of method.fields) {
-        if (!args.details[field.key]?.trim())
+        if (!cleanDetails[field.key]?.trim())
           throw new Error(`Please fill in: ${field.label}.`);
         // Fresh audit #27 (owner-scoped): email payout fields only
         // need "@" with something before/after — nothing else is
@@ -15218,8 +15245,8 @@ export const Actions = {
         let heldDetails: Record<string, string> = {};
         try { heldDetails = JSON.parse(existingHeld.detailsJson || "{}"); } catch { heldDetails = {}; }
         const sameDetails =
-          Object.keys(heldDetails).length === Object.keys(args.details).length &&
-          Object.entries(args.details).every(([k, v]) => heldDetails[k] === v);
+          Object.keys(heldDetails).length === Object.keys(cleanDetails).length &&
+          Object.entries(cleanDetails).every(([k, v]) => heldDetails[k] === v);
         if (
           existingHeld.amountCents !== args.amountCents ||
           existingHeld.method !== method.id ||
@@ -15246,7 +15273,7 @@ export const Actions = {
             eq(schema.withdrawals.status, "pending"),
             eq(schema.withdrawals.amountCents, args.amountCents),
             eq(schema.withdrawals.method, method.id),
-            eq(schema.withdrawals.detailsJson, JSON.stringify(args.details)),
+            eq(schema.withdrawals.detailsJson, JSON.stringify(cleanDetails)),
             gte(schema.withdrawals.createdAt, new Date(Date.now() - 2 * 60 * 1000)),
           ),
         )
@@ -15314,9 +15341,10 @@ export const Actions = {
                 userId: sql<number>`${user.id}`.as("user_id"),
                 amountCents: sql<number>`${args.amountCents}`.as("amount_cents"),
                 method: sql<string>`${method.id}`.as("method"),
-                detailsJson: sql<string>`${JSON.stringify(args.details)}`.as("details_json"),
+                detailsJson: sql<string>`${JSON.stringify(cleanDetails)}`.as("details_json"),
                 status: sql<"pending" | "awaiting_verification">`${withdrawalStatus}`.as("status"),
                 adminNote: sql<string>`''`.as("admin_note"),
+                paymentReference: sql<string>`''`.as("payment_reference"),
                 createdAt: sql<Date>`${nowMs}`.as("created_at"),
                 decidedAt: sql<Date | null>`NULL`.as("decided_at"),
               })
@@ -16925,6 +16953,10 @@ export const Actions = {
           db.update(schema.users).set({
             name: "deleteduser", email: `deleted-${req.userId}@deleted.tapone.store`,
             pictureUrl: null, passwordHash: null, googleSub: null, blocked: 1, emailVerified: 0,
+            // N3: pehchan wali baaki detail bhi saaf — token, invite
+            // code, IP/ISP. Paisa/hisaab rows rehtay hain.
+            offerToken: `deleted-${req.userId}`, referralCode: `DELETED${req.userId}`,
+            ip: null, isp: null, isChatManager: 0,
           }).where(eq(schema.users.id, req.userId)),
           db.delete(schema.sessions).where(eq(schema.sessions.userId, req.userId)),
         );
@@ -18368,6 +18400,9 @@ export const Actions = {
           if (!secretsEqual(given, config.secret))
             throw new Error("Invalid callback secret.");
         } else if (config.authMethod === "md5" || config.authMethod === "sha1" || config.authMethod === "sha256") {
+          // N1: ghalat template wali purani setting bhi refuse.
+          const hashErr = hashTemplateError(config.sigTemplate ?? "", config.statusParam ?? "");
+          if (hashErr) throw new Error(hashErr + " Check Admin → Partner Callbacks.");
           // #70 common hash types: hash(template with {secret}).
           const statusRaw = (params[config.statusParam || "status"] ?? "").trim();
           const template = config.sigTemplate || "{user}:{tx}:{amount}:{secret}";
@@ -21660,7 +21695,10 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminListWithdrawals");
+      const actor = await requireAdminPermission(ctx, args.adminToken, "adminListWithdrawals");
+      // N4: sirf-view helper ko email/payout detail chhupa kar do;
+      // owner aur approve-tick walay ko asal detail milti hai.
+      const maskDetail = actor.role === "helper" && !actor.permissions.includes("withdrawals_approve");
       const db = ctx.db<typeof schema>();
       const pattern = adminSearchPattern(args.search);
       const phrase = adminFtsPhrase(args.search);
@@ -21715,12 +21753,17 @@ export const Actions = {
       return {
         total: Number(totalRows?.n ?? 0),
         nextCursor: keysetNextCursor(rows.map((r) => r.w.id), args.limit),
-        withdrawals: rows.map((r) => ({
-          ...publicWithdrawal(r.w, customLabels),
-          userName: r.name,
-          userCode: r.code,
-          userEmail: r.email,
-        })),
+        withdrawals: rows.map((r) => {
+          const pub = publicWithdrawal(r.w, customLabels);
+          return {
+            ...pub,
+            details: maskDetail ? Object.fromEntries(Object.keys(pub.details).map((k) => [k, "•••"])) : pub.details,
+            paymentReference: maskDetail ? "" : pub.paymentReference,
+            userName: r.name,
+            userCode: r.code,
+            userEmail: maskDetail ? "" : r.email,
+          };
+        }),
       };
     },
   }),
@@ -21747,21 +21790,27 @@ export const Actions = {
         .limit(1);
       const w = rows[0];
       if (!w) throw new Error("Withdrawal not found.");
-      // #21 helper: approve up to $10 only, never own withdrawal.
-      if (actor.role === "helper" && args.decision === "approved") {
+      // #21 + N5 helper: approve/reject dono $10 tak, apni kabhi nahi.
+      if (actor.role === "helper") {
         if (w.amountCents > 1000)
-          throw new Error("Approving above $10 is owner-only.");
+          throw new Error("Deciding above $10 is owner-only.");
         const wu = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
         const uname = actor.username.trim().toLowerCase();
         const identities = [wu?.name, wu?.userCode, wu?.offerToken, wu?.email?.split("@")[0]]
           .filter(Boolean).map((v) => String(v).trim().toLowerCase());
         if (uname && identities.includes(uname))
-          throw new Error("You cannot approve your own withdrawal.");
+          throw new Error("You cannot decide your own withdrawal.");
       }
       // Missing D / #46: approval without the external payment
       // reference is refused — pay first, write the transaction /
       // receipt number, then approve. The reference is the proof
       // and the double-pay guard (unique index in migration 0065).
+      // N4: band banday ki withdrawal approve nahi hogi.
+      if (args.decision === "approved") {
+        const wUser0 = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
+        if (!wUser0 || wUser0.blocked === 1)
+          throw new Error("This user is blocked — withdrawal cannot be approved.");
+      }
       const paymentReference = args.paymentReference.trim();
       if (args.decision === "approved" && !paymentReference)
         throw new Error(
@@ -21810,7 +21859,11 @@ export const Actions = {
       const methodLabel =
         METHODS[w.method]?.label ?? customLabels.get(w.method) ?? w.method;
       const amount = `$${(w.amountCents / 100).toFixed(2)}`;
-      const noteSuffix = args.note ? ` Note from admin: ${args.note}` : "";
+      // 25: face-reject wala khaas note Admin khud likh kar dohra
+      // refund nahi le sakta — wo line badal kar save hogi.
+      const effectiveNote = args.note === "Face verification rejected — please verify again."
+        ? "Face verification rejected — please verify again" : args.note;
+      const noteSuffix = effectiveNote ? ` Note from admin: ${effectiveNote}` : "";
       const nowMs = Date.now();
       // Audit #9: flip + bell + refund + history in ONE batch — a
       // crash can no longer leave a rejected withdrawal without its
@@ -21820,7 +21873,7 @@ export const Actions = {
       // so the loser inserts/refunds nothing.
       const statements = [
         db.run(
-          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${args.note}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending')`,
+          sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${effectiveNote}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending')`,
         ),
         db.run(
           sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? "Withdrawal approved" : "Withdrawal rejected"}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
@@ -23952,6 +24005,10 @@ export const Actions = {
       // A "custom" format needs a usable template, and the status
       // parameter — when one is named — must be its own parameter
       // name, like the secret parameter above.
+      if (args.authMethod === "md5" || args.authMethod === "sha1" || args.authMethod === "sha256") {
+        const hashErr = hashTemplateError(args.sigTemplate, args.statusParam);
+        if (hashErr) throw new Error(hashErr);
+      }
       if (args.authMethod !== "secret" && args.sigFormat === "custom") {
         const templateError = sigTemplateError(
           args.sigTemplate,
@@ -27038,7 +27095,7 @@ export const Actions = {
         // Refund only when THIS batch flipped the held withdrawal
         // (its marker note proves it); otherwise +0 and no History
         // row — the held amount can never be refunded twice.
-        const refunded = sql`EXISTS (SELECT 1 FROM withdrawals WHERE withdrawals.id = ${held.id} AND withdrawals.status = 'rejected' AND withdrawals.admin_note = 'Face verification rejected — please verify again.')`;
+        const refunded = sql`EXISTS (SELECT 1 FROM withdrawals WHERE withdrawals.id = ${held.id} AND withdrawals.status = 'rejected' AND withdrawals.admin_note = 'Face verification rejected — please verify again.' AND withdrawals.decided_at = ${nowMs})`;
         statements.push(
           db
             .update(schema.users)

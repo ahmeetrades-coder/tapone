@@ -224,7 +224,7 @@ describe("#70 generic partner + test postback", () => {
     const up = await call("adminUpsertPartnerCallback", {
       adminToken: ownerToken, name: "TestWall", key: "testwall", userParam: "uid", txnParam: "tx",
       payoutParam: "amount", payoutInCents: false, payoutDivisor: 1, authMethod: "md5",
-      secretParam: "signature", secret: "s3cret-test-123456", sigFormat: "params", sigTemplate: "{user}:{tx}:{amount}:{secret}",
+      secretParam: "signature", secret: "s3cret-test-123456", sigFormat: "params", sigTemplate: "{user}:{tx}:{amount}:{status}:{secret}",
       statusParam: "status", statusCreditValue: "1", statusReversalValue: "2", active: true,
       linkTemplate: "https://example.com/wall?uid={user}",
     }).catch((e: Error) => ({ error: e.message }));
@@ -235,7 +235,7 @@ describe("#70 generic partner + test postback", () => {
     const t = await call("adminTestPartnerCallback", { adminToken: ownerToken, id: row.id });
     expect(t.ok).toBe(true);
     expect(t.callbackPath).toBe("/partner-callback/testwall");
-    const expected = createHash("md5").update(`TEST-USER:${t.sampleParams.tx}:1.00:s3cret-test-123456`).digest("hex");
+    const expected = createHash("md5").update(`TEST-USER:${t.sampleParams.tx}:1.00:1:s3cret-test-123456`).digest("hex");
     expect(t.sampleParams.signature).toBe(expected);
     const after = (sqlite.query("SELECT balance_cents FROM users WHERE id=1").get() as any).balance_cents;
     expect(after).toBe(before);
@@ -262,7 +262,7 @@ describe("#71 secret rotation", () => {
     await call("adminUpsertPartnerCallback", {
       adminToken: ownerToken, id: row.id, name: "TestWall", key: "testwall", userParam: "uid", txnParam: "tx",
       payoutParam: "amount", payoutInCents: false, payoutDivisor: 1, authMethod: "md5",
-      secretParam: "signature", secret: "naya-secret-123456", sigFormat: "params", sigTemplate: "{user}:{tx}:{amount}:{secret}",
+      secretParam: "signature", secret: "naya-secret-123456", sigFormat: "params", sigTemplate: "{user}:{tx}:{amount}:{status}:{secret}",
       statusParam: "status", statusCreditValue: "1", statusReversalValue: "2", active: true,
       linkTemplate: "https://example.com/wall?uid={user}",
     });
@@ -360,7 +360,7 @@ describe("#79 maintenance + transfer", () => {
     expect(maintenanceBlocksAction("requestWithdrawal")).toBe(true);
     expect(maintenanceBlocksAction("adminListUsers")).toBe(false);
     expect(maintenanceBlocksAction("getDashboard")).toBe(false);
-    expect(maintenanceBlocksAction("settleDueContests")).toBe(false);
+    expect(maintenanceBlocksAction("settleDueContests")).toBe(true); // N2
     const transfer = readFileSync("TRANSFER.md", "utf8");
     expect(transfer).toContain("parts");
     expect(transfer).toContain("Maintenance");
