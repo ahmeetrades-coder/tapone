@@ -1,5 +1,6 @@
 // Pre-login full dictionary: el (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Μετάβαση στο κύριο περιεχόμενο",
  "(at least 8 characters)": "(τουλάχιστον 8 χαρακτήρες)",
  "1. What TapOne is": "1. Τι είναι το TapOne",
  "1. Who we are": "1. Ποιοι είμαστε",

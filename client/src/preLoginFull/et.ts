@@ -1,5 +1,6 @@
 // Pre-login full dictionary: et (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Liigu põhisisu juurde",
  "(at least 8 characters)": "(vähemalt 8 märki)",
  "1. What TapOne is": "1. Mis on TapOne",
  "1. Who we are": "1. Kes me oleme",

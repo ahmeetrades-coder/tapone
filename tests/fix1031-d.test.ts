@@ -145,12 +145,12 @@ describe("29 chhoti lines language mein", () => {
     expect(panel).toContain('t("Promoter Panel").toLocaleUpperCase(localeForLang(lang))');
     expect(panel).not.toContain("PROMOTER<span");
   });
-  test("level naam + footer dictionary mein, parity 652", async () => {
+  test("level naam + footer dictionary mein, parity 658", async () => {
     const keys = ["Bronze", "Silver", "Gold", "Diamond", "Champion", "Master",
       "All amounts in {0}.",
       "© 2026 TapOne. All rights reserved. · Launched 19 November 2026."];
     const master = Object.keys(DICT["ur-Latn"]!).sort();
-    expect(master.length).toBe(652);
+    expect(master.length).toBe(658);
     for (const k of keys) expect(master).toContain(k);
     // Every lazy full dictionary carries them translated.
     for (const [lang, load] of Object.entries(FULL_DICT_LOADERS)) {

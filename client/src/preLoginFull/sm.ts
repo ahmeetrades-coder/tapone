@@ -1,5 +1,6 @@
 // Pre-login full dictionary: sm (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Fa'ase'e i le anotusi autu",
  "(at least 8 characters)": "(le itiiti ifo i le 8 mataitusi)",
  "1. What TapOne is": "1. O le a le TapOne",
  "1. Who we are": "1. O ai i matou",

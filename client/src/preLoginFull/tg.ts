@@ -1,5 +1,6 @@
 // Pre-login full dictionary: tg (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Ба мазмуни асосӣ гузаред",
  "(at least 8 characters)": "(ҳадди ақал 8 аломат)",
  "1. What TapOne is": "1. TapOne чист",
  "1. Who we are": "1. Мо кистем",

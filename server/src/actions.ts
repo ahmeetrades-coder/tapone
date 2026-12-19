@@ -2373,9 +2373,27 @@ async function isUsernameTaken(
     .where(sql`lower(${schema.users.name}) = ${username.toLowerCase()}`)
     .limit(1);
   const found = rows[0];
-  if (!found) return false;
-  if (excludeUserId !== undefined && found.id === excludeUserId) return false;
-  return true;
+  if (found && found.id !== excludeUserId) return true;
+  // Owner 2026-12-19: an unverified re-signup's typed username rides
+  // on the code row as pendingName (fix #12) and is not on the user
+  // row yet — without this check a second person could take that
+  // name while the first person still has to verify, and the first
+  // person then silently kept their old name at activation. The
+  // pending name is reserved for its own email (the same person
+  // re-signing up with it is never blocked) for the same 7 days an
+  // unverified account itself is kept before cleanup frees it.
+  const pending = await db
+    .select({ email: schema.emailVerifications.email })
+    .from(schema.emailVerifications)
+    .where(
+      sql`lower(${schema.emailVerifications.pendingName}) = ${username.toLowerCase()}
+        AND ${schema.emailVerifications.purpose} = 'signup'
+        AND ${schema.emailVerifications.createdAt} > ${Date.now() - 7 * 24 * 60 * 60 * 1000}
+        AND ${schema.emailVerifications.email} NOT IN
+          (SELECT email FROM users WHERE id = ${excludeUserId ?? -1})`,
+    )
+    .limit(1);
+  return pending.length > 0;
 }
 
 // True when a write lost a race against a UNIQUE index (email,
@@ -3663,13 +3681,22 @@ async function flushEmailQueueInner(db: DB): Promise<number> {
     const quota = emailDailyQuota();
     let today = await emailSentToday(db);
     if (today >= quota) return 0;
+    // Fix 38 (2026-12-19): failed email khud dobara try hoti hai
+    // (3 dafa tak, 15 minute baad) — sirf Admin resend par nahi rukti.
+    const retryBefore = new Date(Date.now() - 15 * 60 * 1000);
     const queued = await db.select().from(schema.emailDeliveries)
-      .where(eq(schema.emailDeliveries.status, "queued"))
+      .where(or(
+        eq(schema.emailDeliveries.status, "queued"),
+        and(eq(schema.emailDeliveries.status, "failed"),
+          lt(schema.emailDeliveries.attempts, 3),
+          lt(schema.emailDeliveries.updatedAt, retryBefore),
+          sql`length(${schema.emailDeliveries.bodyText}) > 0`),
+      ))
       .orderBy(asc(schema.emailDeliveries.priority), asc(schema.emailDeliveries.id))
       .limit(50);
     for (const row of queued) {
       if (today >= quota) break;
-      if (!(await claimEmailDelivery(db, row.id, ["queued"]))) continue; // kisi aur ne claim kar li
+      if (!(await claimEmailDelivery(db, row.id, ["queued", "failed"]))) continue; // kisi aur ne claim kar li
       if (!row.bodyText) {
         await db.update(schema.emailDeliveries).set({ status: "failed", error: "Queued email ka body nahi hai — dobara bhejna hoga.", updatedAt: new Date() }).where(and(eq(schema.emailDeliveries.id, row.id), eq(schema.emailDeliveries.status, "sending")));
         continue;
@@ -3703,6 +3730,14 @@ type EmailSendArgs = {
 // (double-click / retry) ek hi email bhejti hain; pehli khatam
 // honay ke baad aayi waisi email asal doosri email hai, jayegi.
 const emailInFlight = new Map<string, Promise<boolean>>();
+// Fix 38 (2026-12-19): quota check + send + record ek line mein —
+// ek saath aayi emails limit se upar nahi jayengi.
+let emailSerialChain: Promise<unknown> = Promise.resolve();
+function runEmailSerial<T>(run: () => Promise<T>): Promise<T> {
+  const p = emailSerialChain.then(run, run);
+  emailSerialChain = p.catch(() => {});
+  return p;
+}
 export function runEmailOnce(key: string, run: () => Promise<boolean>): Promise<boolean> {
   const existing = emailInFlight.get(key);
   if (existing) return existing;
@@ -3713,7 +3748,7 @@ export function runEmailOnce(key: string, run: () => Promise<boolean>): Promise<
 async function sendResendEmail(args: EmailSendArgs): Promise<boolean> {
   if (!args.db || args.bypassQueue) return sendResendEmailInner(args);
   const key = emailDedupeHash(args.kind ?? "other", args.to, args.subject, args.text);
-  return runEmailOnce(key, () => sendResendEmailInner(args));
+  return runEmailOnce(key, () => runEmailSerial(() => sendResendEmailInner(args)));
 }
 async function sendResendEmailInner(args: EmailSendArgs): Promise<boolean> {
   // #60 dedupe + queue (db walay important emails par).
@@ -5004,13 +5039,16 @@ async function flushAdminAlerts(db: DB): Promise<void> {
 
 // Retest #23: one Admin alert per provider per UTC day when a free
 // geo/VPN quota is exhausted or the provider is down.
-export async function recheckPendingVpnUsers(db: DB, limit = 100): Promise<{checked:number;flagged:number;pending:number;remaining:number;quotaUsed:number;quotaLimit:number}> {
+export async function recheckPendingVpnUsers(db: DB, limit = 500): Promise<{checked:number;flagged:number;pending:number;remaining:number;quotaUsed:number;quotaLimit:number}> {
   // Fix1031b #18: batch bara (100) magar mehfooz — ek waqt mein
   // 5 parallel, ek hi IP walay users ek hi check share karte hain
   // (quota dohri nahi jalti), quota khatam ho to nayi chunk shuru
   // nahi hoti (baaki pending rehte hain, agla din khud uthte hain).
   const pendingWhere = and(lt(schema.users.vpnChecked, VPN_CHECK_VERSION), eq(schema.users.vpnSuspected, 0), isNotNull(schema.users.ip));
-  const rows = await db.select().from(schema.users).where(pendingWhere).orderBy(asc(schema.users.id)).limit(limit);
+  // Fix 39 (2026-12-19): pehle zyada kamane walay (paisa risk
+  // zyada), phir purane — pending ki line scale par bhi sahi chalti hai.
+  const rows = await db.select().from(schema.users).where(pendingWhere)
+    .orderBy(desc(schema.users.totalEarnedCents), asc(schema.users.id)).limit(limit);
   const byIp = new Map<string, typeof rows>();
   for (const u of rows) {
     const k = normalizeIpForCheck(u.ip ?? "");
@@ -5018,10 +5056,11 @@ export async function recheckPendingVpnUsers(db: DB, limit = 100): Promise<{chec
   }
   const groups = [...byIp.values()];
   let checked=0, flagged=0, pending=0;
-  for (let i = 0; i < groups.length; i += 5) {
+  for (let i = 0; i < groups.length;) {
     const usage = proxycheckUsageToday();
     if (usage.used >= usage.limit) { pending += groups.slice(i).reduce((n, g) => n + g.length, 0); break; }
-    const chunk = groups.slice(i, i + 5);
+    const chunk = groups.slice(i, i + Math.min(5, Math.max(1, usage.limit - usage.used)));
+    i += chunk.length;
     const results = await Promise.all(chunk.map(async (g) => ({ group: g, geo: await lookupGeo(g[0]!.ip) })));
     for (const { group, geo } of results) {
       for (const u of group) {
@@ -8832,6 +8871,8 @@ const surveyFeedItemShape = z.object({
     )
     .optional(),
   provider: z.string(),
+  // Fix 35 (2026-12-19): game kis device ka hai — label sahi.
+  platform: z.enum(["android", "ios", "both"]).optional(),
   providerImageUrl: z.string().nullable(),
   imageUrl: z.string().nullable(),
   title: z.string().nullable(),
@@ -10679,6 +10720,10 @@ async function applyRewardCredit(
     .limit(1);
   const fresh = freshRows[0];
   if (!fresh || !canReceiveMoney(fresh)) return holdForIneligible();
+  // Fix 25 (2026-12-19): maintenance ON ho to partner paisa
+  // HELD record hota hai (Admin Postbacks se credit / partner
+  // retry OFF ke baad) — reject ho kar gum nahi hota.
+  if (settings["maintenance_mode"] === "1") return holdForIneligible();
   // Guarded credit FIRST, postback + History chained on
   // changes()=1 (see purana scene): block race par held row,
   // duplicate txn par UNIQUE se poora batch rollback. Zero
@@ -13552,6 +13597,9 @@ async function requirePromoterPanel(
     .limit(1);
   const owner = owners[0];
   if (!owner) throw new Error("Please sign in to your panel again.");
+  // Fix 34 (2026-12-19): blocked user ki purani panel session bhi band.
+  if (owner.blocked === 1)
+    throw new Error("This promoter panel is suspended.");
   return { panel, owner };
 }
 
@@ -13693,7 +13741,7 @@ const savedGameContent = savedGames.map((g, idx) => ({
   url: "",
   imageUrl: g.imageUrl,
   badge: null,
-  platform: "android",
+  platform: "both",
   milestones: [],
   countries: "",
   featured: true,
@@ -15929,7 +15977,11 @@ export const Actions = {
       const perPartner = await Promise.all(
         partners.map((p) => gameFeedForPartner(p, user, feedCtx)),
       );
-      return { games: dedupeFeedGamesByName(perPartner.flat()).slice(0, 100) };
+      return {
+        games: dedupeFeedGamesByName(perPartner.flat())
+          .slice(0, 100)
+          .map((g) => ({ ...g, platform: device === "iphone" ? ("ios" as const) : ("android" as const) })),
+      };
     },
   }),
 
@@ -16410,7 +16462,7 @@ export const Actions = {
                 id: sql<number>`NULL`.as("id"),
                 kind: sql<"face_verification">`'face_verification'`.as("kind"),
                 userId: sql<number | null>`${user.id}`.as("user_id"),
-                title: sql<string>`'Verify your identity'`.as("title"),
+                title: sql<string>`${`Verify your identity — $${(args.amountCents / 100).toFixed(2)}`}`.as("title"),
                 body: sql<string>`'Your withdrawal needs a quick face scan. Tap here to start the scan.'`.as("body"),
                 target: sql<string | null>`'face-verification'`.as("target"),
                 expiresAt: sql<Date | null>`NULL`.as("expires_at"),
@@ -16431,7 +16483,7 @@ export const Actions = {
               id: sql<number>`NULL`.as("id"),
               kind: sql<"withdrawal">`'withdrawal'`.as("kind"),
               userId: sql<number | null>`${user.id}`.as("user_id"),
-              title: sql<string>`'Withdrawal request submitted'`.as("title"),
+              title: sql<string>`${`Withdrawal request submitted — $${(args.amountCents / 100).toFixed(2)}`}`.as("title"),
               body: sql<string>`'Your withdrawal request has been submitted. You will receive your withdrawal within 5 days.'`.as("body"),
               target: sql<string | null>`'withdraw'`.as("target"),
               expiresAt: sql<Date | null>`NULL`.as("expires_at"),
@@ -18276,19 +18328,19 @@ export const Actions = {
   // option entirely on 2026-11-19.
 
   changePassword: defineAction({
-    description: "51: email-login account ka password badlo — current password verify (rate-limited), naya strong password, doosri sessions khatam, ye session zinda. Google account refuse.",
+    description: "51: password badlo — SIRF email signup/login walon ke liye (owner correction 2026-12-19: Google walon ko Password option nahi). Current password verify (rate-limited), doosri sessions khatam, ye session zinda.",
     request: z.object({
       token: z.string().min(1).max(200),
-      currentPassword: z.string().min(1).max(200),
+      currentPassword: z.string().max(200),
       newPassword: z.string().min(1).max(200),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      if (user.loginMethod === "google" || !user.passwordHash)
-        throw new Error("Google accounts have no TapOne password to change.");
       const ip = clientIpFromCtx(ctx);
+      if (user.loginMethod !== "email" || !user.passwordHash)
+        throw new Error("Password change is only for email accounts.");
       const identity = `change-password:${user.id}`;
       checkLoginLockout(identity, ip);
       if (!(await verifyPassword(args.currentPassword, user.passwordHash))) {
@@ -23168,7 +23220,7 @@ export const Actions = {
           sql`UPDATE withdrawals SET status = ${args.decision}, admin_note = ${effectiveNote}, payment_reference = ${args.decision === "approved" ? paymentReference : ""}, decided_at = ${nowMs} WHERE id = ${w.id} AND status IN ('pending', 'awaiting_verification') AND (${args.decision} = 'rejected' OR status = 'pending' OR ${faceOff ? 1 : 0} = 1)`,
         ),
         db.run(
-          sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? "Withdrawal approved" : "Withdrawal rejected"}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
+          sql`INSERT INTO announcements (kind, user_id, title, body, target, created_at, updated_at) SELECT 'withdrawal', ${w.userId}, ${args.decision === "approved" ? `Withdrawal approved — ${amount}` : `Withdrawal rejected — ${amount}`}, ${args.decision === "approved" ? `Your withdrawal of ${amount} via ${methodLabel} was approved. Payment reference: ${paymentReference}.${noteSuffix}` : `Your withdrawal of ${amount} via ${methodLabel} was rejected. The amount has been returned to your balance.${noteSuffix}`}, 'withdraw', ${nowMs}, ${nowMs} WHERE changes() > 0`,
         ),
       ] as BatchItem<"sqlite">[];
       if (args.decision === "rejected") {
@@ -23268,7 +23320,7 @@ export const Actions = {
         const amount = `$${(w.amountCents/100).toFixed(2)}`;
         const results = await db.batch([
           db.run(sql`UPDATE withdrawals SET status='approved', payment_reference=${item.paymentReference}, decided_at=${nowMs} WHERE id=${w.id} AND (status='pending' OR (${faceEnabled ? 0 : 1} = 1 AND status='awaiting_verification'))`) as BatchItem<"sqlite">,
-          db.run(sql`INSERT INTO announcements (kind,user_id,title,body,target,created_at,updated_at) SELECT 'withdrawal',${w.userId},'Withdrawal approved',${`Your withdrawal of ${amount} was approved. Payment reference: ${item.paymentReference}.`},'withdraw',${nowMs},${nowMs} WHERE changes()>0`) as BatchItem<"sqlite">,
+          db.run(sql`INSERT INTO announcements (kind,user_id,title,body,target,created_at,updated_at) SELECT 'withdrawal',${w.userId},${`Withdrawal approved — ${amount}`},${`Your withdrawal of ${amount} was approved. Payment reference: ${item.paymentReference}.`},'withdraw',${nowMs},${nowMs} WHERE changes()>0`) as BatchItem<"sqlite">,
           db.run(sql`INSERT INTO transactions (user_id,kind,amount_cents,note,created_at) SELECT ${w.userId},'withdrawal_approved',0,${`Withdrawal approved · ref ${item.paymentReference}`},${nowMs} WHERE changes()>0`) as BatchItem<"sqlite">,
         ]);
         const flip = results[0] as {changes?:number}|undefined;
@@ -24822,6 +24874,16 @@ export const Actions = {
         if (p.receipts.length < 20) p.receipts.push({ id: r.id, amountCents: r.amountCents, note: r.note, createdAt: new Date(r.createdAt).toISOString() });
       }
       for (const t of receiptTotals) ensure(t.partner).receivedCents += Number(t.total);
+      // Fix 31 (2026-12-19): Click Ads (Adsterra) kamai bhi
+      // hisaab mein — gross millicents se cents, user ko gaya
+      // hissa alag. Receipt wahi partner naam se likhi jati hai.
+      const clickAgg = await db.all(sql`SELECT COALESCE(SUM(gross_millicents),0) AS gross, COALESCE(SUM(user_millicents),0) AS user_share FROM click_ad_clicks WHERE status='credited'`) as Array<any>;
+      const clickGrossCents = Math.round(Number(clickAgg[0]?.gross ?? 0) / 1000);
+      if (clickGrossCents > 0 || byPartner.has("adsterra (click ads)")) {
+        const p = ensure("Adsterra (Click Ads)");
+        p.earnedCents += clickGrossCents;
+        p.userCreditedCents += Math.round(Number(clickAgg[0]?.user_share ?? 0) / 1000);
+      }
       const partners = [...byPartner.values()].map((p) => ({ ...p, remainingCents: p.earnedCents - p.receivedCents })).sort((a,b)=>b.remainingCents-a.remainingCents);
       return { partners };
     },
@@ -24907,6 +24969,7 @@ export const Actions = {
           // What a manual credit would pay by default: the user
           // share of the payout, same maths as applyRewardCredit.
           suggestedCents: z.number(),
+          subcentMicrocents: z.number(),
           status: z.string(),
           createdAt: z.string(),
         }),
@@ -24962,6 +25025,7 @@ export const Actions = {
             0,
             payoutShareCents(r.p.payout, sharePct),
           ),
+          subcentMicrocents: r.p.subcentMicrocents ?? 0,
           status: r.p.status,
           createdAt: r.p.createdAt.toISOString(),
         })),
@@ -25067,6 +25131,10 @@ export const Actions = {
       const user = await resolveManualCreditUser(db, args.userRef);
       if (!user)
         throw new Error("No user found with that code, Offer Token or email.");
+      // Fix 29 (2026-12-19): jis user ka postback hai, paisa
+      // sirf usi ko — doosra user likha ho to block, warning ke saath.
+      if (postback.userId != null && postback.userId !== user.id)
+        throw new Error("This postback belongs to a different user. Nothing was credited — credit it only to the user shown on this postback.");
       if (args.expectedUserId !== undefined && user.id !== args.expectedUserId)
         throw new Error(
           "That code/email now belongs to a different user than the one shown on the confirm step. Nothing was credited — check the user and try again.",
@@ -25296,7 +25364,7 @@ export const Actions = {
       const row = (await db.select().from(schema.partnerCallbacks).where(eq(schema.partnerCallbacks.id, args.id)).limit(1))[0];
       if (!row) throw new Error("That partner no longer exists.");
       const secret = decryptSecretOrEmpty(row.secret);
-      if (!secret) throw new Error("Partner secret set nahi hai.");
+      if (!secret) throw new Error("Partner secret is not set.");
       const params: Record<string,string> = { [row.userParam]: "TEST-USER", [row.txnParam]: `test-${Date.now()}`, [row.payoutParam]: "1.00" };
       if (row.statusParam) params[row.statusParam] = row.statusCreditValue || "1";
       let signature = "";
@@ -26081,14 +26149,16 @@ export const Actions = {
   // ------------------------------------------------- announcements (broadcast)
   //
   // Owner broadcasts: one row reaches EVERY user in the notification
-  // bell — no code change or redeploy to post one. kind is
-  // "announcement" (news) or "event" (an upcoming event). Read state is
-  // per user (announcement_reads), so the bell badge counts only what
-  // this user has not seen yet.
+  // bell — no code change or redeploy to post one. Events are parked
+  // (owner order): create/update accept only kind "announcement", so
+  // no new event can be made. Legacy "event" rows stay in the data
+  // and in the read enums below (never deleted) and show with an
+  // Announcement badge. Read state is per user (announcement_reads),
+  // so the bell badge counts only what this user has not seen yet.
 
   getAnnouncements: defineAction({
     description:
-      "All owner announcements/events for the signed-in user, newest first, with per-user read state and the unread count for the bell badge.",
+      "All owner announcements for the signed-in user, newest first, with per-user read state and the unread count for the bell badge.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       announcements: z.array(
@@ -26205,7 +26275,7 @@ export const Actions = {
 
   adminListAnnouncements: defineAction({
     description:
-      "Admin: every broadcast announcement/event, newest first. Server-paged with search (audit #18) so older posts stay reachable.",
+      "Admin: every broadcast announcement, newest first. Server-paged with search (audit #18) so older posts stay reachable.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       limit: z.number().int().positive().max(200).default(50),
@@ -26279,10 +26349,10 @@ export const Actions = {
 
   adminCreateAnnouncement: defineAction({
     description:
-      "Admin: posts a broadcast announcement/event — it appears in every user's notification bell immediately, no deploy needed.",
+      "Admin: posts a broadcast announcement — it appears in every user's notification bell immediately, no deploy needed.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
-      kind: z.enum(["announcement", "event"]),
+      kind: z.enum(["announcement"]),
       title: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
       // Optional: show for this many days, then it leaves every
@@ -26292,13 +26362,12 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, args) {
       const actor = await requireAdminPermission(ctx, args.adminToken, "adminCreateAnnouncement");
-      // Fix19 #7: announcements tick label jitna hi — helper sirf
-      // announcement (event owner-only), link/phone/@handle nahi
-      // (aam user wala filter), 30 din ke andar expiry lazmi, aur
-      // roz 3 se zyada broadcast nahi. Owner par koi bandish nahi.
+      // Fix19 #7: announcements tick label jitna hi — helper ke liye
+      // link/phone/@handle nahi (aam user wala filter), 30 din ke
+      // andar expiry lazmi, aur roz 3 se zyada broadcast nahi. Owner
+      // par koi bandish nahi. (Kind sirf "announcement" hai — Events
+      // parked, enum hi event banne nahi deta.)
       if (actor.role === "helper") {
-        if (args.kind !== "announcement")
-          throw new Error("Helpers can post announcements only — events are owner-only.");
         if (containsChatContact(args.title) || containsChatContact(args.body))
           throw new Error("Links, phone numbers and @handles are not allowed in a helper announcement — message only.");
         if (!args.expiresInDays || args.expiresInDays > 30)
@@ -26329,11 +26398,11 @@ export const Actions = {
   }),
 
   adminUpdateAnnouncement: defineAction({
-    description: "Admin: edits a broadcast announcement/event; every user sees the new text at once.",
+    description: "Admin: edits a broadcast announcement; every user sees the new text at once.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       id: z.number().int().positive(),
-      kind: z.enum(["announcement", "event"]),
+      kind: z.enum(["announcement"]),
       title: z.string().trim().min(1).max(120),
       body: z.string().trim().min(1).max(2000),
       // Optional expiry in days from now; null = shows forever,
@@ -26375,7 +26444,7 @@ export const Actions = {
   }),
 
   adminDeleteAnnouncement: defineAction({
-    description: "Admin: deletes a broadcast announcement/event; it disappears from every user's bell.",
+    description: "Admin: deletes a broadcast announcement; it disappears from every user's bell.",
     request: z.object({
       adminToken: z.string().min(1).max(200),
       id: z.number().int().positive(),
@@ -28686,7 +28755,13 @@ export const Actions = {
               kind: sql<"face_verification">`'face_verification'`.as("kind"),
               userId: sql<number | null>`${target.id}`.as("user_id"),
               title: sql<string>`${approved ? "Identity verified" : "Verification rejected"}`.as("title"),
-              body: sql<string>`${approved ? "Your face verification was approved — you can withdraw anytime now. Your withdrawal is now in the queue." : "Your face verification was rejected. The withdrawal amount has been returned to your balance — please verify again and request your withdrawal."}`.as("body"),
+              body: sql<string>`${approved
+                ? held?.status === "awaiting_verification"
+                  ? "Your face verification was approved — you can withdraw anytime now. Your withdrawal is now in the queue."
+                  : "Your face verification was approved — you can withdraw anytime now."
+                : held?.status === "awaiting_verification"
+                  ? "Your face verification was rejected. The withdrawal amount has been returned to your balance — please verify again and request your withdrawal."
+                  : "Your face verification was rejected. Please verify again."}`.as("body"),
               target: sql<string | null>`'withdraw'`.as("target"),
               expiresAt: sql<Date | null>`NULL`.as("expires_at"),
               createdAt: sql<Date>`${nowMs}`.as("created_at"),
@@ -29486,6 +29561,9 @@ export const Actions = {
         .limit(1);
       const owner = owners[0];
       if (!owner) throw new Error("Wrong panel ID or password.");
+      // Fix 34 (2026-12-19): blocked user ka panel bhi band.
+      if (owner.blocked === 1)
+        throw new Error("This promoter panel is suspended.");
       const panelToken = randomBytes(32).toString("hex");
       // Guarded insert (#43): still unsuspended and still on the
       // password hash just verified, at insert time.

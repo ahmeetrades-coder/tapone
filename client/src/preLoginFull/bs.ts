@@ -1,5 +1,6 @@
 // Pre-login full dictionary: bs (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Preskoči na glavni sadržaj",
  "(at least 8 characters)": "(najmanje 8 znakova)",
  "1. What TapOne is": "1. Šta je TapOne",
  "1. Who we are": "1. Ko smo mi",

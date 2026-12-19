@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ru (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Перейти к основному содержанию",
  "(at least 8 characters)": "(не менее 8 символов)",
  "1. What TapOne is": "1. Что такое TapOne",
  "1. Who we are": "1. Кто мы",

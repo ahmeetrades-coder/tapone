@@ -1,5 +1,6 @@
 // Pre-login full dictionary: lo (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "ຂ້າມໄປເນື້ອຫາຫຼັກ",
  "(at least 8 characters)": "(ຢ່າງໜ້ອຍ 8 ຕົວອັກສອນ)",
  "1. What TapOne is": "1. TapOne ແມ່ນຫຍັງ",
  "1. Who we are": "1. ພວກເຮົາແມ່ນໃຜ",

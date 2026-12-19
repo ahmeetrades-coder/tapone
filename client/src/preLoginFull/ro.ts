@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ro (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Sari la conținutul principal",
  "(at least 8 characters)": "(cel puțin 8 caractere)",
  "1. What TapOne is": "1. Ce este TapOne",
  "1. Who we are": "1. Cine suntem",

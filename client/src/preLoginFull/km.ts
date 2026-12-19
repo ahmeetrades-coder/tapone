@@ -1,5 +1,6 @@
 // Pre-login full dictionary: km (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "រំលងទៅខ្លឹមសារចម្បង",
  "(at least 8 characters)": "(យ៉ាងហោចណាស់ 8 តួអក្សរ)",
  "1. What TapOne is": "1. TapOne ជាអ្វី",
  "1. Who we are": "1. យើងជានរណា",

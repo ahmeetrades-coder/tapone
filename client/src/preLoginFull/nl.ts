@@ -1,5 +1,6 @@
 // Pre-login full dictionary: nl (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Naar hoofdinhoud springen",
  "(at least 8 characters)": "(minimaal 8 tekens)",
  "1. What TapOne is": "1. Wat TapOne is",
  "1. Who we are": "1. Wie wij zijn",

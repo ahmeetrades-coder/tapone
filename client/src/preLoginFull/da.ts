@@ -1,5 +1,6 @@
 // Pre-login full dictionary: da (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Spring til hovedindhold",
  "(at least 8 characters)": "(mindst 8 tegn)",
  "1. What TapOne is": "1. Hvad TapOne er",
  "1. Who we are": "1. Hvem vi er",

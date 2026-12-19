@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import { searchAdmin, type AdminSearchEntry } from "./adminSearch";
+import { useAdminLang, useAdminLangDom, type AdminLang } from "./adminLang";
 import { chatPollIntervalMs } from "./chatPoll";
 import type { Actions } from "../../server/src/actions";
 import {
@@ -626,6 +627,8 @@ function affiliateContestLadderPreview(totalCents: number): number[] {
 }
 
 export function Admin() {
+  const [adminLang, pickAdminLang] = useAdminLang();
+  const langRootRef = useAdminLangDom(adminLang);
   const [token, setToken] = useState<string | null>(() => getAdminToken());
   // The open tab survives a remount (e.g. saving new route words in
   // Settings jumps the hash to the new Admin word) so the owner
@@ -696,6 +699,10 @@ export function Admin() {
     ? tab
     : visibleTabs[0]?.id;
   useEffect(() => {
+    // Fix 37: purana Admin token cookie mein shift, storage marker.
+    if (me.data && token && token !== "__cookie__") setAdminToken(token);
+  }, [me.data, token]);
+  useEffect(() => {
     if (me.isError && token) {
       setAdminToken(null);
       setToken(null);
@@ -731,7 +738,7 @@ export function Admin() {
   // buttons, text and tables stay exactly as they are. The user
   // Dashboard is NOT touched (it keeps its Demo 7 white --dash-bg).
   return (
-    <div className="min-h-screen bg-white text-[var(--text)]">
+    <div ref={langRootRef} className="min-h-screen bg-white text-[var(--text)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <span className="flex items-center gap-3">
@@ -742,6 +749,7 @@ export function Admin() {
                 : "ADMIN PANEL"}
             </span>
           </span>
+          <AdminLangToggle lang={adminLang} onPick={pickAdminLang} />
           <button
             type="button"
             onClick={signOut}
@@ -840,7 +848,22 @@ export function Admin() {
   );
 }
 
+function AdminLangToggle({ lang, onPick }: { lang: AdminLang; onPick: (l: AdminLang) => void }) {
+  return (
+    <span className="flex items-center gap-1" role="group" aria-label="Language">
+      {(["en", "ur-Latn"] as const).map((l) => (
+        <button key={l} type="button" aria-pressed={lang === l} onClick={() => onPick(l)}
+          className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${lang === l ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"}`}>
+          {l === "en" ? "English" : "Roman Urdu"}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
+  const [adminLang, pickAdminLang] = useAdminLang();
+  const langRootRef = useAdminLangDom(adminLang);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -885,7 +908,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
     onError: (e) => setError(e.message),
   });
   return (
-    <div className="flex min-h-screen items-center justify-center bg-white px-4">
+    <div ref={langRootRef} className="flex min-h-screen items-center justify-center bg-white px-4">
       <form
         className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-[var(--text)] shadow-2xl"
         onSubmit={(e) => {
@@ -894,7 +917,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
           login.mutate();
         }}
       >
-        <Wordmark />
+        <span className="flex items-center justify-between gap-2"><Wordmark /><AdminLangToggle lang={adminLang} onPick={pickAdminLang} /></span>
         <p className="mt-4 font-display text-xl font-semibold">Admin sign in</p>
         <p className="mt-1 text-sm text-[var(--dim)]">Sign in with your username and password.</p>
         {totpStage ? (
@@ -1070,16 +1093,16 @@ function EmailProviderSwitch({ token }: { token: string }) {
   const [msg, setMsg] = useState<string | null>(null);
   const setProvider = useMutation({
     mutationFn: async (provider: "resend" | "fallback") => api.adminSetEmailProvider({ adminToken: token, provider }),
-    onSuccess: (r) => setMsg(r.provider === "fallback" ? (r.fallbackConfigured ? "Email doosra rasta (fallback) ON hai." : "Fallback chuna hai lekin server par EMAIL_FALLBACK_API_URL/KEY set nahi — pehle wo set karein, tab tak Resend chalega.") : "Email Resend par hai."),
+    onSuccess: (r) => setMsg(r.provider === "fallback" ? (r.fallbackConfigured ? "Email fallback route is ON." : "Fallback is selected but EMAIL_FALLBACK_API_URL/KEY are not set on the server — set them first; Resend will keep working until then.") : "Email is on Resend."),
     onError: (e) => setMsg(e.message),
   });
   return (
     <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
-      <h2 className="font-display text-lg font-semibold">Email rasta</h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">Ek company band ho to doosra rasta ready hai. Backup har haftay doosri jagah (phone/Drive) bhi download karke rakhein.</p>
+      <h2 className="font-display text-lg font-semibold">Email route</h2>
+      <p className="mt-1 text-sm text-[var(--dim)]">If one company stops, the second route is ready. Also download a backup every week to another place (phone/Drive).</p>
       <div className="mt-3 flex gap-2">
         <button type="button" onClick={() => setProvider.mutate("resend")} className="rounded-full bg-[var(--surface-2)] px-5 py-2.5 text-sm font-semibold">Resend</button>
-        <button type="button" onClick={() => setProvider.mutate("fallback")} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">Doosra rasta (fallback)</button>
+        <button type="button" onClick={() => setProvider.mutate("fallback")} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">Second route (fallback)</button>
       </div>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
     </section>
@@ -1234,7 +1257,7 @@ function BackupSection({ token }: { token: string }) {
       )}
       {scheduled?.backupParts && scheduled.backupParts.parts.length > 1 ? (
         <div className="mt-3 max-w-2xl rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
-          <p className="font-semibold">Backup bara hai — {scheduled.backupParts.parts.length} parts mein download karein (saaray parts ek saath rakhein, restore ke liye sab chahiye):</p>
+          <p className="font-semibold">The backup is large — download it in {scheduled.backupParts.parts.length} parts (keep all parts together; restore needs every part):</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {scheduled.backupParts.parts.map((part) => (
               <button key={part.index} type="button" disabled={downloading} onClick={() => download(part.index)}
@@ -1465,7 +1488,7 @@ function TeamTab({ token }: { token: string }) {
   });
   const setTotp = useMutation({
     mutationFn: (input: { helperId: number; enabled: boolean }) => api.adminSetHelperTotp({ adminToken: token, ...input }),
-    onSuccess: (r) => done(r.secret ? `Authenticator ON. Ye secret helper ko dein, authenticator app mein daale (ek hi dafa dikh raha hai): ${r.secret}` : "Helper authenticator OFF ho gaya."),
+    onSuccess: (r) => done(r.secret ? `Authenticator ON. Give this secret to the helper to enter in their authenticator app (shown only once): ${r.secret}` : "Helper authenticator is OFF."),
     onError: fail,
   });
   const remove = useMutation({
@@ -1645,7 +1668,7 @@ function TeamTab({ token }: { token: string }) {
                       Save ticks
                     </button>
                     <button type="button" disabled={setTotp.isPending} onClick={() => setTotp.mutate({ helperId: h.id, enabled: !h.totpEnabled })} className="rounded-full bg-[var(--surface)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">
-                      Authenticator {h.totpEnabled ? "ON — off karein" : "OFF — on karein"}
+                      Authenticator {h.totpEnabled ? "ON — turn off" : "OFF — turn on"}
                     </button>
                     <button
                       type="button"
@@ -1902,29 +1925,29 @@ function Overview({
       <h1 className="font-display text-2xl font-bold">Overview</h1>
       {overview.data?.settings && (
         <p className={`mt-2 text-sm ${overview.data.settings.fxRatesStale ? "font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--dim)]"}`} role={overview.data.settings.fxRatesStale ? "alert" : undefined}>
-          Currency rate date: {overview.data.settings.fxRatesFetchedAt ? fmtDateTime(overview.data.settings.fxRatesFetchedAt) : "purana fallback rate chal raha hai"}
-          {overview.data.settings.fxRatesStale ? " — rate purana hai, warning: screen par dikhne wala rate aur katoti dono ek hi rate se hote hain (paisa USD cents mein kat-ta hai)." : " — screen aur katoti ek hi rate se."}
+          Currency rate date: {overview.data.settings.fxRatesFetchedAt ? fmtDateTime(overview.data.settings.fxRatesFetchedAt) : "old fallback rate in use"}
+          {overview.data.settings.fxRatesStale ? " — rate is old. Warning: the rate shown on screen and the deduction both use the same rate (money is deducted in USD cents)." : " — screen and deduction use the same rate."}
         </p>
       )}
       {overview.data?.settings && (
         <p className={`mt-1 text-sm ${overview.data.settings.keepAliveStale ? "font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--dim)]"}`} role={overview.data.settings.keepAliveStale ? "alert" : undefined}>
-          Keep-alive last visit: {overview.data.settings.lastHealthVisitAt ? fmtDateTime(overview.data.settings.lastHealthVisitAt) : "abhi koi visit record nahi"}
-          {overview.data.settings.keepAliveStale ? " — warning: 15 minute se purana hai, keep-alive check karein, website so sakti hai." : " — theek chal raha hai."}
+          Keep-alive last visit: {overview.data.settings.lastHealthVisitAt ? fmtDateTime(overview.data.settings.lastHealthVisitAt) : "no visit recorded yet"}
+          {overview.data.settings.keepAliveStale ? " — warning: older than 15 minutes. Check keep-alive; the website may sleep." : " — working fine."}
         </p>
       )}
       {isOwner && overview.data?.settings && (
         <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-bold">Bara server transfer checklist</p>
+          <p className="font-bold">Big server transfer checklist</p>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--dim)]">
-            <li>Maintenance mode ON karein — paisa wala kaam line mein rukega, gum nahi hoga.</li>
-            <li>Backup download karein (bara ho to saaray parts) aur phone/Drive par rakhein.</li>
-            <li>Naye server par wahi encryption key lagayein, phir backup restore karein (parts ek ek karke).</li>
-            <li>Domain naye server par point karein, health link check karein.</li>
-            <li>Apna login, Admin + authenticator, ek user balance/history, ek photo check karein.</li>
-            <li>Sab theek ho to Maintenance mode OFF karein, tab purana server band karein.</li>
+            <li>Turn Maintenance mode ON — money work stops; partner payments arriving meanwhile are held in Admin → Postbacks, never lost.</li>
+            <li>Download the backup (all parts if large) and keep it on your phone/Drive.</li>
+            <li>Put the same encryption key on the new server, then restore the backup (parts one by one).</li>
+            <li>Point the domain to the new server and check the health link.</li>
+            <li>Check your login, Admin + authenticator, one user balance/history, and one photo.</li>
+            <li>When everything is fine, turn Maintenance mode OFF, credit any held postbacks, then stop the old server.</li>
           </ol>
           <button type="button" className="mt-3 rounded-xl bg-[var(--brand)] px-4 py-2 font-bold text-white" onClick={async () => { await api.adminSetMaintenance({ adminToken: token, enabled: !overview.data!.settings.maintenanceMode }); await overview.refetch(); }}>
-            Maintenance mode: {overview.data.settings.maintenanceMode ? "ON hai — OFF karein" : "OFF hai — ON karein"}
+            Maintenance mode: {overview.data.settings.maintenanceMode ? "ON — turn OFF" : "OFF — turn ON"}
           </button>
         </div>
       )}
@@ -2228,14 +2251,14 @@ function DeleteRequestsPanel({ token }: { token: string }) {
   return (
     <section className="mb-4 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-red-200">
       <h2 className="font-display text-lg font-bold">Account delete requests ({pending.length})</h2>
-      <p className="text-sm text-[var(--dim)]">Ek mahina pura honay ke baad hi suspend/delete hoga. Cancel/unsuspend kabhi bhi. Balance/history hisaab safe rehta hai.</p>
+      <p className="text-sm text-[var(--dim)]">Suspend/delete happens only after one full month. Cancel/unsuspend anytime. Balance/history records stay safe.</p>
       {error && <p role="alert" className="mt-2 text-sm font-semibold text-red-600">{error}</p>}
       <ul className="mt-3 flex flex-col gap-3">
         {pending.map((r) => (
           <li key={r.id} className="rounded-2xl bg-[var(--surface-2)] p-3">
             <p className="text-sm font-bold">{r.userName} · {r.userCode} · {r.userEmail} · balance {fmt(r.balanceCents)} · {r.status}</p>
             <p className="mt-1 text-sm">Wajah: {r.reason}</p>
-            <p className="text-xs text-[var(--dim)]">Request: {new Date(r.requestedAt).toLocaleString()} · Mahina pura: {new Date(r.deleteAfter).toLocaleString()} {r.ready ? "(ready)" : "(abhi nahi)"}</p>
+            <p className="text-xs text-[var(--dim)]">Request: {new Date(r.requestedAt).toLocaleString()} · Month completes: {new Date(r.deleteAfter).toLocaleString()} {r.ready ? "(ready)" : "(not yet)"}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" disabled={!r.ready || decide.isPending} onClick={() => decide.mutate({ requestId: r.id, decision: "suspend" })} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">Suspend</button>
               <button type="button" disabled={!r.ready || decide.isPending} onClick={() => decide.mutate({ requestId: r.id, decision: "delete" })} className="rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Delete permanently</button>
@@ -2514,7 +2537,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Users</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN pehle (free), phir har pending IP ka asal check quota se hota hai — ISP ka naam dekh kar "saaf" nahi likha jata, quota khatam ho to user pending rehta hai. Pending users aglay din khud check ho jate hain. Free PROXYCHECK_API_KEY lagane se limit 100 se 1,000/day ho jati hai — paid key ki zaroorat nahi.</p>
+      <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN first (free), then each pending IP gets a real quota check — nobody is marked "clean" from the ISP name alone; if quota finishes, the user stays pending. Pending users are checked automatically the next day. A free PROXYCHECK_API_KEY raises the limit from 100 to 1,000/day — no paid key needed.</p>
         <div className="flex flex-wrap items-center gap-2">
           {isOwner && (
 <button
@@ -2774,7 +2797,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                       className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
                     />
                   </div>
-                  <p className="text-xs font-semibold text-[var(--dim)]">Reduce / zero wajah (History mein dikhegi):</p>
+                  <p className="text-xs font-semibold text-[var(--dim)]">Reduce / zero reason (shown in History):</p>
                   <MoneyBackReasonChoices value={adjustReasonCode} onChange={setAdjustReasonCode} />
                   <div>
                     <div className="flex gap-2">
@@ -3727,10 +3750,10 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
       )}
       {actor?.role === "owner" && status === "pending" && (
         <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="text-sm font-semibold">Bulk approve (verified + $10 tak) — paisa pehle khud bhejein, auto-pay nahi. Queue purana pehle hai.</p>
+          <p className="text-sm font-semibold">Bulk approve (verified + up to $10) — send the money yourself first; there is no auto-pay. Oldest first in the queue.</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input aria-label="Bulk payment reference prefix" value={bulkPrefix} onChange={(e) => setBulkPrefix(e.target.value)} placeholder="Payment reference prefix (har row: prefix-id)" className="min-w-56 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm" />
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bulkTick} onChange={(e) => setBulkTick(e.target.checked)} /> Maine paisa bhej diya hai</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bulkTick} onChange={(e) => setBulkTick(e.target.checked)} /> I have sent the money</label>
             <button type="button" disabled={!bulkTick || !bulkPrefix.trim() || bulkApprove.isPending || !Object.values(selected).some(Boolean)} onClick={() => { setError(null); bulkApprove.mutate(); }} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">Bulk approve selected</button>
             <button type="button" onClick={() => {
               const rows = (list.data?.withdrawals ?? []).filter((w) => selected[w.id]);
@@ -3794,7 +3817,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
 <button
                     type="button"
                     disabled={decide.isPending}
-                    onClick={() => { setError(null); decide.mutate({ id: w.id, decision: "rejected" }); }}
+                    onClick={() => { if (!window.confirm(`Reject ${fmt(w.amountCents)} withdrawal for ${w.userName} and refund it to their balance?`)) return; setError(null); decide.mutate({ id: w.id, decision: "rejected" }); }}
                     className="flex items-center gap-1.5 rounded-full bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-600 disabled:opacity-60 dark:text-red-400"
                   >
                     {Icons.x("h-4 w-4")} Reject &amp; refund
@@ -3844,6 +3867,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                     type="button"
                     disabled={decide.isPending}
                     onClick={() => {
+                      if (!window.confirm(`Reject ${fmt(w.amountCents)} withdrawal for ${w.userName} and refund it to their balance?`)) return;
                       setError(null);
                       decide.mutate({ id: w.id, decision: "rejected" });
                     }}
@@ -5106,14 +5130,14 @@ function EmailDeliveriesSection({ token }: { token: string }) {
         Email delivery{" "}
         {failed.length > 0 && (
           <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white">
-            {failed.length} email nahi gayi
+            {failed.length} emails did not go
           </span>
         )}
       </h2>
       {deliveries.data?.quota && (
         <p className={`mt-2 max-w-2xl rounded-xl px-4 py-3 text-sm ${deliveries.data.quota.warning === "ok" ? "bg-[var(--surface-2)] text-[var(--dim)]" : "bg-amber-500/10 font-medium text-amber-800 dark:text-amber-300"}`} role={deliveries.data.quota.warning === "ok" ? undefined : "alert"}>
-          Email quota aaj: {deliveries.data.quota.sentToday}/{deliveries.data.quota.limit} gayi · queue mein {deliveries.data.quota.queued}
-          {deliveries.data.quota.warning !== "ok" ? " — quota qareeb/full hai. Code/withdrawal emails pehle jayengi, baaki queue mein ruk kar quota khulnay par jayengi." : ""}
+          Email quota today: {deliveries.data.quota.sentToday}/{deliveries.data.quota.limit} sent · {deliveries.data.quota.queued} in queue
+          {deliveries.data.quota.warning !== "ok" ? " — quota is near/full. Code/withdrawal emails go first; the rest wait in queue until quota opens." : ""}
         </p>
       )}
       {deliveries.isPending ? (
@@ -5126,22 +5150,22 @@ function EmailDeliveriesSection({ token }: { token: string }) {
             <li key={r.id} className="rounded-2xl bg-[var(--surface)] px-4 py-3 ring-1 ring-[var(--border)]">
               <div className="flex flex-wrap items-center gap-2">
                 {r.status === "sent" ? (
-                  <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-bold">✓ Email gayi</span>
+                  <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-bold">✓ Email sent</span>
                 ) : r.status === "queued" ? (
-                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white">Queue mein hai</span>
+                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white">In queue</span>
                 ) : (
-                  <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">✗ Email nahi gayi</span>
+                  <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">✗ Email did not go</span>
                 )}
                 <span className="text-sm font-semibold">{r.subject}</span>
                 <span className="text-xs text-[var(--dim)]">{r.kind} · {r.toEmail} · {fmtDateTime(r.updatedAt)} · tries {r.attempts}</span>
                 {r.canResend && (
                   <button type="button" disabled={resend.isPending} onClick={() => resend.mutate(r.id)} className="ms-auto rounded-full bg-[var(--brand)] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-60">
-                    {resend.isPending ? "Bhej raha hai…" : "Dobara bhejo (Resend)"}
+                    {resend.isPending ? "Sending…" : "Send again (Resend)"}
                   </button>
                 )}
               </div>
               {r.status === "failed" && r.error && <p className="mt-1 text-xs text-red-600">{r.error}</p>}
-              {r.status === "failed" && !r.canResend && <p className="mt-1 text-xs text-[var(--dim)]">Code email hai — Admin se dobara nahi jayegi, user naya code mangwaye.</p>}
+              {r.status === "failed" && !r.canResend && <p className="mt-1 text-xs text-[var(--dim)]">This is a code email — it cannot be resent from Admin; the user should request a new code.</p>}
             </li>
           ))}
         </ul>
@@ -6010,7 +6034,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
       networkClicks: Math.max(0, Math.trunc(parseFloat(netClicks ?? "") || 0)),
       globalDailyCap: Math.max(0, Math.trunc(parseFloat(globalCap ?? "") || 0)),
     }),
-    onSuccess: () => { setRecMsg("Saved. Hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-click-ads", token] }); },
+    onSuccess: () => { setRecMsg("Saved. Accounts updated."); void queryClient.invalidateQueries({ queryKey: ["admin-click-ads", token] }); },
     onError: (e) => setRecMsg(e.message),
   });
   const codeFieldCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-xs outline-none focus:border-[var(--brand)]";
@@ -6061,23 +6085,23 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
         const stale = rec.reconciledAtMs === 0 || Date.now() - rec.reconciledAtMs > 7 * 86400000;
         return (
         <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
-          <h2 id="click-ads-hisaab" className="font-display text-lg font-bold">Network hisaab (reconcile)</h2>
+          <h2 id="click-ads-accounts" className="font-display text-lg font-bold">Network accounts (reconcile)</h2>
           <p className="mt-1 text-sm text-[var(--dim)]">
             Assumed gross total {fmtMillicents(assumedGross)} · users ko {fmtMillicents(totals.earnedMillicents)} ·
             per click gross ${(rec.perClickGrossMillicents / 100000).toFixed(4)} (Settings → Money).
-            Ad network panel se asal revenue aur clicks yahan likhein — agar asal per-click assumed se kam hai to aap zyada de rahe hain.
+            Write the real revenue and clicks from the ad network panel here — if the real per-click is lower than assumed, you are overpaying.
           </p>
-          {stale && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: network hisaab {rec.reconciledAtMs === 0 ? "kabhi save nahi hua" : "7 din se purana hai"} — panel check karke update karein.</p>}
-          {overpay && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: asal network per click ${(actualPerClick! / 100000).toFixed(4)} hai, assumed ${(rec.perClickGrossMillicents / 100000).toFixed(4)} — gross kam karein, warna nuqsan hai.</p>}
-          {actualPerClick !== null && !overpay && <p className="mt-2 text-sm text-[var(--dim)]">Asal network per click ${(actualPerClick / 100000).toFixed(4)} — assumed theek hai.</p>}
+          {stale && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: network accounts {rec.reconciledAtMs === 0 ? "were never saved" : "are older than 7 days"} — check the panel and update.</p>}
+          {overpay && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">Warning: real network per click is ${(actualPerClick! / 100000).toFixed(4)}, assumed ${(rec.perClickGrossMillicents / 100000).toFixed(4)} — lower the gross or you lose money.</p>}
+          {actualPerClick !== null && !overpay && <p className="mt-2 text-sm text-[var(--dim)]">Real network per click ${(actualPerClick / 100000).toFixed(4)} — assumed is fine.</p>}
           {actor?.role === "owner" && (
           <>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <label className="text-sm font-semibold">Network revenue ($)<input className={codeFieldCls} inputMode="decimal" value={netRevenue ?? (rec.networkRevenueMillicents / 100000).toFixed(4)} onChange={(e) => setNetRevenue(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Adsterra panel se asal dollar, example 1000 clicks par $2 bane to 2 likhen</span></label>
             <label className="text-sm font-semibold">Network clicks<input className={codeFieldCls} inputMode="numeric" value={netClicks ?? String(rec.networkClicks)} onChange={(e) => setNetClicks(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Adsterra panel ke clicks, example 1000</span></label>
-            <label className="text-sm font-semibold">Global daily cap (0 = off)<input className={codeFieldCls} inputMode="numeric" value={globalCap ?? String(rec.globalDailyCap)} onChange={(e) => setGlobalCap(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Ek din mein poori website ke zyada se zyada clicks, 0 = band, example 20000</span></label>
+            <label className="text-sm font-semibold">Global daily cap (0 = off)<input className={codeFieldCls} inputMode="numeric" value={globalCap ?? String(rec.globalDailyCap)} onChange={(e) => setGlobalCap(e.target.value)} /><span className="mt-1 block text-xs font-normal text-[var(--dim)]">Maximum clicks per day for the whole website, 0 = off, example 20000</span></label>
           </div>
-          <button type="button" disabled={saveRec.isPending} onClick={() => saveRec.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save hisaab</button>
+          <button type="button" disabled={saveRec.isPending} onClick={() => saveRec.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save accounts</button>
           {recMsg && <p className="mt-2 text-sm text-[var(--dim)]">{recMsg}</p>}
           </>
           )}
@@ -6520,11 +6544,11 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
 
 // ---------------------------------------------------------- announcements
 //
-// Owner broadcasts to ALL users: post an announcement or an event and it
-// appears in every user's notification bell at once — no deploy, no
-// GitHub, no Muse needed. Edit or delete any post from here.
-
-type AnnouncementKind = "announcement" | "event";
+// Owner broadcasts to ALL users: post an announcement and it appears
+// in every user's notification bell at once — no deploy, no GitHub,
+// no Muse needed. Edit or delete any post from here. Events are
+// parked (owner order): no Event type anywhere in Admin; a legacy
+// event-kind row still lists here with an Announcement badge.
 
 // Ready announcement options (owner order 2026-12-16): pick one and
 // the title/message fill in ready-made — the owner can edit every
@@ -6569,6 +6593,7 @@ function ExpiryDaysPicker({
   keepCurrent,
   onKeepCurrent,
   currentLabel,
+  helperMode,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -6579,11 +6604,14 @@ function ExpiryDaysPicker({
   keepCurrent?: boolean;
   onKeepCurrent?: () => void;
   currentLabel?: string;
+  // Fix 26 (2026-12-19): helper announcement hamesha expiry ke
+  // saath (max 30 din) — form pehle hi saaf kehta hai.
+  helperMode?: boolean;
 }) {
   return (
     <div className="mt-3">
       <label htmlFor={id} className="text-sm font-normal">
-        Show for how many days? <span className="text-[var(--dim)]">(optional — empty = forever)</span>
+        Show for how many days? <span className="text-[var(--dim)]">{helperMode ? "(required for helpers — maximum 30 days)" : "(optional — empty = forever)"}</span>
       </label>
       {currentLabel && (
         <p className="mt-1 text-xs text-[var(--dim)]">Current expiry: {currentLabel}</p>
@@ -6603,14 +6631,16 @@ function ExpiryDaysPicker({
             Keep current expiry
           </button>
         )}
-        {([
+        {((helperMode
+          ? [["1", "1 day"], ["3", "3 days"], ["7", "7 days"], ["14", "14 days"], ["30", "30 days"]]
+          : [
           ["", "No expiry"],
           ["1", "1 day"],
           ["3", "3 days"],
           ["7", "7 days"],
           ["14", "14 days"],
           ["30", "30 days"],
-        ] as const).map(([days, label]) => (
+        ]) as readonly (readonly [string, string])[]).map(([days, label]) => (
           <button
             key={label}
             type="button"
@@ -6647,14 +6677,12 @@ function ExpiryDaysPicker({
 
 function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorInfo | null }) {
   const queryClient = useQueryClient();
-  const [kind, setKind] = useState<AnnouncementKind>("announcement");
   const [templateId, setTemplateId] = useState<string>("custom");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [days, setDays] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editKind, setEditKind] = useState<AnnouncementKind>("announcement");
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
   const [editDays, setEditDays] = useState("");
@@ -6686,7 +6714,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
     mutationFn: async () =>
       api.adminCreateAnnouncement({
         adminToken: token,
-        kind,
+        kind: "announcement",
         title: title.trim(),
         body: body.trim(),
         expiresInDays: parseExpiryDays(days) as number | null,
@@ -6708,7 +6736,10 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
       api.adminUpdateAnnouncement({
         adminToken: token,
         id,
-        kind: editKind,
+        // Events parked: saving always writes "announcement", so a
+        // legacy event-kind row becomes an announcement on edit
+        // (its title/message/expiry are untouched).
+        kind: "announcement",
         title: editTitle.trim(),
         body: editBody.trim(),
         // Untouched days = omit the field, so the server keeps the
@@ -6733,10 +6764,10 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Announcements &amp; Events</h1>
+      <h1 className="font-display text-2xl font-bold">Announcements</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Post once and every user sees it in their notification bell right away — no deploy
-        needed. Use “Event” for something coming up, “Announcement” for news.
+        needed.
       </p>
 
       <form
@@ -6748,6 +6779,10 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             setError("Write a title and a message first.");
             return;
           }
+          if (actor?.role === "helper" && (!days.trim() || Number(days) > 30)) {
+            setError("Helper announcements must expire within 30 days — pick 1 to 30 days.");
+            return;
+          }
           if (parseExpiryDays(days) === "invalid") {
             setError("Days must be a whole number from 1 to 365, or empty for no expiry.");
             return;
@@ -6757,7 +6792,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             : "No expiry — shows forever until you delete it.";
           if (
             !window.confirm(
-              `Post this ${kind} to ALL users?\n\n${title.trim()}\n\n${body.trim()}\n\n${expiryText}`,
+              `Post this announcement to ALL users?\n\n${title.trim()}\n\n${body.trim()}\n\n${expiryText}`,
             )
           ) {
             return;
@@ -6774,7 +6809,6 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
               type="button"
               onClick={() => {
                 const alreadyThis =
-                  kind === "announcement" &&
                   title === tpl.title &&
                   body === tpl.body &&
                   days === tpl.days;
@@ -6783,7 +6817,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
                 );
                 const hasTypedText =
                   !isUntouchedTemplate &&
-                  (title.trim() !== "" || body.trim() !== "" || days.trim() !== "" || kind !== "announcement");
+                  (title.trim() !== "" || body.trim() !== "" || days.trim() !== "");
                 if (
                   !alreadyThis &&
                   hasTypedText &&
@@ -6794,7 +6828,6 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
                   return;
                 }
                 setTemplateId(tpl.id);
-                setKind("announcement");
                 setTitle(tpl.title);
                 setBody(tpl.body);
                 setDays(tpl.days);
@@ -6808,23 +6841,6 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
               }`}
             >
               {tpl.label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type">
-          {(["announcement", "event"] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setKind(k)}
-              aria-pressed={kind === k}
-              className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
-                kind === k
-                  ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
-                  : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
-              }`}
-            >
-              {k === "event" ? "🎉 Event" : "📣 Announcement"}
             </button>
           ))}
         </div>
@@ -6855,7 +6871,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
         </div>
-        <ExpiryDaysPicker id="ann-days" value={days} onChange={setDays} />
+        <ExpiryDaysPicker id="ann-days" value={days} onChange={setDays} helperMode={actor?.role === "helper"} />
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
         )}
@@ -6912,29 +6928,12 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
                     update.mutate(a.id);
                   }}
                 >
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Type">
-                    {(["announcement", "event"] as const).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setEditKind(k)}
-                        aria-pressed={editKind === k}
-                        className={`rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
-                          editKind === k
-                            ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
-                            : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"
-                        }`}
-                      >
-                        {k === "event" ? "🎉 Event" : "📣 Announcement"}
-                      </button>
-                    ))}
-                  </div>
                   <input
                     aria-label="Title"
                     {...FIELDS.adminUpdateAnnouncement.title}
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="mt-3 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
+                    className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
                   />
                   <textarea
                     aria-label="Message"
@@ -6980,14 +6979,12 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="flex flex-wrap items-center gap-2 font-display font-semibold">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-                            a.kind === "event"
-                              ? "bg-[var(--gold)] text-[var(--ink)]"
-                              : "bg-[var(--surface-2)] text-[var(--dim)]"
-                          }`}
-                        >
-                          {a.kind === "event" ? "Event" : "Announcement"}
+                        {/* Events are parked (owner order): even a
+                            legacy event-kind row shows only the
+                            Announcement badge — the row itself is
+                            never deleted. */}
+                        <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
+                          Announcement
                         </span>
                         {a.title}
                       </p>
@@ -7021,7 +7018,6 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
                                 )
                               : "";
                           setEditingId(a.id);
-                          setEditKind(a.kind === "event" ? "event" : "announcement");
                           setEditTitle(a.title);
                           setEditBody(a.body);
                           setEditDays(initialDays);
@@ -7071,7 +7067,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
           {search
             ? "No announcements match this search."
-            : "Nothing posted yet. Your first announcement or event will show in every user's notification bell the moment you post it."}
+            : "Nothing posted yet. Your first announcement will show in every user's notification bell the moment you post it."}
         </p>
       )}
     </div>
@@ -7226,20 +7222,20 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
       receiptKeysRef.current[partner] ??= crypto.randomUUID();
       return api.adminAddPartnerReceipt({ adminToken: token, partner, amountCents: toCents(receiptAmounts[partner] ?? "") ?? 0, note: "", idempotencyKey: receiptKeysRef.current[partner] });
     },
-    onSuccess: (_d, partner) => { delete receiptKeysRef.current[partner]; setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+    onSuccess: (_d, partner) => { delete receiptKeysRef.current[partner]; setNotice("Partner receipt saved — remaining accounts updated."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt could not be saved."),
   });
   const [receiptEdits, setReceiptEdits] = useState<Record<number, string>>({});
   const updateReceipt = useMutation({
     mutationFn: async (input: { id: number; partner: string; note: string }) =>
       api.adminUpdatePartnerReceipt({ adminToken: token, id: input.id, partner: input.partner, amountCents: toCents(receiptEdits[input.id] ?? "") ?? 0, note: input.note }),
-    onSuccess: () => { setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+    onSuccess: () => { setNotice("Partner receipt saved — remaining accounts updated."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt could not be saved."),
   });
   const deleteReceipt = useMutation({
     mutationFn: async (id: number) => api.adminDeletePartnerReceipt({ adminToken: token, id }),
-    onSuccess: () => { setNotice("Partner receipt saved — baaki hisaab update ho gaya."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Receipt save nahi hua."),
+    onSuccess: () => { setNotice("Partner receipt saved — remaining accounts updated."); void queryClient.invalidateQueries({ queryKey: ["admin-partner-ledger", token] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "Receipt could not be saved."),
   });
   const list = useQuery({
     queryKey: ["admin-postbacks", token, page, pager.cursor, search],
@@ -7289,15 +7285,15 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
         </p>
       )}
       {actor?.role === "owner" && ledger.data && (
-        <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <h2 className="font-display text-lg font-bold">Partner hisaab (ledger)</h2>
-          <p className="text-sm text-[var(--dim)]">Kitna kamaya, kitna mila, kitna baaki. Partner se paisa mile to received amount likh dein.</p>
+        <div id="partner-ledger" className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+          <h2 className="font-display text-lg font-bold">Partner accounts (ledger)</h2>
+          <p className="text-sm text-[var(--dim)]">How much earned, how much received, how much remaining. When partner money arrives, write the received amount.</p>
           <ul className="mt-3 space-y-2">
             {ledger.data.partners.map((p) => (
               <li key={p.partner} className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-sm">
                 <span className="font-semibold">{p.partner}</span>
-                <span>Kamaya {fmt(p.earnedCents)}</span><span>Mila {fmt(p.receivedCents)}</span>
-                <span className="font-bold">Baaki {fmt(p.remainingCents)}</span>
+                <span>Earned {fmt(p.earnedCents)}</span><span>Received {fmt(p.receivedCents)}</span>
+                <span className="font-bold">Remaining {fmt(p.remainingCents)}</span>
                 {p.heldCount > 0 && <span>Held {p.heldCount}</span>}
                 <input aria-label={`Received amount ${p.partner}`} value={receiptAmounts[p.partner] ?? ""} onChange={(e) => setReceiptAmounts((s) => ({ ...s, [p.partner]: e.target.value }))} placeholder="Received $" className="w-28 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5" />
                 <button type="button" disabled={addReceipt.isPending} onClick={() => addReceipt.mutate(p.partner)} className="rounded-full bg-[var(--brand)] px-4 py-1.5 font-semibold text-white disabled:opacity-60">Save received</button>
@@ -7407,7 +7403,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
                       className="w-28 rounded-full bg-[var(--surface)] px-3 py-2 text-sm ring-1 ring-[var(--border)]"
                     />
                     <span className="text-xs text-[var(--dim)]">
-                      suggested {fmt(p.suggestedCents)} (user share of payout)
+                      suggested {fmt(p.suggestedCents)} (user share of payout){p.subcentMicrocents > 0 ? ` · small amount waiting: ${(p.subcentMicrocents / 100000).toFixed(4)} dollars in sub-cent — credit $0.00 to release it` : ""}
                     </span>
                     {creditAmount.trim() && creditCents === null && (
                       <span className="text-xs font-semibold text-[#b3261e]">
@@ -7426,7 +7422,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      disabled={!creditUserRef.trim() || !(creditCents !== null && creditCents > 0) || resolveCreditUser.isPending}
+                      disabled={!creditUserRef.trim() || !(creditCents !== null && (creditCents > 0 || (creditCents === 0 && p.subcentMicrocents > 0))) || resolveCreditUser.isPending}
                       onClick={() => resolveCreditUser.mutate(p.id)}
                       className="rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                     >
@@ -8245,7 +8241,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             <div>
               <label htmlFor="pc-link-template" className="text-sm font-normal">Offerwall link template</label>
               <input id="pc-link-template" value={form.linkTemplate} onChange={(e) => setForm({ ...form, linkTemplate: e.target.value })} className={fieldCls} placeholder="https://partner.example/wall?user={user_id}" />
-              <p className="mt-1 text-xs text-[var(--dim)]">Nayi offerwall Admin se hi add ho jati hai — GitHub kholne ki zaroorat nahi. Secret badlein to purana secret 7 din tak chalta rahega, naya bhi — partner ko naya secret de kar araam se switch karein.</p>
+              <p className="mt-1 text-xs text-[var(--dim)]">A new offerwall is added right here in Admin — no need to open GitHub. If you change the secret, the old secret keeps working for 7 days alongside the new one — give the partner the new secret and switch calmly.</p>
             </div>
             <div>
               <label htmlFor="pc-link-salt" className="text-sm font-normal">
@@ -8536,7 +8532,7 @@ function ProofRewardsTab({ token }: { token: string }) {
               </p>
               {s.duplicateWarning && (
                 <p role="alert" className="mt-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300">
-                  Pehle bhi ye aa chuki hai — {s.duplicateWarning.matchType === "exact" ? "same-to-same picture" : "lagbhag same picture"} pehle {s.duplicateWarning.userName} ({s.duplicateWarning.userEmail}) ne {fmtDateTime(s.duplicateWarning.createdAt)} ko bheji thi ({s.duplicateWarning.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}, {s.duplicateWarning.status}). Faisla aap ka hai — auto-reject nahi hua.
+                  This has come before — {s.duplicateWarning.matchType === "exact" ? "the exact same picture" : "a nearly same picture"} was sent earlier by {s.duplicateWarning.userName} ({s.duplicateWarning.userEmail}) on {fmtDateTime(s.duplicateWarning.createdAt)} ({s.duplicateWarning.kind === "facebook_follow" ? "Facebook follow" : "Trustpilot review"}, {s.duplicateWarning.status}). The decision is yours — it was not auto-rejected.
                 </p>
               )}
               <AdminPrivateImageLink url={s.imageUrl} token={token} ariaLabel="Open proof screenshot full-size">
@@ -8824,7 +8820,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
                         <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
                           {dupPhotos.map((p) => (
                             <span key={p.direction} className="block">
-                              Ye picture pehle bhi aa chuki hai, is account se — {p.duplicateOfUsername}
+                              This picture has come before, from this account — {p.duplicateOfUsername}
                               {p.duplicateOfEmail ? ` (${p.duplicateOfEmail})` : ""} ({dirLabel(p.direction)} photo)
                             </span>
                           ))}
@@ -8854,7 +8850,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
                         <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
                           {simPhotos.map((p) => (
                             <span key={p.direction} className="block">
-                              Ye chehra pehle bhi aaya lagta hai, is account se — {p.similarOfUsername}
+                              This face seems to have come before, from this account — {p.similarOfUsername}
                               {p.similarOfEmail ? ` (${p.similarOfEmail})` : ""} ({dirLabel(p.direction)} photo)
                             </span>
                           ))}
@@ -8900,7 +8896,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
                     <button
                       type="button"
                       disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
-                      onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
+                      onClick={() => { if (!window.confirm(`Approve face verification for ${item.userName}? They will be verified forever.`)) return; setBusyId(item.id); decide.mutate({ id: item.id, decision: "approved" }); }}
                       className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                     >
                       Approve
@@ -8908,7 +8904,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
                     <button
                       type="button"
                       disabled={busyId === item.id || decide.isPending || deleteVerification.isPending}
-                      onClick={() => { setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
+                      onClick={() => { if (!window.confirm(`Reject face verification for ${item.userName}? Any held withdrawal amount returns to their balance.`)) return; setBusyId(item.id); decide.mutate({ id: item.id, decision: "rejected" }); }}
                       className="rounded-full bg-[var(--surface-2)] px-5 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60"
                     >
                       Reject
@@ -9492,9 +9488,11 @@ function SettingsTab({ token }: { token: string }) {
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
       void queryClient.invalidateQueries({ queryKey: ["public-home"] });
     },
-    onError: (e) => {
+    onError: async (e) => {
       setPendingSignupsEnabled(null);
-      setError(e.message);
+      if (/changed in another Admin tab/i.test(e.message) && await refreshSettingsVersion())
+        setError(settingsConflictMsg);
+      else setError(e.message);
     },
   });
   // Sign-in page games carousel picks (owner order 2026-12-02, 12 games since 2026-12-18): the 12
@@ -9585,6 +9583,18 @@ function SettingsTab({ token }: { token: string }) {
   // Fix1031b #19: form jis settings version par khula; purani tab
   // ka save server mana kar dega (naya data nahi udega).
   const settingsVersionRef = useRef<number | undefined>(undefined);
+  // Fix 33 (2026-12-19): doosri tab ne settings badal di hon to
+  // ye tab phansi nahi rehti — latest version le lo, typed values
+  // yahin rehte hain, owner dobara Save dabata hai.
+  const refreshSettingsVersion = async (): Promise<boolean> => {
+    try {
+      const r = await overview.refetch();
+      const v = r.data?.settings?.settingsVersion;
+      if (typeof v === "number") { settingsVersionRef.current = v; return true; }
+    } catch { /* message neeche */ }
+    return false;
+  };
+  const settingsConflictMsg = "Settings were changed in another Admin tab. Your typed values are kept here — check them, then press Save again.";
 
   useEffect(() => {
     if (s && !hydrated) {
@@ -9838,7 +9848,11 @@ function SettingsTab({ token }: { token: string }) {
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
       void queryClient.invalidateQueries({ queryKey: ["public-home"] });
     },
-    onError: (e) => setError(e.message),
+    onError: async (e) => {
+      if (/changed in another Admin tab/i.test(e.message) && await refreshSettingsVersion())
+        setError(settingsConflictMsg);
+      else setError(e.message);
+    },
   });
 
   // Dedicated save for the Admin login section ONLY: writes the new
@@ -9881,9 +9895,11 @@ function SettingsTab({ token }: { token: string }) {
       setCurrentAdminPassword("");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
     },
-    onError: (e) => {
+    onError: async (e) => {
       setLoginMsg(null);
-      setLoginError(e.message);
+      if (/changed in another Admin tab/i.test(e.message) && await refreshSettingsVersion())
+        setLoginError(settingsConflictMsg);
+      else setLoginError(e.message);
     },
   });
 

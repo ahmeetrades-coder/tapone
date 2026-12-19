@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ur-Latn (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Main content par jayein",
  "(at least 8 characters)": "(kam se kam 8 characters)",
  "1. What TapOne is": "1. TapOne kya hai",
  "1. Who we are": "1. Hum kaun hain",

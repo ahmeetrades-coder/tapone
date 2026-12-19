@@ -1,5 +1,6 @@
 // Pre-login full dictionary: rw (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Simbuka ujye ku bikubiyemo by'ingenzi",
  "(at least 8 characters)": "(nibura inyuguti 8)",
  "1. What TapOne is": "1. TapOne ni iki",
  "1. Who we are": "1. Twebwe turi ba nde",

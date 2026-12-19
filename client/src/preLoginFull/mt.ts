@@ -1,5 +1,6 @@
 // Pre-login full dictionary: mt (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Aqbeż għall-kontenut ewlieni",
  "(at least 8 characters)": "(mill-inqas 8 karattri)",
  "1. What TapOne is": "1. X'inhu TapOne",
  "1. Who we are": "1. Min aħna",

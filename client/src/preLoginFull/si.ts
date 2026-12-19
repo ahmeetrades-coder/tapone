@@ -1,5 +1,6 @@
 // Pre-login full dictionary: si (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "ප්‍රධාන අන්තර්ගතයට යන්න",
  "(at least 8 characters)": "(අවම වශයෙන් අක්ෂර 8ක්)",
  "1. What TapOne is": "1. TapOne යනු කුමක්ද",
  "1. Who we are": "1. අපි කවුද",

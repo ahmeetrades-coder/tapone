@@ -1,5 +1,6 @@
 // Pre-login full dictionary: hy (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Անցնել հիմնական բովանդակությանը",
  "(at least 8 characters)": "(առնվազն 8 նիշ)",
  "1. What TapOne is": "1. Ինչ է TapOne-ը",
  "1. Who we are": "1. Ովքեր ենք մենք",

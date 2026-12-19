@@ -1,5 +1,6 @@
 // Pre-login full dictionary: uk (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Перейти до основного вмісту",
  "(at least 8 characters)": "(щонайменше 8 символів)",
  "1. What TapOne is": "1. Що таке TapOne",
  "1. Who we are": "1. Хто ми",

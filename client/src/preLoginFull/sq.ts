@@ -1,5 +1,6 @@
 // Pre-login full dictionary: sq (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Kalo te përmbajtja kryesore",
  "(at least 8 characters)": "(të paktën 8 karaktere)",
  "1. What TapOne is": "1. Çfarë është TapOne",
  "1. Who we are": "1. Kush jemi ne",

@@ -1,5 +1,6 @@
 // Pre-login full dictionary: dv (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "މައިގަނޑު ކޮންޓެންޓަށް ދިޔުން",
  "(at least 8 characters)": "(އެންމެ މަދުން 8 އަކުރު)",
  "1. What TapOne is": "1. TapOne އަކީ ކޮބައިތޯ",
  "1. Who we are": "1. އަޅުގަނޑުމެންނަކީ ކާކުތޯ",

@@ -214,7 +214,7 @@ describe("#30 proof duplicate warning", () => {
     expect(dup).toBeTruthy();
     expect(dup.status).toBe("pending");
     const admin = readFileSync("client/src/Admin.tsx", "utf8");
-    expect(admin).toContain("Pehle bhi ye aa chuki hai");
+    expect(admin).toContain("This has come before");
   });
 });
 describe("#31 audit coverage + redaction", () => {

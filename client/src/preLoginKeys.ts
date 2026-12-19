@@ -143,6 +143,7 @@ export const PRELOGIN_KEYS: string[] = [
  "Sign up / Log in",
  "Sign up with email",
  "Signups are not available right now",
+ "Skip to main content",
  "Start earning",
  "Start earning now",
  "Support",

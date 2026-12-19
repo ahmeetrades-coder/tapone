@@ -956,7 +956,7 @@ async function dispatchQueued(actionName: string, rawArgs: unknown, clientIp: st
   // to paisa wala kaam nahi chalega), aur read-path credit
   // actions.ts ke andar bhi ruka hai.
   if (maintenanceOn() && maintenanceBlocksAction(actionName))
-    throw Object.assign(new Error("Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga."), { status: 503 });
+    throw Object.assign(new Error("Maintenance is running — please try again in a little while. Your money will not be lost."), { status: 503 });
   const lane = actionLaneFor(actionName);
   const run = async () => {
     let last: unknown;
@@ -982,6 +982,27 @@ async function dispatch(
 }
 let lastWakeCatchUp = 0;
 let lastHealthStamp = 0;
+
+// Fix 37 (2026-12-19): login token mehfooz jagah — asli token
+// sirf httpOnly cookie mein, browser storage mein sirf marker
+// "__cookie__". Client marker bhejta hai, server cookie se asli
+// token laga deta hai. Purana stored token pehli kamyab call par
+// cookie mein shift ho jata hai (client phir marker rakh leta hai
+// migrate action se).
+export const COOKIE_TOKEN_MARKER = "__cookie__";
+const TOKEN_COOKIES = { token: "tapone3_session_http", adminToken: "tapone3_admin_http", panelToken: "tapone3_panel_http" } as const;
+function parseCookies(req: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* ignore */ } }
+  }
+  return out;
+}
+function tokenCookieHeader(req: Request, name: string, value: string | null, maxAge: number): string {
+  const secure = req.headers.get("x-forwarded-proto") === "https" || new URL(req.url).protocol === "https:" ? "; Secure" : "";
+  return `${name}=${value ? encodeURIComponent(value) : ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${value ? maxAge : 0}${secure}`;
+}
 function maintenanceOn(): boolean {
   try { const r = sqlite.query("SELECT value FROM settings WHERE key='maintenance_mode'").get() as {value:string}|null; return r?.value === "1"; } catch { return false; }
 }
@@ -1019,7 +1040,7 @@ async function dispatchInner(
       });
     }
     if (maintenanceOn() && maintenanceBlocksAction(actionName))
-      throw Object.assign(new Error("Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga."), { status: 503 });
+      throw Object.assign(new Error("Maintenance is running — please try again in a little while. Your money will not be lost."), { status: 503 });
     const boardTtl = PUBLIC_BOARD_CACHE_MS[actionName];
     if (boardTtl) {
       const cached = publicBoardCache.get(actionName);
@@ -2002,6 +2023,17 @@ async function handleRequest(
       // #31 list/get/search reads are recorded too, coalesced
       // per action+IP for 60s so Admin polling cannot flood the
       // log; secrets are redacted inside recordAdminAudit.
+      // Fix 37: marker -> cookie token (audit se pehle, taake
+      // actor pehchan bhi asli token se ho).
+      const reqCookies = parseCookies(req);
+      const legacyTokens: Record<string, string> = {};
+      if (body.args && typeof body.args === "object") {
+        const a = body.args as Record<string, unknown>;
+        for (const field of ["token", "adminToken", "panelToken"] as const) {
+          if (a[field] === COOKIE_TOKEN_MARKER) a[field] = reqCookies[TOKEN_COOKIES[field]] ?? "";
+          else if (typeof a[field] === "string" && (a[field] as string).length >= 32) legacyTokens[field] = a[field] as string;
+        }
+      }
       let auditRowId: number | null = null;
       if (isAuditedAdminAction(body.action) && body.action !== "adminLogin") {
         const args = (body.args ?? {}) as Record<string, unknown>;
@@ -2133,7 +2165,31 @@ async function handleRequest(
             console.error("[tapone] audit outcome write failed:", auditErr);
           }
         }
-        return Response.json({ data: data ?? null }, { headers: { "cache-control": "no-store" } });
+        // Fix 37: login par token httpOnly cookie mein, jawab mein
+        // sirf marker. Logout par cookie saaf. Legacy token kamyab
+        // call par cookie mein shift.
+        const outData = (data && typeof data === "object") ? { ...(data as Record<string, unknown>) } : data;
+        const respHeaders = new Headers({ "cache-control": "no-store" });
+        const setTok = (field: "token" | "adminToken" | "panelToken", value: string | null, maxAge: number) =>
+          respHeaders.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES[field], value, maxAge));
+        if (outData && typeof outData === "object") {
+          const d = outData as Record<string, unknown>;
+          if (typeof d.token === "string" && d.token.length >= 32) {
+            const isAdmin = body.action === "adminLogin";
+            setTok(isAdmin ? "adminToken" : "token", d.token, isAdmin ? 86400 : 2592000);
+            d.token = COOKIE_TOKEN_MARKER;
+          }
+          if (typeof d.panelToken === "string" && d.panelToken.length >= 32) {
+            setTok("panelToken", d.panelToken, 2592000);
+            d.panelToken = COOKIE_TOKEN_MARKER;
+          }
+        }
+        for (const [field, value] of Object.entries(legacyTokens))
+          setTok(field as "token" | "adminToken" | "panelToken", value, field === "adminToken" ? 86400 : 2592000);
+        if (body.action === "logout") setTok("token", null, 0);
+        if (body.action === "adminLogout") setTok("adminToken", null, 0);
+        if (body.action === "promoterPanelLogout") setTok("panelToken", null, 0);
+        return Response.json({ data: outData ?? null }, { headers: respHeaders });
       } catch (err) {
         if (body.action === "adminLogin") {
           // Coalesced failure row (fresh audit #33); best-effort —
@@ -2822,7 +2878,9 @@ async function handleRequest(
           key.startsWith("proof/");
         if (isPrivate && !meta?.public) {
           const auth = req.headers.get("authorization") ?? "";
-          const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          const blobCookies = parseCookies(req);
+          const token = bearer && bearer !== COOKIE_TOKEN_MARKER ? bearer : (blobCookies[TOKEN_COOKIES.adminToken] ?? blobCookies[TOKEN_COOKIES.token] ?? "");
           let allowed = false;
           if (token) {
             const row = sqlite
@@ -2991,7 +3049,8 @@ const PAGE_CSP = [
   "form-action 'self'",
   "frame-ancestors 'self'",
   "manifest-src 'self'",
-  "prefetch-src 'none'",
+  // Fix 10 (2026-12-19): prefetch-src removed — browsers do not
+  // recognise it and logged a console error on every load.
 ].join("; ");
 
 function applySecurityHeaders(req: Request, response: Response): void {

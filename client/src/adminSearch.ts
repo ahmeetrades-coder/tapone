@@ -120,8 +120,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Redemptions", keywords: "redeem redemptions used", tab: "redeem", anchor: "redeem-redemptions" },
   // ---- Click Ads ----
   { label: "Ad network codes (ad code)", keywords: "click ads ad code verify code smartlink script meta network codes adsterra", tab: "click-ads", anchor: "click-ads-codes" },
-  { label: "Network hisaab (reconcile)", keywords: "click ads network hisaab reconcile revenue clicks global daily cap profit loss adsterra panel", tab: "click-ads", anchor: "click-ads-hisaab" },
-  { label: "Global daily cap", keywords: "click ads global daily cap limit clicks per day", tab: "click-ads", anchor: "click-ads-hisaab" },
+  { label: "Network accounts (reconcile)", keywords: "click ads network accounts hisaab reconcile revenue clicks global daily cap profit loss adsterra panel", tab: "click-ads", anchor: "click-ads-accounts" },
+  { label: "Global daily cap", keywords: "click ads global daily cap limit clicks per day", tab: "click-ads", anchor: "click-ads-accounts" },
 
   // ---- Users / VPN / Face ----
   { label: "Recheck VPN flags", keywords: "users vpn recheck flags proxy check pending", tab: "users", anchor: "users-vpn-recheck" },
@@ -141,8 +141,8 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Country protection (origin secret)", keywords: "settings country protection cloudflare origin secret fake country", tab: "settings", anchor: "set-health-link" },
 
   // ---- Announcements / Inbox / Live Chat / Proof / Withdrawals ----
-  { label: "Send an announcement", keywords: "announcements send create broadcast message all users event", tab: "announcements", anchor: "ann-title" },
-  { label: "Email delivery status (email nahi gayi, resend)", keywords: "inbox email delivery failed nahi gayi resend dobara bhejo status", tab: "inbox", anchor: "inbox-email-deliveries" },
+  { label: "Send an announcement", keywords: "announcements send create broadcast message all users", tab: "announcements", anchor: "ann-title" },
+  { label: "Email delivery status (failed email, resend)", keywords: "inbox email delivery failed nahi gayi resend dobara bhejo status", tab: "inbox", anchor: "inbox-email-deliveries" },
   { label: "Reply to a user (Inbox)", keywords: "inbox reply help support message answer", tab: "inbox" },
   { label: "Chat managers & blocked users", keywords: "live chat manager block unblock delete message users", tab: "livechat" },
   { label: "Approve proof rewards", keywords: "proof approve reject facebook trustpilot screenshot reward", tab: "proof" },
@@ -158,6 +158,13 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
   { label: "Suspend a promoter panel", keywords: "promoter panels suspend on off emergency password reset delete", tab: "promoter-panels" },
   { label: "Helper activity record", keywords: "team helper activity record who did what audit", tab: "team" },
   { label: "Overview totals & contests", keywords: "overview totals earnings users contest standings settle", tab: "overview" },
+  // Fix 32 (2026-12-19): pehle na milne wali cheezein.
+  { label: "Partner accounts (ledger)", keywords: "postbacks partner ledger accounts earned received remaining receipts adsterra click ads hisaab kamaya mila baaki", tab: "postbacks", anchor: "partner-ledger" },
+  { label: "Maintenance mode", keywords: "overview maintenance mode on off server transfer held postbacks", tab: "overview" },
+  { label: "Email quota", keywords: "inbox email quota limit sent queue failed resend", tab: "inbox", anchor: "inbox-email-deliveries" },
+  { label: "Delete account requests", keywords: "users delete account requests suspend unsuspend month", tab: "users" },
+  { label: "Held postbacks", keywords: "postbacks held manual credit small amount sub-cent unknown user", tab: "postbacks" },
+  { label: "Admin language", keywords: "admin language english roman urdu zubaan", tab: "overview" },
 ];
 
 /**
@@ -171,12 +178,13 @@ export const ADMIN_SEARCH_ENTRIES: AdminSearchEntry[] = [
 export function searchAdmin(query: string, limit = 8): AdminSearchEntry[] {
   const q = query.trim().toLowerCase();
   if (q === "") return [];
-  const words = q.split(/\s+/).filter(Boolean);
+  const words = q.split(/[^a-z0-9]+/).filter(Boolean).map((w) => w.replace(/s$/, ""));
   const scored: { entry: AdminSearchEntry; rank: number }[] = [];
   for (const entry of ADMIN_SEARCH_ENTRIES) {
     const label = entry.label.toLowerCase();
     const hay = `${label} ${entry.keywords.toLowerCase()}`;
-    if (!words.every((w) => hay.includes(w))) continue;
+    const hayWords = hay.split(/[^a-z0-9]+/).filter(Boolean);
+    if (!words.every((w) => hay.includes(w) || hayWords.some((h) => h.startsWith(w) || w.startsWith(h)))) continue;
     const rank = label.includes(q)
       ? 0
       : words.every((w) => label.includes(w))

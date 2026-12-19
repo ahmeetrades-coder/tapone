@@ -1,5 +1,6 @@
 // Pre-login full dictionary: sk (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Preskočiť na hlavný obsah",
  "(at least 8 characters)": "(aspoň 8 znakov)",
  "1. What TapOne is": "1. Čo je TapOne",
  "1. Who we are": "1. Kto sme",

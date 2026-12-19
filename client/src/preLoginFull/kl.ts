@@ -1,5 +1,6 @@
 // Pre-login full dictionary: kl (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Imarisaanut pingaarnermut pissigit",
  "(at least 8 characters)": "(ikinnerpaamik naqinnerit 8)",
  "1. What TapOne is": "1. TapOne suunersoq",
  "1. Who we are": "1. Uagut kiunersugut",
