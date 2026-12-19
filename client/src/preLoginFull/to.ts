@@ -1,5 +1,6 @@
 // Pre-login full dictionary: to (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Hopo ki he anotusi tefito",
  "(at least 8 characters)": "('ikai si'i hifo 'i he mata'itohi 'e 8)",
  "1. What TapOne is": "1. Ko e hā 'a e TapOne",
  "1. Who we are": "1. Ko hai 'a kimautolu",

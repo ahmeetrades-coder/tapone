@@ -1,5 +1,6 @@
 // Pre-login full dictionary: th (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "ข้ามไปยังเนื้อหาหลัก",
  "(at least 8 characters)": "(อย่างน้อย 8 ตัวอักษร)",
  "1. What TapOne is": "1. TapOne คืออะไร",
  "1. Who we are": "1. เราคือใคร",

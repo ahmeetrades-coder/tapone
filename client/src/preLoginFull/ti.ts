@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ti (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "ናብ ቀንዲ ትሕዝቶ ዝለል",
  "(at least 8 characters)": "(እንተወሓደ 8 ፊደላት)",
  "1. What TapOne is": "1. TapOne እንታይ እዩ",
  "1. Who we are": "1. ንሕና መን ኢና",

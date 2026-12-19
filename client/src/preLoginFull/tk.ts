@@ -1,5 +1,6 @@
 // Pre-login full dictionary: tk (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Esasy mazmuna geç",
  "(at least 8 characters)": "(iň azyndan 8 nyşan)",
  "1. What TapOne is": "1. TapOne näme",
  "1. Who we are": "1. Biz kim",

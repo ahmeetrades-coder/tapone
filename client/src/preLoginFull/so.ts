@@ -1,5 +1,6 @@
 // Pre-login full dictionary: so (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "U bood waxa ugu muhiimsan",
  "(at least 8 characters)": "(ugu yaraan 8 xaraf)",
  "1. What TapOne is": "1. Waxa TapOne yahay",
  "1. Who we are": "1. Kuwa aan nahay",
