@@ -1,5 +1,6 @@
 // Pre-login full dictionary: bn (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "মূল বিষয়বস্তুতে যান",
  "(at least 8 characters)": "(কমপক্ষে 8 অক্ষর)",
  "1. What TapOne is": "1. TapOne কী",
  "1. Who we are": "1. আমরা কারা",

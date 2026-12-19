@@ -1,5 +1,6 @@
 // Pre-login full dictionary: fil (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Lumaktaw sa pangunahing nilalaman",
  "(at least 8 characters)": "(hindi bababa sa 8 character)",
  "1. What TapOne is": "1. Ano ang TapOne",
  "1. Who we are": "1. Sino kami",
