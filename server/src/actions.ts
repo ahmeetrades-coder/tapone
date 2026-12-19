@@ -15,7 +15,7 @@ type Ctx,
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray, notLike, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
-import { serverPerceptualHash } from "./imageHash";
+import { facePhotoStats, serverPerceptualHash, shrinkAvatarBytes } from "./imageHash";
 import {
   allowedLanguagesForCountry,
   countryNameInLanguage,
@@ -103,6 +103,7 @@ import {
 } from "./siteConfig";
 import {
   geometrySignature,
+  KEY_LANDMARK_INDICES,
   measurePoseFromLandmarks,
   sameFaceGeometry,
   stepProofHash,
@@ -926,6 +927,44 @@ async function pruneRetention(db: DB): Promise<void> {
           500, 40, "token");
       }
     } catch {}
+    // Audit #81 (owner approved 2026-12-19): decided face scans ki
+    // PHOTOS auto-delete ho jati hain (default 90 din, env se badal
+    // sakta hai, kam se kam 30) — lekin match code (image hash +
+    // perceptual bands) hamesha rehta hai taake wahi banda dobara
+    // kisi aur account se aaye to duplicate pakra jaye. Verified
+    // status (users.face_verified) bilkul nahi chhedta. Pending
+    // scan ki photo kabhi auto-delete nahi — owner ko dekhna hai.
+    try {
+      const faceCutoff = beforeMs(retentionDays("TAPONE_FACE_PHOTO_RETENTION_DAYS", 90, 30));
+      const oldScans = await db.all<{ id: number; photos_json: string | null }>(sql`
+        SELECT id, photos_json FROM face_verifications
+        WHERE status IN ('approved', 'rejected')
+          AND coalesce(decided_at, created_at) < ${faceCutoff}
+          AND (image_url <> '' OR duplicate_of_image_url IS NOT NULL
+               OR (photos_json IS NOT NULL AND photos_json LIKE '%data:image%'))
+        LIMIT 200`);
+      for (const scan of oldScans) {
+        let stripped: string | null = null;
+        if (scan.photos_json) {
+          try {
+            const photos = JSON.parse(scan.photos_json) as Array<Record<string, unknown>>;
+            stripped = JSON.stringify(photos.map((ph) => ({
+              ...ph, imageUrl: "", duplicateOfImageUrl: null,
+            })));
+          } catch { stripped = null; }
+        }
+        await db.run(sql`UPDATE face_verifications
+          SET image_url = '', duplicate_of_image_url = NULL,
+              photos_json = ${stripped}
+          WHERE id = ${scan.id}`);
+        await db.run(sql`UPDATE face_photo_hashes SET image_url = ''
+          WHERE verification_id = ${scan.id} AND image_url <> ''`);
+        deleted += 1;
+      }
+      if (oldScans.length > 0) {
+        try { await db.run(sql`INSERT INTO retention_archive_log (kind, rows_deleted, created_at) VALUES ('face_photos_auto_deleted', ${oldScans.length}, ${now})`); } catch {}
+      }
+    } catch {}
     if (deleted > 0) await shrinkDatabaseIfNeeded(db);
   } catch {
     // Retention is housekeeping; never fail a dashboard load over it.
@@ -1623,7 +1662,7 @@ export async function isMaintenanceModeOn(db: DB): Promise<boolean> {
 //           paisa faislay — double paisa wala race nahi. Jo
 //           action kisi list mein nahi, wo money lane mein hai
 //           (mehfooz default).
-export type ActionLane = "read" | "email" | "auth" | "admin" | "money";
+export type ActionLane = "read" | "email" | "auth" | "admin" | "money" | "google" | "light";
 const EMAIL_LANE_ACTIONS = new Set([
   "signUpWithEmail",
   "requestPasswordReset",
@@ -1639,7 +1678,6 @@ const EMAIL_LANE_ACTIONS = new Set([
 ]);
 const AUTH_LANE_ACTIONS = new Set([
   "signInWithEmail",
-  "signInWithGoogle",
   "verifyEmailCode",
   "resetPasswordWithCode",
   "changePassword",
@@ -1664,7 +1702,14 @@ const ADMIN_LANE_ACTIONS = new Set([
   "adminSetSecurityQuestion",
   "adminRemoveSecurityQuestion",
 ]);
+// Audit #15: Google login network-bound hai (tokeninfo 6s tak) —
+// alag bounded lane (4 parallel) taake slow Google baaki login
+// na rokay. Account race unique email/google_sub index rokta hai.
+// Audit #13: bell mark-read halka kaam hai, money line mein nahi.
+const LIGHT_LANE_ACTIONS = new Set(["markAnnouncementsRead"]);
 export function actionLaneFor(actionName: string): ActionLane {
+  if (actionName === "signInWithGoogle") return "google";
+  if (LIGHT_LANE_ACTIONS.has(actionName)) return "light";
   if (EMAIL_LANE_ACTIONS.has(actionName)) return "email";
   if (AUTH_LANE_ACTIONS.has(actionName)) return "auth";
   if (ADMIN_LANE_ACTIONS.has(actionName)) return "admin";
@@ -1696,7 +1741,20 @@ export function createActionLaneRunner(
     auth: 1,
     admin: 1,
     money: 1,
+    google: 4,
+    light: 4,
     ...concurrency,
+  };
+  // Audit #15: har lane ki line ki had hai — flood mein requests
+  // latki nahi rehti, foran "busy, dobara try karo" milta hai.
+  const queueCaps: Record<ActionLane, number> = {
+    read: Number.POSITIVE_INFINITY,
+    email: 100,
+    auth: 200,
+    admin: 50,
+    money: 300,
+    google: 200,
+    light: 200,
   };
   interface Queued {
     start: () => void;
@@ -1723,6 +1781,13 @@ export function createActionLaneRunner(
   return {
     run<T>(lane: ActionLane, task: () => Promise<T>, opts?: { timeoutMs?: number }): Promise<T> {
       const st = laneState(lane);
+      if (st.queue.length >= (queueCaps[lane] ?? Number.POSITIVE_INFINITY))
+        return Promise.reject(
+          Object.assign(
+            new Error("TapOne is busy right now — please try again in a moment."),
+            { status: 503 },
+          ),
+        );
       return new Promise<T>((resolve, reject) => {
         let settled = false;
         let started = false;
@@ -2119,7 +2184,7 @@ const SITE_CONTROL_TABS: { id: string; label: string; canHide: boolean }[] = [
   { id: "playtime", label: "Games", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
   { id: "click-ads", label: "Click Ads", canHide: true },
-  { id: "level", label: "Level & Privileges", canHide: true },
+  { id: "level", label: "Level & Privilege", canHide: true },
   { id: "cashout", label: "Live Cashout", canHide: true },
   { id: "contest", label: "Daily Contest", canHide: true },
   { id: "affiliate-contest", label: "Affiliate Contest", canHide: true },
@@ -2783,6 +2848,7 @@ export type AdminActor =
       helperId: number;
       username: string;
       permissions: AdminPermission[];
+      linkedUserId: number | null;
     };
 
 async function resolveAdminActor(ctx: Ctx, token: string): Promise<AdminActor> {
@@ -2820,6 +2886,7 @@ async function resolveAdminActor(ctx: Ctx, token: string): Promise<AdminActor> {
     helperId: helper.id,
     username: helper.username,
     permissions: parseAdminPermissions(helper.permissionsJson),
+    linkedUserId: helper.linkedUserId ?? null,
   };
 }
 
@@ -2876,9 +2943,12 @@ function rememberHelperSeenNotifications(helperId: number, ids: number[]): void 
 }
 function helperIsSameUser(
   actor: AdminActor,
-  u: { name: string; userCode: string; offerToken: string | null; email: string } | null | undefined,
+  u: { id?: number; name: string; userCode: string; offerToken: string | null; email: string } | null | undefined,
 ): boolean {
   if (actor.role !== "helper" || !u) return false;
+  // Audit #8: asal pehchan linked account hai — naam/email
+  // alag honay se rok nahi hatt-ti.
+  if (actor.linkedUserId != null && u.id === actor.linkedUserId) return true;
   // Fix19 #7: doosri pehchan bhi pakro — dots/dashes/underscores/
   // spaces hata kar compare karo, taake helper "ali.helper" apne
   // "alihelper@…" / "Ali Helper" account ki face/withdrawal khud
@@ -2889,6 +2959,23 @@ function helperIsSameUser(
   if (!uname) return false;
   return [u.name, u.userCode, u.offerToken, u.email, u.email.split("@")[0]]
     .some((v) => norm(v) === uname);
+}
+/** Audit #8: owner helper ke TapOne email se account link karta hai. */
+async function resolveLinkedUserId(
+  db: DB,
+  emailRaw: string | undefined,
+): Promise<number | null | undefined> {
+  if (emailRaw === undefined) return undefined; // na bheja = purana link same
+  const email = emailRaw.trim().toLowerCase();
+  if (!email) return null; // khali = link hatao
+  const [u] = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(sql`lower(${schema.users.email}) = ${email}`)
+    .limit(1);
+  if (!u)
+    throw new Error("No TapOne account with that email — check the helper's TapOne email.");
+  return u.id;
 }
 const HELPER_APPROVE_DAILY_CAP = 20;
 function checkHelperApproveCap(actor: AdminActor): void {
@@ -3339,12 +3426,28 @@ async function matchTotpRecovery(settings: Record<string, string>, raw: string):
 function stepUpKey(token: string): string {
   return "admin_stepup_" + createHash("sha256").update(token).digest("hex").slice(0, 24);
 }
+// Audit 2026-12-19 #3: step-up proof usi authenticator secret se
+// bandhi hai jis par code verify hua tha. TOTP band karke naya
+// lagao to purani proof naye secret se match nahi karegi — naya
+// code lazmi hoga. Value: "<time>:<secret hash>".
+function stepUpSecretHash(settings: Record<string, string>): string {
+  const secret = adminTotpSecret(settings);
+  return secret
+    ? createHash("sha256").update(secret).digest("hex").slice(0, 24)
+    : "";
+}
+async function clearAllAdminStepUps(db: DB): Promise<void> {
+  try {
+    await db.run(sql`DELETE FROM settings WHERE key LIKE 'admin_stepup_%'`);
+  } catch { /* proof secret-bound hai, ye sirf safai hai */ }
+}
 async function markAdminStepUp(db: DB, token: string): Promise<void> {
   // Fix1031 #20: seedha upsert, saveSetting nahi — step-up row
   // settings cache ka hissa nahi, is par poora cache invalidate
   // karna har login par saari settings dobara parhwata tha.
   const key = stepUpKey(token);
-  const value = String(Date.now());
+  const settings = await getSettings(db);
+  const value = `${Date.now()}:${stepUpSecretHash(settings)}`;
   await db
     .insert(schema.settings)
     .values({ key, value })
@@ -3367,8 +3470,17 @@ async function requireAdminStepUp(ctx: Ctx, token: string): Promise<void> {
     .from(schema.settings)
     .where(eq(schema.settings.key, stepUpKey(token)))
     .limit(1);
-  const at = Number.parseInt(stepRow?.value ?? "0", 10);
-  if (!Number.isFinite(at) || at <= 0)
+  const [atText, proofHash] = (stepRow?.value ?? "").split(":");
+  const at = Number.parseInt(atText ?? "0", 10);
+  // Audit #3: proof sirf tab chalegi jab woh isi (maujooda)
+  // authenticator secret par verify hui ho. Purani plain-timestamp
+  // proof ya purane secret wali proof qabool nahi.
+  if (
+    !Number.isFinite(at) ||
+    at <= 0 ||
+    !proofHash ||
+    !timingSafeStringEqual(proofHash, stepUpSecretHash(settings))
+  )
     throw new Error("Step-up verification required: enter your authenticator code in Admin → Settings → Two-factor authentication, then try again.");
 }
 
@@ -3684,6 +3796,12 @@ async function flushEmailQueueInner(db: DB): Promise<number> {
     // Fix 38 (2026-12-19): failed email khud dobara try hoti hai
     // (3 dafa tak, 15 minute baad) — sirf Admin resend par nahi rukti.
     const retryBefore = new Date(Date.now() - 15 * 60 * 1000);
+    // #109 purani queued khabar (7 din+) ab bhejna jhoot hoga —
+    // expired mark karo, bhejo nahi.
+    await db.update(schema.emailDeliveries)
+      .set({ status: "failed", error: "Queued email bohat purani ho gayi — bheji nahi gayi.", updatedAt: new Date() })
+      .where(and(eq(schema.emailDeliveries.status, "queued"),
+        lt(schema.emailDeliveries.createdAt, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000))));
     const queued = await db.select().from(schema.emailDeliveries)
       .where(or(
         eq(schema.emailDeliveries.status, "queued"),
@@ -3696,6 +3814,9 @@ async function flushEmailQueueInner(db: DB): Promise<number> {
       .limit(50);
     for (const row of queued) {
       if (today >= quota) break;
+      // #109: flush bhi wohi reserve bands manay — kal ki low
+      // priority aaj ke code ki jagah nahi khayegi.
+      if (emailQueueDecision({ kind: row.kind, sentToday: today, quota }) === "queue") continue;
       if (!(await claimEmailDelivery(db, row.id, ["queued", "failed"]))) continue; // kisi aur ne claim kar li
       if (!row.bodyText) {
         await db.update(schema.emailDeliveries).set({ status: "failed", error: "Queued email ka body nahi hai — dobara bhejna hoga.", updatedAt: new Date() }).where(and(eq(schema.emailDeliveries.id, row.id), eq(schema.emailDeliveries.status, "sending")));
@@ -3784,6 +3905,13 @@ async function sendResendEmailInner(args: EmailSendArgs): Promise<boolean> {
           });
           return false;
         }
+        // #109: ek hi email do dafa queue nahi hogi.
+        const already = await args.db.select({ id: schema.emailDeliveries.id })
+          .from(schema.emailDeliveries)
+          .where(and(eq(schema.emailDeliveries.dedupeHash, dedupeHash),
+            inArray(schema.emailDeliveries.status, ["queued", "sending"])))
+          .limit(1);
+        if (already[0]) return true;
         await args.db.insert(schema.emailDeliveries).values({
           kind, toEmail: args.to, subject: args.subject, status: "queued",
           error: "Email quota qareeb/full hai — queue mein hai, quota khulnay par jayegi.",
@@ -4077,7 +4205,7 @@ async function issueEmailCode(
     name: string;
     referralCode?: string | null;
   },
-): Promise<"sent" | "unavailable" | "too_soon"> {
+): Promise<"sent" | "unavailable" | "too_soon" | "quota_full"> {
   const key = `${purpose}:${email}`;
   const priorChain = emailCodeIssueChains.get(key) ?? Promise.resolve();
   const run = priorChain.then(() =>
@@ -4102,7 +4230,7 @@ async function issueEmailCodeInner(
     name: string;
     referralCode?: string | null;
   },
-): Promise<"sent" | "unavailable" | "too_soon"> {
+): Promise<"sent" | "unavailable" | "too_soon" | "quota_full"> {
   const now = new Date();
   const prior = await db
     .select()
@@ -4121,6 +4249,10 @@ async function issueEmailCodeInner(
   ) {
     return "too_soon";
   }
+  // #109: quota full ho to code mint hi na karo — purana code
+  // zinda rahe, rate-limit na jale, zinda-na-bheja code DB mein
+  // na pare. User ko sach wala quota message milta hai.
+  if ((await emailSentToday(db)) >= emailDailyQuota()) return "quota_full";
   // Full 000000–999999 range, always shown as 6 digits (owner rule:
   // the code stays 6 digits).
   const code = String(randomInt(0, 1000000)).padStart(6, "0");
@@ -4162,7 +4294,25 @@ async function issueEmailCodeInner(
     .limit(1);
   const firstName = userRows[0] ? firstNameOf(userRows[0].name) : "";
   const sent = await sendVerificationCodeEmail(email, code, purpose, firstName, db);
-  return sent ? "sent" : "unavailable";
+  if (sent) {
+    // #109: 15 minute ki ghari email janay se shuru ho, mint se nahi.
+    await db.update(schema.emailVerifications)
+      .set({ expiresAt: new Date(Date.now() + EMAIL_CODE_TTL_MS) })
+      .where(and(
+        eq(schema.emailVerifications.email, email),
+        eq(schema.emailVerifications.purpose, purpose as "signup"),
+      ));
+    return "sent";
+  }
+  // Email gayi hi nahi to code expire kar do (row rehti hai —
+  // pending username reservation usi par hai).
+  await db.update(schema.emailVerifications)
+    .set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(and(
+      eq(schema.emailVerifications.email, email),
+      eq(schema.emailVerifications.purpose, purpose as "signup"),
+    ));
+  return "unavailable";
 }
 
 type CodeCheck =
@@ -4351,10 +4501,10 @@ async function issueEmailCodeRateLimited(
     name: string;
     referralCode?: string | null;
   },
-): Promise<"sent" | "unavailable" | "too_soon"> {
+): Promise<"sent" | "unavailable" | "too_soon" | "quota_full"> {
   checkCodeMailQuota(ctx, email);
   const issued = await issueEmailCode(db, email, purpose, pending);
-  if (issued !== "too_soon") {
+  if (issued !== "too_soon" && issued !== "quota_full") {
     const ip = clientIpFromCtx(ctx);
     recordRateLimitHit(
       "code-mail-pair",
@@ -4850,6 +5000,9 @@ export function vpnFieldsForObservation(
   const suspected = user.vpnSuspected === 1 || geo.vpnSuspected;
   const resolves =
     suspected ||
+    // #110: ek dafa resolved (checked=version) to doosri IP par
+    // login se pending mein wapas nahi girta.
+    user.vpnChecked >= VPN_CHECK_VERSION ||
     (geo.vpnStrongChecked && (signupIp || !user.ip));
   return {
     vpnSuspected: suspected ? 1 : 0,
@@ -5044,7 +5197,7 @@ export async function recheckPendingVpnUsers(db: DB, limit = 500): Promise<{chec
   // 5 parallel, ek hi IP walay users ek hi check share karte hain
   // (quota dohri nahi jalti), quota khatam ho to nayi chunk shuru
   // nahi hoti (baaki pending rehte hain, agla din khud uthte hain).
-  const pendingWhere = and(lt(schema.users.vpnChecked, VPN_CHECK_VERSION), eq(schema.users.vpnSuspected, 0), isNotNull(schema.users.ip));
+  const pendingWhere = and(lt(schema.users.vpnChecked, VPN_CHECK_VERSION), eq(schema.users.vpnSuspected, 0), isNotNull(schema.users.ip), eq(schema.users.emailVerified, 1), eq(schema.users.blocked, 0));
   // Fix 39 (2026-12-19): pehle zyada kamane walay (paisa risk
   // zyada), phir purane — pending ki line scale par bhi sahi chalti hai.
   const rows = await db.select().from(schema.users).where(pendingWhere)
@@ -8309,6 +8462,33 @@ async function releaseHeldMoneyAfterUnblock(db: DB, userId: number): Promise<voi
     .orderBy(asc(schema.withdrawals.id));
   for (const row of held) await creditReferralWithdrawalCommission(db, row.w);
   await syncWeeklyCheckin(db, userId);
+}
+
+/** Audit #12: approved withdrawal ka commission kisi wajah se
+ *  reh gaya ho (beech mein fail) to dobara try — marker na hona
+ *  hi pehchan hai, aur credit idempotent hai, dohra paisa nahi. */
+async function retryMissingWithdrawalCommissions(db: DB, limit = 50): Promise<number> {
+  const rows = await db
+    .select({ w: schema.withdrawals })
+    .from(schema.withdrawals)
+    .innerJoin(schema.users, eq(schema.withdrawals.userId, schema.users.id))
+    .where(
+      and(
+        eq(schema.withdrawals.status, "approved"),
+        isNotNull(schema.users.referredById),
+        sql`NOT EXISTS (SELECT 1 FROM affiliate_withdrawal_commissions c WHERE c.withdrawal_id = ${schema.withdrawals.id})`,
+      ),
+    )
+    .orderBy(asc(schema.withdrawals.id))
+    .limit(limit);
+  let done = 0;
+  for (const row of rows) {
+    try {
+      await creditReferralWithdrawalCommission(db, row.w);
+      done++;
+    } catch { /* agli dafa phir try hoga, marker abhi bhi nahi bana */ }
+  }
+  return done;
 }
 
 /** #11: Admin ko dikhane ke liye ruka commission — approved invitee
@@ -13770,7 +13950,7 @@ return {
     surveys: Number(surveyPartnerCount?.n ?? 0),
     games: Math.max(savedGames.length, Number(gameRowCount?.n ?? 0)),
   },
-  minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+  minWithdrawCents: Math.min(settingInt(settings, "min_withdraw_cents"), MAX_WITHDRAW_CENTS),
   signupCount24h,
   signupsEnabled: signupsEnabledFrom(settings),
   socialLinks: socialLinksFrom(settings),
@@ -13959,7 +14139,7 @@ export const Actions = {
     },
   }),
 
-    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Only first names, profile pictures and country flags are returned — never email, IP, country names or account IDs. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { return publicFeedCache.get("liveCompletions", PUBLIC_FEED_LIVE_TTL_MS, async () => { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: (u?.name ?? "TapOne user").split(" ")[0] ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }), network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }); }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, first name, country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { return publicFeedCache.get("topEarners", PUBLIC_FEED_TOP_TTL_MS, async () => { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select({ userId: schema.withdrawals.userId, total: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)` }).from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))).groupBy(schema.withdrawals.userId) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, Number(w.total ?? 0)); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name.split(" ")[0] ?? u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), letterAvatar: letterAvatarFor(u), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }); }, }),  getVisitorLanguage: defineAction({
+    getLiveCompletions: defineAction({ description: "Public latest-completed feed (Live Cashout): the newest credited offer/survey/game completions from every user, newest first. Only the newest 4 ever show, rolling — each new completion pushes the oldest off the list. No login needed. Full names (owner order 2026-12-19: naam poora), profile pictures and country flags are returned — never email, IP, country names or account IDs. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ id: z.number(), userName: z.string(), userPictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), network: z.string(), title: z.string(), imageUrl: z.string().nullable(), kind: z.enum(["offer", "survey"]), creditedCents: z.number(), createdAt: z.string() })) }), async handler(ctx) { return publicFeedCache.get("liveCompletions", PUBLIC_FEED_LIVE_TTL_MS, async () => { const db = ctx.db<typeof schema>(); const rows = await db.select().from(schema.postbacks).where(and(eq(schema.postbacks.status, "credited"), gt(schema.postbacks.creditedCents, 0))).orderBy(desc(schema.postbacks.id)).limit(100); const userIds = [...new Set(rows.map((r) => r.userId).filter((id): id is number => id != null))]; const users = userIds.length ? await db.select().from(schema.users).where(inArray(schema.users.id, userIds)) : []; const byId = new Map(users.map((u) => [u.id, u])); const walls = await db.select().from(schema.contentItems); return { items: rows.filter((r) => isLiveNetwork(r.network, walls)).map((r) => { const u = r.userId != null ? byId.get(r.userId) : undefined; const stored = offerInfoFromRaw(r.rawJson); const wall = wallFor(r.network, walls); return { id: r.id, userName: u?.name ?? "TapOne user", userPictureUrl: u?.pictureUrl ?? null, flagEmoji: u?.flagEmoji ?? flagFromCountryCode(u?.countryCode) ?? null, letterAvatar: letterAvatarFor(u ?? { email: "", loginMethod: "google", pictureUrl: null }), network: r.network, title: r.offerTitle ?? stored.title ?? wall?.title ?? wall?.provider ?? r.network, imageUrl: r.offerImageUrl ?? stored.imageUrl ?? wall?.imageUrl ?? null, kind: isSurveyNetwork(r.network) ? ("survey" as const) : ("offer" as const), creditedCents: r.creditedCents, createdAt: r.createdAt.toISOString() }; }).slice(0, 4) }; }); }, }),  getTopEarners: defineAction({ description: "Public Top 100 earners: the 100 users with the highest lifetime earnings, ranked by total earned, each with picture, full name (owner order 2026-12-19), country flag, total earning and total cashout (approved withdrawals only). Contest prizes count toward lifetime earnings, like any other earning, so a prize can move a user up this board. No login needed; no email, IP, country names or account IDs are ever returned. Email-signup users with no photo may also carry a letterAvatar { letter, colorIndex } — computed server-side from the email; the raw email is never returned.", request: z.object({}), response: z.object({ items: z.array(z.object({ rank: z.number(), name: z.string(), pictureUrl: z.string().nullable(), flagEmoji: z.string().nullable(), letterAvatar: z.object({ letter: z.string(), colorIndex: z.number() }).nullable(), totalEarnedCents: z.number(), totalCashoutCents: z.number() })) }), async handler(ctx) { return publicFeedCache.get("topEarners", PUBLIC_FEED_TOP_TTL_MS, async () => { const db = ctx.db<typeof schema>(); const top = await db.select().from(schema.users).where(gt(schema.users.totalEarnedCents, 0)).orderBy(desc(schema.users.totalEarnedCents)).limit(100); const ids = top.map((u) => u.id); const paid = ids.length ? await db.select({ userId: schema.withdrawals.userId, total: sql<number>`coalesce(sum(${schema.withdrawals.amountCents}), 0)` }).from(schema.withdrawals).where(and(inArray(schema.withdrawals.userId, ids), eq(schema.withdrawals.status, "approved"))).groupBy(schema.withdrawals.userId) : []; const cashout = new Map<number, number>(); for (const w of paid) cashout.set(w.userId, Number(w.total ?? 0)); return { items: top.map((u, i) => ({ rank: i + 1, name: u.name, pictureUrl: u.pictureUrl ?? null, flagEmoji: u.flagEmoji ?? flagFromCountryCode(u.countryCode), letterAvatar: letterAvatarFor(u), totalEarnedCents: u.totalEarnedCents, totalCashoutCents: cashout.get(u.id) ?? 0 })) }; }); }, }),  getVisitorLanguage: defineAction({
     description: "Pre-login language options for this visitor: English always, plus the main language of the IP country when a dictionary exists (owner order 2026-12-18).",
     request: z.object({}),
     response: z.object({
@@ -14532,7 +14712,7 @@ export const Actions = {
             throw new Error(
               "A code was just sent — please wait a minute before asking again.",
             );
-          if (issued === "unavailable") return { status: "email_unavailable" };
+          if (issued === "unavailable" || issued === "quota_full") return { status: "email_unavailable" };
           return { status: "code_sent" };
         }
         // Activated account of either kind — one account per email
@@ -14657,7 +14837,7 @@ export const Actions = {
         name: created.name,
         referralCode: pendingReferralCode,
       });
-      if (issued === "unavailable") return { status: "email_unavailable" };
+      if (issued === "unavailable" || issued === "quota_full") return { status: "email_unavailable" };
       return { status: "code_sent" };
     },
   }),
@@ -15069,7 +15249,7 @@ export const Actions = {
         throw new Error(
           "A code was just sent — please wait a minute before asking again.",
         );
-      if (issued === "unavailable") return { status: "email_unavailable" };
+      if (issued === "unavailable" || issued === "quota_full") return { status: "email_unavailable" };
       return { status: "code_sent" };
     },
   }),
@@ -15133,9 +15313,16 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
+      // Audit #1: hashed row ke saath purani plain row bhi delete
+      // karo, warna legacy session logout ke baad bhi zinda rehta.
       await db
         .delete(schema.sessions)
-        .where(eq(schema.sessions.token, sessionTokenHash(args.token)));
+        .where(
+          inArray(schema.sessions.token, [
+            sessionTokenHash(args.token),
+            args.token,
+          ]),
+        );
       return { ok: true };
     },
   }),
@@ -16135,8 +16322,11 @@ export const Actions = {
       await settleDueDailyContestsBestEffort(db);
       // Affiliate Contest: same, for finished UTC weeks.
       await settleDueAffiliateContestsBestEffort(db);
-      const pending = await db
-        .select()
+      // Audit #14: gin-ti SQL se — saari rows load nahi hoti
+      // (lakh invitee wala promoter har dashboard load slow
+      // kar deta tha).
+      const [pendingRow] = await db
+        .select({ n: sql<number>`count(*)` })
         .from(schema.withdrawals)
         .where(
           and(
@@ -16144,8 +16334,8 @@ export const Actions = {
             eq(schema.withdrawals.status, "pending"),
           ),
         );
-      const referrals = await db
-        .select()
+      const [referralRow] = await db
+        .select({ n: sql<number>`count(*)` })
         .from(schema.users)
         .where(eq(schema.users.referredById, user.id));
       const txns = await db
@@ -16161,11 +16351,10 @@ export const Actions = {
         )
         .orderBy(desc(schema.transactions.id))
         .limit(8);
-      const affiliateEarned = txns
-        .filter((t) => t.kind === "affiliate_earning")
-        .reduce((sum, t) => sum + t.amountCents, 0);
-      const allAffiliate = await db
-        .select()
+      const [affiliateRow] = await db
+        .select({
+          total: sql<number>`coalesce(sum(${schema.transactions.amountCents}), 0)`,
+        })
         .from(schema.transactions)
         .where(
           and(
@@ -16173,6 +16362,7 @@ export const Actions = {
             eq(schema.transactions.kind, "affiliate_earning"),
           ),
         );
+      const affiliateEarned = Number(affiliateRow?.total ?? 0);
       // Manual "Affiliate earnings" balance adds (adminAdjustBalance
       // with countsIn "affiliate") count in this total only — see
       // manualAffiliateEarnedCents. They are not affiliate_earning
@@ -16189,11 +16379,9 @@ export const Actions = {
           welcomeBonusEnabledFrom(dashSettings),
           faceVerificationEnabledFrom(dashSettings),
         ),
-        pendingWithdrawals: pending.length,
-        referralCount: referrals.length,
-        affiliateEarnedCents:
-          (allAffiliate.reduce((sum, t) => sum + t.amountCents, 0) ||
-            affiliateEarned) + manualAffiliate,
+        pendingWithdrawals: Number(pendingRow?.n ?? 0),
+        referralCount: Number(referralRow?.n ?? 0),
+        affiliateEarnedCents: affiliateEarned + manualAffiliate,
         currencyRate: rateForCurrency(dashFxRates, normalizeCurrency(user.currency)),
         recent: txns.map((t) => ({
           id: t.id,
@@ -16247,7 +16435,7 @@ export const Actions = {
       const fxRates = await getFxRates(db, settings);
       return {
         balanceCents: user.balanceCents,
-        minWithdrawCents: settingInt(settings, "min_withdraw_cents"),
+        minWithdrawCents: Math.min(settingInt(settings, "min_withdraw_cents"), MAX_WITHDRAW_CENTS),
         maxWithdrawCents: MAX_WITHDRAW_CENTS,
         currency: normalizeCurrency(user.currency),
         currencyRate: rateForCurrency(fxRates, normalizeCurrency(user.currency)),
@@ -16277,7 +16465,9 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const settings = await getSettings(db);
       const user = await requireUser(ctx, args.token);
-      const min = settingInt(settings, "min_withdraw_cents");
+      // Audit #6: purani galat setting (minimum > $100) par bhi
+      // user phansa na rahe — asal minimum maximum se upar nahi.
+      const min = Math.min(settingInt(settings, "min_withdraw_cents"), MAX_WITHDRAW_CENTS);
       if (args.amountCents < min)
         throw new Error(
           `Minimum withdrawal is $${(min / 100).toFixed(2)}.`,
@@ -16788,7 +16978,9 @@ export const Actions = {
         "Game not working", "Offerwall not working", "Other question",
       ]),
       body: z.string().trim().min(1).max(2000),
-      offerToken: z.string().trim().min(1).max(40),
+      // Audit #39: token account se khud aata hai; purana client
+      // bhejay to bhi server apna wala hi rakhta hai.
+      offerToken: z.string().trim().max(40).optional(),
       imageDataBase64: z.string().min(1).max(3_000_000),
       imageMimeType: z.string().min(1).max(60),
     }),
@@ -16841,7 +17033,7 @@ export const Actions = {
           // sender's own Offer Token is still accepted — the message
           // is never blocked for it; the mismatch is flagged to the
           // admin in adminGetThread instead.
-          offerToken: args.offerToken,
+          offerToken: user.offerToken ?? user.userCode,
           status: "pending",
           readByAdmin: 0,
           readByUser: 1,
@@ -17794,10 +17986,12 @@ export const Actions = {
 
   getLevel: defineAction({
     description:
-      "The signed-in user's Level & Privileges: level from lifetime earnings ($1 = 1 level), current and next title, progress to the next title, all titles with their one-time Level Reward amounts, and Level Reward history. Syncs level and pays due rewards first.",
+      "The signed-in user's Level & Privilege: level from lifetime earnings ($1 = 1 level), current and next title, progress to the next title, all titles with their one-time Level Reward amounts, and Level Reward history. Syncs level and pays due rewards first.",
     request: z.object({ token: z.string().min(1).max(200) }),
     response: z.object({
       level: z.number(),
+      // Audit #47: sab se baray title ki had, taake ceiling dikhe.
+      maxTitleLevel: z.number(),
       totalEarnedCents: z.number(),
       title: z.string().nullable(),
       nextTitle: z
@@ -17868,6 +18062,7 @@ export const Actions = {
         .limit(20);
       return {
         level,
+        maxTitleLevel: levelCfg.titles.reduce((m, t) => Math.max(m, t.level), 0),
         totalEarnedCents: user.totalEarnedCents,
         title: current?.name ?? null,
         nextTitle: next
@@ -17913,12 +18108,16 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
       checkRateLimit("upload-user", String(user.id), 30, HOUR_MS, RATE_LIMIT_MESSAGE);
-      const { bytes, mimeType } = decodeImageUpload(
-        args.dataBase64,
-        args.mimeType,
-      );
-      if (bytes.length === 0 || bytes.length > 2_200_000)
+      const decoded = decodeImageUpload(args.dataBase64, args.mimeType);
+      if (decoded.bytes.length === 0 || decoded.bytes.length > 2_200_000)
         throw new Error("That image is too large — please pick one under 2 MB.");
+      // #102: the browser already shrinks to 256px, but if that
+      // ever fails the original used to be stored full-size. The
+      // server now shrinks too — same picture, same display size,
+      // small file either way.
+      const shrunk = await shrinkAvatarBytes(decoded.bytes);
+      const bytes = shrunk?.bytes ?? decoded.bytes;
+      const mimeType = shrunk?.mimeType ?? decoded.mimeType;
       // #30: replacing the photo deletes the old stored blob, so
       // storage holds only the current photo. Guarded update on
       // the previous URL: concurrent uploads race, the loser
@@ -20366,7 +20565,10 @@ export const Actions = {
         .where(
           and(
             eq(schema.sessions.userId, -1),
-            eq(schema.sessions.token, sessionTokenHash(args.adminToken)),
+            inArray(schema.sessions.token, [
+              sessionTokenHash(args.adminToken),
+              args.adminToken,
+            ]),
           ),
         );
       // Fix1031 #20: is login ka step-up record bhi saath saaf.
@@ -20393,6 +20595,7 @@ export const Actions = {
           createdAt: z.string(),
           lastLoginAt: z.string().nullable(),
           totpEnabled: z.boolean(),
+          linkedUserEmail: z.string().nullable(),
         }),
       ),
       activity: z.array(
@@ -20428,6 +20631,11 @@ export const Actions = {
         )
         .orderBy(desc(schema.adminAuditLog.id))
         .limit(50);
+      const linkedIds = [...new Set(rows.map((r) => r.linkedUserId).filter((v): v is number => v != null))];
+      const linkedUsers = linkedIds.length
+        ? await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, linkedIds))
+        : [];
+      const linkedEmailById = new Map(linkedUsers.map((u) => [u.id, u.email]));
       return {
         helpers: rows.map((r) => ({
           id: r.id,
@@ -20437,6 +20645,7 @@ export const Actions = {
           createdAt: r.createdAt.toISOString(),
           lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null,
           totpEnabled: r.totpEnabled === 1,
+          linkedUserEmail: r.linkedUserId != null ? (linkedEmailById.get(r.linkedUserId) ?? null) : null,
         })),
         activity: activity.map((r) => ({
           id: r.id,
@@ -20496,6 +20705,7 @@ export const Actions = {
       username: z.string().trim().min(3).max(30),
       password: z.string().min(8).max(200),
       permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(14).default([]),
+      linkedUserEmail: z.string().trim().max(254).optional(),
     }),
     response: z.object({ id: z.number(), username: z.string() }),
     async handler(ctx, args) {
@@ -20519,6 +20729,7 @@ export const Actions = {
         .where(sql`lower(${schema.adminHelpers.username}) = ${username}`)
         .limit(1);
       if (clash[0]) throw new Error("A helper with this username already exists.");
+      const linkedUserId = await resolveLinkedUserId(db, args.linkedUserEmail);
       const inserted = await db
         .insert(schema.adminHelpers)
         .values({
@@ -20526,6 +20737,7 @@ export const Actions = {
           passwordHash: await hashPassword(args.password),
           permissionsJson: serializeAdminPermissions(args.permissions),
           active: 1,
+          linkedUserId: linkedUserId ?? null,
         })
         .returning({ id: schema.adminHelpers.id });
       const row = inserted[0];
@@ -20543,17 +20755,20 @@ export const Actions = {
       helperId: z.number().int().positive(),
       permissions: z.array(z.enum(ADMIN_PERMISSIONS)).max(14),
       active: z.boolean(),
+      linkedUserEmail: z.string().trim().max(254).optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
       await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      const linkedUserId = await resolveLinkedUserId(db, args.linkedUserEmail);
       const updated = await db
         .update(schema.adminHelpers)
         .set({
           permissionsJson: serializeAdminPermissions(args.permissions),
           active: args.active ? 1 : 0,
+          ...(linkedUserId !== undefined ? { linkedUserId } : {}),
         })
         .where(eq(schema.adminHelpers.id, args.helperId))
         .returning({ id: schema.adminHelpers.id });
@@ -20760,6 +20975,10 @@ export const Actions = {
         ["admin_totp_recovery", JSON.stringify(hashes)],
         ["admin_totp_last_step", String(step)],
       ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), isNull(schema.sessions.helperId), ne(schema.sessions.token, sessionTokenHash(args.adminToken))))]);
+      // Audit #3: naya authenticator = purani saari step-up proof
+      // saaf; sirf is session ki (naye code se verify shuda) proof
+      // dobara banti hai.
+      await clearAllAdminStepUps(db);
       await markAdminStepUp(db, args.adminToken);
       ctx.invalidateQueries();
       return { ok: true, recoveryCodes: codes };
@@ -20787,6 +21006,9 @@ export const Actions = {
         ["admin_totp_pending_secret", ""], ["admin_totp_recovery", ""],
         ["admin_totp_last_step", "0"],
       ], [db.delete(schema.sessions).where(and(eq(schema.sessions.userId, -1), isNull(schema.sessions.helperId), ne(schema.sessions.token, sessionTokenHash(args.adminToken))))]);
+      // Audit #3: TOTP band = saari step-up proof saaf, taake kal
+      // naya authenticator lage to purani proof kaam na kare.
+      await clearAllAdminStepUps(db);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -21952,6 +22174,9 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       const email = normalizeEmail(args.newEmail);
       if (!email) throw new Error("Enter a valid email address.");
       assertStrongPassword(args.newPassword, [email.split("@")[0] ?? ""]);
@@ -23128,6 +23353,8 @@ export const Actions = {
       if (!w) throw new Error("Withdrawal not found.");
       // #21 + N5 helper: approve/reject dono $10 tak, apni kabhi nahi.
       if (actor.role === "helper") {
+        if (actor.linkedUserId == null)
+          throw new Error("Ask the owner to link your TapOne account in Admin → Team first — then you can decide withdrawals.");
         if (w.amountCents > 1000)
           throw new Error("Deciding above $10 is owner-only.");
         const wu = (await db.select().from(schema.users).where(eq(schema.users.id, w.userId)).limit(1))[0];
@@ -23206,7 +23433,7 @@ export const Actions = {
       // 25: face-reject wala khaas note Admin khud likh kar dohra
       // refund nahi le sakta — wo line badal kar save hogi.
       const effectiveNote = args.note === "Face verification rejected — please verify again."
-        ? "Face verification rejected — please verify again" : args.note;
+        ? "Face verification rejected — please verify again" : (args.note ?? "");
       const noteSuffix = effectiveNote ? ` Note from admin: ${effectiveNote}` : "";
       const nowMs = Date.now();
       // Audit #9: flip + bell + refund + history in ONE batch — a
@@ -23266,7 +23493,12 @@ export const Actions = {
       // — idempotent per withdrawal, so this can never double-pay).
       // Rejected withdrawals pay nothing.
       if (args.decision === "approved") {
-        await creditReferralWithdrawalCommission(db, w);
+        // Audit #12: commission fail faisla nahi rokta; marker
+        // na banay to agli approve par retry ho jata hai.
+        try {
+          await creditReferralWithdrawalCommission(db, w);
+        } catch { /* retryMissingWithdrawalCommissions agli dafa */ }
+        await retryMissingWithdrawalCommissions(db);
       }
       // Withdrawal decision email (owner order 2026-12-18 #13):
       // same words as the bell; delivery status recorded, failure
@@ -23298,7 +23530,7 @@ export const Actions = {
       ownerTick: z.literal(true),
       items: z.array(z.object({ withdrawalId: z.number().int().positive(), paymentReference: z.string().trim().min(1).max(100) })).min(1).max(100),
     }),
-    response: z.object({ approved: z.number(), skipped: z.array(z.object({ withdrawalId: z.number(), reason: z.string() })) }),
+    response: z.object({ approved: z.number(), skipped: z.array(z.object({ withdrawalId: z.number(), reason: z.string() })), commissionPending: z.array(z.number()) }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       await requireAdminStepUp(ctx, args.adminToken);
@@ -23307,6 +23539,9 @@ export const Actions = {
       if (new Set(refs).size !== refs.length) throw new Error("Har withdrawal ka payment reference alag hona chahiye.");
       let approved = 0;
       const skipped: Array<{withdrawalId:number;reason:string}> = [];
+      const commissionPending: number[] = [];
+      // Audit #12: pehle reh gaya commission dobara try karo.
+      await retryMissingWithdrawalCommissions(db);
       // #10: face band ho to awaiting wali phansi row bhi bulk mein chalegi.
       const faceEnabled = faceVerificationEnabledFrom(await getSettings(db));
       for (const item of args.items) {
@@ -23325,11 +23560,27 @@ export const Actions = {
         ]);
         const flip = results[0] as {changes?:number}|undefined;
         if (!flip?.changes) { skipped.push({withdrawalId:item.withdrawalId,reason:"already decided"}); continue; }
-        await creditReferralWithdrawalCommission(db, w);
+        // Audit #12: commission fail ho to poora bulk nahi rukta
+        // aur woh commission gum bhi nahi hota — agli bulk/single
+        // approve par retryMissingWithdrawalCommissions try karega.
+        try {
+          await creditReferralWithdrawalCommission(db, w);
+        } catch {
+          commissionPending.push(w.id);
+        }
+        // Audit #12: bulk approve par bhi wohi email jo single
+        // approve par jati hai (peechay wali lane mein).
+        if (u) {
+          const bodyText = `Your withdrawal of ${amount} was approved. Payment reference: ${item.paymentReference}.`;
+          const branded = brandUserEmail({ firstName: firstNameOf(u.name), bodyText, bodyHtml: "<p>" + escapeHtml(bodyText) + "</p>" });
+          queueNotificationEmail(() =>
+            sendResendEmail({ db, kind: "withdrawal_approved", to: u.email, subject: "Your TapOne withdrawal was approved", text: branded.text, html: branded.html }),
+          );
+        }
         approved++;
       }
       ctx.invalidateQueries();
-      return { approved, skipped };
+      return { approved, skipped, commissionPending };
     },
   }),
 
@@ -24032,7 +24283,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminDeleteContent");
+      await requireAdmin(ctx, args.adminToken); // Audit #9: owner-only, table se match
       const db = ctx.db<typeof schema>();
       const deleted = await db
         .delete(schema.contentItems)
@@ -24398,7 +24649,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdminPermission(ctx, args.adminToken, "adminMessageUser");
+      await requireAdmin(ctx, args.adminToken); // Audit #9: owner-only, table se match
       const db = ctx.db<typeof schema>();
       const userRows = await db
         .select()
@@ -24845,7 +25096,7 @@ export const Actions = {
   adminPartnerLedger: defineAction({
     description: "#69 partner hisaab: har partner kitna kamaya (credited gross), kitna mila (owner receipts), kitna baaki.",
     request: z.object({ adminToken: z.string().min(1).max(200) }),
-    response: z.object({ partners: z.array(z.object({ partner: z.string(), earnedCents: z.number(), userCreditedCents: z.number(), receivedCents: z.number(), remainingCents: z.number(), heldCount: z.number(), receipts: z.array(z.object({ id: z.number(), amountCents: z.number(), note: z.string(), createdAt: z.string() })) })) }),
+    response: z.object({ partners: z.array(z.object({ partner: z.string(), earnedCents: z.number(), userCreditedCents: z.number(), receivedCents: z.number(), remainingCents: z.number(), heldCount: z.number(), heldCents: z.number(), earnedIsEstimate: z.boolean(), receipts: z.array(z.object({ id: z.number(), amountCents: z.number(), note: z.string(), createdAt: z.string() })) })) }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
@@ -24853,7 +25104,8 @@ export const Actions = {
         SELECT network AS partner,
           COALESCE(SUM(CASE WHEN status='credited' THEN payout ELSE 0 END),0) AS gross,
           COALESCE(SUM(CASE WHEN status='credited' THEN credited_cents ELSE 0 END),0) AS credited,
-          COALESCE(SUM(CASE WHEN status='held' THEN 1 ELSE 0 END),0) AS held
+          COALESCE(SUM(CASE WHEN status='held' THEN 1 ELSE 0 END),0) AS held,
+          COALESCE(SUM(CASE WHEN status='held' THEN payout ELSE 0 END),0) AS held_gross
         FROM postbacks WHERE network <> '' GROUP BY lower(trim(network))`) as Array<any>;
       // Nayi8: total SQL se — 500 entry ke baad purani raqam
       // total se nahi giregi. List sirf dikhanay ke liye hai.
@@ -24865,10 +25117,10 @@ export const Actions = {
       const byPartner = new Map<string, any>();
       const ensure = (name: string) => {
         const k = keyOf(name);
-        if (!byPartner.has(k)) byPartner.set(k, { partner: name.trim(), earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, receipts: [] });
+        if (!byPartner.has(k)) byPartner.set(k, { partner: name.trim(), earnedCents: 0, userCreditedCents: 0, receivedCents: 0, heldCount: 0, heldCents: 0, earnedIsEstimate: false, receipts: [] });
         return byPartner.get(k);
       };
-      for (const r of earned) { const p = ensure(r.partner); p.earnedCents += Math.round(Number(r.gross)*100); p.userCreditedCents += Number(r.credited); p.heldCount += Number(r.held); }
+      for (const r of earned) { const p = ensure(r.partner); p.earnedCents += Math.round(Number(r.gross)*100); p.userCreditedCents += Number(r.credited); p.heldCount += Number(r.held); p.heldCents += Math.round(Number(r.held_gross)*100); } // Audit #11: held raqam earned/remaining mein nahi, alag dikhti hai
       for (const r of receipts) {
         const p = ensure(r.partner);
         if (p.receipts.length < 20) p.receipts.push({ id: r.id, amountCents: r.amountCents, note: r.note, createdAt: new Date(r.createdAt).toISOString() });
@@ -24881,6 +25133,9 @@ export const Actions = {
       const clickGrossCents = Math.round(Number(clickAgg[0]?.gross ?? 0) / 1000);
       if (clickGrossCents > 0 || byPartner.has("adsterra (click ads)")) {
         const p = ensure("Adsterra (Click Ads)");
+        // Audit #11: Click Ads gross hamara andaza hai, Adsterra
+        // panel ka asal paisa nahi — UI mein estimate likha aata hai.
+        p.earnedIsEstimate = true;
         p.earnedCents += clickGrossCents;
         p.userCreditedCents += Math.round(Number(clickAgg[0]?.user_share ?? 0) / 1000);
       }
@@ -25039,7 +25294,7 @@ export const Actions = {
     request: z.object({ adminToken: z.string().min(1).max(200) }),
     response: z.object({ ok: z.literal(true), lastReviewedId: z.number() }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminMarkPostbacksReviewed");
+      await requireAdmin(ctx, args.adminToken); // Audit #9: owner-only, table se match
       const db = ctx.db<typeof schema>();
       const newest = await db
         .select({ id: schema.postbacks.id })
@@ -25479,6 +25734,9 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       if (args.key === "theoremreach")
         throw new Error(
@@ -26212,11 +26470,30 @@ export const Actions = {
         )
         .orderBy(desc(schema.announcements.id))
         .limit(100);
-      const reads = await db
-        .select()
-        .from(schema.announcementReads)
-        .where(eq(schema.announcementReads.userId, user.id));
+      // Audit #13: badge asal ginti hai (100 par nahi rukta) —
+      // unread SQL count se, aur read rows sirf dikhai dene
+      // wali 100 ke liye parhi jati hain, saari nahi.
+      const rowIds = rows.map((a) => a.id);
+      const reads = rowIds.length
+        ? await db
+            .select({ announcementId: schema.announcementReads.announcementId })
+            .from(schema.announcementReads)
+            .where(
+              and(
+                eq(schema.announcementReads.userId, user.id),
+                inArray(schema.announcementReads.announcementId, rowIds),
+              ),
+            )
+        : [];
       const readIds = new Set(reads.map((r) => r.announcementId));
+      const [unreadRow] = await db.all(sql`
+        SELECT count(*) AS n FROM announcements a
+        WHERE (a.user_id IS NULL OR a.user_id = ${user.id})
+          AND (a.expires_at IS NULL OR a.expires_at > ${Date.now()})
+          AND NOT EXISTS (
+            SELECT 1 FROM announcement_reads r
+            WHERE r.announcement_id = a.id AND r.user_id = ${user.id}
+          )`) as Array<{ n: number }>;
       return {
         announcements: rows.map((a) => ({
           id: a.id,
@@ -26227,7 +26504,7 @@ export const Actions = {
           createdAt: a.createdAt.toISOString(),
           read: readIds.has(a.id),
         })),
-        unreadCount: rows.filter((a) => !readIds.has(a.id)).length,
+        unreadCount: Number(unreadRow?.n ?? 0),
       };
     },
   }),
@@ -26243,30 +26520,20 @@ export const Actions = {
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
       const user = await requireUser(ctx, args.token);
-      const targets = args.announcementId
-        ? [args.announcementId]
-        : (
-            await db
-              .select({ id: schema.announcements.id })
-              .from(schema.announcements)
-              .where(
-                and(
-                  or(
-                    isNull(schema.announcements.userId),
-                    eq(schema.announcements.userId, user.id),
-                  ),
-                  or(
-                    isNull(schema.announcements.expiresAt),
-                    gt(schema.announcements.expiresAt, new Date()),
-                  ),
-                ),
-              )
-          ).map((a) => a.id);
-      for (const id of targets) {
+      // Audit #13: mark-all EK hi query hai — hazaron notices
+      // ek ek karke likhne se paisay wali line rukti thi.
+      if (args.announcementId) {
         await db
           .insert(schema.announcementReads)
-          .values({ userId: user.id, announcementId: id })
+          .values({ userId: user.id, announcementId: args.announcementId })
           .onConflictDoNothing();
+      } else {
+        await db.run(sql`
+          INSERT INTO announcement_reads (user_id, announcement_id, read_at)
+          SELECT ${user.id}, a.id, ${Date.now()} FROM announcements a
+          WHERE (a.user_id IS NULL OR a.user_id = ${user.id})
+            AND (a.expires_at IS NULL OR a.expires_at > ${Date.now()})
+          ON CONFLICT DO NOTHING`);
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -26479,7 +26746,7 @@ export const Actions = {
     request: z.object({
       adminToken: z.string().min(1).max(200),
       googleClientId: z.string().trim().max(300).optional(),
-      minWithdrawCents: z.number().int().min(1).max(100_000).optional(),
+      minWithdrawCents: z.number().int().min(1).max(MAX_WITHDRAW_CENTS).optional(), // Audit #6: minimum maximum ($100) se upar nahi
       dailyContestTotalCents: z.number().int().min(0).max(1_000_000).optional(),
       affiliateContestTotalCents: z.number().int().min(0).max(1_000_000).optional(),
       // Contest unlock gate (owner order 2026-12-04): the lifetime
@@ -26612,6 +26879,10 @@ export const Actions = {
       // Saving other settings with the username unchanged needs no
       // current password.
       const currentSettings = await getSettings(db);
+      // Audit #6: minimum withdrawal maximum ($100) se upar set
+      // ho jaye to koi withdraw hi nahi kar sakega.
+      if (args.minWithdrawCents !== undefined && args.minWithdrawCents > MAX_WITHDRAW_CENTS)
+        throw new Error("Minimum withdrawal cannot be more than the $100.00 maximum per request.");
       const loginChange =
         args.adminPassword !== undefined ||
         (args.adminUsername !== undefined &&
@@ -26980,28 +27251,58 @@ export const Actions = {
           );
         }
       }
-      // Fix1031b #19: version atomically claim karo — purani tab
-      // (expected version purana) save nahi kar sakti, naya data
-      // nahi udta. Expected na ho (ek-field toggle) to sirf bump.
+      // Fix1031b #19 + Audit #7: version claim aur settings save
+      // EK hi atomic batch mein — pehle version badal jata tha,
+      // phir save fail ho to form "purana" ho jata tha halanke
+      // kuch badla hi nahi tha. Ab ya dono honge ya koi nahi.
+      // Guard: version mismatch par value NULL likhne ki koshish
+      // NOT NULL constraint se poora batch rollback kar deti hai.
       let settingsVersion: number;
+      // Insert-builder (lazy) — db.run kuch drivers mein foran
+      // chal jata hai, phir batch atomic nahi rehta.
+      const versionStatement = args.expectedSettingsVersion !== undefined
+        ? db
+            .insert(schema.settings)
+            .values({
+              key: "admin_settings_version",
+              value: sql`CASE WHEN COALESCE((SELECT value FROM settings WHERE key = 'admin_settings_version'), '0') = ${String(args.expectedSettingsVersion)} THEN ${String(args.expectedSettingsVersion + 1)} ELSE NULL END`,
+            })
+            .onConflictDoUpdate({
+              target: schema.settings.key,
+              set: { value: sql`excluded.value` },
+            })
+        : db
+            .insert(schema.settings)
+            .values({ key: "admin_settings_version", value: "1" })
+            .onConflictDoUpdate({
+              target: schema.settings.key,
+              set: { value: sql`CAST(settings.value AS INTEGER) + 1` },
+            });
+      try {
+        await db.batch([versionStatement, ...statements] as never);
+      } catch (err) {
+        if (args.expectedSettingsVersion !== undefined) {
+          const [cur] = await db
+            .select({ value: schema.settings.value })
+            .from(schema.settings)
+            .where(eq(schema.settings.key, "admin_settings_version"))
+            .limit(1);
+          const curVersion = Number.parseInt(cur?.value ?? "0", 10) || 0;
+          if (curVersion !== args.expectedSettingsVersion)
+            throw new Error("Settings were changed in another Admin tab — refresh and try again.");
+        }
+        throw err;
+      }
       if (args.expectedSettingsVersion !== undefined) {
-        const claimed = (await db.all(sql`
-          INSERT INTO settings (key, value) VALUES ('admin_settings_version', ${String(args.expectedSettingsVersion + 1)})
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            WHERE settings.value = ${String(args.expectedSettingsVersion)}
-          RETURNING value`)) as Array<{ value: string }>;
-        if (claimed.length !== 1)
-          throw new Error("Settings were changed in another Admin tab — refresh and try again.");
         settingsVersion = args.expectedSettingsVersion + 1;
       } else {
-        const bumped = (await db.all(sql`
-          INSERT INTO settings (key, value) VALUES ('admin_settings_version', '1')
-          ON CONFLICT(key) DO UPDATE SET value = CAST(settings.value AS INTEGER) + 1
-          RETURNING value`)) as Array<{ value: string }>;
-        settingsVersion = Number.parseInt(bumped[0]?.value ?? "1", 10) || 1;
+        const [cur] = await db
+          .select({ value: schema.settings.value })
+          .from(schema.settings)
+          .where(eq(schema.settings.key, "admin_settings_version"))
+          .limit(1);
+        settingsVersion = Number.parseInt(cur?.value ?? "1", 10) || 1;
       }
-      const [firstStatement, ...restStatements] = statements;
-      if (firstStatement) await db.batch([firstStatement, ...restStatements]);
       invalidateSettingsCache();
       invalidatePublicHomeCache(); ctx.invalidateQueries();
       return { ok: true, settingsVersion };
@@ -27416,6 +27717,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), id: z.number(), code: z.string() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const codeText =
         args.code && args.code.trim() !== ""
@@ -27458,6 +27762,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -27743,19 +28050,64 @@ export const Actions = {
       const byId = new Map(users.map((u) => [u.id, u]));
       // #30 earliest earlier submission (any account) with the
       // same exact picture, or a near-identical perceptual hash.
+      // Audit #14: sirf hash walay columns parhe jate hain
+      // (image_url waghera nahi), sirf hash wali rows, aur
+      // distance tez numeric popcount se — poori table har
+      // Admin list par load nahi hoti.
+      const maxRowId = rows.reduce((m, r) => Math.max(m, r.id), 0);
       const allProofs = rows.length
-        ? await db.select().from(schema.proofSubmissions).orderBy(asc(schema.proofSubmissions.id))
+        ? await db
+            .select({
+              id: schema.proofSubmissions.id,
+              userId: schema.proofSubmissions.userId,
+              kind: schema.proofSubmissions.kind,
+              status: schema.proofSubmissions.status,
+              createdAt: schema.proofSubmissions.createdAt,
+              imageHash: schema.proofSubmissions.imageHash,
+              perceptualHash: schema.proofSubmissions.perceptualHash,
+            })
+            .from(schema.proofSubmissions)
+            .where(
+              and(
+                lt(schema.proofSubmissions.id, maxRowId),
+                or(
+                  isNotNull(schema.proofSubmissions.imageHash),
+                  isNotNull(schema.proofSubmissions.perceptualHash),
+                ),
+              ),
+            )
+            .orderBy(asc(schema.proofSubmissions.id))
         : [];
       const proofUserIds = [...new Set(allProofs.map((r) => r.userId))];
       const proofUsers = proofUserIds.length
-        ? await db.select().from(schema.users).where(inArray(schema.users.id, proofUserIds))
+        ? await db
+            .select({ id: schema.users.id, name: schema.users.name, email: schema.users.email })
+            .from(schema.users)
+            .where(inArray(schema.users.id, proofUserIds))
         : [];
       const proofById = new Map(proofUsers.map((u) => [u.id, u]));
+      const popcount32 = (x: number) => {
+        let v = x >>> 0, c = 0;
+        while (v) { v &= v - 1; c++; }
+        return c;
+      };
+      const hashParts = (h: string | null): [number, number] | null =>
+        h && /^[0-9a-f]{16}$/.test(h)
+          ? [parseInt(h.slice(0, 8), 16), parseInt(h.slice(8), 16)]
+          : null;
+      const priorParts = allProofs.map((prior) => hashParts(prior.perceptualHash));
       const warningFor = (r: (typeof rows)[number]) => {
-        for (const prior of allProofs) {
+        const mine = hashParts(r.perceptualHash);
+        for (let i = 0; i < allProofs.length; i++) {
+          const prior = allProofs[i]!;
           if (prior.id >= r.id) break;
           const exact = !!r.imageHash && prior.imageHash === r.imageHash;
-          const distance = exact ? 0 : perceptualHashDistance(r.perceptualHash, prior.perceptualHash);
+          let distance: number | null = exact ? 0 : null;
+          if (!exact && mine && priorParts[i]) {
+            distance =
+              popcount32(mine[0] ^ priorParts[i]![0]) +
+              popcount32(mine[1] ^ priorParts[i]![1]);
+          }
           if (!exact && (distance === null || distance > 6)) continue;
           return {
             userName: proofById.get(prior.userId)?.name ?? "TapOne user",
@@ -27797,6 +28149,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), amountCents: z.number() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -27998,7 +28353,9 @@ export const Actions = {
       "Starts a face scan: server-issued one-time challenge with a random direction order (closer first). Each step must be recorded with recordFaceStep as it happens; submitFaceVerification only accepts photos recorded against this challenge.",
     request: z.object({
       token: z.string().min(1).max(200),
-      deviceSignal: z.string().max(512).optional(),
+      // #111: device signal lazmi — pehle na bhejna device check
+      // hi band kar deta tha. Asal client hamesha bhejta hai.
+      deviceSignal: z.string().min(1).max(512),
     }),
     response: z.object({
       challengeId: z.string(),
@@ -28062,6 +28419,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), recorded: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; recorded: number }> {
       const user = await requireUser(ctx, args.token);
+      // #111: step record par bhi rate limit — pehle nakli numbers
+      // muft mein baar baar try ho sakte thay.
+      checkRateLimit("face-step", String(user.id), 120, HOUR_MS, RATE_LIMIT_MESSAGE);
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.faceScanChallenges)
         .where(eq(schema.faceScanChallenges.id, args.challengeId)).limit(1);
@@ -28085,11 +28445,16 @@ export const Actions = {
       const last = steps[steps.length - 1];
       if (last && now - last.atMs < 500)
         throw new Error("Please do each movement slowly.");
+      // #111: bilkul wohi 13 key points jo asal client bhejta hai.
+      // Extra point daal kar bboxH phulana (closer nakli) band.
+      const landmarkKeys = Object.keys(args.landmarks);
+      if (
+        landmarkKeys.length !== KEY_LANDMARK_INDICES.length ||
+        !KEY_LANDMARK_INDICES.every((i) => args.landmarks[String(i)])
+      )
+        throw new Error("Face not found clearly — centre your face in the circle.");
       const landmarks: Record<number, { x: number; y: number }> = {};
-      for (const [k, v] of Object.entries(args.landmarks)) {
-        const idx = Number(k);
-        if (Number.isInteger(idx) && idx >= 0 && idx <= 477) landmarks[idx] = v;
-      }
+      for (const i of KEY_LANDMARK_INDICES) landmarks[i] = args.landmarks[String(i)]!;
       const pose = measurePoseFromLandmarks(landmarks);
       const geometry = geometrySignature(landmarks);
       if (!pose || !geometry)
@@ -28106,6 +28471,18 @@ export const Actions = {
           throw new Error("Photo could not be captured — please try this step again.");
         if (steps.some((st) => st.photoHash === args.photoHash))
           throw new Error("Please do a fresh movement for this step.");
+      }
+      // #111: sirf naak hilana nahi chalega — asal turn/tilt mein
+      // chehre ke proportions bhi badalte hain. Closer step se kam
+      // az kam ek ratio 1% se zyada badla ho.
+      if (args.direction !== "closer" && steps[0]) {
+        const base = steps[0].geometry as unknown as Record<string, number>;
+        const cur = geometry as unknown as Record<string, number>;
+        const moved = Object.keys(cur).some(
+          (k) => Math.abs(cur[k]! - base[k]!) / ((cur[k]! + base[k]!) / 2) >= 0.01,
+        );
+        if (!moved)
+          throw new Error("Please do the movement fully, then hold still.");
       }
       const sigs = [...steps.map((st) => st.geometry), geometry];
       if (sigs.length >= 2 && !sameFaceGeometry(sigs))
@@ -28202,6 +28579,15 @@ export const Actions = {
         );
         if (bytes.length === 0 || bytes.length > 2_200_000)
           throw new Error("That image is too large — please pick one under 2 MB.");
+        // #111 pixel jaanch: asal client 640x640 square camera photo
+        // bhejta hai. Ghair-square, bohat choti, kaali/khaali photo
+        // nakli landmark ke saath nahi chalegi.
+        const stats = await facePhotoStats(bytes);
+        if (
+          !stats || stats.width !== stats.height || stats.width < 320 ||
+          stats.mean < 15 || stats.mean > 245 || stats.stddev < 8
+        )
+          throw new Error("Photo could not be captured — please do a fresh face scan in good light.");
         decoded.push({
           direction: photo.direction,
           bytes,
@@ -28216,6 +28602,17 @@ export const Actions = {
           perceptualHash: await serverPerceptualHash(bytes, { centreCrop: true }),
         });
       }
+      // #111: chaaron photos ek doosri se asal mein mukhtalif hon
+      // (ek hi photo ki halki copies nahi) aur server hash lazmi.
+      for (const photo of decoded)
+        if (!photo.perceptualHash)
+          throw new Error("This scan could not be verified — please do a fresh face scan.");
+      for (let i = 0; i < decoded.length; i++)
+        for (let j = i + 1; j < decoded.length; j++) {
+          const d = perceptualHashDistance(decoded[i]!.perceptualHash, decoded[j]!.perceptualHash);
+          if (d !== null && d < 2)
+            throw new Error("This photo was already used — please do a fresh face scan.");
+        }
       // #19 submitted photos must be the exact recorded ones
       // (photo SHA binding; perceptual number ab server ka hai).
       for (const photo of decoded) {
@@ -28663,8 +29060,10 @@ export const Actions = {
         .where(eq(schema.users.id, row.userId))
         .limit(1);
       if (!target) throw new Error("That user was not found.");
-      // Nayi5: helper apni khud ki face approve nahi kar sakta,
-      // aur roz approve cap bhi hai.
+      // Nayi5 + Audit #8: helper apni khud ki face approve nahi
+      // kar sakta, aur linked account ke baghair decide hi nahi.
+      if (actor.role === "helper" && actor.linkedUserId == null)
+        throw new Error("Ask the owner to link your TapOne account in Admin → Team first — then you can decide face verifications.");
       if (helperIsSameUser(actor, target))
         throw new Error("You cannot decide your own face verification.");
       if (args.decision === "approved") checkHelperApproveCap(actor);
@@ -28828,7 +29227,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), deletedPhotos: z.number() }),
     async handler(ctx, args) {
-      await requireAdminPermission(ctx, args.adminToken, "adminDeleteFaceVerification");
+      await requireAdmin(ctx, args.adminToken); // Audit #9: owner-only, table se match
       const db = ctx.db<typeof schema>();
       const [row] = await db
         .select()
@@ -29359,6 +29758,9 @@ export const Actions = {
     response: z.object({ id: z.number(), loginId: z.string() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       assertStrongPassword(args.password, [args.loginId]);
       const db = ctx.db<typeof schema>();
       const users = await db
@@ -29417,6 +29819,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.adminToken);
+      // Audit 2026-12-19 #4: paisa/secret/password wala kaam —
+      // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
+      await requireAdminStepUp(ctx, args.adminToken);
       assertStrongPassword(args.password);
       const db = ctx.db<typeof schema>();
       const panels = await db
@@ -29617,7 +30022,12 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db
         .delete(schema.promoterPanelSessions)
-        .where(eq(schema.promoterPanelSessions.token, sessionTokenHash(args.panelToken)));
+        .where(
+          inArray(schema.promoterPanelSessions.token, [
+            sessionTokenHash(args.panelToken),
+            args.panelToken,
+          ]),
+        );
       return { ok: true };
     },
   }),

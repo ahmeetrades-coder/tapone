@@ -147,6 +147,7 @@ import { HELP_EMAIL, MAIL_FROM, RESEND_API_URL } from "./siteConfig";
 import { INFO_PAGES, renderInfoPage } from "./infoPages";
 import { claimAdminAlertDaySync, releaseAdminAlertDaySync } from "./alertDedupe";
 import { maintenanceBlocksAction, privateBlobOwnerAllowed, sessionIdleExpired } from "./policy";
+import { shrinkAvatarBytes } from "./imageHash";
 function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -1002,6 +1003,45 @@ function parseCookies(req: Request): Record<string, string> {
 function tokenCookieHeader(req: Request, name: string, value: string | null, maxAge: number): string {
   const secure = req.headers.get("x-forwarded-proto") === "https" || new URL(req.url).protocol === "https:" ? "; Secure" : "";
   return `${name}=${value ? encodeURIComponent(value) : ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${value ? maxAge : 0}${secure}`;
+}
+// Audit 2026-12-19 #2: purana stored token cookie mein shift karne
+// se pehle asal session check karo — koi bhi 32+ char nakli token
+// asli session cookie overwrite nahi kar sakta (forced logout /
+// session fixation). Token sahi qisam ka (user/Admin/panel) aur
+// zinda (expiry ke andar) hona lazmi hai.
+function legacyTokenIsLiveSession(
+  field: "token" | "adminToken" | "panelToken",
+  value: string,
+): boolean {
+  try {
+    const hashed = sessionTokenHash(value);
+    if (field === "panelToken") {
+      const row = sqlite
+        .query(
+          "SELECT created_at, last_seen_at FROM promoter_panel_sessions WHERE token IN (?, ?)",
+        )
+        .get(hashed, value) as
+        | { created_at: number; last_seen_at: number | null }
+        | null;
+      return !!row && !sessionIdleExpired(row.last_seen_at ?? row.created_at, Date.now());
+    }
+    const row = sqlite
+      .query(
+        "SELECT user_id, created_at, last_seen_at FROM sessions WHERE token IN (?, ?)",
+      )
+      .get(hashed, value) as
+      | { user_id: number; created_at: number; last_seen_at: number | null }
+      | null;
+    if (!row) return false;
+    if (field === "adminToken")
+      return row.user_id === -1 && Date.now() - row.created_at <= 24 * 60 * 60 * 1000;
+    return (
+      row.user_id > 0 &&
+      !sessionIdleExpired(row.last_seen_at ?? row.created_at, Date.now())
+    );
+  } catch {
+    return false;
+  }
 }
 function maintenanceOn(): boolean {
   try { const r = sqlite.query("SELECT value FROM settings WHERE key='maintenance_mode'").get() as {value:string}|null; return r?.value === "1"; } catch { return false; }
@@ -2184,9 +2224,19 @@ async function handleRequest(
             d.panelToken = COOKIE_TOKEN_MARKER;
           }
         }
-        for (const [field, value] of Object.entries(legacyTokens))
-          setTok(field as "token" | "adminToken" | "panelToken", value, field === "adminToken" ? 86400 : 2592000);
-        if (body.action === "logout") setTok("token", null, 0);
+        // Audit #2: sirf asal zinda session wala purana token hi
+        // cookie mein shift hota hai; nakli token cookie ko haath
+        // nahi laga sakta.
+        for (const [field, value] of Object.entries(legacyTokens)) {
+          const f = field as "token" | "adminToken" | "panelToken";
+          if (legacyTokenIsLiveSession(f, value))
+            setTok(f, value, f === "adminToken" ? 86400 : 2592000);
+        }
+        // Audit #1: asal action ka naam "signOut" hai ("logout"
+        // kabhi tha hi nahi) — is liye user cookie saaf nahi hoti
+        // thi. Teeno logout par cookie lazmi saaf, legacy shift
+        // ke BAAD taake clear hi aakhri hukum ho.
+        if (body.action === "signOut" || body.action === "logout") setTok("token", null, 0);
         if (body.action === "adminLogout") setTok("adminToken", null, 0);
         if (body.action === "promoterPanelLogout") setTok("panelToken", null, 0);
         return Response.json({ data: outData ?? null }, { headers: respHeaders });
@@ -2211,7 +2261,17 @@ async function handleRequest(
             console.error("[tapone] audit outcome write failed:", auditErr);
           }
         }
-        return errorResponse(err);
+        // Audit #1: logout request server par fail bhi ho jaye to
+        // cookie phir bhi saaf karo — shared phone par purana
+        // session cookie zinda na rahe.
+        const errResp = errorResponse(err);
+        if (body.action === "signOut" || body.action === "logout")
+          errResp.headers.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES.token, null, 0));
+        if (body.action === "adminLogout")
+          errResp.headers.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES.adminToken, null, 0));
+        if (body.action === "promoterPanelLogout")
+          errResp.headers.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES.panelToken, null, 0));
+        return errResp;
       }
     }
     if (url.pathname === "/partner-open") {
@@ -3223,7 +3283,92 @@ scheduleContestSettle();
 
 // Retest #68: daily scheduled encrypted backup (keep 7, byte-capped).
 // Skipped on a degraded boot — never back up a half-migrated DB.
+// #102 (owner-approved 2026-12-19): purani bari avatar photos —
+// jo browser-shrink se pehle full-size store hui theen — boot par
+// khud 256px WebP ho jati hain. Dikhne mein bilkul waisi hi
+// (fixed-size circle, aspect ratio same), sirf file choti. Naya
+// key/URL milta hai taake immutable cache purani bari photo na
+// pakray rahe. Order safe hai: pehle nayi photo likho, phir DB
+// row guarded update karo (picture_url abhi bhi purana ho tabhi),
+// phir purani blob delete karo jab koi row usay na dikhaye. Crash
+// beech mein ho to ya purani photo chalti rahegi ya nayi — kabhi
+// tooti hui nahi. Jo photo pehle se choti hai woh chhui nahi
+// jati, is liye har boot par dobara chalana safe (idempotent) hai.
+async function shrinkExistingAvatars(): Promise<void> {
+  const rows = sqlite
+    .query(
+      "SELECT id, picture_url FROM users WHERE picture_url LIKE '%/blobs/%'",
+    )
+    .all() as { id: number; picture_url: string }[];
+  const byKey = new Map<string, { id: number; picture_url: string }[]>();
+  for (const row of rows) {
+    const at = row.picture_url.indexOf("/blobs/");
+    if (at < 0) continue;
+    let key: string;
+    try {
+      key = decodeURIComponent(
+        row.picture_url.slice(at + "/blobs/".length).split(/[?#]/)[0] ?? "",
+      );
+    } catch {
+      continue;
+    }
+    if (!key.startsWith("avatars/")) continue;
+    const list = byKey.get(key) ?? [];
+    list.push(row);
+    byKey.set(key, list);
+  }
+  let shrunkCount = 0;
+  let savedBytes = 0;
+  for (const [key, owners] of byKey) {
+    try {
+      const file = existingBlobFile(key);
+      const st = await stat(file).catch(() => null);
+      if (!st || st.size === 0 || st.size > 16 * 1024 * 1024) continue;
+      const original = await readFile(file);
+      const shrunk = await shrinkAvatarBytes(original);
+      if (!shrunk) continue;
+      const ownerId = owners[0]!.id;
+      const newKey = `avatars/user-${ownerId}-${randomBytes(16).toString("hex")}`;
+      await blobs.put(newKey, shrunk.bytes, {
+        contentType: shrunk.mimeType,
+        public: true,
+      });
+      const newUrl = await blobs.getUrl(newKey);
+      let updated = 0;
+      for (const owner of owners) {
+        const res = sqlite
+          .query(
+            "UPDATE users SET picture_url = ? WHERE id = ? AND picture_url = ?",
+          )
+          .run(newUrl, owner.id, owner.picture_url) as { changes: number };
+        updated += res.changes;
+      }
+      if (updated === 0) {
+        // Photo beech mein badal gayi — nayi copy hatao, asal
+        // wali jaisi hai waisi rehne do.
+        await blobs.delete(newKey).catch(() => {});
+        continue;
+      }
+      const stillUsed = sqlite
+        .query(
+          "SELECT COUNT(*) AS n FROM users WHERE picture_url LIKE ?",
+        )
+        .get(`%/blobs/${encodeURIComponent(key)}%`) as { n: number };
+      if (Number(stillUsed.n) === 0) await blobs.delete(key).catch(() => {});
+      shrunkCount++;
+      savedBytes += original.length - shrunk.bytes.length;
+    } catch {
+      // Ek photo fail ho to baaki chalti rahen; purani photo
+      // waisi hi dikhti rahegi.
+    }
+  }
+  if (shrunkCount > 0)
+    console.log(
+      `[tapone] avatar shrink: ${shrunkCount} purani photo choti, ${savedBytes} bytes bache`,
+    );
+}
 if (!bootError) { try { migrateBlobLayout(BLOBS_DIR); } catch {} }
+if (!bootError) { const t = setTimeout(() => { void shrinkExistingAvatars().catch(() => {}); }, 15_000); (t as unknown as { unref?: () => void }).unref?.(); }
 // #61 pending VPN queue khud check: boot par + har ghantay (quota
 // khatam ho to pending rehte hain, aglay din khud uth jate hain).
 if (!bootError) {
