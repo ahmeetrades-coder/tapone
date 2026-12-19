@@ -121,7 +121,7 @@ describe("proxycheck parsing", () => {
         "1.2.3.4",
       ),
     ).toBe(false);
-    expect(parseProxycheck({ status: "denied" }, "1.2.3.4")).toBe(false);
+    expect(parseProxycheck({ status: "denied" }, "1.2.3.4")).toBeNull();
   });
 });
 

@@ -177,6 +177,9 @@
   --dim: #b3a294;
   --border: #3d332a;
   --ink: #f5efe9;
+  /* Audit #60: dark mode footer halki brown patti lagti thi —
+     ab page se zyada gehra, saaf alag band. */
+  --ink-soft: #0f0b09;
   --dash-bg: #14100d;
   --pill: #332619;
   --brand-deep: #ffa25e;
@@ -492,3 +495,6 @@ label:has(> input[type="file"]:focus-visible) {
 
 /* Tap size (owner order 2026-12-18 #12): tick boxes at least 24px. */
 input[type="checkbox"] { min-width: 24px; min-height: 24px; cursor: pointer; }
+
+/* Audit #28: RTL mein teer ulta (aagay = baayein). */
+[dir="rtl"] .rtl-flip-arrow { display: inline-block; transform: scaleX(-1); }

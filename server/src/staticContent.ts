@@ -176,11 +176,14 @@ export const STATIC_PAGES: Record<StaticPageSlug, StaticPageContent> = {
         "Sign in, open Help, and tap Live Chat at the top. It is a shared room where members ask questions, share tips and celebrate withdrawals together. Be kind, keep it clean, and never share your password, payment details or Offer Token with anyone in chat — the TapOne team will never ask for them there.",
       ] },
       { heading: "Help — talk with the TapOne team", body: [
-        "For anything about your own account — a missing credit, a withdrawal question, a blocked offer — use Help inside your account. Send your message with a screenshot and your Offer Token (it is in your Profile), and the team replies to your email.",
+        "For anything about your own account — a missing credit, a withdrawal question, a blocked offer — use Help inside your account. Your Offer Token is filled in there automatically from your account; send your message with a screenshot, and the team replies to your email.",
         "No account yet? Use the Support link in the footer of this page — anyone can write to us there, no sign-in needed.",
       ] },
       { heading: "Community rules", body: [
         "One person, one account. No spam, no referral links in chat, no fake screenshots, and no asking other members for money. Members who break these rules can be removed from chat or blocked, so the room stays useful for everyone.",
+      ] },
+      { heading: "Contact us through Support", body: [
+        "Have a problem with your account, or a partnership idea that matches our work — for example a survey, game or offerwall partnership? Contact us through Support (the Support link in the footer of this page) or write to info@tapone.store. Tell us clearly what the problem or idea is, and we will reply to your email.",
       ] },
     ],
   },
@@ -200,6 +203,9 @@ export const STATIC_PAGES: Record<StaticPageSlug, StaticPageContent> = {
       { heading: "Check us yourself", body: [
         "You do not have to take our word for anything: the Live Cashout section shows recent real withdrawals, the minimum withdrawal is {0}, and every earning lands in your balance where you can see it in History before you ever cash out.",
       ] },
+      { heading: "Contact us through Support", body: [
+        "Have a problem, want to share your real experience, or have a partnership idea that matches our work? Contact us through Support (the Support link in the footer of this page) or write to info@tapone.store, and we will reply to your email.",
+      ] },
     ],
   },
   careers: {
@@ -216,6 +222,9 @@ export const STATIC_PAGES: Record<StaticPageSlug, StaticPageContent> = {
       ] },
       { heading: "Introduce yourself anyway", body: [
         "If you design logos or edit videos and want to be considered when a role opens, write to info@tapone.store with two or three samples of your real work. We read every message, and we will reply when there is a real opening that fits.",
+      ] },
+      { heading: "Contact us through Support", body: [
+        "For a job question, a problem, or a partnership idea that matches our work, contact us through Support (the Support link in the footer of this page) or write to info@tapone.store. Please do not pay anyone for a TapOne job — real openings are announced here and applying is always free.",
       ] },
     ],
   },

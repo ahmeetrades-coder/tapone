@@ -167,7 +167,7 @@ describe("Fix19 #6 lanes — slow email paisa/login line nahi rokti", () => {
     expect(A.actionLaneFor("redeemCode")).toBe("money");
     expect(A.actionLaneFor("koiNayaAction")).toBe("money");
     expect(A.actionLaneFor("signInWithEmail")).toBe("auth");
-    expect(A.actionLaneFor("signInWithGoogle")).toBe("auth");
+    expect(A.actionLaneFor("signInWithGoogle")).toBe("google"); // audit #15: Google network-wala kaam apni lane mein
     expect(A.actionLaneFor("adminLogin")).toBe("admin");
     expect(A.actionLaneFor("adminSetMaintenance")).toBe("admin");
     expect(A.actionLaneFor("resendEmailCode")).toBe("email");

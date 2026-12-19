@@ -1377,8 +1377,13 @@ export const adminHelpers = sqliteTable("admin_helpers", {
   totpSecret: text("totp_secret").notNull().default(""),
   totpEnabled: integer("totp_enabled").notNull().default(0),
   totpLastStep: integer("totp_last_step").notNull().default(-1),
+  // Audit #8: helper ka apna TapOne account — owner Team mein
+  // email se link karta hai, taake helper apna withdrawal/face
+  // khud decide na kar sakay chahe naam/email alag ho.
+  linkedUserId: integer("linked_user_id"),
 }, (table) => [
   uniqueIndex("admin_helpers_username_lower_idx").on(sql`lower(${table.username})`),
+  index("admin_helpers_linked_user_idx").on(table.linkedUserId),
 ]);
 
 // abuseLimits — persistent login lockouts + rate-limit buckets

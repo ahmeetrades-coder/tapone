@@ -148,7 +148,14 @@ export function getDisplayMoney(): { currency: string; rate: number } {
 
 /** Format USD cents in a chosen currency (explicit form, for tests
  *  and one-off call sites). */
-export function fmtIn(cents: number, currency: string, rate: number): string {
+// Audit #28: raqam hamesha ek LTR unit — Arabic/RTL page par
+// "+PKR 69.00" ulta "PKR 69+" nahi banta. FSI/PDI isolate.
+export const BIDI_ISOLATE_START = "\u2066";
+export const BIDI_ISOLATE_END = "\u2069";
+function isolateMoney(text: string): string {
+  return BIDI_ISOLATE_START + text + BIDI_ISOLATE_END;
+}
+function fmtInRaw(cents: number, currency: string, rate: number): string {
   const code = /^[A-Z]{3}$/.test((currency ?? "").toUpperCase())
     ? currency.toUpperCase()
     : "USD";
@@ -194,8 +201,18 @@ export function fromDisplayAmount(amount: number, rate: number): number {
   return amount / r;
 }
 
+export function fmtIn(cents: number, currency: string, rate: number): string {
+  return isolateMoney(fmtInRaw(cents, currency, rate));
+}
+
 export function fmt(cents: number): string {
   return fmtIn(cents, displayCurrency, displayRate);
+}
+
+/** Audit #28: "+raqam" ek hi LTR unit, RTL mein bhi sahi order. */
+export function fmtSigned(cents: number): string {
+  const raw = fmtInRaw(cents, displayCurrency, displayRate);
+  return isolateMoney(cents >= 0 ? "+" + raw : raw);
 }
 
 // Click Ads amounts (owner order 2026-12-12): the per-click user
@@ -231,7 +248,7 @@ export function fmtMillicents(millicents: number): string {
 // overlapping anything.
 export type MoneySize = "4xl" | "2xl" | "xl" | "lg" | "base" | "card" | "checkin";
 export function moneyFitClass(text: string, size: MoneySize): string {
-  const n = text.length;
+  const n = text.replace(/[\u2066\u2069]/g, "").length;
   switch (size) {
     case "checkin": // Weekly check-in day boxes: ~40px wide on phones.
       // The longest word decides: "PKR 276.75" wraps at the space, so
@@ -309,9 +326,20 @@ export function Money({
   className?: string;
 }) {
   const s = fmt(cents);
+  // Audit #47: raqam beech se kabhi nahi toot-ti — code aur number
+  // ke darmiyan line badal sakti hai, number hamesha ek tukra.
+  const raw = s.replace(/[\u2066\u2069]/g, "");
+  const cut = raw.lastIndexOf(" ");
   return (
-    <span className={`${moneyFitClass(s, size)} break-words ${className ?? ""}`}>
-      {s}
+    <span dir="ltr" className={`${moneyFitClass(s, size)} [unicode-bidi:isolate] ${className ?? ""}`}>
+      {cut > 0 ? (
+        <>
+          {raw.slice(0, cut + 1)}
+          <span className="whitespace-nowrap">{raw.slice(cut + 1)}</span>
+        </>
+      ) : (
+        <span className="whitespace-nowrap">{raw}</span>
+      )}
     </span>
   );
 }
@@ -329,10 +357,11 @@ export function fmtDate(iso: string): string {
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
   if (displayLang === "ur-Latn")
-    return `${urDate(d, false)}, ${d.toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" })}`;
+    return `${urDate(d, true)}, ${d.toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" })}`;
   return d.toLocaleString(displayLocale, {
     month: "short",
     day: "numeric",
+    year: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
@@ -1566,9 +1595,10 @@ export function SafeImage({
   alt = "",
   className,
   fallbackText,
+  fallbackIcon,
   onError,
   ...rest
-}: ImgHTMLAttributes<HTMLImageElement> & { fallbackText?: string }) {
+}: ImgHTMLAttributes<HTMLImageElement> & { fallbackText?: string; fallbackIcon?: boolean }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const srcText = typeof src === "string" ? src : "";
   if (!srcText || failedSrc === srcText) {
@@ -1580,7 +1610,7 @@ export function SafeImage({
         aria-hidden={alt ? undefined : true}
         className={`safe-image-fallback ${className ?? ""}`}
       >
-        {label.charAt(0).toUpperCase()}
+        {fallbackIcon ? Icons.game("h-1/2 w-1/2 max-h-16 max-w-16") : label.charAt(0).toUpperCase()}
       </span>
     );
   }
@@ -1616,7 +1646,7 @@ export function MethodLogo({
   const src = METHOD_LOGOS[methodId] ?? imageUrl ?? null;
   if (!src || failed) return null;
   return (
-    <span className="method-logo flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white px-1.5 ring-1 ring-[var(--border)]">
+    <span className="method-logo flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#fff8f1] px-1.5 ring-1 ring-[var(--border)] dark:bg-white/90">
       <img
         src={src}
         alt={`${label} logo`}

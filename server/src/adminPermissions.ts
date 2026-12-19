@@ -208,8 +208,8 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminListThreads: "inbox",
   adminGetThread: "inbox",
   adminReply: "inbox",
-  adminEmailDeliveries: "inbox",
-  adminResendEmail: "inbox",
+  adminEmailDeliveries: null, // Audit #9: handler owner-only hai, table bhi waisa hi
+  adminResendEmail: null, // Audit #9: handler owner-only hai, table bhi waisa hi
   adminMessageUser: null, // #21 proactive TapOne message owner-only
   adminApproveHelpMessage: "inbox",
   adminGetLiveChat: "live_chat",

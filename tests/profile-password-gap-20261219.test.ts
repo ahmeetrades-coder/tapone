@@ -114,7 +114,7 @@ describe("har currency balance fit 2026-12-19", () => {
     let count = 0;
     for (const [code, rate] of Object.entries(FALLBACK_RATES)) {
       count++;
-      const s = fmtIn(11793, code, rate);
+      const s = fmtIn(11793, code, rate).replace(/[\u2066\u2069]/g, ""); // bidi nishan zero-width
       // hero: coins samet 414px screen mein jagah ~300px
       expect(s.length * px(moneyFitClass(s, "4xl")) * 0.58).toBeLessThan(300);
       // performance row box ~126px, space par wrap ho sakta hai
@@ -139,7 +139,7 @@ describe("US$ kabhi nahi 2026-12-19", () => {
       expect(s).not.toContain("USD");
     }
     setDisplayLocale("ur-Latn");
-    expect(fmt(11793)).toBe("$117.93");
+    expect(fmt(11793).replace(/[\u2066\u2069]/g, "")).toBe("$117.93");
     setDisplayLocale("en");
   });
 });

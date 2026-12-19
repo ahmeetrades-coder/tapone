@@ -144,7 +144,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Offers: "Offers",
     Surveys: "Surveys",
     "Surveys partners": "Survey Partners",
-    "Level & Privileges": "Level aur Inaamaat",
+    "Level & Privilege": "Level aur Inaamaat",
     "Live Cashout": "Live Cashout",
     "Daily Contest": "Rozana Muqabla",
     "Affiliate Contest": "Affiliate Muqabla",
@@ -444,7 +444,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Country": "Mulk",
     "Theme": "Theme",
     "All sections": "Saare sections",
-    "Privileges →": "Sahulatain →",
     "Progress to {0} — {1}%": "{0} ki taraf progress — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} kamaya · {1} ki taraf progress — {2}%",
     "{0} earned · Highest title reached": "{0} kamaya · Sab se bara title hasil kar liya",
@@ -534,7 +533,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Verification under review": "Tasdeeq check ho rahi hai",
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "Aap ka face scan TapOne team ke paas hai. Manzoor hote hi withdrawal aage barhegi, aam tor par 24 ghante mein.",
     "Amount": "Raqam",
-    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "Har $1 kamane par aap ek level upar jate hain. Naye title par pahunchein to us ka Level Reward khud ba khud balance mein aa jata hai.",
+    "Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "Har {0} kamane par aap ek level upar jate hain. Naye title par pahunchein to us ka Level Reward khud ba khud balance mein aa jata hai.",
     "You can change your username 3 times a year —": "Aap apna username saal mein 3 baar badal sakte hain —",
     "Type the code exactly as it was shared.": "Code bilkul waisa hi likhein jaisa share kiya gaya tha.",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB se kam",
@@ -874,7 +873,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Offers: "ऑफर",
     Surveys: "सर्वे",
     "Surveys partners": "सर्वे पार्टनर",
-    "Level & Privileges": "लेवल और इनाम",
+    "Level & Privilege": "लेवल और इनाम",
     "Live Cashout": "लाइव कैशआउट",
     "Daily Contest": "रोज़ाना प्रतियोगिता",
     "Affiliate Contest": "एफिलिएट प्रतियोगिता",
@@ -1173,7 +1172,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Country": "देश",
     "Theme": "थीम",
     "All sections": "सभी सेक्शन",
-    "Privileges →": "विशेषाधिकार →",
     "Progress to {0} — {1}%": "{0} की ओर प्रगति — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} कमाया · {1} की ओर प्रगति — {2}%",
     "{0} earned · Highest title reached": "{0} कमाया · सबसे बड़ा टाइटल मिल गया",
@@ -1263,7 +1261,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Verification under review": "सत्यापन की जांच हो रही है",
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "आपका फेस स्कैन TapOne टीम के पास है। मंज़ूर होते ही निकासी आगे बढ़ेगी, आमतौर पर 24 घंटे में।",
     "Amount": "राशि",
-    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हर $1 कमाने पर आप एक लेवल ऊपर जाते हैं। नए टाइटल पर पहुँचें तो उसका लेवल इनाम अपने आप बैलेंस में आ जाता है।",
+    "Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हर {0} कमाने पर आप एक लेवल ऊपर जाते हैं। नए टाइटल पर पहुँचें तो उसका लेवल इनाम अपने आप बैलेंस में आ जाता है।",
     "You can change your username 3 times a year —": "आप अपना यूज़रनेम साल में 3 बार बदल सकते हैं —",
     "Type the code exactly as it was shared.": "कोड बिल्कुल वैसा ही लिखें जैसा साझा किया गया था।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB से कम",
@@ -1603,7 +1601,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Offers: "अफरहरू",
     Surveys: "सर्वेहरू",
     "Surveys partners": "सर्वे पार्टनरहरू",
-    "Level & Privileges": "लेभल र इनामहरू",
+    "Level & Privilege": "लेभल र इनामहरू",
     "Live Cashout": "लाइभ क्यासआउट",
     "Daily Contest": "दैनिक प्रतियोगिता",
     "Affiliate Contest": "एफिलिएट प्रतियोगिता",
@@ -1902,7 +1900,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Country": "देश",
     "Theme": "थिम",
     "All sections": "सबै सेक्सनहरू",
-    "Privileges →": "विशेषाधिकार →",
     "Progress to {0} — {1}%": "{0} तर्फ प्रगति — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} कमाइयो · {1} तर्फ प्रगति — {2}%",
     "{0} earned · Highest title reached": "{0} कमाइयो · उच्चतम टाइटल प्राप्त भयो",
@@ -1992,7 +1989,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Verification under review": "प्रमाणीकरण जाँच हुँदैछ",
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "तपाईंको फेस स्क्यान TapOne टोलीसँग छ। स्वीकृत भएपछि निकासी अगाडि बढ्नेछ, सामान्यतया २४ घण्टामा।",
     "Amount": "रकम",
-    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हरेक $1 कमाउँदा तपाईं एक लेभल माथि जानुहुन्छ। नयाँ उपाधिमा पुग्नुहोस् र त्यसको लेभल पुरस्कार आफैँ ब्यालेन्समा आउँछ।",
+    "Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "हरेक {0} कमाउँदा तपाईं एक लेभल माथि जानुहुन्छ। नयाँ उपाधिमा पुग्नुहोस् र त्यसको लेभल पुरस्कार आफैँ ब्यालेन्समा आउँछ।",
     "You can change your username 3 times a year —": "तपाईं आफ्नो प्रयोगकर्ता नाम वर्षमा ३ पटक बदल्न सक्नुहुन्छ —",
     "Type the code exactly as it was shared.": "कोड ठ्याक्कै साझा गरिएको जस्तै लेख्नुहोस्।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB भन्दा कम",
@@ -2332,7 +2329,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Offers: "অফার",
     Surveys: "সার্ভে",
     "Surveys partners": "সার্ভে পার্টনার",
-    "Level & Privileges": "লেভেল ও পুরস্কার",
+    "Level & Privilege": "লেভেল ও পুরস্কার",
     "Live Cashout": "লাইভ ক্যাশআউট",
     "Daily Contest": "দৈনিক প্রতিযোগিতা",
     "Affiliate Contest": "অ্যাফিলিয়েট প্রতিযোগিতা",
@@ -2631,7 +2628,6 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Country": "দেশ",
     "Theme": "থিম",
     "All sections": "সব সেকশন",
-    "Privileges →": "সুবিধা →",
     "Progress to {0} — {1}%": "{0}-এর দিকে অগ্রগতি — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} আয় হয়েছে · {1}-এর দিকে অগ্রগতি — {2}%",
     "{0} earned · Highest title reached": "{0} আয় হয়েছে · সর্বোচ্চ টাইটেল পৌঁছে গেছে",
@@ -2721,7 +2717,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Verification under review": "যাচাইকরণ পর্যালোচনাধীন",
     "Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.": "আপনার ফেস স্ক্যান TapOne টিমের কাছে আছে। অনুমোদিত হলেই উত্তোলন এগিয়ে যাবে, সাধারণত ২৪ ঘণ্টার মধ্যে।",
     "Amount": "পরিমাণ",
-    "Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "প্রতি $1 আয় করলে আপনি এক লেভেল উপরে যান। নতুন উপাধিতে পৌঁছালে তার লেভেল পুরস্কার স্বয়ংক্রিয়ভাবে ব্যালেন্সে যোগ হয়।",
+    "Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.": "প্রতি {0} আয় করলে আপনি এক লেভেল উপরে যান। নতুন উপাধিতে পৌঁছালে তার লেভেল পুরস্কার স্বয়ংক্রিয়ভাবে ব্যালেন্সে যোগ হয়।",
     "You can change your username 3 times a year —": "আপনি বছরে ৩ বার আপনার ব্যবহারকারীর নাম বদলাতে পারবেন —",
     "Type the code exactly as it was shared.": "কোডটি ঠিক যেভাবে শেয়ার করা হয়েছিল সেভাবেই লিখুন।",
     "PNG / JPG / WebP, under 2 MB": "PNG / JPG / WebP, 2 MB-এর কম",
@@ -3108,6 +3104,10 @@ export function t(lang: Lang, s: string): string {
   // string) is the source; until it lands, English shows briefly.
   const exact = DICT[lang]?.[s] ?? loadedFull[lang]?.[s];
   if (exact) return exact;
+  // Template khud ({0} wala) pattern se dobara match ho to infinite
+  // recursion hota tha (Arabic cashout crash 2026-12-19) — placeholder
+  // wali string ko pattern matching se bahar rakho.
+  if (/\{\d+\}/.test(s)) return s;
   // Fix 20 (2026-12-19): notification titles carry the amount —
   // "Withdrawal approved — $5.00" translates the words, keeps amount.
   const amtSuffix = /^(.+?) — (\$[\d,]+\.\d{2})$/.exec(s);

@@ -215,7 +215,11 @@ function applyLang(root: HTMLElement, lang: AdminLang) {
     if (parent.closest(".font-mono,[data-no-translate]")) continue;
     if (!originals.has(node)) originals.set(node, node.data);
     const orig = originals.get(node)!;
-    node.data = lang === "en" ? orig : translateAdminText(orig);
+    const next = lang === "en" ? orig : translateAdminText(orig);
+    // Sirf tab badlo jab asal mein farq ho — warna MutationObserver
+    // apni hi tabdeeli par dobara chal kar page hang kar deta hai
+    // (Admin login Sign in click ruk gaya tha, 2026-12-19).
+    if (node.data !== next) node.data = next;
   }
   for (const el of Array.from(root.querySelectorAll("[placeholder],[aria-label],[title]"))) {
     let map = attrOriginals.get(el);
@@ -225,7 +229,8 @@ function applyLang(root: HTMLElement, lang: AdminLang) {
       if (val === null) continue;
       if (!map.has(attr)) map.set(attr, val);
       const orig = map.get(attr)!;
-      el.setAttribute(attr, lang === "en" ? orig : translateAdminText(orig));
+      const next = lang === "en" ? orig : translateAdminText(orig);
+      if (val !== next) el.setAttribute(attr, next);
     }
   }
 }

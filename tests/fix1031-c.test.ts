@@ -95,7 +95,7 @@ describe("20 settings: har 2 second saari nahi, login record jama nahi", () => {
     expect(actions).toContain('notLike(schema.settings.key, "admin_alert_dedupe_%")');
     const stepUpKey = "admin_stepup_" + createHash("sha256").update(ownerToken).digest("hex").slice(0, 24);
     sqlite.exec(`INSERT INTO settings (key,value) VALUES ('admin_totp_secret','JBSWY3DPEHPK3PXP') ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
-    sqlite.exec(`INSERT INTO settings (key,value) VALUES ('${stepUpKey}','${Date.now() - 2 * 60 * 60 * 1000}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
+    sqlite.exec(`INSERT INTO settings (key,value) VALUES ('${stepUpKey}','${Date.now() - 2 * 60 * 60 * 1000}:${createHash("sha256").update("JBSWY3DPEHPK3PXP").digest("hex").slice(0, 24)}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); // Audit #3: secret-bound proof
     A.clearSettingsCacheForTests();
     const created = await call("adminCreateHelper", {
       adminToken: ownerToken, username: "fix1031-helper",

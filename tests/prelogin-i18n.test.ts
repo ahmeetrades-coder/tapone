@@ -37,13 +37,13 @@ describe("pre-login language parity", () => {
 
 describe("pre-login currency display", () => {
   test("English/USD unchanged, PKR converts, bad rate falls back", () => {
-    expect(fmtPreMoney(500, null)).toBe("$5");
-    expect(fmtPreMoney(500, { currency: "USD", rate: 1 })).toBe("$5");
+    expect(fmtPreMoney(500, null)).toBe("$5.00"); // audit #22: hamesha 2 decimal
+    expect(fmtPreMoney(500, { currency: "USD", rate: 1 })).toBe("$5.00");
     const pkr = fmtPreMoney(500, { currency: "PKR", rate: 276.75 });
     expect(pkr).toContain("PKR");
-    expect(pkr).toContain("1,384");
+    expect(pkr).toContain("1,383.75");
     expect(fmtPreMoney(3660, { currency: "PKR", rate: 276.75 })).toContain("10,129");
-    expect(fmtPreMoney(500, { currency: "PKR", rate: 0 })).toBe("$5");
+    expect(fmtPreMoney(500, { currency: "PKR", rate: 0 })).toBe("$5.00");
     expect(fmtPreMoney(500, { currency: "XXX", rate: 2 })).toContain("10");
   });
 });

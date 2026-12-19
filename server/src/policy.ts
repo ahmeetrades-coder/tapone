@@ -258,11 +258,20 @@ export function emailQueueDecision(args: {
   kind: string; sentToday: number; quota?: number;
 }): "send" | "queue" {
   const quota = args.quota ?? EMAIL_DAILY_QUOTA_DEFAULT;
-  const priority = emailPriority(args.kind);
-  if (args.sentToday >= quota) return "queue";
-  if (priority >= 2 && args.sentToday >= quota - EMAIL_QUOTA_RESERVE) return "queue";
-  if (priority === 1 && args.sentToday >= quota - 5) return "queue";
-  return "send";
+  const k = (args.kind || "other").toLowerCase();
+  // #109 sub-priority: code sab se aakhir tak, phir withdrawal/
+  // security, phir admin alert, phir help/face, baaki sab pehle
+  // rukta hai — taake khabar-emails code ki jagah na khayen.
+  const reserve = k.startsWith("code")
+    ? 0
+    : k.startsWith("withdrawal") || k.includes("security")
+      ? Math.max(1, Math.round(quota * 0.05))
+      : k === "admin_alert"
+        ? Math.max(2, Math.round(quota * 0.1))
+        : emailPriority(k) === 1
+          ? Math.max(3, Math.round(quota * 0.15))
+          : EMAIL_QUOTA_RESERVE;
+  return args.sentToday >= quota - reserve ? "queue" : "send";
 }
 export function emailQuotaWarning(sentToday: number, quota = EMAIL_DAILY_QUOTA_DEFAULT): "ok" | "near" | "full" {
   if (sentToday >= quota) return "full";

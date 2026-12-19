@@ -10,6 +10,7 @@ import { Database } from "bun:sqlite";
 import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   closeSync,
   createReadStream,
   createWriteStream,
@@ -53,7 +54,10 @@ export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 // andar, total ceiling phir bhi finite (zip-bomb/disk guard).
 export const BACKUP_PART_BYTES = 128 * 1024 * 1024;
 export const MAX_BACKUP_TOTAL_BYTES = 8 * 1024 * 1024 * 1024;
-export const MAX_BACKUP_PARTS = 64;
+// #108: DB chunks + photos mil kar 64 se zyada parts ban sakte
+// hain jabke total abhi 8GB ceiling ke andar ho — asal hadd total
+// bytes hai, parts ki ginti sirf sanity cap hai.
+export const MAX_BACKUP_PARTS = 256;
 export const MAX_BACKUP_FILES = 200_000;
 const MAX_FILES = MAX_BACKUP_FILES;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
@@ -121,19 +125,28 @@ function zip64Extra(values: number[]): Uint8Array {
 // hash/CRC/size it for the manifest + local header, once to write
 // it — so memory stays bounded however big the site grows.
 type ZipEntry =
-  | { path: string; filePath: string }
+  | { path: string; filePath: string; start?: number; length?: number }
   | { path: string; bytes: Uint8Array };
 
 const ZIP_CHUNK = 64 * 1024;
 
-function* fileChunks(filePath: string): Generator<Uint8Array> {
+function* fileChunks(
+  filePath: string,
+  start = 0,
+  length = Number.POSITIVE_INFINITY,
+): Generator<Uint8Array> {
   const fd = openSync(filePath, "r");
   try {
-    for (;;) {
-      const buf = new Uint8Array(ZIP_CHUNK);
-      const read = readSync(fd, buf, 0, ZIP_CHUNK, null);
+    let at = start;
+    let left = length;
+    while (left > 0) {
+      const want = Math.min(ZIP_CHUNK, left);
+      const buf = new Uint8Array(want);
+      const read = readSync(fd, buf, 0, want, at);
       if (read === 0) break;
-      yield read === ZIP_CHUNK ? buf : buf.subarray(0, read);
+      at += read;
+      left -= read;
+      yield read === want ? buf : buf.subarray(0, read);
     }
   } finally {
     closeSync(fd);
@@ -144,7 +157,7 @@ function entryMeta(entry: ZipEntry): { size: number; crc: number; sha256: string
   const hash = createHash("sha256");
   let crc = 0xffffffff;
   let size = 0;
-  const chunks = "bytes" in entry ? [entry.bytes] : fileChunks(entry.filePath);
+  const chunks = "bytes" in entry ? [entry.bytes] : fileChunks(entry.filePath, entry.start ?? 0, entry.length ?? Number.POSITIVE_INFINITY);
   for (const chunk of chunks) {
     hash.update(chunk);
     crc = crc32Update(crc, chunk);
@@ -181,7 +194,7 @@ function* zipChunks(
     yield name;
     if (localExtra.length) yield localExtra;
     if ("bytes" in entry) yield entry.bytes;
-    else yield* fileChunks(entry.filePath);
+    else yield* fileChunks(entry.filePath, entry.start ?? 0, entry.length ?? Number.POSITIVE_INFINITY);
 
     const centralValues: number[] = [];
     if (size64) centralValues.push(meta.size, meta.size);
@@ -438,7 +451,7 @@ export function validateBlobMeta(metaBytes: Uint8Array, blobPath: string): void 
 export function validateBackup(files: Map<string, Uint8Array>, opts?: { allowPartial?: boolean; maxTotalBytes?: number }): BackupManifest {
   const manifestBytes = files.get("manifest.json");
   const dbBytes = files.get("app.db");
-  if (!manifestBytes || (!dbBytes && !opts?.allowPartial))
+  if (!manifestBytes || (!dbBytes && !files.has("app.db.chunk000") && !opts?.allowPartial))
     throw new Error("This is not a TapOne backup file.");
   let manifest: BackupManifest;
   try {
@@ -473,6 +486,7 @@ export function validateBackup(files: Map<string, Uint8Array>, opts?: { allowPar
       throw new Error("Backup file is too large.");
     const okPath =
       entry.path === "app.db" ||
+      /^app\.db\.chunk\d{3}$/.test(entry.path) ||
       /^blobs\/[0-9a-f]{64}(\.meta\.json)?$/.test(entry.path);
     if (!okPath || listed.has(entry.path))
       throw new Error("Backup file is damaged.");
@@ -481,7 +495,7 @@ export function validateBackup(files: Map<string, Uint8Array>, opts?: { allowPar
     if (!bytes || bytes.length !== entry.size || sha256(bytes) !== entry.sha256)
       throw new Error("Backup file is damaged (checksum mismatch).");
   }
-  if (!listed.has("app.db") && !opts?.allowPartial) throw new Error("Backup file is damaged.");
+  if (!listed.has("app.db") && !listed.has("app.db.chunk000") && !opts?.allowPartial) throw new Error("Backup file is damaged.");
   for (const path of files.keys()) {
     if (path !== "manifest.json" && path !== "README.txt" && !listed.has(path))
       throw new Error("Backup file is damaged.");
@@ -987,6 +1001,33 @@ export function scheduledBackupDir(dbPath: string): string {
   return configured ? resolve(configured) : `${dbPath}.backups`;
 }
 
+/** Audit #16: doosri copy ke liye mirror folder. Yeh code khud
+ *  offsite nahi bana sakta — mirror tabhi asal offsite hai jab
+ *  TAPONE_BACKUP_MIRROR_DIR kisi alag mounted volume/service par
+ *  point kare; warna copy isi server par rehti hai (status aur
+ *  Admin card yeh sach likhte hain). */
+export function scheduledBackupMirrorDir(): string | null {
+  const configured = process.env.TAPONE_BACKUP_MIRROR_DIR?.trim();
+  return configured ? resolve(configured) : null;
+}
+
+function mirrorBackupFiles(paths: string[], mirrorDir: string): boolean {
+  try {
+    mkdirSync(mirrorDir, { recursive: true, mode: 0o700 });
+    for (const path of paths) {
+      const target = join(mirrorDir, basename(path));
+      const tmp = `${target}.tmp`;
+      copyFileSync(path, tmp);
+      try { chmodSync(tmp, 0o600); } catch { /* already 600 */ }
+      renameSync(tmp, target);
+    }
+    pruneScheduledBackups(mirrorDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Fix19 #2: a scheduled backup may be ONE file or a SET of part
 // files (tapone-backup-<stamp>.partNofM.zip.enc). Listing, pruning,
 // status and the restart timer must all count SETS — before this,
@@ -1081,6 +1122,9 @@ export function pruneScheduledBackups(
 
 export type ScheduledBackupStatus = {
   configuredOffsiteDir: boolean;
+  mirrorConfigured: boolean;
+  mirrorCount: number;
+  mirrorLatestAt: string | null;
   encryptionConfigured: boolean;
   count: number;
   totalBytes: number;
@@ -1106,8 +1150,13 @@ export function getScheduledBackupStatus(dbPath: string): ScheduledBackupStatus 
   const configured = Boolean(process.env.TAPONE_BACKUP_DIR?.trim());
   const latest = complete[0] ?? null;
   const latestMs = latest?.mtimeMs ?? null;
+  const mirrorDir = scheduledBackupMirrorDir();
+  const mirrorSets = mirrorDir ? listScheduledBackupSets(mirrorDir).filter((set) => set.complete) : [];
   return {
     configuredOffsiteDir: configured,
+    mirrorConfigured: Boolean(mirrorDir),
+    mirrorCount: mirrorSets.length,
+    mirrorLatestAt: mirrorSets[0] ? new Date(mirrorSets[0].mtimeMs).toISOString() : null,
     encryptionConfigured: secretEncryptionConfigured(),
     count: complete.length,
     totalBytes: sets.reduce((n, set) => n + set.totalBytes, 0),
@@ -1144,14 +1193,15 @@ function directoryBytes(dir: string, cap = Number.POSITIVE_INFINITY): number {
 }
 
 export type ScheduledBackupResult =
-  | { status: "created"; path: string; bytes: number; pruned: number }
-  | { status: "created-parts"; paths: string[]; bytes: number; parts: number; pruned: number }
+  | { status: "created"; path: string; bytes: number; pruned: number; mirrored: boolean }
+  | { status: "created-parts"; paths: string[]; bytes: number; parts: number; pruned: number; mirrored: boolean }
   | { status: "skipped-no-key" | "skipped-running" | "skipped-too-large"; bytes?: number };
 
 export async function runScheduledBackup(options: {
   dbPath: string;
   blobsDir: string;
   backupDir?: string;
+  mirrorDir?: string | null;
   now?: Date;
   partBytes?: number;
   // Test seam (default = real restore ceiling): lets a small test
@@ -1240,7 +1290,11 @@ export async function runScheduledBackup(options: {
         throw err;
       }
       const pruned = pruneScheduledBackups(dir);
-      return { status: "created-parts", paths, bytes: totalWritten, parts: paths.length, pruned };
+      const mirrorDir = options.mirrorDir === undefined ? scheduledBackupMirrorDir() : options.mirrorDir;
+      const mirrored = mirrorDir ? mirrorBackupFiles(paths, mirrorDir) : false;
+      if (mirrorDir && !mirrored)
+        await options.onAlert?.("Scheduled backup was created, but copying it to the mirror folder (TAPONE_BACKUP_MIRROR_DIR) failed. Check that folder/volume.");
+      return { status: "created-parts", paths, bytes: totalWritten, parts: paths.length, pruned, mirrored };
     }
     const stream = encryptBackupStream(
       streamBackupZip(tmpDb, options.blobsDir),
@@ -1265,7 +1319,11 @@ export async function runScheduledBackup(options: {
     renameSync(tmpZip, finalPath);
     try { chmodSync(finalPath, 0o600); } catch { /* mode already 600 */ }
     const pruned = pruneScheduledBackups(dir);
-    return { status: "created", path: finalPath, bytes, pruned };
+    const mirrorDir = options.mirrorDir === undefined ? scheduledBackupMirrorDir() : options.mirrorDir;
+    const mirrored = mirrorDir ? mirrorBackupFiles([finalPath], mirrorDir) : false;
+    if (mirrorDir && !mirrored)
+      await options.onAlert?.("Scheduled backup was created, but copying it to the mirror folder (TAPONE_BACKUP_MIRROR_DIR) failed. Check that folder/volume.");
+    return { status: "created", path: finalPath, bytes, pruned, mirrored };
   } finally {
     rmSync(tmpZip, { force: true });
     rmSync(tmpDb, { force: true });
@@ -1683,6 +1741,7 @@ export function stageRestore(
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, files.get(entry.path)!, { mode: 0o600 });
     }
+    assembleDbChunks(staging);
     return finalizeStagedDir(staging, dbPath, manifest, confirmOldRestore);
   } catch (err) {
     rmSync(staging, { recursive: true, force: true });
@@ -1748,7 +1807,7 @@ export function applyPendingRestore(dbPath: string, blobsDir: string): void {
           ? 4096
           : path.startsWith("blobs/")
             ? MAX_BLOB_BYTES
-            : MAX_BACKUP_BYTES;
+            : MAX_BACKUP_TOTAL_BYTES;
         if (st.size > cap) throw new Error("staged file too large");
         stagedTotal += st.size;
         if (stagedTotal > MAX_BACKUP_TOTAL_BYTES || stagedPaths.size >= MAX_FILES)
@@ -1831,7 +1890,22 @@ export function planBackupParts(
   const groups: { path: string; size: number }[][] = [];
   const byBase = new Map<string, { path: string; size: number }[]>();
   for (const e of entries) {
-    if (e.path === "app.db") { groups.unshift([e]); continue; }
+    if (e.path === "app.db") {
+      // #108: database khud part se bari ho to chunk entries mein
+      // bant jati hai (app.db.chunk000, chunk001, ...) — har chunk
+      // apne part mein, restore par wapas jud jati hai. Pehle DB
+      // 512MB se bari ho to koi part restore hi nahi ho sakta tha.
+      if (e.size > partBytes) {
+        const chunks: { path: string; size: number }[][] = [];
+        for (let at = 0, i = 0; at < e.size; at += partBytes, i++)
+          chunks.push([{
+            path: `app.db.chunk${String(i).padStart(3, "0")}`,
+            size: Math.min(partBytes, e.size - at),
+          }]);
+        groups.unshift(...chunks);
+      } else groups.unshift([e]);
+      continue;
+    }
     const base = e.path.replace(/\.meta\.json$/, "");
     const g = byBase.get(base) ?? [];
     g.push(e); byBase.set(base, g);
@@ -2002,7 +2076,24 @@ function* backupPartZipChunks(
   const part = planned[partIndex - 1];
   if (!part) throw new Error("Backup part not found.");
   const wanted = new Set(part.map((e) => e.path));
-  const entries = all.filter((e) => wanted.has(e.path));
+  const dbEntry = all.find((e) => e.path === "app.db");
+  const entries: ZipEntry[] = [];
+  for (const e of all) if (wanted.has(e.path)) entries.push(e);
+  // #108 chunk entries: app.db file ka wohi hissa (range) jata hai.
+  for (const path of wanted) {
+    const m = path.match(/^app\.db\.chunk(\d{3})$/);
+    if (!m || !dbEntry || !("filePath" in dbEntry)) continue;
+    const index = Number(m[1]);
+    const dbSize = statSync(dbEntry.filePath).size;
+    const start = index * partBytes;
+    if (start >= dbSize) throw new Error("Backup part not found.");
+    entries.unshift({
+      path,
+      filePath: dbEntry.filePath,
+      start,
+      length: Math.min(partBytes, dbSize - start),
+    });
+  }
   const metas = entries.map(entryMeta);
   const manifest: BackupManifest = {
     format: "tapone-backup", version: 1, createdAt,
@@ -2077,11 +2168,42 @@ export function stageRestorePart(
     return { complete: false, received: received.length, total, backupId };
   // All parts here: assemble staging from disk (bounded memory).
   const filesDir = join(root, "files");
+  assembleDbChunks(filesDir);
   if (!existsSync(join(filesDir, "app.db"))) throw new Error("Backup part 1 (database) is missing.");
   checkAssembledBlobPairs(join(filesDir, "blobs"));
   const done = finalizeStagedDir(filesDir, dbPath, manifest, confirmOldRestore);
   rmSync(root, { recursive: true, force: true });
   return { complete: true, received: total, total, backupId, ...done };
+}
+
+
+/** #108: app.db.chunk000... wapas ek app.db mein joro (streaming,
+ *  bounded memory). Chunks contiguous na hon to damaged. */
+function assembleDbChunks(dir: string): void {
+  if (existsSync(join(dir, "app.db"))) return;
+  const chunks = readdirSync(dir)
+    .filter((n) => /^app\.db\.chunk\d{3}$/.test(n))
+    .sort();
+  if (!chunks.length) return;
+  chunks.forEach((name, i) => {
+    if (name !== `app.db.chunk${String(i).padStart(3, "0")}`)
+      throw new Error("Backup file is damaged (database part missing).");
+  });
+  const out = openSync(join(dir, "app.db"), "wx", 0o600);
+  try {
+    for (const name of chunks) {
+      const fd = openSync(join(dir, name), "r");
+      try {
+        for (;;) {
+          const buf = Buffer.alloc(64 * 1024);
+          const read = readSync(fd, buf, 0, buf.length, null);
+          if (read === 0) break;
+          writeSync(out, buf.subarray(0, read));
+        }
+      } finally { closeSync(fd); }
+    }
+  } finally { closeSync(out); }
+  for (const name of chunks) rmSync(join(dir, name), { force: true });
 }
 
 function checkAssembledBlobPairs(dir: string): void {
@@ -2548,12 +2670,13 @@ function validateManifestShape(
       throw new Error("Backup file is too large.");
     const okPath =
       entry.path === "app.db" ||
+      /^app\.db\.chunk\d{3}$/.test(entry.path) ||
       /^blobs\/[0-9a-f]{64}(\.meta\.json)?$/.test(entry.path);
     if (!okPath || listed.has(entry.path))
       throw new Error("Backup file is damaged.");
     listed.add(entry.path);
   }
-  if (!listed.has("app.db") && !opts.allowPartial)
+  if (!listed.has("app.db") && !listed.has("app.db.chunk000") && !opts.allowPartial)
     throw new Error("Backup file is damaged.");
   for (const path of listed) {
     if (!path.startsWith("blobs/")) continue;
@@ -2639,6 +2762,7 @@ export async function stageRestorePartFile(
       );
       try {
         await extractAll(staging);
+        assembleDbChunks(staging);
         const done = finalizeStagedDir(staging, dbPath, manifest, confirmOldRestore);
         return { complete: true, received: 1, total: 1, backupId: "single", ...done };
       } catch (err) {
@@ -2672,6 +2796,7 @@ export async function stageRestorePartFile(
     if (received.length < total)
       return { complete: false, received: received.length, total, backupId };
     const filesDir = join(root, "files");
+    assembleDbChunks(filesDir);
     if (!existsSync(join(filesDir, "app.db")))
       throw new Error("Backup part 1 (database) is missing.");
     checkAssembledBlobPairs(join(filesDir, "blobs"));

@@ -51,7 +51,9 @@ kuch haath se dobara nahi banana padta.
      `PUBSCALE_OFFERS_URL`, `THEOREMREACH_API_BASE`,
      `CPX_OFFERS_URL`, `PROXYCHECK_API_BASE`
    - Chalane ki settings (optional): `TAPONE_BACKUP_DIR`
-     (rozana backup ki jagah), `TAPONE_DISK_QUOTA_BYTES` (host
+     (rozana backup ki jagah), `TAPONE_BACKUP_MIRROR_DIR`
+     (backup ki doosri copy ki jagah — asal offsite tabhi jab ye
+     folder alag disk/service par ho), `TAPONE_DISK_QUOTA_BYTES` (host
      disk quota de to uski hadd, usage warning usi se sach
      bolegi), `TAPONE_EMAIL_DAILY_QUOTA`,
      `TRUST_CLOUDFLARE_HEADERS` (sirf khaas host surat mein)
@@ -60,7 +62,9 @@ kuch haath se dobara nahi banana padta.
      `TAPONE_ADMIN_NOTICE_RETENTION_DAYS`,
      `TAPONE_BELL_RETENTION_DAYS`, `TAPONE_HELP_RETENTION_DAYS`,
      `TAPONE_EMAIL_RECORD_RETENTION_DAYS`,
-     `TAPONE_CHAT_REPORT_RETENTION_DAYS`
+     `TAPONE_CHAT_REPORT_RETENTION_DAYS`,
+     `TAPONE_FACE_PHOTO_RETENTION_DAYS` (decided face scan ki
+     photo kitne din baad auto-delete, default 90)
 4. Naye server ke Admin mein login karke **Restore backup** se
    wahi `.zip.enc` file dein, phir ek dafa restart/redeploy
    karein. Users, balance, history, photos, settings, helper

@@ -46,7 +46,7 @@ export const SITE_CONTROL_TABS: { id: SiteControlTabId; label: string; canHide: 
   { id: "playtime", label: "Games", canHide: true },
   { id: "partners", label: "Surveys partners", canHide: true },
   { id: "click-ads", label: "Click Ads", canHide: true },
-  { id: "level", label: "Level & Privileges", canHide: true },
+  { id: "level", label: "Level & Privilege", canHide: true },
   { id: "cashout", label: "Live Cashout", canHide: true },
   { id: "contest", label: "Daily Contest", canHide: true },
   { id: "affiliate-contest", label: "Affiliate Contest", canHide: true },

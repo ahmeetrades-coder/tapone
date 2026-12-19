@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagImg, Icons, fmt, fmtDate, languageNameFor, localeForLang, resetDisplayMoney, setDisplayLocale } from "./lib";
+import { FlagImg, Icons, fmt, fmtDate, languageNameFor, localeForLang, resetDisplayMoney, setDisplayLocale, fmtSigned } from "./lib";
 import { Wordmark } from "./App";
 import {
   LANGUAGE_META,
@@ -378,7 +378,7 @@ function InviteeRow({ invitee }: { invitee: Invitee }) {
               {t("Your commission")}
             </p>
             <p className="mt-0.5 inline-block max-w-full break-all rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419]">
-              +{fmt(invitee.commissionCents)}
+              {fmtSigned(invitee.commissionCents)}
             </p>
           </div>
         </div>

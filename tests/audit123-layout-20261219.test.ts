@@ -15,9 +15,13 @@ describe("audit 1 avatar/bell menu + layout fixed (2026-12-19)", () => {
     expect(dash).toContain("absolute right-0 z-20 mt-2 block w-60 max-w-[calc(100vw-1rem)]");
     expect(dash).toContain("absolute right-0 z-20 mt-2 block w-80 max-w-[calc(100vw-1rem)]");
   });
-  test("header balance pill fixed box — bell/avatar jagah nahi badaltay", () => {
-    expect(dash).toContain("flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-full");
-    expect(dash).toContain("lg:w-56 lg:flex-none");
+  test("header balance pill patla content-size — bell/avatar jagah nahi badaltay", () => {
+    // Owner 2026-12-19: pill pehle jaisa patla (sirf text jitna),
+    // mobile par flex-1 / laptop par fixed chaura box nahi. Lambi
+    // currency par shrink + chhota font, bell/avatar right par fixed.
+    expect(dash).toContain("flex h-10 w-fit min-w-0 max-w-full shrink items-center justify-center truncate rounded-full");
+    expect(dash).not.toContain("lg:w-56");
+    expect(dash).not.toContain("min-w-0 flex-1 items-center justify-center truncate rounded-full bg-[var(--pill)]");
   });
   test("balance/buttons/tiles/nav fixed size language/currency par", () => {
     expect(dash).toContain("flex h-[3.25rem] w-fit items-center justify-center lg:h-16");
