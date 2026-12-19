@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
@@ -54,6 +54,7 @@ const PromoterPanel = lazy(() =>
   import("./PromoterPanel").then((m) => ({ default: m.PromoterPanel })),
 );
 import squirrelLogoSmall from "./assets/squirrel-logo-small.webp";
+import { Gate, setVisibilityControls } from "./visibility";
 
 
 
@@ -71,6 +72,135 @@ const STATIC_HASH_PAGES: Record<string, StaticPage> = {
   "#/forum": "forum",
   "#/testimonials": "testimonials",
   "#/careers": "careers",
+};
+
+// Show/Hide switches (owner order 2026-12-19): jo cheezein map/index
+// se banti hain (How-it-works steps, FAQ, static page sections) unke
+// Gate yahan literal id/group/label ke saath hain — registry scanner
+// sirf literal props parhta hai, is liye dynamic id nahi chal sakta.
+type GateWrap = (children: ReactNode) => ReactNode;
+const identityWrap: GateWrap = (c) => c;
+const HOW_STEP_GATES: { card: GateWrap; number: GateWrap; title: GateWrap; text: GateWrap }[] = [
+  {
+    card: (c) => (<Gate id="how.step-1-card" group="Sign up / Log in — How it works" label="Step 1 card — Sign in — Google or email">{c}</Gate>),
+    number: (c) => (<Gate id="how.step-1-number" group="Sign up / Log in — How it works" label="Step 1 number">{c}</Gate>),
+    title: (c) => (<Gate id="how.step-1-title" group="Sign up / Log in — How it works" label="Step 1 title">{c}</Gate>),
+    text: (c) => (<Gate id="how.step-1-text" group="Sign up / Log in — How it works" label="Step 1 text">{c}</Gate>),
+  },
+  {
+    card: (c) => (<Gate id="how.step-2-card" group="Sign up / Log in — How it works" label="Step 2 card — Complete offers and play">{c}</Gate>),
+    number: (c) => (<Gate id="how.step-2-number" group="Sign up / Log in — How it works" label="Step 2 number">{c}</Gate>),
+    title: (c) => (<Gate id="how.step-2-title" group="Sign up / Log in — How it works" label="Step 2 title">{c}</Gate>),
+    text: (c) => (<Gate id="how.step-2-text" group="Sign up / Log in — How it works" label="Step 2 text">{c}</Gate>),
+  },
+  {
+    card: (c) => (<Gate id="how.step-3-card" group="Sign up / Log in — How it works" label="Step 3 card — Withdraw your earnings">{c}</Gate>),
+    number: (c) => (<Gate id="how.step-3-number" group="Sign up / Log in — How it works" label="Step 3 number">{c}</Gate>),
+    title: (c) => (<Gate id="how.step-3-title" group="Sign up / Log in — How it works" label="Step 3 title">{c}</Gate>),
+    text: (c) => (<Gate id="how.step-3-text" group="Sign up / Log in — How it works" label="Step 3 text">{c}</Gate>),
+  },
+];
+const FAQ_QA_GATES: GateWrap[] = [
+  (c) => (<Gate id="faq.qa-1" group="Sign up / Log in — FAQ" label="Question and answer 1">{c}</Gate>),
+  (c) => (<Gate id="faq.qa-2" group="Sign up / Log in — FAQ" label="Question and answer 2">{c}</Gate>),
+  (c) => (<Gate id="faq.qa-3" group="Sign up / Log in — FAQ" label="Question and answer 3">{c}</Gate>),
+];
+// About/Contact server-rendered pages hain (App mein nahi khultay),
+// is liye unke switch yahan nahi — baaki har static page ka master,
+// intro aur har section alag gate hai.
+const PAGE_GATES: Partial<Record<StaticPage, { master: GateWrap; body: GateWrap[]; sections: GateWrap[] }>> = {
+  privacy: {
+    master: (c) => (<Gate id="page.privacy.master" group="Pages — Privacy Policy" label="Privacy Policy page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.privacy.intro" group="Pages — Privacy Policy" label="Privacy Policy intro text">{c}</Gate>),
+    ],
+    sections: [
+      (c) => (<Gate id="page.privacy.section-1" group="Pages — Privacy Policy" label="Privacy Policy section 1 — Who we are">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-2" group="Pages — Privacy Policy" label="Privacy Policy section 2 — What we collect">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-3" group="Pages — Privacy Policy" label="Privacy Policy section 3 — How we use your information">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-4" group="Pages — Privacy Policy" label="Privacy Policy section 4 — Lawful basis for processing (GDPR)">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-5" group="Pages — Privacy Policy" label="Privacy Policy section 5 — What we share">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-6" group="Pages — Privacy Policy" label="Privacy Policy section 6 — Cookies">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-7" group="Pages — Privacy Policy" label="Privacy Policy section 7 — Data retention">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-8" group="Pages — Privacy Policy" label="Privacy Policy section 8 — Data safety">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-9" group="Pages — Privacy Policy" label="Privacy Policy section 9 — Your rights under the GDPR (EU users)">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-10" group="Pages — Privacy Policy" label="Privacy Policy section 10 — Your rights under the CCPA and CPRA (California users)">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-11" group="Pages — Privacy Policy" label="Privacy Policy section 11 — Your choices and withdrawing consent">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-12" group="Pages — Privacy Policy" label="Privacy Policy section 12 — Changes to this policy">{c}</Gate>),
+      (c) => (<Gate id="page.privacy.section-13" group="Pages — Privacy Policy" label="Privacy Policy section 13 — Contact">{c}</Gate>),
+    ],
+  },
+  terms: {
+    master: (c) => (<Gate id="page.terms.master" group="Pages — Terms of Service" label="Terms of Service page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.terms.intro" group="Pages — Terms of Service" label="Terms of Service intro text">{c}</Gate>),
+    ],
+    sections: [
+      (c) => (<Gate id="page.terms.section-1" group="Pages — Terms of Service" label="Terms of Service section 1 — What TapOne is">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-2" group="Pages — Terms of Service" label="Terms of Service section 2 — Your account">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-3" group="Pages — Terms of Service" label="Terms of Service section 3 — How earnings work">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-4" group="Pages — Terms of Service" label="Terms of Service section 4 — Withdrawals">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-5" group="Pages — Terms of Service" label="Terms of Service section 5 — Fair use">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-6" group="Pages — Terms of Service" label="Terms of Service section 6 — Content and availability">{c}</Gate>),
+      (c) => (<Gate id="page.terms.section-7" group="Pages — Terms of Service" label="Terms of Service section 7 — Changes to these terms">{c}</Gate>),
+    ],
+  },
+  cookies: {
+    master: (c) => (<Gate id="page.cookies.master" group="Pages — Cookie Policy" label="Cookie Policy page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.cookies.paragraph-1" group="Pages — Cookie Policy" label="Cookie Policy paragraph 1">{c}</Gate>),
+      (c) => (<Gate id="page.cookies.paragraph-2" group="Pages — Cookie Policy" label="Cookie Policy paragraph 2">{c}</Gate>),
+      (c) => (<Gate id="page.cookies.paragraph-3" group="Pages — Cookie Policy" label="Cookie Policy paragraph 3">{c}</Gate>),
+    ],
+    sections: [
+    ],
+  },
+  faq: {
+    master: (c) => (<Gate id="page.faq.master" group="Pages — FAQ" label="FAQ page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.faq.qa-1" group="Pages — FAQ" label="FAQ question and answer 1">{c}</Gate>),
+      (c) => (<Gate id="page.faq.qa-2" group="Pages — FAQ" label="FAQ question and answer 2">{c}</Gate>),
+      (c) => (<Gate id="page.faq.qa-3" group="Pages — FAQ" label="FAQ question and answer 3">{c}</Gate>),
+    ],
+    sections: [
+    ],
+  },
+  forum: {
+    master: (c) => (<Gate id="page.forum.master" group="Pages — Forum" label="Forum page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.forum.intro" group="Pages — Forum" label="Forum intro text">{c}</Gate>),
+    ],
+    sections: [
+      (c) => (<Gate id="page.forum.section-1" group="Pages — Forum" label="Forum section 1 — Live Chat — talk with members">{c}</Gate>),
+      (c) => (<Gate id="page.forum.section-2" group="Pages — Forum" label="Forum section 2 — Help — talk with the TapOne team">{c}</Gate>),
+      (c) => (<Gate id="page.forum.section-3" group="Pages — Forum" label="Forum section 3 — Community rules">{c}</Gate>),
+      (c) => (<Gate id="page.forum.section-4" group="Pages — Forum" label="Forum section 4 — Contact us through Support">{c}</Gate>),
+    ],
+  },
+  testimonials: {
+    master: (c) => (<Gate id="page.testimonials.master" group="Pages — Testimonials" label="Testimonials page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.testimonials.intro" group="Pages — Testimonials" label="Testimonials intro text">{c}</Gate>),
+    ],
+    sections: [
+      (c) => (<Gate id="page.testimonials.section-1" group="Pages — Testimonials" label="Testimonials section 1 — Proof Rewards — get rewarded for real proof">{c}</Gate>),
+      (c) => (<Gate id="page.testimonials.section-2" group="Pages — Testimonials" label="Testimonials section 2 — How to share your story">{c}</Gate>),
+      (c) => (<Gate id="page.testimonials.section-3" group="Pages — Testimonials" label="Testimonials section 3 — Check us yourself">{c}</Gate>),
+      (c) => (<Gate id="page.testimonials.section-4" group="Pages — Testimonials" label="Testimonials section 4 — Contact us through Support">{c}</Gate>),
+    ],
+  },
+  careers: {
+    master: (c) => (<Gate id="page.careers.master" group="Pages — Careers" label="Careers page (whole page)">{c}</Gate>),
+    body: [
+      (c) => (<Gate id="page.careers.intro" group="Pages — Careers" label="Careers intro text">{c}</Gate>),
+    ],
+    sections: [
+      (c) => (<Gate id="page.careers.section-1" group="Pages — Careers" label="Careers section 1 — No open roles today">{c}</Gate>),
+      (c) => (<Gate id="page.careers.section-2" group="Pages — Careers" label="Careers section 2 — Roles we expect to open first">{c}</Gate>),
+      (c) => (<Gate id="page.careers.section-3" group="Pages — Careers" label="Careers section 3 — Introduce yourself anyway">{c}</Gate>),
+      (c) => (<Gate id="page.careers.section-4" group="Pages — Careers" label="Careers section 4 — Contact us through Support">{c}</Gate>),
+    ],
+  },
 };
 
 // Pre-login amounts are always USD (owner order 2026-12-02) — the
@@ -265,6 +395,7 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
     // the page padding and runs edge to edge on mobile and laptop,
     // so no white space shows at the left/right. Card size and the
     // glide loop are unchanged; nothing else on the page moves.
+    <Gate id="carousel.section" group="Sign up / Log in — Games carousel" label="Games carousel (whole section)">
     <div
       dir="ltr"
       className="overflow-hidden"
@@ -293,6 +424,8 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
         className="mt-4 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tripled.map((g, i) => (
+          <Fragment key={`${g.key}-${i}`}>
+          <Gate id="carousel.card" group="Sign up / Log in — Games carousel" label="Game card">
           <button
             key={`${g.key}-${i}`}
             type="button"
@@ -302,6 +435,7 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
             onClick={goSignup}
             className="w-[120px] shrink-0 rounded-2xl bg-[var(--surface)] p-2 text-start ring-1 ring-[var(--border)] shadow-sm transition hover:ring-[var(--brand)] lg:w-[152px] lg:p-2.5"
           >
+            <Gate id="carousel.card-image" group="Sign up / Log in — Games carousel" label="Game card picture">
             {g.imageUrl ? (
               <SafeImage
                 src={g.imageUrl}
@@ -313,16 +447,24 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
             ) : (
               <div className="flex aspect-square w-full items-center justify-center rounded-xl bg-[var(--surface-2)] text-[var(--brand)]">{Icons.game("h-12 w-12")}</div>
             )}
+            </Gate>
+            <Gate id="carousel.card-name" group="Sign up / Log in — Games carousel" label="Game card name">
             <p className="mt-2 min-h-[2.6em] break-words text-[13px] font-normal leading-snug text-[var(--text)]">
               {g.title}
             </p>
+            </Gate>
+            <Gate id="carousel.card-price" group="Sign up / Log in — Games carousel" label="Game card price">
             <p className="mt-0.5 break-words text-sm font-semibold text-[var(--brand)]">
               {fmtPreMoney(g.payoutCents, money, lang)}
             </p>
+            </Gate>
           </button>
+          </Gate>
+          </Fragment>
         ))}
       </div>
     </div>
+    </Gate>
   );
 }
 
@@ -352,6 +494,8 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
       {ordered.map((g, i) => {
         const centre = ordered.length === 3 && i === 1;
         return (
+          <Fragment key={g.key}>
+          <Gate id="hero.card" group="Sign up / Log in — Hero" label="Hero game card">
           <button
             key={g.key}
             type="button"
@@ -362,6 +506,7 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
                 : "flex-1 shadow-md"
             }`}
           >
+            <Gate id="hero.card-image" group="Sign up / Log in — Hero" label="Hero game card picture">
             {g.imageUrl ? (
               <SafeImage
                 src={g.imageUrl}
@@ -373,6 +518,8 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
             ) : (
               <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">{Icons.game("h-12 w-12")}</div>
             )}
+            </Gate>
+            <Gate id="hero.card-name" group="Sign up / Log in — Hero" label="Hero game card name">
             <p
               className={`mt-2 min-h-[2.6em] break-words font-normal leading-snug text-[var(--text)] ${
                 centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"
@@ -380,6 +527,8 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
             >
               {g.title}
             </p>
+            </Gate>
+            <Gate id="hero.card-price" group="Sign up / Log in — Hero" label="Hero game card price">
             <p
               className={`mt-0.5 break-words font-display font-bold text-[var(--brand)] ${
                 centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"
@@ -387,7 +536,10 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
             >
               {fmtPreMoney(g.payoutCents, money, lang)}
             </p>
+            </Gate>
           </button>
+          </Gate>
+          </Fragment>
         );
       })}
     </div>
@@ -854,14 +1006,20 @@ export function SignInCard({
   // locks from the real login IP, VPN exit included.
   if (blockedMsg === "blocked") {
     return (
+      <Gate id="auth.blocked-box" group="Sign up / Log in — Sign-in card" label="Account blocked box">
       <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-start dark:border-red-900 dark:bg-red-950/40">
+        <Gate id="auth.blocked-title" group="Sign up / Log in — Sign-in card" label="Account blocked heading">
         <p className="font-display text-base font-semibold text-red-700 dark:text-red-300">
           {tp(lang, "Account blocked")}
         </p>
+        </Gate>
+        <Gate id="auth.blocked-text" group="Sign up / Log in — Sign-in card" label="Account blocked text">
         <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
           {tp(lang, "This account has been blocked. If you think this is a mistake, sign in and contact us from the Help section.")}
         </p>
+        </Gate>
       </div>
+      </Gate>
     );
   }
   if (blockedMsg === "country_banned") {
@@ -869,16 +1027,24 @@ export function SignInCard({
     // even here — the server enforces the ban without sending which
     // country it is.
     return (
+      <Gate id="auth.country-banned-box" group="Sign up / Log in — Sign-in card" label="Signups not available box">
       <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-start dark:border-red-900 dark:bg-red-950/40">
         <div className="flex items-start gap-3">
+          <Gate id="auth.country-banned-icon" group="Sign up / Log in — Sign-in card" label="Signups not available icon">
           <span className="text-red-600 dark:text-red-400">{Icons.ban("h-7 w-7")}</span>
+          </Gate>
           <div>
+            <Gate id="auth.country-banned-title" group="Sign up / Log in — Sign-in card" label="Signups not available heading">
             <p className="font-display text-base font-semibold text-red-700 dark:text-red-300">
               {tp(lang, "Signups are not available right now")}
             </p>
+            </Gate>
+            <Gate id="auth.country-banned-text" group="Sign up / Log in — Sign-in card" label="Signups not available text">
             <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
               {tp(lang, "New accounts cannot be created from your current connection right now. If you already have an account, please try signing in — this block only stops new signups.")}
             </p>
+            </Gate>
+            <Gate id="auth.country-banned-retry" group="Sign up / Log in — Sign-in card" label="Try again button (signups not available)">
             <button
               type="button"
               onClick={() => setBlockedMsg(null)}
@@ -886,9 +1052,11 @@ export function SignInCard({
             >
               {tp(lang, "Try again")}
             </button>
+            </Gate>
           </div>
         </div>
       </div>
+      </Gate>
     );
   }
 
@@ -896,13 +1064,19 @@ export function SignInCard({
     // Emergency signup switch OFF (owner fix #41): new accounts are
     // paused, existing accounts are not affected at all.
     return (
+      <Gate id="auth.signups-closed-box" group="Sign up / Log in — Sign-in card" label="New signups paused box">
       <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-start dark:border-amber-900 dark:bg-amber-950/40">
+        <Gate id="auth.signups-closed-title" group="Sign up / Log in — Sign-in card" label="New signups paused heading">
         <p className="font-display text-base font-semibold text-amber-800 dark:text-amber-200">
           {tp(lang, "New signups are paused right now")}
         </p>
+        </Gate>
+        <Gate id="auth.signups-closed-text" group="Sign up / Log in — Sign-in card" label="New signups paused text">
         <p className="mt-1 text-sm text-amber-800/90 dark:text-amber-100/90">
           {tp(lang, "New accounts cannot be created at the moment. If you already have an account, you can still sign in as usual.")}
         </p>
+        </Gate>
+        <Gate id="auth.signups-closed-button" group="Sign up / Log in — Sign-in card" label="Sign in instead button">
         <button
           type="button"
           onClick={() => setBlockedMsg(null)}
@@ -910,7 +1084,9 @@ export function SignInCard({
         >
           {tp(lang, "Sign in instead")}
         </button>
+        </Gate>
       </div>
+      </Gate>
     );
   }
 
@@ -920,12 +1096,18 @@ export function SignInCard({
           under it, no agree tick, no explanatory small text. First
           step is the email field; the check routes to log-in or
           sign-up. Space is left below Google for future buttons. */}
+      <Gate id="auth.title" group="Sign up / Log in — Sign-in card" label="Card title — Start earning now">
       <p className="text-center font-display text-[28px] font-bold leading-tight text-[var(--text)]">
         {tp(lang, "Start earning now")}
       </p>
+      </Gate>
       {!showEmail ? (
         <div className="mt-5">
+          <Gate id="auth.email-route" group="Sign up / Log in — Sign-in card" label="Email sign-in route (whole email part)">
+          <Gate id="auth.entry-email-label" group="Sign up / Log in — Sign-in card" label="Email address label (first step)">
           <label htmlFor="entry-email" className="mb-1 block text-start text-sm font-semibold">{tp(lang, "Email address")}</label>
+          </Gate>
+          <Gate id="auth.entry-email-box" group="Sign up / Log in — Sign-in card" label="Email address box (first step)">
           <input
             id="entry-email" {...errProps("entry-email")}
             type="email"
@@ -938,11 +1120,15 @@ export function SignInCard({
             autoComplete="email"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--brand)]"
           />
+          </Gate>
           {emailError && (
+            <Gate id="auth.entry-error" group="Sign up / Log in — Sign-in card" label="Email error line (first step)">
             <p id="email-form-error" role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {tp(lang, emailError)}
             </p>
+            </Gate>
           )}
+          <Gate id="auth.continue-button" group="Sign up / Log in — Sign-in card" label="Continue button">
           <button
             type="button"
             onClick={submitEntryEmail}
@@ -951,14 +1137,19 @@ export function SignInCard({
           >
             {checkEmail.isPending ? tp(lang, "Please wait…") : tp(lang, "Continue")}
           </button>
+          </Gate>
+          </Gate>
+          <Gate id="auth.or-divider" group="Sign up / Log in — Sign-in card" label="Or divider line">
           <div className="mt-4 flex items-center gap-3" aria-hidden="true">
             <span className="h-px flex-1 bg-[var(--border)]" />
             <span className="text-sm text-[var(--dim)]">{tp(lang, "or")}</span>
             <span className="h-px flex-1 bg-[var(--border)]" />
           </div>
+          </Gate>
           {/* Fixed 44px-tall, max-400px-wide slot reserved from the
               first paint (skeleton = exact button size) so nothing
               below jumps when home data / Google's button arrives. */}
+          <Gate id="auth.google-button" group="Sign up / Log in — Sign-in card" label="Google sign-in button">
           <div ref={gisSlotRef} className="relative mx-auto mt-4 flex h-[44px] w-full max-w-[400px] items-center justify-center">
             <div ref={gisRef} aria-label={tp(lang, "Continue with Google")} className="flex h-[44px] w-full items-center justify-center [&>div]:!w-full [&_iframe]:max-w-full" />
             {googleClientId !== "" && gisState !== "ready" && (
@@ -983,19 +1174,25 @@ export function SignInCard({
               </button>
             )}
           </div>
+          </Gate>
           {googleClientId === null && googleLoadError && !formError && (
+            <Gate id="auth.google-load-error" group="Sign up / Log in — Sign-in card" label="Google load error line">
             <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {tp(lang, "Google sign-in could not load. Tap the button to try again, or continue with email above.")}
             </p>
+            </Gate>
           )}
           {formError && (
+            <Gate id="auth.form-error" group="Sign up / Log in — Sign-in card" label="Sign-in error line (first step)">
             <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
               {tp(lang, formError)}
             </p>
+            </Gate>
           )}
         </div>
       ) : (
         <div className="mt-4">
+          <Gate id="auth.back-button" group="Sign up / Log in — Sign-in card" label="Back button (second step)">
           <button
             type="button"
             onClick={() => {
@@ -1008,12 +1205,14 @@ export function SignInCard({
           >
             {tp(lang, "← Back")}
           </button>
+          </Gate>
           {/* Owner order 2026-12-19: email check banda ko sahi page
               par le jata hai (account wala Log in, naya Sign up).
               Log in page par right side Sign up option, Sign up page
               par bhi right side Sign in option (match) — click karte hi doosra
               page khul jata hai, confuse na ho. */}
           <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Gate id="auth.step-heading" group="Sign up / Log in — Sign-in card" label="Log in / Sign up heading (second step)">
             <p className="font-display text-base font-semibold text-[var(--text)]">
               {emailView === "forgot"
                 ? tp(lang, "Forgot password")
@@ -1021,6 +1220,8 @@ export function SignInCard({
                   ? tp(lang, "Log in")
                   : tp(lang, "Sign up")}
             </p>
+            </Gate>
+            <Gate id="auth.switch-pill" group="Sign up / Log in — Sign-in card" label="Sign up / Sign in switch pill (right side)">
             <button
               type="button"
               onClick={() => {
@@ -1034,41 +1235,61 @@ export function SignInCard({
             >
               {emailMode === "login" ? tp(lang, "Sign up") : tp(lang, "Sign in")}
             </button>
+            </Gate>
           </div>
         </div>
       )}
       {showEmail && emailInfo && (
+        <Gate id="auth.info-line" group="Sign up / Log in — Sign-in card" label="Info line (second step)">
         <p role="status" className="mt-3 text-center text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
           {tp(lang, emailInfo)}
         </p>
+        </Gate>
       )}
       {showEmail && emailError && (
+        <Gate id="auth.step-error" group="Sign up / Log in — Sign-in card" label="Error line (second step)">
         <p id="email-form-error" role="alert" className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
           {tp(lang, emailError)}
         </p>
+        </Gate>
       )}
       {showEmail && emailView === "main" && (
         <div className="mt-4">
           <div className="space-y-3">
             {emailMode === "signup" && (
               <div>
+                <Gate id="auth.username-label" group="Sign up / Log in — Sign-in card" label="Username label">
                 <label htmlFor="email-username" className="text-sm font-normal">{tp(lang, "Username")}</label>
+                </Gate>
+                <Gate id="auth.username-box" group="Sign up / Log in — Sign-in card" label="Username box">
                 <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} onKeyDown={enterSubmits(submitEmailMain)} placeholder={tp(lang, "Username")} autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+                </Gate>
               </div>
             )}
             <div>
+              <Gate id="auth.email-label" group="Sign up / Log in — Sign-in card" label="Email label (second step)">
               <label htmlFor="email-addr" className="text-sm font-normal">{tp(lang, "Email")}</label>
+              </Gate>
+              <Gate id="auth.email-box" group="Sign up / Log in — Sign-in card" label="Email box (second step)">
               <input id="email-addr" {...errProps("email-addr")} type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} onKeyDown={enterSubmits(submitEmailMain)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              </Gate>
             </div>
             <div>
-              <label htmlFor="email-pass" className="text-sm font-normal">{tp(lang, "Password")} {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span>}</label>
+              <Gate id="auth.password-label" group="Sign up / Log in — Sign-in card" label="Password label">
+              <label htmlFor="email-pass" className="text-sm font-normal">{tp(lang, "Password")} {emailMode === "signup" && <Gate id="auth.password-length-note" group="Sign up / Log in — Sign-in card" label="Password length note in label"><span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></Gate>}</label>
+              </Gate>
+              <Gate id="auth.password-box" group="Sign up / Log in — Sign-in card" label="Password box (eye button included)">
               <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} onKeyDown={enterSubmits(submitEmailMain)} placeholder={tp(lang, "Your password")} autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              </Gate>
               {emailMode === "signup" && (
+                <Gate id="auth.password-length-line" group="Sign up / Log in — Sign-in card" label="Password length line">
                 <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
                 </p>
+                </Gate>
               )}
             </div>
+            <Gate id="auth.submit-button" group="Sign up / Log in — Sign-in card" label="Sign up / Log in submit button">
             <button
               type="button"
               onClick={submitEmailMain}
@@ -1081,7 +1302,9 @@ export function SignInCard({
                   ? tp(lang, "Sign up with email")
                   : tp(lang, "Log in with email")}
             </button>
+            </Gate>
             {emailMode === "login" && (
+              <Gate id="auth.forgot-link" group="Sign up / Log in — Sign-in card" label="Forgot password link">
               <p className="text-center text-sm">
                 <button
                   type="button"
@@ -1096,19 +1319,25 @@ export function SignInCard({
                   {tp(lang, "Forgot password?")}
                 </button>
               </p>
+              </Gate>
             )}
           </div>
         </div>
       )}
       {showEmail && emailView === "code" && (
         <div className="mt-4 space-y-3">
+          <Gate id="auth.code-intro" group="Sign up / Log in — Sign-in card" label="Code step intro text">
           <p className="text-sm leading-relaxed text-[var(--dim)]">
             {codePurpose === "reset"
               ? tp(lang, "Enter the reset code sent to {0} and choose a new password.").replace("{0}", codeEmail)
               : tp(lang, "Enter the 6-digit code sent to {0}.").replace("{0}", codeEmail)}
           </p>
+          </Gate>
           <div>
+            <Gate id="auth.code-label" group="Sign up / Log in — Sign-in card" label="6-digit code label">
             <label htmlFor="email-code" className="text-sm font-normal">{tp(lang, "6-digit code")}</label>
+            </Gate>
+            <Gate id="auth.code-box" group="Sign up / Log in — Sign-in card" label="6-digit code box">
             <input
               id="email-code" {...errProps("email-code")}
               type="text"
@@ -1121,19 +1350,29 @@ export function SignInCard({
               placeholder="123456"
               className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-semibold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
             />
+            </Gate>
+            <Gate id="auth.code-spam-line" group="Sign up / Log in — Sign-in card" label="Check inbox or spam line">
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
               {tp(lang, "Check your inbox or spam folder.")}
             </p>
+            </Gate>
           </div>
           {codePurpose === "reset" && (
             <div>
-              <label htmlFor="email-newpass" className="text-sm font-normal">{tp(lang, "New password")} <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></label>
+              <Gate id="auth.new-password-label" group="Sign up / Log in — Sign-in card" label="New password label">
+              <label htmlFor="email-newpass" className="text-sm font-normal">{tp(lang, "New password")} <Gate id="auth.new-password-length-note" group="Sign up / Log in — Sign-in card" label="New password length note in label"><span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></Gate></label>
+              </Gate>
+              <Gate id="auth.new-password-box" group="Sign up / Log in — Sign-in card" label="New password box (eye button included)">
               <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} onKeyDown={enterSubmits(submitCode)} placeholder={tp(lang, "New password")} autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              </Gate>
+              <Gate id="auth.new-password-length-line" group="Sign up / Log in — Sign-in card" label="New password length line">
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
               </p>
+              </Gate>
             </div>
           )}
+          <Gate id="auth.code-submit" group="Sign up / Log in — Sign-in card" label="Verify / Set new password button">
           <button
             type="button"
             onClick={submitCode}
@@ -1146,8 +1385,10 @@ export function SignInCard({
                 ? tp(lang, "Set new password")
                 : tp(lang, "Verify and continue")}
           </button>
+          </Gate>
           <p className="text-center text-sm">
             {codePurpose === "signup" ? (
+              <Gate id="auth.resend-code" group="Sign up / Log in — Sign-in card" label="Send a new code link">
               <button
                 type="button"
                 onClick={() => {
@@ -1160,7 +1401,9 @@ export function SignInCard({
               >
                 {tp(lang, "Send a new code")}
               </button>
+              </Gate>
             ) : (
+              <Gate id="auth.resend-code" group="Sign up / Log in — Sign-in card" label="Send a new code link">
               <button
                 type="button"
                 onClick={() => {
@@ -1173,8 +1416,10 @@ export function SignInCard({
               >
                 {tp(lang, "Send a new code")}
               </button>
+              </Gate>
             )}
             {" · "}
+            <Gate id="auth.code-back" group="Sign up / Log in — Sign-in card" label="Back link (code step)">
             <button
               type="button"
               onClick={() => {
@@ -1186,18 +1431,26 @@ export function SignInCard({
             >
               {tp(lang, "Back")}
             </button>
+            </Gate>
           </p>
         </div>
       )}
       {showEmail && emailView === "forgot" && (
         <div className="mt-4 space-y-3">
+          <Gate id="auth.forgot-intro" group="Sign up / Log in — Sign-in card" label="Forgot password intro text">
           <p className="text-sm leading-relaxed text-[var(--dim)]">
             {tp(lang, "Enter the email of your account. If it uses email sign-in, a reset code will be sent.")}
           </p>
+          </Gate>
           <div>
+            <Gate id="auth.forgot-email-label" group="Sign up / Log in — Sign-in card" label="Email label (forgot step)">
             <label htmlFor="forgot-email" className="text-sm font-normal">{tp(lang, "Email")}</label>
+            </Gate>
+            <Gate id="auth.forgot-email-box" group="Sign up / Log in — Sign-in card" label="Email box (forgot step)">
             <input id="forgot-email" {...errProps("forgot-email")} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} onKeyDown={enterSubmits(submitForgot)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+            </Gate>
           </div>
+          <Gate id="auth.forgot-submit" group="Sign up / Log in — Sign-in card" label="Send reset code button">
           <button
             type="button"
             onClick={submitForgot}
@@ -1206,6 +1459,8 @@ export function SignInCard({
           >
             {forgotRequest.isPending ? tp(lang, "Please wait…") : tp(lang, "Send reset code")}
           </button>
+          </Gate>
+          <Gate id="auth.forgot-back" group="Sign up / Log in — Sign-in card" label="Back to log in link">
           <p className="text-center text-sm">
             <button
               type="button"
@@ -1219,22 +1474,29 @@ export function SignInCard({
               {tp(lang, "Back to log in")}
             </button>
           </p>
+          </Gate>
         </div>
       )}
       {!showEmail && googleClientId === "" && (
+        <Gate id="auth.google-setup-line" group="Sign up / Log in — Sign-in card" label="Google sign-in being set up line">
         <p className="mt-3 text-center text-sm leading-relaxed text-[var(--dim)]">
           {tp(lang, "Google sign-in is being set up — please check back shortly.")}
         </p>
+        </Gate>
       )}
       {!showEmail && signupsEnabled === false && (
+        <Gate id="auth.signups-paused-line" group="Sign up / Log in — Sign-in card" label="New signups paused line">
         <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-center text-sm font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900">
           {tp(lang, "New signups are paused right now. Existing users can still sign in.")}
         </p>
+        </Gate>
       )}
       {!showEmail && signupCount24h != null && (
+        <Gate id="auth.signup-count-line" group="Sign up / Log in — Sign-in card" label="Sign ups in the last 24 hours line">
         <p className="mt-4 text-center text-sm text-[var(--dim)]">
           {tp(lang, "{0} sign ups in the last 24 hours").replace("{0}", String(signupCount24h))}
         </p>
+        </Gate>
       )}
       {!showEmail && <div aria-hidden="true" className="h-4" />}
     </div>
@@ -1258,9 +1520,9 @@ export function GoogleMark() {
 // ------------------------------------------- footer dark/light pill
 // The single Dark/Light control sits at the footer bottom-left.
 
-export function FooterThemePill({ token, lang = "en" }: { token?: string | null; lang?: PreLoginLang }) {
+export function FooterThemePill({ token, lang = "en", gated }: { token?: string | null; lang?: PreLoginLang; gated?: boolean }) {
   const [mode, setMode] = useState<"light" | "dark">(() => getThemeMode());
-  return (
+  const pill = (
     <button
       type="button"
       aria-label={mode === "dark" ? tp(lang, "Switch to light mode") : tp(lang, "Switch to dark mode")}
@@ -1277,6 +1539,7 @@ export function FooterThemePill({ token, lang = "en" }: { token?: string | null;
       {Icons.moon("h-4 w-4")} {mode === "dark" ? tp(lang, "Light") : tp(lang, "Dark")}
     </button>
   );
+  return gated ? <Gate id="footer.theme-pill" group="Footer" label="Dark / Light pill">{pill}</Gate> : pill;
 }
 
 // --------------------------------------------------------- owner entry
@@ -1309,22 +1572,17 @@ export function goHome(): void {
 export function Wordmark({
   light,
   compactOnSmall,
+  gateArea,
 }: {
   light?: boolean;
+  // Show/Hide: header aur footer ke logo/naam ke switch alag hain;
+  // Admin/Dashboard/Promoter Panel mein Wordmark bina gate ke hai.
+  gateArea?: "header" | "footer";
   // Header only: shrink a touch under 400px so logo + Sign in +
   // Start earning now fit 320–390px phones without cutting.
   compactOnSmall?: boolean;
 }) {
-  return (
-    // Brand lockup is always LTR (owner 2026-12-19): in RTL
-    // languages (ar/fa/he/dv) the squirrel + TapOne flipped to the
-    // right and read as the logo having vanished/moved. Logo stays
-    // in the same place in every language; page text still mirrors.
-    <span
-      dir="ltr"
-      data-no-translate="1"
-      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1 min-[480px]:gap-2" : "gap-2"}`}
-    >
+  const logo = (
       <SafeImage
         src={squirrelLogoSmall}
         alt="TapOne logo"
@@ -1337,6 +1595,8 @@ export function Wordmark({
           compactOnSmall ? "h-7 w-7 shrink-0 min-[360px]:h-8 min-[360px]:w-8 min-[480px]:h-9 min-[480px]:w-9" : "h-9 w-9 shrink-0"
         }`}
       />
+  );
+  const name = (
       <span
         className={`whitespace-nowrap font-display font-bold tracking-tight ${
           compactOnSmall ? "shrink-0 text-base min-[360px]:text-lg min-[480px]:text-xl" : "shrink-0 text-xl"
@@ -1344,6 +1604,19 @@ export function Wordmark({
       >
         Tap<span className="text-[var(--brand)]">One</span>
       </span>
+  );
+  return (
+    // Brand lockup is always LTR (owner 2026-12-19): in RTL
+    // languages (ar/fa/he/dv) the squirrel + TapOne flipped to the
+    // right and read as the logo having vanished/moved. Logo stays
+    // in the same place in every language; page text still mirrors.
+    <span
+      dir="ltr"
+      data-no-translate="1"
+      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1 min-[480px]:gap-2" : "gap-2"}`}
+    >
+      {gateArea === "header" ? <Gate id="header.logo" group="Sign up / Log in — Header" label="Logo">{logo}</Gate> : gateArea === "footer" ? <Gate id="footer.logo" group="Footer" label="Footer logo">{logo}</Gate> : logo}
+      {gateArea === "header" ? <Gate id="header.name" group="Sign up / Log in — Header" label="TapOne name">{name}</Gate> : gateArea === "footer" ? <Gate id="footer.name" group="Footer" label="Footer TapOne name">{name}</Gate> : name}
     </span>
   );
 }
@@ -1396,19 +1669,28 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
     "mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-base outline-none focus:border-[var(--brand)]";
 
   return (
+    <Gate id="support.master" group="Support form" label="Support page (whole page)">
     <section className="mx-auto w-full max-w-md py-10" aria-label={tp(lang, "Support")}>
+      <Gate id="support.back" group="Support form" label="Back button">
       <button type="button" onClick={onBack} className="mb-5 text-sm font-semibold text-[var(--dim)]">
         {tp(lang, "← Back")}
       </button>
+      </Gate>
       <div className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)] sm:p-8">
+        <Gate id="support.title" group="Support form" label="Support title">
         <h1 className="text-center font-display text-3xl font-extrabold">{tp(lang, "Support")}</h1>
+        </Gate>
+        <Gate id="support.subtitle" group="Support form" label="Support subtitle">
         <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
           {tp(lang, "Send us a message — no account needed. We reply to your email.")}
         </p>
+        </Gate>
         {sent ? (
+          <Gate id="support.sent-confirmation" group="Support form" label="Message sent confirmation">
           <p className="mt-6 rounded-2xl bg-[var(--surface-2)] px-4 py-5 text-center text-sm font-medium" role="status">
             {tp(lang, "Message sent. Thank you — we will reply to your email.")}
           </p>
+          </Gate>
         ) : (
           <form
             className="mt-6 space-y-4"
@@ -1428,7 +1710,10 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
             }}
           >
             <div ref={countryWrapRef} className="relative">
+              <Gate id="support.country-label" group="Support form" label="Country label">
               <span className="text-sm font-semibold">{tp(lang, "Country")}</span>
+              </Gate>
+              <Gate id="support.country-dropdown" group="Support form" label="Country dropdown">
               <button
                 type="button"
                 id="support-country"
@@ -1456,7 +1741,9 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                 )}
                 <span aria-hidden="true" className="text-[var(--dim)]">▾</span>
               </button>
+              </Gate>
               {countryOpen && (
+                <Gate id="support.country-list" group="Support form" label="Country list">
                 <ul className="absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 shadow-lg" role="listbox" aria-label={tp(lang, "Countries")}>
                   {countryOptions.map((c) => (
                     <li key={c.code}>
@@ -1484,27 +1771,39 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                     </li>
                   ))}
                 </ul>
+                </Gate>
               )}
-              {fieldErrors.country && <p id="support-country-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.country}</p>}
+              {fieldErrors.country && <Gate id="support.field-errors" group="Support form" label="Field error lines"><p id="support-country-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.country}</p></Gate>}
             </div>
             <div>
+              <Gate id="support.email-label" group="Support form" label="Your email label">
               <label htmlFor="support-email" className="text-sm font-semibold">{tp(lang, "Your email")}</label>
+              </Gate>
+              <Gate id="support.email-box" group="Support form" label="Your email box">
               <input id="support-email" type="email" value={email} aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? "support-email-error" : undefined} onChange={(e) => { setEmail(e.target.value); setFieldErrors((f) => ({ ...f, email: undefined })); }} maxLength={254} placeholder={tp(lang, "Email address")} className={`${inputCls} ${fieldErrors.email ? "!border-red-500" : ""}`} />
-              {fieldErrors.email && <p id="support-email-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.email}</p>}
+              </Gate>
+              {fieldErrors.email && <Gate id="support.field-errors" group="Support form" label="Field error lines"><p id="support-email-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.email}</p></Gate>}
             </div>
             <div>
+              <Gate id="support.message-label" group="Support form" label="Message label">
               <label htmlFor="support-message" className="text-sm font-semibold">{tp(lang, "Message")}</label>
+              </Gate>
+              <Gate id="support.message-box" group="Support form" label="Message box">
               <textarea id="support-message" value={body} aria-invalid={Boolean(fieldErrors.body)} aria-describedby={fieldErrors.body ? "support-message-error" : undefined} onChange={(e) => { setBody(e.target.value); setFieldErrors((f) => ({ ...f, body: undefined })); }} maxLength={2000} rows={5} placeholder={tp(lang, "Write your message…")} className={`${inputCls} ${fieldErrors.body ? "!border-red-500" : ""}`} />
-              {fieldErrors.body && <p id="support-message-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.body}</p>}
+              </Gate>
+              {fieldErrors.body && <Gate id="support.field-errors" group="Support form" label="Field error lines"><p id="support-message-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.body}</p></Gate>}
             </div>
-            {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{tp(lang, error)}</p>}
+            {error && <Gate id="support.general-error" group="Support form" label="General error line"><p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{tp(lang, error)}</p></Gate>}
+            <Gate id="support.send-button" group="Support form" label="Send message button">
             <button type="submit" disabled={send.isPending} className="w-full rounded-full bg-[var(--brand)] py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
               {send.isPending ? tp(lang, "Sending…") : tp(lang, "Send message")}
             </button>
+            </Gate>
           </form>
         )}
       </div>
     </section>
+    </Gate>
   );
 }
 
@@ -1625,6 +1924,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     return () => { alive = false; clearTimeout(timer); };
   }, [shownStaticPage, staticPages]);
   const supportOpen = hash === "#/support";
+  const pageGates = shownStaticPage ? PAGE_GATES[shownStaticPage] : undefined;
   const footerPageOpen = shownStaticPage !== null || supportOpen;
   // Fix 6 (2026-12-19): Back from a footer page lands on the
   // sign-up card, not back at the footer where the link was tapped.
@@ -1808,6 +2108,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     queryFn: () => api.getPublicHome({}),
     staleTime: 60_000,
   });
+  // Show/Hide switches (Admin → Site Controls): homepage, dashboard
+  // aur Admin teeno isi store se parhte hain.
+  useEffect(() => {
+    setVisibilityControls(home.data?.siteControls);
+  }, [home.data?.siteControls]);
 
   // Admin save turant live (owner order 2026-12-18 #8): poll the
   // tiny site-version counter every 20s (visible tab only); when an
@@ -1958,6 +2263,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         <div className="min-h-screen bg-[var(--bg)]">
           <SafeAreaTopScrim backgroundColor="var(--bg)" />
           <main className="mx-auto max-w-md px-4 py-10">
+            <Gate id="auth.app-back" group="Sign up / Log in — Sign-in card" label="Back button (app sign-in page)">
             <button
               type="button"
               onClick={() => navigate("")}
@@ -1965,6 +2271,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             >
               <span aria-hidden="true" className="rtl-flip inline-block">←</span> {tp(lang, "Back")}
             </button>
+            </Gate>
             <SignInCard lang={lang}
               googleClientId={home.data ? home.data.googleClientId : null}
             googleLoadError={home.isError && !home.isFetching}
@@ -2029,7 +2336,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
 
   return (
     <div dir={preDir} className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <Gate id="nav.skip-link" group="Sign up / Log in — Header" label="Skip to main content link">
       <SkipLink label={tp(lang, "Skip to main content")} />
+      </Gate>
       {/* Notch scrim matches the sticky header surface (white in
           light, dark surface in dark) — was hardcoded white, a
           bright strip in dark mode (fresh audit #16). */}
@@ -2041,10 +2350,12 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       {/* Header pinned LTR (owner 2026-12-19): language change must
           never move the logo/globe/buttons — same top bar in every
           language, only the words change. */}
+      <Gate id="header.bar" group="Sign up / Log in — Header" label="Header bar (whole top bar)">
       <header dir="ltr" className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
         <div className="mx-auto flex h-[68px] w-full max-w-6xl flex-nowrap items-center justify-between gap-1 px-2 min-[480px]:gap-3 min-[480px]:px-4">
-          <Wordmark compactOnSmall />
+          <Wordmark compactOnSmall gateArea="header" />
           {memberChrome ? (
+            <Gate id="header.open-dashboard" group="Sign up / Log in — Header" label="Open dashboard button">
             <button
               type="button"
               onClick={() => goApp()}
@@ -2052,8 +2363,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             >
               {tp(lang, "Open dashboard")}
             </button>
+            </Gate>
           ) : (
             <div className="relative ms-auto flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 min-[480px]:gap-2">
+              <Gate id="header.globe" group="Sign up / Log in — Header" label="Language globe button">
               <button
                 type="button"
                 aria-label={tp(lang, "Language")}
@@ -2064,9 +2377,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               >
                 {Icons.globe("block h-4 w-4 flex-none")}
               </button>
+              </Gate>
               {langMenuOpen && (
                 <>
                 <span aria-hidden="true" className="fixed inset-0 z-40 cursor-default" onClick={() => setLangMenuOpen(false)} />
+                <Gate id="header.language-menu" group="Sign up / Log in — Header" label="Language menu">
                 <div role="menu" style={{ insetInlineEnd: 0 }} className="absolute top-full z-50 mt-2 w-48 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
                   {langOptions.map((o) => (
                     <button
@@ -2083,51 +2398,69 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                     </button>
                   ))}
                 </div>
+                </Gate>
                 </>
               )}
+              <Gate id="header.sign-in" group="Sign up / Log in — Header" label="Sign in button">
               <a
                 href="#signup"
                 className="flex h-11 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] px-1.5 text-center font-display text-[11px] leading-tight min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-28 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
                 <span className="min-w-0 break-words">{tp(lang, "Sign in")}</span>
               </a>
+              </Gate>
+              <Gate id="header.start-earning" group="Sign up / Log in — Header" label="Start earning now button">
               <a
                 href="#signup"
                 className="flex h-11 min-w-0 flex-[1.5] items-center justify-center overflow-hidden rounded-full bg-[var(--brand)] px-1.5 text-center font-display text-[11px] leading-tight min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-44 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
               >
                 <span className="min-w-0 break-words">{tp(lang, "Start earning")}{lang === "en" ? " now" : ""}</span>
               </a>
+              </Gate>
             </div>
           )}
         </div>
       </header>
+      </Gate>
 
       {/* hero — centred Earn Smarter, mascot, sign-up / login right here.
           Hidden while a footer page is open: that page stands alone. */}
       {!footerPageOpen && (
       <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 md:max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-x-14 lg:gap-y-12 lg:pb-16 lg:pt-14" aria-label="Earn Smarter">
+        <Gate id="hero.block" group="Sign up / Log in — Hero" label="Hero block (left side)">
         <div className="text-center lg:text-start">
+          <Gate id="hero.stars" group="Sign up / Log in — Hero" label="Stars line">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
+          </Gate>
+          <Gate id="hero.heading" group="Sign up / Log in — Hero" label="Earn Smarter heading">
           <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl lg:text-7xl">
             {tp(lang, "Earn Smarter")}
           </h1>
+          </Gate>
+          <Gate id="hero.subtitle" group="Sign up / Log in — Hero" label="Hero subtitle">
           <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-[var(--dim)] lg:mx-0 lg:max-w-lg lg:text-lg">
             {tp(lang, "Earn more with high-paying games, apps, and surveys — built for real users")}
           </p>
+          </Gate>
           {/* 3-games showcase (owner order 2026-12-13): the hero
               "Start earning now" button + "Min. withdrawal" pill
               stood here — replaced by the first 3 Admin-chosen
               sign-in games, centre card bigger. */}
+          <Gate id="hero.showcase" group="Sign up / Log in — Hero" label="3-games showcase">
           {manyWays.isPending ? (
             <HeroGamesSkeleton />
           ) : manyWays.data && manyWays.data.topGames.length > 0 ? (
             <HeroGamesShowcase games={manyWays.data.topGames} money={preMoney} lang={lang} />
           ) : null}
+          </Gate>
         </div>
+        </Gate>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
+          <Gate id="auth.section-label" group="Sign up / Log in — Sign-in card" label="Sign up / Log in label above card">
           <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
             {tp(lang, "Sign up / Log in")}
           </p>
+          </Gate>
           <SignInCard lang={lang}
             googleClientId={home.data ? home.data.googleClientId : null}
             googleLoadError={home.isError && !home.isFetching}
@@ -2157,7 +2490,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         {supportOpen ? (
           <SupportForm token={token} onBack={goBackFromFooterPage} lang={lang} />
         ) : shownStaticPage ? (
+          (pageGates?.master ?? identityWrap)(
           <section className="py-10">
+            <Gate id="page.back" group="Pages — Common" label="Back button (footer pages)">
             <button
               type="button"
               onClick={goBackFromFooterPage}
@@ -2165,15 +2500,23 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
             >
               {tp(lang, "← Back")}
             </button>
+            </Gate>
+            <Gate id="page.title" group="Pages — Common" label="Page title (footer pages)">
             <h1 className="font-display text-3xl font-extrabold">{tp(lang, (staticPages?.[shownStaticPage].title ?? ""))}</h1>
+            </Gate>
             <div className="mt-5 max-w-2xl space-y-4">
-              {(staticPages?.[shownStaticPage].body ?? []).map((para) => (
-                <p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">
+              {(staticPages?.[shownStaticPage].body ?? []).map((para, i) => (
+                <Fragment key={para.slice(0, 24)}>
+                {(pageGates?.body[i] ?? identityWrap)(
+                <p className="leading-relaxed text-[var(--dim)]">
                   {tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney, lang))}
                 </p>
-              ))}{staticPages?.[shownStaticPage].sections?.map((section) => (<div key={section.heading} className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney, lang))}</p>))}</div></div>))}
+                )}
+                </Fragment>
+              ))}{staticPages?.[shownStaticPage].sections?.map((section, i) => (<Fragment key={section.heading}>{(pageGates?.sections[i] ?? identityWrap)(<div className="mt-8 max-w-2xl"><h2 className="font-display text-xl font-bold">{tp(lang, section.heading)}</h2><div className="mt-3 space-y-4">{section.body.map((para) => (<p key={para.slice(0, 24)} className="leading-relaxed text-[var(--dim)]">{tp(lang, para).replace("|", " ").replace("{0}", fmtPreMoney(500, preMoney, lang))}</p>))}</div></div>)}</Fragment>))}
             </div>
           </section>
+          )
         ) : (
           <>
             {/* Offers, Surveys and Playtime/Games live ONLY
@@ -2182,8 +2525,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 how it works, FAQ, recent payouts. */}
 
             {/* how it works */}
+            <Gate id="how.section" group="Sign up / Log in — How it works" label="How it works section (whole section)">
             <section className="pb-10" aria-label={tp(lang, "How it works")}>
+              <Gate id="how.heading" group="Sign up / Log in — How it works" label="How TapOne works heading">
               <h2 className="font-display text-2xl font-bold sm:text-3xl">{tp(lang, "How TapOne works")}</h2>
+              </Gate>
               <div className="mt-6 grid gap-4 sm:grid-cols-3">
                 {[
                   {
@@ -2201,20 +2547,31 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                     title: "Withdraw your earnings",
                     text: "Reach the minimum and cash out to Airtm, PayPal, bank, Wise, Payoneer, UPI or Binance USDT — whichever one you use.",
                   },
-                ].map((step) => (
-                  <div key={step.n} className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
-                    <span className="font-display text-4xl font-bold text-[var(--brand)]">{step.n}</span>
-                    <h3 className="mt-3 font-display text-lg font-semibold">{tp(lang, step.title)}</h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{tp(lang, step.text)}</p>
+                ].map((step, i) => {
+                  const g = HOW_STEP_GATES[i]!;
+                  return (
+                  <Fragment key={step.n}>
+                  {g.card(
+                  <div className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
+                    {g.number(<span className="font-display text-4xl font-bold text-[var(--brand)]">{step.n}</span>)}
+                    {g.title(<h3 className="mt-3 font-display text-lg font-semibold">{tp(lang, step.title)}</h3>)}
+                    {g.text(<p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{tp(lang, step.text)}</p>)}
                   </div>
-                ))}
+                  )}
+                  </Fragment>
+                  );
+                })}
               </div>
             </section>
+            </Gate>
 
             {/* FAQ (owner 2026-12-19: the "Start earning now" button
                 under the FAQ was unapproved — removed, do not re-add) */}
+            <Gate id="faq.section" group="Sign up / Log in — FAQ" label="FAQ section (whole section)">
             <section className="pb-12" aria-label={tp(lang, "FAQ")}>
+              <Gate id="faq.heading" group="Sign up / Log in — FAQ" label="Frequently asked questions heading">
               <h2 className="font-display text-2xl font-bold sm:text-3xl">{tp(lang, "Frequently asked questions")}</h2>
+              </Gate>
               <div className="mt-5 space-y-3">
                 {/* One FAQ only (audit fix 2026-12-07, U2): this
                     section renders the SAME questions and answers as
@@ -2222,34 +2579,45 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                     staticPages.faq, so the two can never drift apart
                     again. Each canonical paragraph is "Question?
                     Answer…" — split at the first "? ". */}
-                {(staticPages?.faq.body ?? []).map((para) => {
+                {(staticPages?.faq.body ?? []).map((para, i) => {
                   const translated = tp(lang, para);
                   const cut = translated.indexOf("|");
                   const q = cut >= 0 ? translated.slice(0, cut) : translated;
                   const a = cut >= 0 ? translated.slice(cut + 1) : "";
                   return (
-                    <details key={q} className="rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
+                    <Fragment key={q}>
+                    {(FAQ_QA_GATES[i] ?? identityWrap)(
+                    <details className="rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
                       <summary className="cursor-pointer font-display text-base font-semibold">{q}</summary>
                       <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{a}</p>
                     </details>
+                    )}
+                    </Fragment>
                   );
                 })}
               </div>
             </section>
+            </Gate>
 
             {/* live cashout — pre-login, screenshot design: avatar with
                 country-flag badge + masked name + amount only. No time,
                 no method. No "All" label: it looked like a link but
                 there is nowhere to go from the sign-in page. */}
             {home.data && home.data.recentPayouts.length > 0 && (
+              <Gate id="live.section" group="Sign up / Log in — Live Cashout" label="Live Cashout section (whole section)">
               <section className="pb-12" aria-label={tp(lang, "Live cashout")}>
                 <h2 className="flex items-center gap-2.5 font-display text-2xl font-bold">
+                  <Gate id="live.dot" group="Sign up / Log in — Live Cashout" label="Orange dot">
                   <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full bg-[var(--brand)]" />
+                  </Gate>
+                  <Gate id="live.heading" group="Sign up / Log in — Live Cashout" label="Live Cashout heading">
                   {tp(lang, "Live cashout")}
+                  </Gate>
                 </h2>
                 <ul className="mt-4 space-y-3">
                   {home.data.recentPayouts.map((p, i) => (
                     <li key={i} className="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3 ring-1 ring-[var(--border)]">
+                      <Gate id="live.avatar" group="Sign up / Log in — Live Cashout" label="Avatar">
                       <span className="relative h-12 w-12 shrink-0">
                         {p.pictureUrl ? (
                           <SafeImage
@@ -2266,16 +2634,24 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                             {(p.name || "?").slice(0, 1).toUpperCase()}
                           </span>
                         )}
+                        <Gate id="live.flag" group="Sign up / Log in — Live Cashout" label="Flag badge">
                         <FlagBadge flagEmoji={p.flagEmoji} size="lg" />
+                        </Gate>
                       </span>
+                      </Gate>
+                      <Gate id="live.name" group="Sign up / Log in — Live Cashout" label="Masked name">
                       <span className="min-w-0 flex-1 truncate text-base font-normal">{p.name}</span>
+                      </Gate>
+                      <Gate id="live.amount" group="Sign up / Log in — Live Cashout" label="Amount">
                       <span className="min-w-0 shrink truncate border-s border-[var(--border)] ps-4 font-display text-base font-semibold sm:text-lg">
                         {fmtPreMoney(p.amountCents, preMoney, lang)}
                       </span>
+                      </Gate>
                     </li>
                   ))}
                 </ul>
               </section>
+              </Gate>
             )}
           </>
         )}
@@ -2285,41 +2661,52 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
           compact TWO columns — About left, Info right — instead of
           one long column filling the whole page. Laptop: brand,
           About, Info columns. */}
+      <Gate id="footer.master" group="Footer" label="Footer (whole footer)">
       <footer className="bg-[var(--ink-soft)] text-white">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-5 px-4 py-6 sm:gap-8 sm:py-10 lg:grid-cols-[1.3fr_1fr_1fr]">
           <div className="col-span-2 lg:col-span-1">
-            <Wordmark light />
+            <Wordmark light gateArea="footer" />
+            <Gate id="footer.tagline" group="Footer" label="Footer tagline text">
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-white/65">
               {tp(lang, "Play games, complete offers and surveys, and withdraw real money. No deposits, no gambling — you only ever cash out what you earned.")}
             </p>
+            </Gate>
           </div>
           <nav aria-label={tp(lang, "About")}>
+            <Gate id="footer.about-heading" group="Footer" label="About heading">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">{tp(lang, "About")}</p>
+            </Gate>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/faq")}>{tp(lang, "FAQ")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("privacy")}>{tp(lang, "Privacy Policy")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/cookies")}>{tp(lang, "Cookie Policy")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("terms")}>{tp(lang, "Terms of Service")}</button></li>
+              <li><Gate id="footer.faq" group="Footer" label="FAQ link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/faq")}>{tp(lang, "FAQ")}</button></Gate></li>
+              <li><Gate id="footer.privacy-policy" group="Footer" label="Privacy Policy link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("privacy")}>{tp(lang, "Privacy Policy")}</button></Gate></li>
+              <li><Gate id="footer.cookie-policy" group="Footer" label="Cookie Policy link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/cookies")}>{tp(lang, "Cookie Policy")}</button></Gate></li>
+              <li><Gate id="footer.terms" group="Footer" label="Terms of Service link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openLegal("terms")}>{tp(lang, "Terms of Service")}</button></Gate></li>
             </ul>
           </nav>
           <nav aria-label={tp(lang, "Info")}>
+            <Gate id="footer.info-heading" group="Footer" label="Info heading">
             <p className="font-display text-sm font-semibold uppercase tracking-wide text-white/50">{tp(lang, "Info")}</p>
+            </Gate>
             <ul className="mt-2.5 space-y-2 text-sm font-normal text-white/85">
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/forum")}>{tp(lang, "Forum")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/testimonials")}>{tp(lang, "Testimonials")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/support")}>{tp(lang, "Support")}</button></li>
-              <li><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/careers")}>{tp(lang, "Careers")}</button></li>
+              <li><Gate id="footer.forum" group="Footer" label="Forum link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/forum")}>{tp(lang, "Forum")}</button></Gate></li>
+              <li><Gate id="footer.testimonials" group="Footer" label="Testimonials link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/testimonials")}>{tp(lang, "Testimonials")}</button></Gate></li>
+              <li><Gate id="footer.support" group="Footer" label="Support link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/support")}>{tp(lang, "Support")}</button></Gate></li>
+              <li><Gate id="footer.careers" group="Footer" label="Careers link"><button type="button" className="touch-row relative block w-full min-h-0 py-1 text-start hover:text-white" onClick={() => openFooterPage("#/careers")}>{tp(lang, "Careers")}</button></Gate></li>
             </ul>
           </nav>
         </div>
         {/* Follow Us row — always rendered (like the TapOne blog),
             with or without social links set. */}
+        <Gate id="footer.follow-us" group="Footer" label="Follow us row">
         <div className="border-t border-white/10 px-4 py-3.5 sm:py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2" aria-label={tp(lang, "Follow us")}>
+            <Gate id="footer.follow-us-label" group="Footer" label="Follow us label">
             <span className="font-display text-sm font-semibold text-white">{tp(lang, "Follow us")}</span>
+            </Gate>
             {(home.data?.socialLinks ?? []).map((s) => (
+              <Fragment key={s.platform}>
+              <Gate id="footer.social-pill" group="Footer" label="Social link pill">
               <a
-                key={s.platform}
                 href={s.url}
                 target="_blank"
                 rel="noreferrer"
@@ -2327,36 +2714,48 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               >
                 {s.label}
               </a>
+              </Gate>
+              </Fragment>
             ))}
           </div>
         </div>
+        </Gate>
         <div className={`border-t border-white/10 px-4 py-4 lg:pb-4 ${memberChrome ? "pb-24" : ""}`}>
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
-            <FooterThemePill token={token} lang={lang} />
+            <FooterThemePill token={token} lang={lang} gated />
+            <Gate id="footer.copyright" group="Footer" label="Copyright line">
             <p className="text-xs text-white/45">
               {tp(lang, "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.")}
             </p>
+            </Gate>
           </div>
         </div>
       </footer>
+      </Gate>
 
       {/* mobile bottom navigation — signed-in members only. Before
           login there is NO bottom bar: Sign in lives in the header,
           next to "Start earning now" (owner order). */}
       {memberChrome && (
+        <Gate id="nav.mobile-bottom-bar" group="Sign up / Log in — Mobile bottom bar" label="Mobile bottom bar (whole bar)">
         <nav
           className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--text)] lg:hidden"
           aria-label={tp(lang, "Mobile")}
         >
           <div className="grid grid-cols-2">
+            <Gate id="nav.mobile-home" group="Sign up / Log in — Mobile bottom bar" label="Home button">
             <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: scrollBehavior() })} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[#f77419]">
               {Icons.home("h-6 w-6")} {tp(lang, "Home")}
             </button>
+            </Gate>
+            <Gate id="nav.mobile-account" group="Sign up / Log in — Mobile bottom bar" label="Account button">
             <button type="button" onClick={() => goApp()} className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[var(--dim)]">
               {Icons.user("h-6 w-6")} {tp(lang, "Account")}
             </button>
+            </Gate>
           </div>
         </nav>
+        </Gate>
       )}
     </div>
   );

@@ -75,7 +75,57 @@ export type SiteControls = {
   tabs: Record<string, SiteControlSection>;
   home: Record<string, SiteControlSection>;
   customLinks: SiteControlLink[];
+  // Owner order 2026-12-19: har choti-bari cheez ka Show/Hide switch.
+  // Only the HIDDEN ids are stored (everything else shows), so the
+  // saved JSON stays small and a missing/corrupt list shows all.
+  // Ids come from the <Gate> registry (siteControlsRegistry.ts).
+  hidden: string[];
 };
+
+// Switches that can never hide, or the owner locks himself out:
+// Site Controls itself, Admin Logout, the Dashboard tab, the whole
+// sign-in card. Enforced here AND on the server.
+export const LOCKED_SWITCHES = new Set([
+  "admin.tab.sitecontrols",
+  "admin.shell.logout",
+  "dash.tab.dashboard",
+  "auth.card",
+]);
+
+// At least one of each group must stay visible (login route, sign-out
+// route, navigation route) — normalize un-hides the first if a save
+// hides them all.
+export const KEEP_ONE_GROUPS: string[][] = [
+  ["auth.email-route", "auth.google-button"],
+  ["dash.signout.avatar", "dash.signout.more", "dash.signout.profile"],
+  ["dash.shell.bottom-nav", "dash.shell.sidebar"],
+];
+
+const SWITCH_ID_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+
+export function normalizeHidden(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw.slice(0, 3000)) {
+    if (typeof entry !== "string") continue;
+    const id = entry.trim().slice(0, 80);
+    if (!SWITCH_ID_RE.test(id) || LOCKED_SWITCHES.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  for (const group of KEEP_ONE_GROUPS) {
+    if (group.every((id) => seen.has(id))) {
+      seen.delete(group[0]!);
+      out.splice(out.indexOf(group[0]!), 1);
+    }
+  }
+  return out;
+}
+
+export function isShown(c: SiteControls, id: string): boolean {
+  return LOCKED_SWITCHES.has(id) || !c.hidden.includes(id);
+}
 
 export function defaultSiteControls(): SiteControls {
   return {
@@ -86,6 +136,7 @@ export function defaultSiteControls(): SiteControls {
       SITE_CONTROL_HOME.map((s) => [s.id, { visible: true, label: s.label }]),
     ),
     customLinks: [],
+    hidden: [],
   };
 }
 
@@ -132,7 +183,7 @@ export function normalizeSiteControls(raw: unknown): SiteControls {
     seen.add(id);
     customLinks.push({ id, label, url });
   }
-  return { tabs: { ...d.tabs, ...tabs }, home: { ...d.home, ...home }, customLinks };
+  return { tabs: { ...d.tabs, ...tabs }, home: { ...d.home, ...home }, customLinks, hidden: normalizeHidden(r.hidden) };
 }
 
 export function tabVisible(c: SiteControls, id: string): boolean {
