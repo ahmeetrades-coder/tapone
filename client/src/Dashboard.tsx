@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import { FlagBadge, FlagImg, Icons, MethodLogo, Money, PasswordInput, SafeImage, SkipLink, applyThemeMode, fmt, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, fmtPadded, currencyNameFor, languageNameFor, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
+import { FlagBadge, FlagImg, Icons, MethodLogo, Money, PasswordInput, SafeImage, SkipLink, applyThemeMode, fmt, fmtSigned, fmtDate, fmtDateTime, fmtIn, fmtMillicents, fromDisplayAmount, getDisplayMoney, getThemeMode, isAuthError, letterAvatarBg, moneyFitClass, resetDisplayMoney, setDisplayLocale, setDisplayMoney, fmtNumber, fmtPadded, currencyNameFor, languageNameFor, getDisplayLocale, useCopyFeedback, useEscapeClose, useFocusTrap, useMenuKeyboard, responsiveSrcSet, type LetterAvatar } from "./lib"; import { LiveCashoutTab, fmtTimeAgo } from "./LiveFeed";
 import {
   LANGUAGE_META,
   LangContext,
@@ -63,7 +63,7 @@ const TABS: { id: DashboardTab; label: string; icon: (c?: string) => ReactNode }
   { id: "playtime", label: "Games", icon: Icons.game },
   { id: "partners", label: "Surveys partners", icon: (c?: string) => <SafeImage src={surveysPartnersIcon} alt="" fallbackText="Surveys partners" className={`${c ?? ""} object-contain`} /> },
   { id: "click-ads", label: "Click Ads", icon: Icons.play },
-  { id: "level", label: "Level & Privileges", icon: Icons.chart },
+  { id: "level", label: "Level & Privilege", icon: Icons.chart },
   { id: "cashout", label: "Live Cashout", icon: Icons.clock },
   { id: "contest", label: "Daily Contest", icon: Icons.trophy },
   { id: "affiliate-contest", label: "Affiliate Contest", icon: (c?: string) => <SafeImage src={affiliateContestIcon} alt="" fallbackText="Affiliate Contest" className={`${c ?? ""} object-contain`} /> },
@@ -747,7 +747,8 @@ export function Dashboard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [faceScanOpen, setFaceScanOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
-  useEscapeClose(avatarOpen, () => setAvatarOpen(false));
+  const [avatarCurOpen, setAvatarCurOpen] = useState(false);
+  useEscapeClose(avatarOpen, () => { setAvatarOpen(false); setAvatarCurOpen(false); });
   useEscapeClose(menuOpen, () => setMenuOpen(false));
   const avatarMenuWrapRef = useRef<HTMLElement | null>(null);
   useMenuKeyboard(avatarOpen, avatarMenuWrapRef, setAvatarOpen);
@@ -772,6 +773,7 @@ export function Dashboard({
   const me = useQuery({
     queryKey: ["me", token],
     queryFn: () => api.getMe({ token }),
+    staleTime: 30_000,
     // Transient failures (a phone connection hiccup while the
     // dashboard is opening) are retried — the session is still valid.
     // Only a dead session fails fast. An earlier version used
@@ -784,6 +786,7 @@ export function Dashboard({
   const home = useQuery({
     queryKey: ["public-home"],
     queryFn: () => api.getPublicHome({}),
+    staleTime: 60_000,
   });
   const socialLinks = home.data?.socialLinks ?? [];
 
@@ -1181,7 +1184,7 @@ export function Dashboard({
             {user && (
               <span
                 title={headerBalance}
-                className={`flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:w-56 lg:flex-none ${
+                className={`flex h-10 w-fit min-w-0 max-w-full shrink items-center justify-center truncate rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
                   headerBalance.length > 22 ? "px-2 text-[9px]" : headerBalance.length > 17 ? "px-2 text-[10px]" : headerBalance.length > 12 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-2.5 text-[11px] min-[400px]:px-3.5 min-[400px]:text-xs" : "px-3.5 text-sm"
                 }`}
               >
@@ -1198,7 +1201,7 @@ export function Dashboard({
                   aria-label={translate(lang, "Profile menu")}
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
-                  onClick={() => setAvatarOpen((v) => !v)}
+                  onClick={() => { setAvatarOpen((v) => !v); setAvatarCurOpen(false); }}
                   className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
                 >
                   {user.pictureUrl ? (
@@ -1214,7 +1217,7 @@ export function Dashboard({
                     <div
                       aria-hidden="true"
                       className="fixed inset-0 z-10 cursor-default"
-                      onClick={() => setAvatarOpen(false)}
+                      onClick={() => { setAvatarOpen(false); setAvatarCurOpen(false); }}
                       />
                     <span
                       role="menu"
@@ -1240,9 +1243,29 @@ export function Dashboard({
                       >
                         {Icons.history("h-5 w-5")} {translate(lang, "History")}
                       </button>
-                      <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-                        <span className="text-sm font-normal">{translate(lang, "Currency")}</span>
-                        <span className="font-display text-sm font-semibold">{user?.currency ?? "USD"}</span>
+                      <span className="block border-t border-[var(--border)]">
+                        <button type="button" role="menuitem" aria-haspopup="listbox" aria-expanded={avatarCurOpen} onClick={() => setAvatarCurOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-[var(--text)] hover:bg-[var(--surface-2)]">
+                          <span className="text-sm font-normal">{translate(lang, "Currency")}</span>
+                          <span className="flex items-center gap-1.5 font-display text-sm font-semibold text-[var(--text)]">
+                            <FlagImg className="inline-block h-[16px] w-[22px] shrink-0 rounded-[2px] object-cover" flagEmoji={(user?.currencyOptions ?? []).find((o) => o.code === (user?.currency ?? "USD"))?.flag ?? "🇺🇸"} />
+                            {user?.currency ?? "USD"}
+                            {Icons.chevronDown("h-4 w-4")}
+                          </span>
+                        </button>
+                        {avatarCurOpen && (
+                          <span role="listbox" className="block pb-2">
+                            {(user?.currencyOptions ?? [{ code: "USD", name: "US Dollar", flag: "🇺🇸" }]).map((opt) => (
+                              <button key={opt.code} type="button" role="option" aria-selected={(user?.currency ?? "USD") === opt.code}
+                                onClick={() => { setAvatarCurOpen(false); if (opt.code !== user?.currency) void api.setCurrency({ token, currency: opt.code }).then(() => queryClient.invalidateQueries({ queryKey: ["me", token] })).catch(() => undefined); }}
+                                className="flex w-full items-center gap-3 px-4 py-2.5 text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-2)]">
+                                <FlagImg className="inline-block h-[16px] w-[22px] shrink-0 rounded-[2px] object-cover" flagEmoji={opt.flag} />
+                                <span className="text-[var(--text)]">{opt.code}</span>
+                                <span className="flex-1 text-start font-normal text-[var(--text)]">{currencyNameFor(opt.code, lang, opt.name)}</span>
+                                {(user?.currency ?? "USD") === opt.code && <span className="text-[var(--text)]">{Icons.check("h-4 w-4 shrink-0")}</span>}
+                              </button>
+                            ))}
+                          </span>
+                        )}
                       </span>
                       <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
                         <span className="text-sm font-normal">{translate(lang, "Theme")}</span>
@@ -1280,7 +1303,7 @@ export function Dashboard({
           </span>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 outline-none sm:px-4 sm:pt-5 lg:pb-10 lg:pt-8">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 outline-none sm:px-4 sm:pt-5 md:max-w-3xl lg:max-w-5xl lg:pb-10 lg:pt-8 2xl:max-w-6xl">
           {me.isError && !isAuthError(me.error) ? (
             <div className="py-16 text-center">
               <p className="font-display text-lg font-bold text-[var(--text)]">
@@ -1318,7 +1341,7 @@ export function Dashboard({
               {effectiveTab === "level" && <LevelTab token={token} go={pick} />}
               {effectiveTab === "invite" && <AffiliateTab token={token} />}
               {effectiveTab === "profile" && <ProfileTab token={token} user={user} go={pick} onSignOut={onSignOut} />}
-              {effectiveTab === "help" && <HelpTab token={token} />}
+              {effectiveTab === "help" && <HelpTab token={token} offerToken={user?.offerToken ?? ""} />}
               {effectiveTab === "contact" && <RedeemTab token={token} />}
             </>
           )}
@@ -1377,7 +1400,7 @@ export function Dashboard({
                 }`}
               >
                 {t.icon("h-6 w-6 shrink-0")}
-                <span className="w-full truncate text-center leading-4">{t.label}</span>
+                <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{t.label}</span>
               </button>
             ))}
             <button
@@ -1387,7 +1410,7 @@ export function Dashboard({
               className="flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs font-normal text-[var(--dim)]"
             >
               {Icons.grid("h-6 w-6 shrink-0")}
-              <span className="w-full truncate text-center leading-4">{translate(lang, "More")}</span>
+              <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{translate(lang, "More")}</span>
             </button>
           </div>
         </nav>
@@ -1754,6 +1777,7 @@ function DashboardHistorySection({
   const history = useQuery({
     queryKey: ["dashboard-history", token],
     queryFn: () => api.getHistory({ token, limit: 2 }),
+    staleTime: 30_000,
   });
   // Real entries, newest first. A failed query falls back to [] so
   // the starters still show instead of a blank section.
@@ -1773,7 +1797,7 @@ function DashboardHistorySection({
       box: "bg-[#fff3e5] text-[#f77419]",
       right: (
         <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
-          +{fmt(TWO_TASKS_STARTER_CENTS)}
+          {fmtSigned(TWO_TASKS_STARTER_CENTS)}
         </span>
       ),
       onClick: () => go("contact"),
@@ -1786,7 +1810,7 @@ function DashboardHistorySection({
       box: "bg-[#fff3e5] text-[#f77419]",
       right: (
         <span className="shrink-0 font-display text-base font-bold text-[#f77419]">
-          +{fmt(user.welcomeBonusAmountCents)}
+          {fmtSigned(user.welcomeBonusAmountCents)}
         </span>
       ),
       onClick: () => go("history"),
@@ -1827,7 +1851,7 @@ function DashboardHistorySection({
                   className="flex w-full items-center gap-3 px-3.5 py-2.5 text-start transition hover:bg-[var(--surface-2)]"
                 >
                   <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
-                    <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
+                    <span className="text-xl leading-none" aria-hidden="true">{e.kind === "checkin_bonus" ? Icons.calendar("h-6 w-6") : (HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK)}</span>
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">
@@ -1890,6 +1914,7 @@ function CheckinBonus({ token }: { token: string }) {
   const checkin = useQuery({
     queryKey: ["checkin", token],
     queryFn: () => api.getCheckin({ token }),
+    staleTime: 30_000,
   });
   const d = checkin.data;
   const todayPct = d
@@ -3382,15 +3407,15 @@ function fmtCardPrice(cents: number): string {
   if (currency === "USD") {
     try {
       return "$" + new Intl.NumberFormat(getDisplayLocale(), {
-        minimumFractionDigits: 0, maximumFractionDigits: 2,
+        minimumFractionDigits: 2, maximumFractionDigits: 2,
       }).format(value);
-    } catch { return `$${value.toFixed(2).replace(/\.?0+$/, "")}`; }
+    } catch { return `$${value.toFixed(2)}`; }
   }
   try {
     return new Intl.NumberFormat(getDisplayLocale(), {
       style: "currency",
       currency,
-      minimumFractionDigits: 0,
+      minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })
       .format(value)
@@ -3400,7 +3425,7 @@ function fmtCardPrice(cents: number): string {
       // lets it wrap after the code instead.
       .replace(/ /g, " ");
   } catch {
-    return `$${value.toFixed(2).replace(/\.?0+$/, "")}`;
+    return `$${value.toFixed(2)}`;
   }
 }
 
@@ -3411,9 +3436,17 @@ function CardMoney({ cents }: { cents: number }) {
   const s = fmtCardPrice(cents);
   return (
     <span
-      className={`${moneyFitClass(s, "card")} block break-words font-display font-extrabold leading-none text-[#f77419] dark:text-[var(--brand)]`}
+      dir="ltr"
+      className={`${moneyFitClass(s, "card")} block font-display font-extrabold leading-none text-[#f77419] dark:text-[var(--brand)] [unicode-bidi:isolate]`}
     >
-      {s}
+      {(() => {
+        const cut = s.lastIndexOf(" ");
+        return cut > 0 ? (
+          <>{s.slice(0, cut + 1)}<span className="whitespace-nowrap">{s.slice(cut + 1)}</span></>
+        ) : (
+          <span className="whitespace-nowrap">{s}</span>
+        );
+      })()}
     </span>
   );
 }
@@ -3522,7 +3555,7 @@ function GameCard({
         )}
       </span>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block truncate font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
+        <span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {item.title}
         </span>
         <span className="mt-2 block">
@@ -3591,7 +3624,7 @@ function FeedGameCard({
         )}
       </span>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block truncate font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
+        <span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {title}
         </span>
         <span className="mt-2 block">
@@ -3642,6 +3675,7 @@ function GamePopup({
             <SafeImage
               src={cleanedGameImageUrl(item.imageUrl, item.title)}
               alt={item.title}
+              fallbackIcon
               className="h-24 w-24 flex-none rounded-xl object-cover"
               sizes="96px"
             />
@@ -3820,6 +3854,7 @@ function FeedGamePopup({
             <SafeImage
               src={art}
               alt={title}
+              fallbackIcon
               className="h-24 w-24 flex-none rounded-xl object-cover"
               sizes="96px"
             />
@@ -4437,7 +4472,9 @@ const HISTORY_KIND_FALLBACK: HistoryKindStyle = {
 // 🎉) — see DashboardHistorySection.
 const HISTORY_KIND_EMOJI: Record<string, string> = {
   offer_credit: "🎁",
-  checkin_bonus: "📅",
+  // Audit #51: calendar emoji hamesha 17 tareekh dikhata tha —
+  // check-in row ab asal calendar icon use karti hai (neechay).
+  checkin_bonus: "",
   face_verification: "🛡",
   withdrawal_approved: "✓",
   level_reward: "🏅",
@@ -4605,17 +4642,18 @@ function HistoryTab({ token }: { token: string }) {
                       className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 ring-1 ring-[var(--border)]"
                     >
                       <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.box}`}>
-                        <span className="text-xl leading-none" aria-hidden="true">{HISTORY_KIND_EMOJI[t.kind] ?? HISTORY_EMOJI_FALLBACK}</span>
+                        <span className="text-xl leading-none" aria-hidden="true">{t.kind === "checkin_bonus" ? Icons.calendar("h-6 w-6") : (HISTORY_KIND_EMOJI[t.kind] ?? HISTORY_EMOJI_FALLBACK)}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{t.reasonCode ? `${tr("Money taken back")} — ${tr(MONEY_BACK_REASON_LABELS[t.reasonCode] ?? "Other reason")}` : t.note ? tr(t.note) : tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
+                        <p className="break-words text-sm font-semibold">{t.reasonCode ? `${tr("Money taken back")} — ${tr(MONEY_BACK_REASON_LABELS[t.reasonCode] ?? "Other reason")}` : t.note ? tr(t.note) : tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
                         <p className="text-xs text-[var(--dim)]">
                           {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
                         </p>
                       </div>
                       {t.amountCents !== 0 && (
                         <span
-                          className={`shrink-0 rounded-full px-2.5 py-1 ${
+                          dir="ltr"
+                          className={`shrink-0 rounded-full px-2.5 py-1 [unicode-bidi:isolate] ${
                             t.amountCents >= 0
                               ? "bg-[#f77419]/10 text-[#f77419] dark:text-[#f77419]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
@@ -5030,7 +5068,7 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
 function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void }) {
   const t = useT();
   const tf = useTf();
-  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
+  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }), staleTime: 30_000 });
   const d = lvl.data;
   return (
     <button
@@ -5050,10 +5088,10 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           <svg aria-hidden="true" viewBox="0 0 24 24" className="me-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
           </svg>
-          Lv.{d ? fmtNumber(d.level) : "–"}
+          Lv.{d ? fmtNumber(d.level) : "–"}{d && d.maxTitleLevel > 0 ? <span className="text-[var(--dim)]"> / {fmtNumber(d.maxTitleLevel)}</span> : null}
           {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{t(d.title)}</span>}
         </span>
-        <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privileges →")}</span>
+        <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span></span>
       </span>
       {/* Demo 7 approved picture: pale peach track #f8e8d9 with a
           yellow→orange gradient fill, sampled #fcb91e → #f97516. */}
@@ -5077,7 +5115,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
 }
 
 // ------------------------------------------------------------ level titles
-// Title-card look (owner order 2026-11-30): the six Level & Privileges
+// Title-card look (owner order 2026-11-30): the six Level & Privilege
 // titles render as cards — a gradient banner with the
 // title name, a hexagon badge with a gem, "Lv.{level}" + "Unlocks at
 // Level X", dots at the bottom — and a white card below with the
@@ -5224,7 +5262,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
   const t = useT();
   const tf = useTf();
   void go;
-  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
+  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }), staleTime: 30_000 });
   const d = lvl.data;
   const titles = d?.titles ?? [];
   const currentIdx = titles.findIndex((t) => t.current);
@@ -5251,14 +5289,14 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
     <div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{t("Level & Privileges")}</h1>
+      <h1 className="font-display text-[30px] font-bold">{t("Level & Privilege")}</h1>
       {d && d.titles.length > 0 && (
         <p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
           {tf(d.titles.length === 1 ? "Together the {0} title pays {1}." : "Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
         </p>
       )}
       <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
-        {t("Every $1 you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.")}
+        {tf("Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.", fmt(100))}
       </p>
 
       <section className="mt-6" aria-label={t("Titles")}>
@@ -5291,7 +5329,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
               </div>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
                 {shown.current && (
-                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}</span>
+                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}{d.maxTitleLevel > 0 ? ` / ${fmtNumber(d.maxTitleLevel)}` : ""}</span>
                 )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
                   {tf("Unlocks at Level {0}", fmtNumber(shown.level))}
@@ -5385,7 +5423,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                     <span className="mt-0.5 block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
                   </span>
                   <span className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
-                    +{fmt(h.amountCents)}
+                    {fmtSigned(h.amountCents)}
                   </span>
                 </li>
               );
@@ -5542,7 +5580,7 @@ function AffiliateTab({ token }: { token: string }) {
                       <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
                       <p className="mt-2 text-xs font-normal text-[var(--dim)]">{t("Your commission")}</p>
                       <p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
-                        +{fmt(r.earnedForYouCents)}
+                        {fmtSigned(r.earnedForYouCents)}
                       </p>
                     </div>
                   </div>
@@ -5757,7 +5795,7 @@ function ProfileTab({
   const t = useT();
   const tf = useTf();
   const queryClient = useQueryClient();
-  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }) });
+  const lvl = useQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }), staleTime: 30_000 });
   const stats = useQuery({ queryKey: ["my-stats", token], queryFn: () => api.getMyStats({ token }) });
   const [uploadError, setUploadError] = useState<string | null>(null);
   const hour = new Date().getHours();
@@ -5825,7 +5863,7 @@ function ProfileTab({
     onError: (e) => setDeleteError(t(e.message)),
   });
   // #51 password change only (owner 2026-12-18: email change
-  // feature nahi rakhna). Password row Currency ke neechay hai.
+  // feature nahi rakhna). Password row Language ke neechay hai (Currency avatar menu mein shift ho gayi).
   const isEmailLogin = user.loginMethod === "email";
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -5872,36 +5910,12 @@ function ProfileTab({
     },
     onError: (e) => setLangError(t(e.message)),
   });
-  // Display currency: the user's saved choice ("USD" until they
-  // pick their account country's currency from Profile → Currency).
-  // Options come from user.currencyOptions — server-computed from
-  // the locked signup-IP country: USD always (US flag), plus the
-  // country's currency with that country's flag when it is not USD
-  // (owner order 2026-12-02, flag correction the same day). A US
-  // user sees USD only. Each option carries its flag — USD → US
-  // flag, the second currency → the user's stored flagEmoji (the
-  // SAME value the Country row shows), so the flags always match.
-  const currency = /^[A-Z]{3}$/.test(user.currency ?? "")
-    ? (user.currency as string).toUpperCase()
-    : "USD";
-  const currencyOptions = user.currencyOptions ?? [
-    { code: "USD", name: "US Dollar", flag: "🇺🇸" },
-  ];
-  const currentCurrencyOption =
-    currencyOptions.find((o) => o.code === currency) ?? currencyOptions[0];
-  const [curOpen, setCurOpen] = useState(false);
-  useEscapeClose(curOpen, () => setCurOpen(false));
-  const curMenuWrapRef = useRef<HTMLElement | null>(null);
-  useMenuKeyboard(curOpen, curMenuWrapRef, setCurOpen);
-  const [curError, setCurError] = useState<string | null>(null);
-  const setCurrency = useMutation({
-    mutationFn: async (code: string) => api.setCurrency({ token, currency: code }),
-    onSuccess: () => {
-      setCurError(null);
-      void queryClient.invalidateQueries({ queryKey: ["me", token] });
-    },
-    onError: (e) => setCurError(t(e.message)),
-  });
+  // Display currency shifted to the avatar menu (owner order
+  // 2026-12-19, demo45): options still come from
+  // user.currencyOptions — server-computed from the locked
+  // signup-IP country (USD always, plus the country's currency
+  // with that country's flag). Profile ke andar currency row
+  // nahi hai; Password row ab Language ke neechay hai.
   // The Offer Token IS shown: it is this user's own unique token —
   // every TapOne user has a different one.
   // Country row flag is a real IMAGE (FlagImg), not the emoji:
@@ -6055,7 +6069,7 @@ function ProfileTab({
         <div className="mt-2 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-4 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
-              Lv.{fmtNumber(d?.level ?? user.level)}
+              Lv.{fmtNumber(d?.level ?? user.level)}{d && d.maxTitleLevel > 0 ? <span className="text-[#999]"> / {fmtNumber(d.maxTitleLevel)}</span> : null}
               {d?.title && <span className="ms-2 text-[#626262]">{t(d.title)}</span>}
             </p>
             <button
@@ -6063,7 +6077,7 @@ function ProfileTab({
               onClick={() => go("level")}
               className="shrink-0 text-[13.5px] font-semibold text-[#f77419]"
             >
-              {t("Privilege →")}
+              {t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span>
             </button>
           </div>
           <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
@@ -6241,77 +6255,9 @@ function ProfileTab({
               )}
             </dd>
           </div>
-          {/* Currency (owner order 2026-12-02): the dropdown exactly
-              like the Language row above — a pill with the selected
-              currency's flag + code + name + chevron; the open menu
-              lists USD (US flag) and the account country's currency
-              (that country's flag), with a checkmark on the selected
-              one. When the country's currency IS USD there is only
-              the USD option. The choice is saved per user and only
-              changes how amounts are DISPLAYED — balances, earnings
-              and withdrawals stay stored in USD cents. */}
-          <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
-              <span className="shrink-0 text-base leading-none" aria-hidden="true">💲</span>
-              {t("Currency")}
-            </dt>
-            <dd ref={curMenuWrapRef} className="relative">
-              <button
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={curOpen}
-                onClick={() => setCurOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
-              >
-                <FlagImg flagEmoji={currentCurrencyOption?.flag ?? "🇺🇸"} />
-                <span>{currentCurrencyOption?.code ?? "USD"}</span>
-                <span className="font-normal text-[#666]">{currentCurrencyOption ? currencyNameFor(currentCurrencyOption.code, lang, currentCurrencyOption.name) : ""}</span>
-                {Icons.chevronDown("h-4 w-4")}
-              </button>
-              {curOpen && (
-                <>
-                  <div
-                    aria-hidden="true"
-                    className="fixed inset-0 z-10 cursor-default"
-                    onClick={() => setCurOpen(false)}
-                    />
-                  <span
-                    role="listbox"
-                    style={{ insetInlineEnd: 0 }} className="absolute z-20 mt-2 block w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
-                  >
-                    {currencyOptions.map((opt) => (
-                      <button
-                        key={opt.code}
-                        type="button"
-                        role="option"
-                        aria-selected={currency === opt.code}
-                        disabled={setCurrency.isPending}
-                        onClick={() => {
-                          setCurOpen(false);
-                          if (opt.code !== currency) setCurrency.mutate(opt.code);
-                        }}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold hover:bg-[#faf5ee] ${
-                          currency === opt.code ? "text-[#f77419]" : ""
-                        }`}
-                      >
-                        <FlagImg flagEmoji={opt.flag} />
-                        <span className="font-semibold">{opt.code}</span>
-                        <span className="flex-1 text-start font-normal text-[var(--dim)]">{currencyNameFor(opt.code, lang, opt.name)}</span>
-                        {currency === opt.code && Icons.check("h-4 w-4 shrink-0")}
-                      </button>
-                    ))}
-                  </span>
-                </>
-              )}
-              {curError && (
-                <p role="alert" className="mt-2 text-end text-xs font-medium text-red-600 dark:text-red-400">
-                  {curError}
-                </p>
-              )}
-            </dd>
-          </div>
           {/* Owner order 2026-12-18 + correction 2026-12-19: Password
-              row Currency ke neechay, SIRF email signup/login walon ko
+              row Language ke neechay (Currency avatar menu mein hai),
+              SIRF email signup/login walon ko
               — Google walon ko row bilkul nahi dikhta. Lock icon +
               Password left, sirf Change button right (dots nahi). */}
           {isEmailLogin && (
@@ -6399,7 +6345,7 @@ function ProfileTab({
         </dl>
 
         {/* Demo 6 (owner order 2026-12-08): big full-width Sign out
-            button, directly below the Currency row. The Offer Token
+            button, directly below the rows. The Offer Token
             note line and the whole Settings card are removed. */}
         {/* #44 owner design: Sign out thoda bara, right side Delete
             account website yellow/orange (#ff8d32) mein. */}
@@ -7203,11 +7149,11 @@ function NotificationBell({
 
 // ----------------------------------------------------------------- help tab
 
-function HelpTab({ token }: { token: string }) {
+function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState("");
-  const [offerToken, setOfferToken] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{ subject?: string; body?: string; image?: string }>({});
   const [body, setBody] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -7222,16 +7168,16 @@ function HelpTab({ token }: { token: string }) {
     setFormError(null);
     if (!file) return;
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setFormError(t("Please choose a PNG, JPG or WebP image."));
+      setFieldErrors({ image: t("Please choose a PNG, JPG or WebP image.") });
       return;
     }
     if (file.size > 20_000_000) {
-      setFormError(t("That image is too large — please pick one under 2 MB."));
+      setFieldErrors({ image: t("That image is too large — please pick one under 2 MB.") });
       return;
     }
     const { dataBase64, mimeType, bytes } = await shrinkScreenshot(file);
     if (bytes > 2_200_000) {
-      setFormError(t("That image is too large — please pick one under 2 MB."));
+      setFieldErrors({ image: t("That image is too large — please pick one under 2 MB.") });
       return;
     }
     setImageFile(file);
@@ -7248,7 +7194,7 @@ function HelpTab({ token }: { token: string }) {
       return api.sendHelpMessage({
         token,
         subject: subject.trim() as never,
-        offerToken: offerToken.trim(),
+        offerToken,
         body: body.trim(),
         imageDataBase64: imageData.dataBase64,
         imageMimeType: imageData.mimeType,
@@ -7256,7 +7202,7 @@ function HelpTab({ token }: { token: string }) {
     },
     onSuccess: () => {
       setSubject("");
-      setOfferToken("");
+      setFieldErrors({});
       setBody("");
       setImageFile(null);
       setImagePreview(null);
@@ -7284,26 +7230,19 @@ function HelpTab({ token }: { token: string }) {
           e.preventDefault();
           setFormError(null);
           setSent(false);
-          if (!subject.trim()) {
-            setFormError(t("Please choose a subject."));
-            return;
-          }
-          // Offer Token is REQUIRED (owner order 2026-11-30): the
-          // message does not send without one. The word "required"
-          // is deliberately NOT shown on the field or its hint.
-          if (!offerToken.trim()) {
-            setFormError(t("Please enter your Offer Token."));
-            return;
-          }
-          if (!body.trim()) {
-            setFormError(t("Please write your message first."));
-            return;
-          }
+          // Audit #40: galti usi field ke neechay, laal border,
+          // aur focus seedha usi field par.
+          const errs: { subject?: string; body?: string; image?: string } = {};
+          if (!subject.trim()) errs.subject = t("Please choose a subject.");
+          if (!body.trim()) errs.body = t("Please write your message first.");
           // Fix round 1 (2026-11-28, owner order): a photo is
           // REQUIRED — a Help message cannot be sent without one.
           // The server enforces this too.
-          if (!imageData) {
-            setFormError(t("Please add a photo."));
+          if (!imageData) errs.image = t("Please add a photo.");
+          setFieldErrors(errs);
+          const firstBad = errs.subject ? "help-subject" : errs.body ? "help-body" : errs.image ? "help-image" : null;
+          if (firstBad) {
+            document.getElementById(firstBad)?.focus();
             return;
           }
           send.mutate();
@@ -7317,8 +7256,10 @@ function HelpTab({ token }: { token: string }) {
           <select
             id="help-subject"
             value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[#ffd9b3] bg-white px-3 py-2.5 outline-none focus:border-[#f97516]"
+            aria-invalid={Boolean(fieldErrors.subject)}
+            aria-describedby={fieldErrors.subject ? "help-subject-error" : undefined}
+            onChange={(e) => { setSubject(e.target.value); setFieldErrors((f) => ({ ...f, subject: undefined })); }}
+            className={`mt-1 w-full rounded-xl border bg-white px-3 py-2.5 outline-none focus:border-[#f97516] ${fieldErrors.subject ? "border-red-500" : "border-[#ffd9b3]"}`}
           >
             <option value="">{t("Choose a subject…")}</option>
             <option value="Withdrawal not received">{t("Withdrawal not received")}</option>
@@ -7334,6 +7275,7 @@ function HelpTab({ token }: { token: string }) {
             <option value="Offerwall not working">{t("Offerwall not working")}</option>
             <option value="Other question">{t("Other question")}</option>
           </select>
+          {fieldErrors.subject && <p id="help-subject-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.subject}</p>}
         </div>
         <div className="mt-3">
           <label htmlFor="help-offer-token" className="text-[13.5px] font-normal text-[#1a1a1a]">
@@ -7343,12 +7285,12 @@ function HelpTab({ token }: { token: string }) {
             id="help-offer-token"
             type="text"
             value={offerToken}
-            onChange={(e) => setOfferToken(e.target.value)}
-            placeholder="e.g. OT-XXXXXXXXXX"
-            autoComplete="off"
-            className="mt-1 w-full rounded-xl border border-[#ffd9b3] bg-white px-3 py-2.5 outline-none focus:border-[#f97516]"
+            readOnly
+            dir="ltr"
+            aria-readonly="true"
+            className="mt-1 w-full rounded-xl border border-[#ffd9b3] bg-[#fff8f1] px-3 py-2.5 font-semibold outline-none"
           />
-          <p className="mt-1 text-xs text-[#8a7a6a]">{t("Your Offer Token ID is in your Profile.")}</p>
+          <p className="mt-1 text-xs text-[#8a7a6a]">{t("Your Offer Token is filled in from your account — nothing to type.")}</p>
         </div>
         <div className="mt-3">
           <label htmlFor="help-body" className="text-[13.5px] font-normal text-[#1a1a1a]">
@@ -7358,11 +7300,14 @@ function HelpTab({ token }: { token: string }) {
             id="help-body"
             {...FIELDS.sendHelpMessage.body}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.body)}
+            aria-describedby={fieldErrors.body ? "help-body-error" : undefined}
+            onChange={(e) => { setBody(e.target.value); setFieldErrors((f) => ({ ...f, body: undefined })); }}
             rows={4}
             placeholder={t("How can we help?")}
-            className="mt-1 w-full rounded-xl border border-[#ffd9b3] bg-white px-3 py-2.5 outline-none focus:border-[#f97516]"
+            className={`mt-1 w-full rounded-xl border bg-white px-3 py-2.5 outline-none focus:border-[#f97516] ${fieldErrors.body ? "border-red-500" : "border-[#ffd9b3]"}`}
           />
+          {fieldErrors.body && <p id="help-body-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.body}</p>}
         </div>
         <div className="mt-3">
           <label htmlFor="help-image" className="text-[13.5px] font-normal text-[#1a1a1a]">
@@ -7371,6 +7316,8 @@ function HelpTab({ token }: { token: string }) {
           <input
             id="help-image"
             type="file"
+            aria-invalid={Boolean(fieldErrors.image)}
+            aria-describedby={fieldErrors.image ? "help-image-error" : undefined}
             accept="image/png,image/jpeg,image/webp"
             onChange={(e) => {
               void pickImage(e.target.files?.[0]);
@@ -7379,6 +7326,7 @@ function HelpTab({ token }: { token: string }) {
             className="mt-1.5 block w-full text-[13px] text-[#666] file:mr-3 file:rounded-full file:border-0 file:bg-[#fff1e6] file:px-[14px] file:py-[7px] file:text-[13px] file:font-bold file:text-[#f97516]"
           />
           <p className="mt-1 text-xs text-[#8a7a6a]">{t("PNG / JPG / WebP, under 2 MB")}</p>
+          {fieldErrors.image && <p id="help-image-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.image}</p>}
           {imagePreview && (
             <div className="mt-2 flex items-start gap-3">
               <SafeImage

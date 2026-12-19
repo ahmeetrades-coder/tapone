@@ -297,7 +297,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           </p>
         )}
         {okMsg && (
-          <p className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+          <p className="mt-4 rounded-2xl bg-[#fff3e5] dark:bg-[#332619] px-4 py-3 text-sm font-medium text-[#9a6200] dark:text-[#ffb37a] ring-1 ring-[#ffd9b3] dark:ring-[#4a3524]">
             {okMsg}
           </p>
         )}
@@ -553,7 +553,7 @@ function PanelAdminRow({ token, panel }: { token: string; panel: PanelRow }) {
       )}
       {error && <p className="mt-2 text-sm font-medium text-red-700">{error}</p>}
       {okMsg && (
-        <p className="mt-2 text-sm font-medium text-emerald-700">{okMsg}</p>
+        <p className="mt-2 text-sm font-medium text-[#b45f06] dark:text-[#ffb37a]">{okMsg}</p>
       )}
     </li>
   );
@@ -691,7 +691,7 @@ export function RouteWordsCard({ token }: { token: string }) {
         </p>
       )}
       {okMsg && (
-        <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+        <p className="mt-3 rounded-2xl bg-[#fff3e5] dark:bg-[#332619] px-4 py-3 text-sm font-medium text-[#9a6200] dark:text-[#ffb37a] ring-1 ring-[#ffd9b3] dark:ring-[#4a3524]">
           {okMsg}
         </p>
       )}
@@ -843,7 +843,7 @@ export function HealthLinkCard({ token }: { token: string }) {
         </p>
       )}
       {okMsg && (
-        <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+        <p className="mt-3 rounded-2xl bg-[#fff3e5] dark:bg-[#332619] px-4 py-3 text-sm font-medium text-[#9a6200] dark:text-[#ffb37a] ring-1 ring-[#ffd9b3] dark:ring-[#4a3524]">
           {okMsg}
         </p>
       )}
@@ -860,7 +860,7 @@ export function HealthLinkCard({ token }: { token: string }) {
           Country protection (Cloudflare origin secret)
         </h3>
         {health.data?.originSecretConfigured ? (
-          <p className="mt-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-100">
+          <p className="mt-2 rounded-2xl bg-[#fff3e5] dark:bg-[#332619] px-4 py-3 text-sm font-medium text-[#9a6200] dark:text-[#ffb37a] ring-1 ring-[#ffd9b3] dark:ring-[#4a3524]">
             Done — the origin secret is set on the server. A visitor who
             reaches the origin directly can no longer fake their country
             or hide the VPN flag.
@@ -899,7 +899,7 @@ export function HealthLinkCard({ token }: { token: string }) {
                 with exactly the same secret value, then redeploy once.
               </li>
               <li>
-                Come back here — this box turns green when the server sees
+                Come back here — this box turns orange when the server sees
                 the secret. Order matters: Cloudflare rule first, FadeHost
                 second, so real visitors are never treated as direct.
               </li>

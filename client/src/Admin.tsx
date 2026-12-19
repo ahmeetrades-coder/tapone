@@ -458,12 +458,12 @@ function flashAdminTarget(el: HTMLElement): void {
   }, 2200);
 }
 
-function AdminSearchBar({ onNavigate }: { onNavigate: (tab: AdminTab, anchor?: string) => void }) {
+function AdminSearchBar({ onNavigate, allowedTabs }: { onNavigate: (tab: AdminTab, anchor?: string) => void; allowedTabs?: ReadonlySet<string> | null }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
-  const results = searchAdmin(query);
+  const results = searchAdmin(query, 8, allowedTabs);
   useEscapeClose(open, () => setOpen(false));
 
   // Close the dropdown when the owner clicks anywhere else.
@@ -749,7 +749,7 @@ export function Admin() {
                 : "ADMIN PANEL"}
             </span>
           </span>
-          <AdminLangToggle lang={adminLang} onPick={pickAdminLang} />
+          <AdminLangGlobe lang={adminLang} onPick={pickAdminLang} />
           <button
             type="button"
             onClick={signOut}
@@ -759,9 +759,12 @@ export function Admin() {
             {Icons.logout("h-4 w-4")} Logout
           </button>
         </div>
-        {actor?.role === "owner" && (
+        {actor && visibleTabs.length > 0 && (
           <div className="mx-auto max-w-6xl px-4 pb-3">
-            <AdminSearchBar onNavigate={goTo} />
+            <AdminSearchBar
+              onNavigate={goTo}
+              allowedTabs={actor.role === "owner" ? null : new Set(visibleTabs.map((t) => t.id))}
+            />
           </div>
         )}
         {/* Fix #63: tabs wrap onto as many rows as needed instead of
@@ -848,21 +851,40 @@ export function Admin() {
   );
 }
 
-function AdminLangToggle({ lang, onPick }: { lang: AdminLang; onPick: (l: AdminLang) => void }) {
+// Owner 2026-12-19: language select sirf Admin ke ANDAR, upar
+// chhota globe — login page par nahi. Click par English /
+// Roman Urdu, choice yaad rehti hai (localStorage).
+function AdminLangGlobe({ lang, onPick }: { lang: AdminLang; onPick: (l: AdminLang) => void }) {
+  const [open, setOpen] = useState(false);
+  useEscapeClose(open, () => setOpen(false));
   return (
-    <span className="flex items-center gap-1" role="group" aria-label="Language">
-      {(["en", "ur-Latn"] as const).map((l) => (
-        <button key={l} type="button" aria-pressed={lang === l} onClick={() => onPick(l)}
-          className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${lang === l ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-[var(--surface-2)] text-[var(--dim)] ring-[var(--border)]"}`}>
-          {l === "en" ? "English" : "Roman Urdu"}
-        </button>
-      ))}
+    <span className="relative">
+      <button type="button" aria-label="Language" aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50">
+        {Icons.globe("h-[18px] w-[18px]")}
+      </button>
+      {open && (
+        <>
+          <span aria-hidden="true" className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
+          <span role="menu" className="absolute right-0 z-50 mt-2 block w-44 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
+            {(["en", "ur-Latn"] as const).map((l) => (
+              <button key={l} type="button" role="menuitemradio" aria-checked={lang === l}
+                onClick={() => { onPick(l); setOpen(false); }}
+                className={`flex w-full items-center gap-2 px-4 py-3 text-start text-sm font-semibold ${lang === l ? "bg-orange-50 text-[var(--brand-deep)]" : "text-[var(--text)]"}`}>
+                {l === "en" ? "English" : "Roman Urdu"}
+                {lang === l && <span className="ms-auto" aria-hidden="true">✓</span>}
+              </button>
+            ))}
+          </span>
+        </>
+      )}
     </span>
   );
 }
 
 function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
-  const [adminLang, pickAdminLang] = useAdminLang();
+  const [adminLang] = useAdminLang();
   const langRootRef = useAdminLangDom(adminLang);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -917,7 +939,7 @@ function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
           login.mutate();
         }}
       >
-        <span className="flex items-center justify-between gap-2"><Wordmark /><AdminLangToggle lang={adminLang} onPick={pickAdminLang} /></span>
+        <Wordmark />
         <p className="mt-4 font-display text-xl font-semibold">Admin sign in</p>
         <p className="mt-1 text-sm text-[var(--dim)]">Sign in with your username and password.</p>
         {totpStage ? (
@@ -1112,6 +1134,9 @@ function BackupSection({ token }: { token: string }) {
   // Retest #68: daily scheduled encrypted backup status.
   const [scheduled, setScheduled] = useState<{
     configuredOffsiteDir: boolean;
+    mirrorConfigured?: boolean;
+    mirrorCount?: number;
+    mirrorLatestAt?: string | null;
     encryptionConfigured: boolean;
     count: number;
     latestAt: string | null;
@@ -1290,6 +1315,9 @@ function BackupSection({ token }: { token: string }) {
           {scheduled.nextExpectedAt
             ? ` Next copy expected ${new Date(scheduled.nextExpectedAt).toLocaleString()}.`
             : ""}
+          {scheduled.mirrorConfigured
+            ? ` Mirror folder is set${scheduled.mirrorLatestAt ? ` — newest mirror copy ${new Date(scheduled.mirrorLatestAt).toLocaleString()} (${scheduled.mirrorCount ?? 0} sets)` : " — first mirror copy comes with the next backup"}. The mirror is only truly offsite if that folder is on a separate volume/service.`
+            : " No mirror folder is set (TAPONE_BACKUP_MIRROR_DIR); set it to a separate volume for a second automatic copy."}
         </p>
       ) : null}
       {scheduled?.stale ? (
@@ -1416,6 +1444,8 @@ function TeamTab({ token }: { token: string }) {
   const [resetPasswords, setResetPasswords] = useState<Record<number, string>>(
     {},
   );
+  const [linkedEmail, setLinkedEmail] = useState("");
+  const [linkedDrafts, setLinkedDrafts] = useState<Record<number, string>>({});
 
   const team = useQuery({
     queryKey: ["admin-team", token],
@@ -1442,10 +1472,12 @@ function TeamTab({ token }: { token: string }) {
         username: username.trim(),
         password,
         permissions: permissions as never,
+        linkedUserEmail: linkedEmail.trim() || undefined,
       }),
     onSuccess: (r) => {
       setUsername("");
       setPassword("");
+      setLinkedEmail("");
       setPermissions([]);
       done(
         `Helper "${r.username}" created. He signs in at this same Admin link with his own username + password.`,
@@ -1458,12 +1490,14 @@ function TeamTab({ token }: { token: string }) {
       helperId: number;
       permissions: string[];
       active: boolean;
+      linkedUserEmail?: string;
     }) =>
       api.adminUpdateHelper({
         adminToken: token,
         helperId: input.helperId,
         permissions: input.permissions as never,
         active: input.active,
+        linkedUserEmail: input.linkedUserEmail,
       }),
     onSuccess: (_d, input) =>
       done(
@@ -1553,6 +1587,20 @@ function TeamTab({ token }: { token: string }) {
             />
           </div>
         </div>
+        <div className="mt-3">
+          <label htmlFor="team-linked-email" className="text-sm font-normal">
+            Helper&apos;s own TapOne email (links his account — he can never decide his own withdrawal or face check)
+          </label>
+          <input
+            id="team-linked-email"
+            type="email"
+            value={linkedEmail}
+            onChange={(e) => setLinkedEmail(e.target.value)}
+            autoComplete="off"
+            placeholder="helper's TapOne account email"
+            className={inputCls}
+          />
+        </div>
         <p className="mt-4 text-sm font-semibold">
           Sections he may use (tick only what he needs)
         </p>
@@ -1595,8 +1643,10 @@ function TeamTab({ token }: { token: string }) {
                 permissions: h.permissions,
                 active: h.active,
               };
+              const linkedDraft = linkedDrafts[h.id] ?? h.linkedUserEmail ?? "";
               const dirty =
                 draft.active !== h.active ||
+                linkedDraft.trim().toLowerCase() !== (h.linkedUserEmail ?? "").toLowerCase() ||
                 [...draft.permissions].sort().join(",") !==
                   [...h.permissions].sort().join(",");
               return (
@@ -1623,6 +1673,20 @@ function TeamTab({ token }: { token: string }) {
                         ? ` · last sign-in ${fmtDateTime(h.lastLoginAt)}`
                         : " · never signed in"}
                     </span>
+                  </div>
+                  <div className="mt-3">
+                    <label htmlFor={`team-linked-${h.id}`} className="text-sm font-normal">
+                      Helper&apos;s own TapOne email {h.linkedUserEmail ? `(linked: ${h.linkedUserEmail})` : "(not linked yet — he cannot decide withdrawals/face checks)"}
+                    </label>
+                    <input
+                      id={`team-linked-${h.id}`}
+                      type="email"
+                      value={linkedDraft}
+                      onChange={(e) => setLinkedDrafts((prev) => ({ ...prev, [h.id]: e.target.value }))}
+                      autoComplete="off"
+                      placeholder="helper's TapOne account email"
+                      className={inputCls}
+                    />
                   </div>
                   <PermissionTicks
                     value={draft.permissions}
@@ -1661,6 +1725,7 @@ function TeamTab({ token }: { token: string }) {
                           helperId: h.id,
                           permissions: draft.permissions,
                           active: draft.active,
+                          linkedUserEmail: linkedDraft.trim(),
                         })
                       }
                       className="rounded-full bg-[var(--brand)] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
@@ -2612,11 +2677,11 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                       )}
                       {u.vpnSuspected ? (
                         <span className="ml-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                          VPN use
+                          VPN suspected
                         </span>
                       ) : u.vpnChecked >= 3 ? (
                         <span className="ml-1 text-xs font-normal text-[var(--dim)]">
-                          No VPN use
+                          No VPN seen
                         </span>
                       ) : (
                         <span className="ml-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
@@ -7292,9 +7357,9 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
             {ledger.data.partners.map((p) => (
               <li key={p.partner} className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-sm">
                 <span className="font-semibold">{p.partner}</span>
-                <span>Earned {fmt(p.earnedCents)}</span><span>Received {fmt(p.receivedCents)}</span>
+                <span>Earned {fmt(p.earnedCents)}{p.earnedIsEstimate ? " (estimate — confirm in the Adsterra panel)" : ""}</span><span>Received {fmt(p.receivedCents)}</span>
                 <span className="font-bold">Remaining {fmt(p.remainingCents)}</span>
-                {p.heldCount > 0 && <span>Held {p.heldCount}</span>}
+                {p.heldCount > 0 && <span>Held {p.heldCount} ({fmt(p.heldCents)} — not counted in earned/remaining until credited)</span>}
                 <input aria-label={`Received amount ${p.partner}`} value={receiptAmounts[p.partner] ?? ""} onChange={(e) => setReceiptAmounts((s) => ({ ...s, [p.partner]: e.target.value }))} placeholder="Received $" className="w-28 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5" />
                 <button type="button" disabled={addReceipt.isPending} onClick={() => addReceipt.mutate(p.partner)} className="rounded-full bg-[var(--brand)] px-4 py-1.5 font-semibold text-white disabled:opacity-60">Save received</button>
                 {p.receipts.map((r) => (

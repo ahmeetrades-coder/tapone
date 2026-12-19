@@ -1,13 +1,13 @@
 // Public live feed + Top 100 earners (TapOne data only).
 // Used on the pre-login homepage (App.tsx) and inside the signed-in
 // dashboard (Dashboard.tsx). No login needed, no token is sent, and the
-// server returns first names + pictures + country flags only — never
+// server returns full names (owner order 2026-12-19) + pictures + country flags only — never
 // email, IP, country names or account IDs. No contests, no prizes: Top
 // 100 is a plain ranking
 // by lifetime earnings.
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { FlagBadge, SafeImage, fmt, letterAvatarBg, localeForLang, type LetterAvatar } from "./lib";
+import { FlagBadge, SafeImage, fmt, fmtSigned, letterAvatarBg, localeForLang, type LetterAvatar } from "./lib";
 import { tf, useLang, useT, useTf, type Lang } from "./i18n";
 
 // Relative time ("28m ago") — Latest completed rows ONLY, matching the
@@ -169,21 +169,21 @@ export function LiveCompletionsFeed() {
             // The user's avatar + flag + first name stay in the row —
             // TapOne's live social proof, never ordered removed.
             <li key={i.id} className="flex items-center justify-between gap-3 py-3">
-              <span className="flex min-w-0 items-center gap-3">
+              <span className="flex min-w-0 flex-1 items-center gap-3">
                 <Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} letterAvatar={i.letterAvatar} />
                 <OfferThumb imageUrl={i.imageUrl} name={i.title} />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold">
+                  <span className="block break-words text-[15px] font-semibold leading-snug">
                     {tf("{0} completed {1}", i.userName, i.title)}
                   </span>
-                  <span className="block truncate text-xs text-[var(--dim)]">
+                  <span className="block break-words text-xs text-[var(--dim)]">
                     {i.network} · {t(i.kind === "survey" ? "Survey" : "Offer")}
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 text-end">
-                <span className="block break-words font-display text-base font-bold text-[var(--brand)]">
-                  +{fmt(i.creditedCents)}
+              <span className="max-w-[40%] shrink text-end">
+                <span className="block whitespace-nowrap font-display text-base font-bold text-[var(--brand)]">
+                  {fmtSigned(i.creditedCents)}
                 </span>
                 <span className="block text-xs text-[var(--dim)]">
                   {fmtTimeAgo(i.createdAt, lang)}
@@ -229,11 +229,11 @@ export function TopEarnersList() {
                 {u.rank}
               </span>
               <Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} letterAvatar={u.letterAvatar} />
-              <span className="min-w-[56px] flex-1 truncate text-sm font-semibold">
+              <span className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug sm:text-base">
                 {u.name}
               </span>
-              <span className="min-w-0 max-w-[58%] shrink text-end">
-                <span className="block break-words font-display text-sm font-bold text-[var(--brand)]">
+              <span className="min-w-0 max-w-[45%] shrink text-end">
+                <span className="block whitespace-nowrap font-display text-sm font-bold text-[var(--brand)]">
                   {fmt(u.totalEarnedCents)}
                 </span>
                 <span className="block break-words text-xs text-[var(--dim)]">

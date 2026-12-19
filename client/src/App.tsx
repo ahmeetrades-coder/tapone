@@ -36,9 +36,17 @@ import { PRE_LOGIN_LANG_KEY, PRE_LOGIN_LANG_NAMES, normalizePreLoginLang, setPre
 // Click Ads preload stays via the small clickAds module above.
 // Admin and Promoter Panel load only when their route opens, so the
 // sign-in page and dashboard bundle stay light (speed, no look change).
-const Dashboard = lazy(() =>
-  import("./Dashboard").then((m) => ({ default: m.Dashboard })),
-);
+const loadDashboard = () =>
+  import("./Dashboard").then((m) => ({ default: m.Dashboard }));
+const Dashboard = lazy(loadDashboard);
+// Speed (owner 2026-12-19): signed-in user ke liye Dashboard chunk
+// homepage ke saath hi peechay load ho jata hai — dashboard khulnay
+// par alag intezaar nahi. Look bilkul same.
+if (typeof window !== "undefined") {
+  try {
+    if (window.localStorage.getItem("tapone3.session")) void loadDashboard();
+  } catch { /* ignore */ }
+}
 const Admin = lazy(() => import("./Admin").then((m) => ({ default: m.Admin })));
 const PromoterPanel = lazy(() =>
   import("./PromoterPanel").then((m) => ({ default: m.PromoterPanel })),
@@ -67,18 +75,15 @@ const STATIC_HASH_PAGES: Record<string, StaticPage> = {
 // carousel shows dollars, with trailing zeros
 // trimmed the way Playtime card prices are shown ($10, $2.45).
 function fmtGamePrice(cents: number, lang = "en"): string {
-  if (lang === "en") {
-    const v = (cents / 100).toFixed(2);
-    return "$" + v.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
-  }
-  // Fix 28: same trimmed price, the language's own number andaaz.
+  // Audit #22: price hamesha 2 decimal — $19.70, kabhi $19.7 nahi.
+  if (lang === "en") return "$" + (cents / 100).toFixed(2);
   try {
     // Owner 2026-12-19: US$ kabhi nahi, hamesha $.
     return "$" + new Intl.NumberFormat(localeForLang(lang), {
-      minimumFractionDigits: 0, maximumFractionDigits: 2,
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
     }).format(cents / 100);
   } catch {
-    return fmtGamePrice(cents, lang);
+    return "$" + (cents / 100).toFixed(2);
   }
 }
 // Pre-login display money (owner order 2026-12-18): English = USD;
@@ -92,8 +97,8 @@ export function fmtPreMoney(cents: number, money: PreMoney | null, lang = "en"):
     const converted = (cents / 100) * money.rate;
     return new Intl.NumberFormat(localeForLang(lang), {
       style: "currency", currency: money.currency,
-      minimumFractionDigits: 0,
-      maximumFractionDigits: converted >= 100 ? 0 : 2,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(converted);
   } catch {
     return fmtGamePrice(cents);
@@ -299,16 +304,17 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
               <SafeImage
                 src={g.imageUrl}
                 alt={g.title}
+                fallbackIcon
                 loading="lazy"
                 className="aspect-square w-full rounded-xl object-cover"
               />
             ) : (
-              <div className="aspect-square w-full rounded-xl bg-[var(--surface-2)]" />
+              <div className="flex aspect-square w-full items-center justify-center rounded-xl bg-[var(--surface-2)] text-[var(--brand)]">{Icons.game("h-12 w-12")}</div>
             )}
-            <p className="mt-2 truncate text-[13px] font-normal leading-snug text-[var(--text)]">
+            <p className="mt-2 min-h-[2.6em] break-words text-[13px] font-normal leading-snug text-[var(--text)]">
               {g.title}
             </p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-[var(--brand)]">
+            <p className="mt-0.5 break-words text-sm font-semibold text-[var(--brand)]">
               {fmtPreMoney(g.payoutCents, money, lang)}
             </p>
           </button>
@@ -358,21 +364,22 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
               <SafeImage
                 src={g.imageUrl}
                 alt={g.title}
+                fallbackIcon
                 loading="lazy"
                 className="aspect-square w-full rounded-2xl object-cover"
               />
             ) : (
-              <div className="aspect-square w-full rounded-2xl bg-[var(--surface-2)]" />
+              <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">{Icons.game("h-12 w-12")}</div>
             )}
             <p
-              className={`mt-2 truncate font-normal leading-snug text-[var(--text)] ${
+              className={`mt-2 min-h-[2.6em] break-words font-normal leading-snug text-[var(--text)] ${
                 centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"
               }`}
             >
               {g.title}
             </p>
             <p
-              className={`mt-0.5 truncate font-display font-bold text-[var(--brand)] ${
+              className={`mt-0.5 break-words font-display font-bold text-[var(--brand)] ${
                 centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"
               }`}
             >
@@ -561,7 +568,7 @@ export function SignInCard({
         setEmailInfo(tp(lang, "We sent a 6-digit code to {0} — enter it below to activate your account.").replace("{0}", emailAddr.trim()));
         setEmailView("code");
       } else if (result.status === "email_unavailable") {
-        setEmailError(tp(lang, "We could not send the verification email right now — please try again later."));
+        setEmailError(tp(lang, "Today's email limit is full — please try after 5am PKT, or continue with Google below."));
       } else if (result.status === "country_banned") {
         setBlockedMsg("country_banned");
       } else if (result.status === "signups_closed") {
@@ -628,7 +635,7 @@ export function SignInCard({
     onSuccess: (result) => {
       if (result.status === "code_sent") setEmailInfo(tp(lang, "A new code was sent — check your email."));
       else if (result.status === "signups_closed") setBlockedMsg("signups_closed");
-      else if (result.status === "email_unavailable") setEmailError(tp(lang, "We could not send the email right now — please try again later."));
+      else if (result.status === "email_unavailable") setEmailError(tp(lang, "Today's email limit is full — please try after 5am PKT, or continue with Google below."));
     },
     onError: (error) => setEmailError(error.message),
   });
@@ -938,7 +945,7 @@ export function SignInCard({
             disabled={checkEmail.isPending}
             className="mt-3 w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
-            {checkEmail.isPending ? tp(lang, "Please wait…") : tp(lang, "Start earning now")}
+            {checkEmail.isPending ? tp(lang, "Please wait…") : tp(lang, "Continue")}
           </button>
           <div className="mt-4 flex items-center gap-3" aria-hidden="true">
             <span className="h-px flex-1 bg-[var(--border)]" />
@@ -1337,6 +1344,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
   const [email, setEmail] = useState("");
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ country?: string; email?: string; body?: string }>({});
   const [sent, setSent] = useState(false);
   // Fix 29: country names in the chosen language (Intl), sorted by
   // that name; the name sent to the server stays the English one.
@@ -1383,9 +1391,15 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
             onSubmit={(e) => {
               e.preventDefault();
               setError(null);
-              if (!countryCode) { setError(tp(lang, "Please choose your country.")); return; }
-              if (!email.trim()) { setError(tp(lang, "Enter your email address.")); return; }
-              if (!body.trim()) { setError(tp(lang, "Write your message first.")); return; }
+              // Audit #40: galti usi field ke neechay + laal border
+              // + focus seedha usi field par.
+              const errs: { country?: string; email?: string; body?: string } = {};
+              if (!countryCode) errs.country = tp(lang, "Please choose your country.");
+              if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errs.email = tp(lang, "Enter your email address.");
+              if (!body.trim()) errs.body = tp(lang, "Write your message first.");
+              setFieldErrors(errs);
+              const firstBad = errs.country ? "support-country" : errs.email ? "support-email" : errs.body ? "support-message" : null;
+              if (firstBad) { document.getElementById(firstBad)?.focus(); return; }
               send.mutate();
             }}
           >
@@ -1396,8 +1410,10 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                 id="support-country"
                 aria-haspopup="listbox"
                 aria-expanded={countryOpen}
+                aria-invalid={Boolean(fieldErrors.country)}
+                aria-describedby={fieldErrors.country ? "support-country-error" : undefined}
                 onClick={() => setCountryOpen((o) => !o)}
-                className={`${inputCls} flex items-center gap-2.5 text-start`}
+                className={`${inputCls} flex items-center gap-2.5 text-start ${fieldErrors.country ? "!border-red-500" : ""}`}
               >
                 {countryCode ? (
                   <>
@@ -1427,6 +1443,7 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                         className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-start text-base hover:bg-[var(--surface-2)]"
                         onClick={() => {
                           setCountryCode(c.code);
+                          setFieldErrors((f) => ({ ...f, country: undefined }));
                           setCountryOpen(false);
                         }}
                       >
@@ -1444,14 +1461,17 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
                   ))}
                 </ul>
               )}
+              {fieldErrors.country && <p id="support-country-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.country}</p>}
             </div>
             <div>
               <label htmlFor="support-email" className="text-sm font-semibold">{tp(lang, "Your email")}</label>
-              <input id="support-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} placeholder={tp(lang, "Email address")} className={inputCls} />
+              <input id="support-email" type="email" value={email} aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? "support-email-error" : undefined} onChange={(e) => { setEmail(e.target.value); setFieldErrors((f) => ({ ...f, email: undefined })); }} maxLength={254} placeholder={tp(lang, "Email address")} className={`${inputCls} ${fieldErrors.email ? "!border-red-500" : ""}`} />
+              {fieldErrors.email && <p id="support-email-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.email}</p>}
             </div>
             <div>
               <label htmlFor="support-message" className="text-sm font-semibold">{tp(lang, "Message")}</label>
-              <textarea id="support-message" value={body} onChange={(e) => setBody(e.target.value)} maxLength={2000} rows={5} placeholder={tp(lang, "Write your message…")} className={inputCls} />
+              <textarea id="support-message" value={body} aria-invalid={Boolean(fieldErrors.body)} aria-describedby={fieldErrors.body ? "support-message-error" : undefined} onChange={(e) => { setBody(e.target.value); setFieldErrors((f) => ({ ...f, body: undefined })); }} maxLength={2000} rows={5} placeholder={tp(lang, "Write your message…")} className={`${inputCls} ${fieldErrors.body ? "!border-red-500" : ""}`} />
+              {fieldErrors.body && <p id="support-message-error" role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-400">{fieldErrors.body}</p>}
             </div>
             {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{tp(lang, error)}</p>}
             <button type="submit" disabled={send.isPending} className="w-full rounded-full bg-[var(--brand)] py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
@@ -1529,6 +1549,16 @@ export function App() {
     setLangMenuOpen(false);
     try { window.localStorage.setItem(PRE_LOGIN_LANG_KEY, code); } catch { /* ignore */ }
   };
+  // Audit #26: globe menu Escape par bhi band hota hai (bahar tap
+  // par band honay wala overlay neechay menu ke saath hai).
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLangMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [langMenuOpen]);
 
   // Navigation NEVER relies on the `hashchange` event alone: the hash
   // state is set directly in the same tap handler that changes the
@@ -1734,6 +1764,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   const home = useQuery({
     queryKey: ["public-home"],
     queryFn: () => api.getPublicHome({}),
+    staleTime: 60_000,
   });
 
   // Admin save turant live (owner order 2026-12-18 #8): poll the
@@ -1991,11 +2022,13 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 aria-haspopup="menu"
                 aria-expanded={langMenuOpen}
                 onClick={() => setLangMenuOpen((v) => !v)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] min-[480px]:h-11 min-[480px]:w-11 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] min-[480px]:h-10 min-[480px]:w-10 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
               >
-                {Icons.globe("h-5 w-5")}
+                {Icons.globe("h-[18px] w-[18px]")}
               </button>
               {langMenuOpen && (
+                <>
+                <span aria-hidden="true" className="fixed inset-0 z-40 cursor-default" onClick={() => setLangMenuOpen(false)} />
                 <div role="menu" style={{ insetInlineEnd: 0 }} className="absolute top-full z-50 mt-2 w-48 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
                   {langOptions.map((o) => (
                     <button
@@ -2012,18 +2045,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                     </button>
                   ))}
                 </div>
+                </>
               )}
               <a
                 href="#signup"
-                className="flex h-11 min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap rounded-full bg-[var(--surface)] px-1.5 text-center font-display text-[12px] leading-none min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-28 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+                className="flex h-11 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] px-1.5 text-center font-display text-[11px] leading-tight min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-28 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
-                <span className="min-w-0 truncate">{tp(lang, "Sign in")}</span>
+                <span className="min-w-0 break-words">{tp(lang, "Sign in")}</span>
               </a>
               <a
                 href="#signup"
-                className="flex h-11 min-w-0 flex-[1.5] items-center justify-center overflow-hidden whitespace-nowrap rounded-full bg-[var(--brand)] px-1.5 text-center font-display text-[12px] leading-none min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-44 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
+                className="flex h-11 min-w-0 flex-[1.5] items-center justify-center overflow-hidden rounded-full bg-[var(--brand)] px-1.5 text-center font-display text-[11px] leading-tight min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-44 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
               >
-                <span className="min-w-0 truncate">{tp(lang, "Start earning")}{lang === "en" ? "\u00a0now" : ""}</span>
+                <span className="min-w-0 break-words">{tp(lang, "Start earning")}{lang === "en" ? " now" : ""}</span>
               </a>
             </div>
           )}
@@ -2033,7 +2067,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       {/* hero — centred Earn Smarter, mascot, sign-up / login right here.
           Hidden while a footer page is open: that page stands alone. */}
       {!footerPageOpen && (
-      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-x-14 lg:gap-y-12 lg:pb-16 lg:pt-14" aria-label="Earn Smarter">
+      <section className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 pb-10 pt-6 sm:pb-12 md:max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-x-14 lg:gap-y-12 lg:pb-16 lg:pt-14" aria-label="Earn Smarter">
         <div className="text-center lg:text-start">
           <p aria-hidden="true" className="text-lg tracking-[0.5em] text-[var(--gold)]">✦ ✦ ✦</p>
           <h1 className="mt-2 font-display text-[40px] font-bold leading-[1.05] text-[var(--ink)] sm:text-6xl lg:text-7xl">
