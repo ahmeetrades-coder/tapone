@@ -19,7 +19,7 @@ describe("audit 1 avatar/bell menu + layout fixed (2026-12-19)", () => {
     // Owner 2026-12-19: pill pehle jaisa patla (sirf text jitna),
     // mobile par flex-1 / laptop par fixed chaura box nahi. Lambi
     // currency par shrink + chhota font, bell/avatar right par fixed.
-    expect(dash).toContain("flex h-10 w-fit min-w-0 max-w-full shrink items-center justify-center truncate rounded-full");
+    expect(dash).toContain("flex h-8 w-auto max-w-full flex-none items-center justify-center whitespace-nowrap rounded-full");
     expect(dash).not.toContain("lg:w-56");
     expect(dash).not.toContain("min-w-0 flex-1 items-center justify-center truncate rounded-full bg-[var(--pill)]");
   });

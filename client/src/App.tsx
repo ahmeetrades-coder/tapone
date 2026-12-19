@@ -47,7 +47,9 @@ if (typeof window !== "undefined") {
     if (window.localStorage.getItem("tapone3.session")) void loadDashboard();
   } catch { /* ignore */ }
 }
-const Admin = lazy(() => import("./Admin").then((m) => ({ default: m.Admin })));
+const loadAdmin = () =>
+  import("./Admin").then((m) => ({ default: m.Admin }));
+const Admin = lazy(loadAdmin);
 const PromoterPanel = lazy(() =>
   import("./PromoterPanel").then((m) => ({ default: m.PromoterPanel })),
 );
@@ -392,19 +394,19 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
   );
 }
 
-// Fix 1 (2026-12-19): reserve the hero games showcase space while
-// games load, so the sign-up card below never jumps down when the
-// cards arrive. Same boxes/heights as HeroGamesShowcase.
+// Games row space reserve (owner 2026-12-19): jagah pehle se rakhi
+// hai taake sign-up card jump na kare, lekin koi skeleton box
+// dikhta nahi — khaali jagah, phir asal cards usi jagah.
 function HeroGamesSkeleton() {
   return (
-    <div aria-hidden="true" className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4 lg:mx-0 lg:mt-10 lg:max-w-none lg:gap-5">
+    <div aria-hidden="true" className="invisible mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4 lg:mx-0 lg:mt-10 lg:max-w-none lg:gap-5">
       {[0, 1, 2].map((i) => {
         const centre = i === 1;
         return (
-          <div key={i} className={`min-w-0 rounded-3xl bg-[var(--surface)] p-2 pb-3 text-start ring-1 ring-[var(--border)] sm:p-2.5 sm:pb-4 ${centre ? "flex-[1.2] shadow-[0_14px_34px_rgba(232,93,4,0.22)]" : "flex-1 shadow-md"}`}>
-            <div className="aspect-square w-full rounded-2xl bg-[var(--surface-2)]" />
-            <p className={`mt-2 truncate font-normal leading-snug text-transparent ${centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"}`}>Game</p>
-            <p className={`mt-0.5 truncate font-display font-bold text-transparent ${centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"}`}>$0</p>
+          <div key={i} className={`min-w-0 p-2 pb-3 sm:p-2.5 sm:pb-4 ${centre ? "flex-[1.2]" : "flex-1"}`}>
+            <div className="aspect-square w-full" />
+            <p className={`mt-2 leading-snug ${centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"}`}>Game</p>
+            <p className={`mt-0.5 font-display font-bold ${centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"}`}>$0</p>
           </div>
         );
       })}
@@ -499,7 +501,9 @@ export function SignInCard({
   const [codePurpose, setCodePurpose] = useState<"signup" | "reset">("signup");
   const [emailMode, setEmailMode] = useState<"login" | "signup">("login");
   const [emailUsername, setEmailUsername] = useState("");
-  const [emailAddr, setEmailAddr] = useState("");
+  const [emailAddr, setEmailAddr] = useState(() => {
+    try { return window.sessionStorage.getItem("tapone3.preEmail") ?? ""; } catch { return ""; }
+  });
   const [emailPass, setEmailPass] = useState("");
   const [codeEmail, setCodeEmail] = useState("");
   const [code, setCode] = useState("");
@@ -1484,6 +1488,20 @@ function SupportForm({ token, onBack, lang }: { token: string | null; onBack: ()
   );
 }
 
+// Instant frame (owner order 2026-12-19): chunk load hotay waqt
+// koi loading/skeleton/pulse cheez nahi dikhti — sirf asal header
+// frame, phir page usi jagah aa jata hai. Homepage/dashboard ka
+// pehla paint index.html prerender se foran hota hai.
+function PageSkeleton() {
+  return (
+    <div className="min-h-screen bg-[var(--bg)]">
+      <div className="flex h-[68px] items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4">
+        <div className="font-display text-lg font-extrabold text-[var(--text)]">Tap<span className="text-[var(--brand)]">One</span></div>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const [token, setToken] = useState<string | null>(() => getSessionToken());
@@ -1495,6 +1513,7 @@ export function App() {
   const [sessionChecked, setSessionChecked] = useState(
     () => getSessionToken() === null,
   );
+  const queryClient = useQueryClient();
   const tokenRef = useRef(token);
   tokenRef.current = token;
   // Pre-login language (owner order 2026-12-18): opens in English;
@@ -1726,7 +1745,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     const fallback = window.setTimeout(finish, 5000);
     api
       .getMe({ token: verifiedToken })
-      .then(() => {
+      .then((meData) => {
+        // Speed (owner 2026-12-19): boot par verify wala getMe hi
+        // Dashboard ke ["me"] cache mein rakh do — Dashboard khultay
+        // hi doosri getMe request ka intezaar nahi hota.
+        queryClient.setQueryData(["me", verifiedToken], meData);
         // Fix 37: purana stored token cookie mein shift ho gaya,
         // storage mein sirf marker rakho.
         if (verifiedToken !== "__cookie__") setSessionToken(verifiedToken);
@@ -1772,7 +1795,6 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   // Admin save bumps it, refetch what visitors see — homepage,
   // carousel games, announcements, account/settings views — so an
   // already-open tab updates within seconds, no reload needed.
-  const queryClient = useQueryClient();
   const siteVersion = useQuery({
     queryKey: ["site-version"],
     queryFn: () => api.getSiteVersion({}),
@@ -1890,18 +1912,22 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     };
   }, [hash, footerPageOpen, token, sessionChecked]);
   if (!knownHash && hashWord !== "" && routeCheck.isPending) {
-    return <div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />;
+    // Speed (owner 2026-12-19): route word check ke saath saath Admin
+    // chunk peechay load shuru — check khatam hotay hi Admin foran
+    // khulta hai, chunk ka alag intezaar nahi.
+    void loadAdmin().catch(() => undefined);
+    return <PageSkeleton />;
   }
   if (routeCheck.data?.kind === "admin") {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />}>
+      <Suspense fallback={<PageSkeleton />}>
         <Admin />
       </Suspense>
     );
   }
   if (routeCheck.data?.kind === "panel") {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" aria-label="Loading" />}>
+      <Suspense fallback={<PageSkeleton />}>
         <PromoterPanel />
       </Suspense>
     );
@@ -1933,11 +1959,12 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       );
     }
     return (
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-[var(--bg)]"><div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--brand)]" role="status" aria-label="Loading" /></div>}>
+      <Suspense fallback={<PageSkeleton />}>
       <Dashboard
         token={token}
         onSignOut={() => {
           void api.signOut({ token }).catch(() => undefined);
+          try { window.localStorage.removeItem("tapone3.prerender"); } catch { /* ignore */ }
           setSessionToken(null);
           setToken(null);
           navigate("");
@@ -1952,15 +1979,7 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   // loading screen instead of the homepage — a signed-in user never
   // sees the sign-in page flash before the redirect to #/app.
   if (token && !sessionChecked) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
-        <div
-          className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--brand)]"
-          role="status"
-          aria-label="Loading"
-        />
-      </div>
-    );
+    return <PageSkeleton />;
   }
 
   // Signed-in chrome (header "Open dashboard", the Home/Account bottom
@@ -2022,9 +2041,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                 aria-haspopup="menu"
                 aria-expanded={langMenuOpen}
                 onClick={() => setLangMenuOpen((v) => !v)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] min-[480px]:h-10 min-[480px]:w-10 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
+                className="touch-hit relative flex aspect-square h-7 w-7 min-h-0 min-w-0 flex-none items-center justify-center rounded-full bg-[var(--surface)] p-0 leading-none text-[var(--brand)] min-[480px]:h-9 min-[480px]:w-9 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
               >
-                {Icons.globe("h-[18px] w-[18px]")}
+                {Icons.globe("block h-4 w-4 flex-none")}
               </button>
               {langMenuOpen && (
                 <>

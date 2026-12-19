@@ -419,14 +419,14 @@ describe("audit 47: raqam na toote (300+ baray test), level ceiling", () => {
     expect(lib).toContain('className="whitespace-nowrap">{raw.slice(cut + 1)}');
     expect(lib).not.toContain("break-words [unicode-bidi:isolate]");
   });
-  test("level ceiling server se aata hai, teeno jagah dikhta hai", async () => {
+  test("level ceiling server se aata hai, UI mein kahin nahi dikhta (owner 2026-12-19)", async () => {
     const token = "ab-level-token-0123456789abcdef";
     sqlite.exec(`INSERT OR REPLACE INTO sessions (token,user_id,created_at,last_seen_at) VALUES ('${hash(token)}',1,${NOW},${NOW})`);
     const lvl = await call("getLevel", { token });
     expect(lvl.maxTitleLevel).toBeGreaterThan(0);
     expect(lvl.maxTitleLevel).toBe(Math.max(...lvl.titles.map((t: any) => t.level)));
     const dash = src("client/src/Dashboard.tsx");
-    expect(dash.split("maxTitleLevel").length - 1).toBeGreaterThanOrEqual(3);
+    expect(dash).not.toContain("maxTitleLevel");
   });
 });
 

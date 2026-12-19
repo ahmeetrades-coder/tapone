@@ -1447,10 +1447,13 @@ export const Icons = {
       <path d="m16 17 5-5-5-5M21 12H9" />
     </Icon>
   ),
+  // Globe (owner 2026-12-19): perfect gol — symmetric circle +
+  // symmetric meridian, kabhi tedha/pointed nahi.
   globe: (c?: string) => (
     <Icon className={c}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" />
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+      <path d="M2 12h20" />
     </Icon>
   ),
   send: (c?: string) => (
@@ -1646,11 +1649,15 @@ export function MethodLogo({
   const src = METHOD_LOGOS[methodId] ?? imageUrl ?? null;
   if (!src || failed) return null;
   return (
-    <span className="method-logo flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#fff8f1] px-1.5 ring-1 ring-[var(--border)] dark:bg-white/90">
+    // Owner 2026-12-19: peeche white box nahi — Airtm jaisa sirf
+    // logo. Built-in logos transparent hain; custom (Admin) logos
+    // bhi bina box ke. Dark mode mein kaale logo parhne ke liye
+    // sirf wahan halka pill rehta hai.
+    <span className="method-logo flex h-9 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg dark:bg-white/90 dark:px-1.5">
       <img
         src={src}
         alt={`${label} logo`}
-        className="max-h-7 w-auto max-w-full object-contain"
+        className={`${methodId === "bank" || methodId === "bank_ach" ? "max-h-9" : "max-h-7"} w-auto max-w-full object-contain mix-blend-multiply dark:mix-blend-normal`}
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}

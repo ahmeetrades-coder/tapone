@@ -218,6 +218,18 @@ export function createTtlSingleFlightCache() {
   const entries = new Map<string, { at: number; value: unknown; promise: Promise<unknown> | null }>();
   return {
     async get<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+      // Hard bound: per-user feed keys warna bina hadd barhtay thay.
+      if (entries.size > 1000) {
+        const now = Date.now();
+        for (const [k, v] of entries) {
+          if (!v.promise && now - v.at >= ttlMs) entries.delete(k);
+          if (entries.size <= 1000) break;
+        }
+        while (entries.size > 1000) {
+          const first = entries.keys().next().value as string;
+          entries.delete(first);
+        }
+      }
       const hit = entries.get(key);
       if (hit && hit.value !== undefined && Date.now() - hit.at < ttlMs)
         return hit.value as T;

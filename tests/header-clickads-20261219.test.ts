@@ -16,12 +16,12 @@ describe("header 2026-12-19", () => {
   test("compact wordmark/globe/buttons hold until 480px", () => {
     expect(app).toContain("min-[480px]:text-xl");
     // Owner 2026-12-19 (dusri dafa): globe circle/icon halka sa
-    // chhota — mobile 32px, laptop 40px, icon 18px; Sign in /
+    // chhota — mobile 28px, laptop 36px, icon 16px; Sign in /
     // Start earning buttons (44px) se halka chhota, overlap nahi.
     const header = app.slice(app.indexOf("<header"), app.indexOf("</header>"));
-    expect(header).toContain("flex h-8 w-8 shrink-0 items-center justify-center rounded-full");
-    expect(header).toContain("min-[480px]:h-10 min-[480px]:w-10");
-    expect(header).toContain('Icons.globe("h-[18px] w-[18px]")');
+    expect(header).toContain("aspect-square h-7 w-7 min-h-0 min-w-0 flex-none items-center justify-center rounded-full");
+    expect(header).toContain("min-[480px]:h-9 min-[480px]:w-9");
+    expect(header).toContain('Icons.globe("block h-4 w-4 flex-none")');
     expect(header).not.toContain("min-[480px]:h-11 min-[480px]:w-11");
     // The old 400px upsize that overflowed 414px phones is gone
     // from the header controls.

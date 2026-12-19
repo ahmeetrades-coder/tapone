@@ -104,7 +104,11 @@ function Avatar({
   );
 }
 
-// Big square item image (owner order 2026-12-06).
+// Big square item image (owner order 2026-12-06). White-box fix
+// 2026-12-19: no cream box/ring behind the image — a partner logo
+// with baked white background blends into the card (multiply),
+// logo only; dark mode keeps a light pill so dark logos stay
+// readable. Same treatment as MethodLogo.
 // Measured from the owner's reference screenshots (828px wide phone):
 // the item box is ~137px = ~16.7% of screen width. TapOne's card inner
 // width on a 390px phone is ~326px, so h-14 w-14 (56px, ~17%) matches
@@ -121,7 +125,7 @@ function OfferThumb({
       <SafeImage
         src={imageUrl}
         alt={name}
-        className="h-14 w-14 shrink-0 rounded-xl object-contain bg-[var(--surface-2)] ring-1 ring-[var(--border)]"
+        className="h-14 w-14 shrink-0 rounded-xl object-contain mix-blend-multiply dark:bg-white/90 dark:p-1 dark:mix-blend-normal"
         loading="lazy"
       />
     );

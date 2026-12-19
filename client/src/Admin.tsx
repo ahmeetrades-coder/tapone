@@ -861,8 +861,8 @@ function AdminLangGlobe({ lang, onPick }: { lang: AdminLang; onPick: (l: AdminLa
     <span className="relative">
       <button type="button" aria-label="Language" aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50">
-        {Icons.globe("h-[18px] w-[18px]")}
+        className="touch-hit relative flex aspect-square h-8 w-8 min-h-0 min-w-0 flex-none items-center justify-center rounded-full bg-[var(--surface)] p-0 leading-none text-[var(--brand)] ring-1 ring-[var(--brand)] transition hover:bg-orange-50">
+        {Icons.globe("block h-[18px] w-[18px] flex-none")}
       </button>
       {open && (
         <>
