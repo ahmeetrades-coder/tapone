@@ -1,5 +1,6 @@
 // Pre-login full dictionary: zh (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "跳到主要内容",
  "(at least 8 characters)": "（至少 8 个字符）",
  "1. What TapOne is": "1. TapOne 是什么",
  "1. Who we are": "1. 我们是谁",

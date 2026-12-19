@@ -1,5 +1,6 @@
 // Pre-login full dictionary: uz (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Asosiy mazmunga oʻtish",
  "(at least 8 characters)": "(kamida 8 ta belgi)",
  "1. What TapOne is": "1. TapOne nima",
  "1. Who we are": "1. Biz kimmiz",

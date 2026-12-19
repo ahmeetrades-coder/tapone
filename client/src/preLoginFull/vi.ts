@@ -1,5 +1,6 @@
 // Pre-login full dictionary: vi (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Bỏ qua đến nội dung chính",
  "(at least 8 characters)": "(ít nhất 8 ký tự)",
  "1. What TapOne is": "1. TapOne là gì",
  "1. Who we are": "1. Chúng tôi là ai",
