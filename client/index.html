@@ -93,7 +93,7 @@
     <script>
       try {
         var tpHash = window.location.hash || "";
-        var tpToken = window.localStorage.getItem("tapone3.session");
+        var tpToken = window.localStorage.getItem("tapone3.session") || document.cookie.indexOf("tapone3_session_present=1") !== -1;
         var tpHome = tpHash === "" || tpHash === "#/" || tpHash === "#signup";
         document.documentElement.dataset.tpPre =
           tpToken || tpHash.indexOf("#/app") === 0 ? "dash" : tpHome ? "home" : "frame";
