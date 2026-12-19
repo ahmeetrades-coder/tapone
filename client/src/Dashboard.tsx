@@ -814,6 +814,18 @@ export function Dashboard({
   // the title tooltip, and extra shrink steps keep realistic
   // amounts fully visible before the ellipsis ever engages.
   const headerBalance = user ? fmt(user.balanceCents) : "";
+  // Instant prerender cache (owner 2026-12-19): agla open index.html
+  // se foran dashboard frame (name + Balance) dikhata hai, loading
+  // page kabhi nahi. Sirf display text, koi token/secret nahi.
+  useEffect(() => {
+    if (!user) return;
+    try {
+      window.localStorage.setItem("tapone3.prerender", JSON.stringify({
+        name: user.name.split(" ")[0] ?? "",
+        balance: headerBalance,
+      }));
+    } catch { /* ignore */ }
+  }, [user, headerBalance]);
 
   // App language (owner order 2026-11-30): the user's saved
   // language from getMe — "en" until they pick their country's
@@ -912,8 +924,10 @@ export function Dashboard({
   // bar — Dashboard, Offers, Playtime and Withdraw sit in the bar, so
   // listing them again in More showed each of them twice on mobile.
   // (Desktop sidebar lists every section once; it is untouched.)
-  // Owner order 2026-12-19: Surveys and Level are back in More so
-  // they can always be found there.
+  // Owner order 2026-12-10: Surveys and Level are ALSO left out of
+  // More — both already show on the Dashboard (Surveys tile, Level
+  // card; Level also in Profile), so listing them again only
+  // confuses. Reaffirmed by owner 2026-12-19.
   // Owner order 2026-12-10 (round 2 — order delegated to Muse):
   // fixed More-sheet order — earning sections first (Surveys partners,
   // Daily Contest, Affiliate Contest), then Profile, Live Cashout,
@@ -921,12 +935,10 @@ export function Dashboard({
   // separate button below the grid, so it stays last on its own.
   // (Desktop sidebar lists every section once; it is untouched.)
   const MORE_ORDER: DashboardTab[] = [
-    "surveys",
     "partners",
     "click-ads",
     "contest",
     "affiliate-contest",
-    "level",
     "profile",
     "cashout",
     "history",
@@ -940,7 +952,10 @@ export function Dashboard({
   };
   const moreTabs = visibleTabs
     .filter(
-      (t) => !bottomTabs.some((b) => b.id === t.id),
+      (t) =>
+        !bottomTabs.some((b) => b.id === t.id) &&
+        t.id !== "surveys" &&
+        t.id !== "level",
     )
     .sort((a, b) => moreRank(a.id) - moreRank(b.id));
 
@@ -973,6 +988,46 @@ export function Dashboard({
         // Best-effort: the bell simply gets the invite on a later load.
       });
   }, [token, queryClient]);
+
+  // Speed (owner 2026-12-19): har tab pehli dafa kholnay par loading
+  // aata tha kyunke data tab click ke baad mangta tha. Dashboard
+  // khultay hi, khaali waqt mein, tabon ka data ek ek karke peechay
+  // tayyar ho jata hai (sequential — server par ek saath bojh nahi).
+  // Tab click par data cache se foran dikhta hai. Surveys/games feed
+  // aakhir mein hain (bahar ki partner API); user pehle click kar de
+  // to wahi chalti hui request share ho jati hai, doosri nahi banti.
+  const prefetchedRef = useRef(false);
+  useEffect(() => {
+    if (prefetchedRef.current) return;
+    prefetchedRef.current = true;
+    let cancelled = false;
+    const device = detectDevicePlatform();
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent : undefined;
+    const jobs: (() => Promise<unknown>)[] = [
+      () => queryClient.prefetchQuery({ queryKey: ["content", "offerwalls", token], queryFn: () => api.listContent({ token, section: "offerwalls" }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["content", "partners", token], queryFn: () => api.listContent({ token, section: "partners" }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["my-stats", token], queryFn: () => api.getMyStats({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["click-ads-stats", token], queryFn: () => api.getClickAdsStats({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["click-ads-status", token], queryFn: () => api.getClickAdsStatus({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["withdraw-info", token], queryFn: () => api.getWithdrawInfo({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["level", token], queryFn: () => api.getLevel({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["daily-contest", token], queryFn: () => api.getDailyContest({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["affiliate-contest", token], queryFn: () => api.getAffiliateContest({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["announcements", token], queryFn: () => api.getAnnouncements({ token }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["content", "game", token], queryFn: () => api.listContent({ token, kind: "game" }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["survey-feed", token, device], queryFn: () => api.listSurveyFeed({ token, device: device === "ios" ? "iphone" : "android", userAgent: ua }), staleTime: 60_000 }),
+      () => queryClient.prefetchQuery({ queryKey: ["game-feed", token, device], queryFn: () => api.listGameFeed({ token, device: device === "ios" ? "iphone" : "android", userAgent: ua }), staleTime: 60_000 }),
+    ];
+    const run = async () => {
+      for (const job of jobs) {
+        if (cancelled) return;
+        try { await job(); } catch { /* tab khulay to dobara try hoga */ }
+      }
+    };
+    const timer = window.setTimeout(() => { void run(); }, 600);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   // The dark/light choice saved on the account wins over the device copy.
   const savedTheme = user?.theme;
@@ -1173,7 +1228,7 @@ export function Dashboard({
         {/* Top bar pinned LTR (owner 2026-12-19): changing language
             (incl. RTL ar/fa/he/dv) must never move the TapOne logo
             from the top-left; only the words change. */}
-        <header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-safe min-[400px]:gap-3 min-[400px]:px-4 lg:py-3">
+        <header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-[0_1px_10px_rgba(0,0,0,0.05)] min-[400px]:gap-3 min-[400px]:px-4 lg:py-2.5">
           <span className="shrink-0 lg:hidden">
             <Wordmark compactOnSmall />
           </span>
@@ -1184,13 +1239,11 @@ export function Dashboard({
             {user && (
               <span
                 title={headerBalance}
-                className={`flex h-10 w-fit min-w-0 max-w-full shrink items-center justify-center truncate rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
-                  headerBalance.length > 22 ? "px-2 text-[9px]" : headerBalance.length > 17 ? "px-2 text-[10px]" : headerBalance.length > 12 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-2.5 text-[11px] min-[400px]:px-3.5 min-[400px]:text-xs" : "px-3.5 text-sm"
+                className={`flex h-8 w-auto max-w-full flex-none items-center justify-center whitespace-nowrap rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
+                  headerBalance.length > 22 ? "px-2 text-[9px]" : headerBalance.length > 17 ? "px-2 text-[10px]" : headerBalance.length > 8 ? "px-2.5 text-[11px]" : "px-2.5 text-[13px]"
                 }`}
               >
-                {headerBalance.length + 8 > 16
-                  ? headerBalance
-                  : `${translate(lang, "Balance")} ${headerBalance}`}
+                {`${translate(lang, "Balance")} ${headerBalance}`}
               </span>
             )}
             {user && <NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
@@ -1202,7 +1255,7 @@ export function Dashboard({
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
                   onClick={() => { setAvatarOpen((v) => !v); setAvatarCurOpen(false); }}
-                  className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
+                  className={`flex h-9 w-9 items-center justify-center overflow-hidden rounded-full avatar-letter text-sm font-extrabold text-white ring-2 ring-[var(--border)] ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}
                 >
                   {user.pictureUrl ? (
                     <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-full w-full object-cover" />
@@ -2260,7 +2313,7 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
             srcSet={responsiveSrcSet(item.imageUrl, [160, 320])}
             sizes="160px"
             alt={name}
-            className="max-h-16 max-w-[75%] object-contain sm:max-h-20"
+            className="max-h-16 max-w-[75%] object-contain mix-blend-multiply dark:rounded-lg dark:bg-white/90 dark:p-1 dark:mix-blend-normal sm:max-h-20"
             loading="lazy"
             decoding="async"
             onError={() => setImgOk(false)}
@@ -3280,7 +3333,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
           <SafeImage
             src={logo}
             alt={survey.provider}
-            className="h-6 max-w-[76px] flex-none object-contain"
+            className="h-6 max-w-[76px] flex-none object-contain mix-blend-multiply dark:rounded dark:bg-white/90 dark:px-1 dark:mix-blend-normal"
             loading="lazy"
           />
         ) : (
@@ -3887,7 +3940,7 @@ function FeedGamePopup({
                   src={game.providerImageUrl}
                   alt=""
                   fallbackText={game.provider}
-                  className="h-5 w-5 rounded object-contain"
+                  className="h-5 w-5 rounded object-contain mix-blend-multiply dark:bg-white/90 dark:mix-blend-normal"
                 />
               )}
               {game.provider}
@@ -5088,7 +5141,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           <svg aria-hidden="true" viewBox="0 0 24 24" className="me-1 inline h-4 w-4 align-[-2px]" fill="#f0b22e">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
           </svg>
-          Lv.{d ? fmtNumber(d.level) : "–"}{d && d.maxTitleLevel > 0 ? <span className="text-[var(--dim)]"> / {fmtNumber(d.maxTitleLevel)}</span> : null}
+          Lv.{d ? fmtNumber(d.level) : "–"}
           {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{t(d.title)}</span>}
         </span>
         <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span></span>
@@ -5329,7 +5382,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
               </div>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
                 {shown.current && (
-                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}{d.maxTitleLevel > 0 ? ` / ${fmtNumber(d.maxTitleLevel)}` : ""}</span>
+                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}</span>
                 )}
                 <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
                   {tf("Unlocks at Level {0}", fmtNumber(shown.level))}
@@ -6069,7 +6122,7 @@ function ProfileTab({
         <div className="mt-2 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-4 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
-              Lv.{fmtNumber(d?.level ?? user.level)}{d && d.maxTitleLevel > 0 ? <span className="text-[#999]"> / {fmtNumber(d.maxTitleLevel)}</span> : null}
+              Lv.{fmtNumber(d?.level ?? user.level)}
               {d?.title && <span className="ms-2 text-[#626262]">{t(d.title)}</span>}
             </p>
             <button
@@ -6443,7 +6496,7 @@ function SocialLogo({ imageUrl, label }: { imageUrl: string; label: string }) {
       srcSet={responsiveSrcSet(imageUrl, [44, 88])}
       sizes="44px"
       alt=""
-      className="h-11 w-11 shrink-0 rounded-full bg-white object-contain p-1.5 ring-1 ring-[var(--border)]"
+      className="h-11 w-11 shrink-0 rounded-full object-contain p-1.5 mix-blend-multiply ring-1 ring-[var(--border)] dark:mix-blend-normal"
       loading="lazy"
       decoding="async"
       onError={() => setFailed(true)}
@@ -6471,7 +6524,7 @@ function TaskBrandIcon({
           src={imageUrl}
           alt=""
           aria-hidden="true"
-          className="h-6 w-6 shrink-0 rounded-full bg-white object-contain p-0.5 ring-1 ring-[var(--border)]"
+          className="h-6 w-6 shrink-0 rounded-full object-contain p-0.5 mix-blend-multiply ring-1 ring-[var(--border)] dark:mix-blend-normal"
         />
       );
     }
@@ -6983,9 +7036,9 @@ function NotificationBell({
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="touch-hit relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--pill)] text-[var(--text)] ring-1 ring-[var(--border)]"
+        className="touch-hit relative flex h-9 w-9 items-center justify-center rounded-full bg-[var(--pill)] text-[var(--text)] ring-1 ring-[var(--border)]"
       >
-        {Icons.bell("h-5 w-5")}
+        {Icons.bell("h-[18px] w-[18px]")}
         {unread > 0 && (
           <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-semibold text-white">
             {unread > 99 ? "99+" : unread}

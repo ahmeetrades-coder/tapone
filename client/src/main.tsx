@@ -8,6 +8,21 @@ import "./theme.css";
 
 initTheme();
 
+// Speed (owner 2026-12-19): tabs foran khulain. Default React Query
+// staleTime 0 + gcTime 5min tha: har tab dobara kholnay par refetch,
+// 5 minute baad cache gayab = phir loading spinner. Ab data 30s fresh,
+// cache 30 minute rehta hai — tab click par purana data foran dikhta
+// hai, peechay fresh aa jata hai. Jin queries ko hamesha fresh chahiye
+// (withdraw-info, site-version, live chat) un par apna override hai.
+spaceQueryClient.setDefaultOptions({
+  queries: {
+    staleTime: 30_000,
+    gcTime: 30 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  },
+});
+
 // #27: after a redeploy, an old open tab can ask for an Admin/Promoter
 // chunk that no longer exists (404) and React would leave a white
 // screen. Catch it: chunk-load failures reload once (fresh index =
