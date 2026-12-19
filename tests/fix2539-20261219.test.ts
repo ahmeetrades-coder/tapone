@@ -87,7 +87,7 @@ describe("fix 25-39 + Admin language (2026-12-19)", () => {
     expect(admin).not.toContain("AdminLangToggle");
     const login = admin.slice(admin.indexOf("function AdminLogin"));
     expect(login).not.toContain("AdminLangGlobe");
-    expect(admin).toContain('Icons.globe("h-[18px] w-[18px]")');
+    expect(admin).toContain('Icons.globe("block h-[18px] w-[18px] flex-none")');
     // Admin login hang fix: language DOM sirf farq par badle,
     // warna MutationObserver loop page rok deta hai.
     const adminLang = read("client/src/adminLang.ts");

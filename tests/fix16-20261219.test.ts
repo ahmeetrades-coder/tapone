@@ -43,10 +43,10 @@ describe("owner fixes 1-6, 9, 10 (2026-12-19)", () => {
   test("10 no unrecognised CSP directive", () => {
     expect(server).not.toContain('"prefetch-src');
   });
-  test("12 More sheet Surveys + Level wapis", () => {
+  test("12 More sheet Surveys + Level nahi (owner 2026-12-10, reaffirmed 2026-12-19)", () => {
     const dash = readFileSync(join(root, "client/src/Dashboard.tsx"), "utf8");
-    expect(dash).toContain('"surveys",\n    "partners",');
-    expect(dash).not.toContain('t.id !== "surveys"');
+    expect(dash).toContain('t.id !== "surveys"');
+    expect(dash).toContain('t.id !== "level"');
   });
   test("15 ad na khule alag message, 19 Live Chat public line", () => {
     const dash = readFileSync(join(root, "client/src/Dashboard.tsx"), "utf8");
