@@ -7261,6 +7261,40 @@ async function dailyContestEarnedFor(
  * so there is no feedback loop. The total used is the owner's
  * setting at settlement time.
  */
+// Audit #18 (owner approved 2026-12-19): winner standings parhnay
+// ke baad aur paisa bannay se pehle block/unverify/delete ho jaye
+// to purana batch settlement marker + winnersJson mein usay paid
+// likh deta tha, lekin guarded UPDATE 0 rows badalta tha — prize
+// gum, agla banda bhi rank par nahi aata tha. Ye guard batch ki
+// PEHLI statement hai: batch ke andar dobara gin-ta hai ke har
+// winner abhi bhi paisa le sakta hai. Ek bhi kam niklay to NULL
+// insert NOT NULL constraint par poora batch rollback kar deta
+// hai (marker bhi nahi banta, kisi ko paisa nahi gaya), phir
+// settle dobara fresh standings se chalta hai — blocked banda
+// bahar, agla banda usi rank/prize par. Batch ek SQLite
+// transaction hai, is liye guard ke baad beech mein block honay
+// wala writer batch khatam honay tak rukta hai.
+function contestWinnersEligibleGuard(
+  db: DB,
+  winners: { userId: number }[],
+): BatchItem<"sqlite"> | null {
+  if (winners.length === 0) return null;
+  return db.run(sql`
+    INSERT INTO settings (key, value)
+    SELECT 'contest_settle_guard', NULL
+    WHERE (SELECT COUNT(*) FROM users
+      WHERE id IN (${sql.join(
+        winners.map((w) => sql`${w.userId}`),
+        sql`, `,
+      )}) AND blocked = 0 AND email_verified = 1) <> ${winners.length}
+  `) as BatchItem<"sqlite">;
+}
+function isContestWinnersGuardError(err: unknown): boolean {
+  return /NOT NULL constraint failed: settings\.value/i.test(
+    err instanceof Error ? err.message : String(err),
+  );
+}
+
 const contestSettleQueues = new Map<string, Promise<unknown>>();
 async function runContestSettleSerialized<T>(
   key: string,
@@ -7296,6 +7330,7 @@ async function settleDailyContestDayInner(
   db: DB,
   dayKey: string,
   totalCents: number,
+  attempt = 0,
 ): Promise<{
   settled: boolean;
   winners: DailyContestWinner[];
@@ -7349,6 +7384,9 @@ async function settleDailyContestDayInner(
   // on the marker's UNIQUE index and its whole batch (payments
   // included) rolls back, so nobody is paid twice.
   const statements: BatchItem<"sqlite">[] = [
+    // #18 guard pehle — winner abhi block hua ho to poora batch
+    // rollback, neeche catch fresh standings se dobara settle karega.
+    ...((g) => (g ? [g] : []))(contestWinnersEligibleGuard(db, winners)),
     db.insert(schema.dailyContestSettlements).values({
       dayKey: dayKey,
       totalCents,
@@ -7389,6 +7427,14 @@ async function settleDailyContestDayInner(
       .limit(1);
     if (nowExisting.length > 0)
       return { settled: false, winners: [], totalPaidCents: 0 };
+    // #18: guard ne batch roka — koi winner beech mein block/
+    // unverify/delete ho gaya. Kuch record nahi hua, kisi ko paisa
+    // nahi gaya. Fresh standings se dobara: blocked bahar, agla
+    // banda usi rank/prize par. Baar baar block/unblock hota rahe
+    // to 5 koshish ke baad error bahar — agli read phir settle
+    // karegi, prize gum phir bhi nahi hoga.
+    if (isContestWinnersGuardError(err) && attempt < 5)
+      return settleDailyContestDayInner(db, dayKey, totalCents, attempt + 1);
     throw err;
   }
   // Prizes move levels too: checkLevelUps re-reads each winner
@@ -7949,6 +7995,7 @@ async function settleAffiliateContestWeekInner(
   db: DB,
   weekKey: string,
   totalCents: number,
+  attempt = 0,
 ): Promise<{
   settled: boolean;
   winners: AffiliateContestWinner[];
@@ -8002,6 +8049,8 @@ async function settleAffiliateContestWeekInner(
   // on the marker's UNIQUE index and its whole batch (payments
   // included) rolls back, so nobody is paid twice.
   const statements: BatchItem<"sqlite">[] = [
+    // #18 guard pehle — Daily Contest wali wajah, yahan bhi wahi.
+    ...((g) => (g ? [g] : []))(contestWinnersEligibleGuard(db, winners)),
     db.insert(schema.affiliateContestSettlements).values({
       weekKey: weekKey,
       totalCents,
@@ -8041,6 +8090,10 @@ async function settleAffiliateContestWeekInner(
       .limit(1);
     if (nowExisting.length > 0)
       return { settled: false, winners: [], totalPaidCents: 0 };
+    // #18: Daily Contest wali wajah — guard roke to fresh
+    // standings se dobara, blocked bahar, agla banda rank par.
+    if (isContestWinnersGuardError(err) && attempt < 5)
+      return settleAffiliateContestWeekInner(db, weekKey, totalCents, attempt + 1);
     throw err;
   }
   // Prizes move levels too: checkLevelUps re-reads each winner
@@ -24119,6 +24172,12 @@ export const Actions = {
       // game/offerwall/survey badalna (title/countries/reward se
       // chhupana bhi) owner-only hai.
       const actor = await requireAdmin(ctx, args.adminToken);
+      // Owner 2026-12-19: Offerwall.GG hata diya hai — card dobara nahi banega.
+      if (
+        args.title.toLowerCase().replace(/[.\s]/g, "") === "offerwallgg" ||
+        args.provider.toLowerCase().replace(/[.\s]/g, "") === "offerwallgg"
+      )
+        throw new Error("Offerwall.GG was removed — it cannot be added again.");
       // Helper roles (#24): a helper edits catalogue fields only.
       // Partner/feed URLs and the feed secret are owner territory:
       // whatever a helper sends for them is ignored and the stored
@@ -25772,6 +25831,13 @@ export const Actions = {
       // authenticator step-up lazmi (chori shuda session akela kaafi nahi).
       await requireAdminStepUp(ctx, args.adminToken);
       const db = ctx.db<typeof schema>();
+      // Owner 2026-12-19: Offerwall.GG hata diya hai — dobara add nahi hoga.
+      if (
+        args.key === "offerwallgg" ||
+        args.key === "offerwall-gg" ||
+        args.name.toLowerCase().replace(/[.\s]/g, "") === "offerwallgg"
+      )
+        throw new Error("Offerwall.GG was removed — it cannot be added again.");
       if (args.key === "theoremreach")
         throw new Error(
           '"theoremreach" is reserved for the built-in TheoremReach callback. Pick a different key.',

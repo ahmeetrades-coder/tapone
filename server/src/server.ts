@@ -637,6 +637,45 @@ if (!bootError) {
   }
 }
 
+// Owner 2026-12-19: Offerwall.GG kab ka hata diya tha, lekin uska
+// purana Partner Callback (aur agar koi wall card bacha ho to woh)
+// live data mein para tha. Boot par saaf kar do — past credits /
+// postback history nahi chhedte, sirf callback config aur card
+// jata hai, taake woh dobara show/credit na ho.
+function removeDroppedOfferwallGg(): void {
+  const tableExists = (name: string) =>
+    !!sqlite
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
+      .get(name);
+  if (tableExists("partner_callbacks")) {
+    const res = sqlite
+      .query(
+        "DELETE FROM partner_callbacks WHERE lower(key) IN ('offerwallgg', 'offerwall-gg') OR lower(replace(replace(name, '.', ''), ' ', '')) = 'offerwallgg'",
+      )
+      .run() as { changes?: number };
+    if (res.changes) {
+      console.log(`[tapone] dropped partner removed: Offerwall.GG callback (${res.changes} row(s))`);
+    }
+  }
+  if (tableExists("content_items")) {
+    const res = sqlite
+      .query(
+        "DELETE FROM content_items WHERE lower(replace(replace(provider, '.', ''), ' ', '')) = 'offerwallgg' OR lower(replace(replace(title, '.', ''), ' ', '')) = 'offerwallgg'",
+      )
+      .run() as { changes?: number };
+    if (res.changes) {
+      console.log(`[tapone] dropped partner removed: Offerwall.GG card (${res.changes} row(s))`);
+    }
+  }
+}
+if (!bootError) {
+  try {
+    removeDroppedOfferwallGg();
+  } catch (err) {
+    noteBootError("dropped partner cleanup", err);
+  }
+}
+
 const rawDb = drizzle(sqlite, { schema });
 
 // The portable SpaceDb surface also includes `batch`, which the
@@ -992,6 +1031,12 @@ let lastHealthStamp = 0;
 // migrate action se).
 export const COOKIE_TOKEN_MARKER = "__cookie__";
 const TOKEN_COOKIES = { token: "tapone3_session_http", adminToken: "tapone3_admin_http", panelToken: "tapone3_panel_http" } as const;
+// Owner fix 2026-12-19: readable presence hint, value sirf "1".
+const SESSION_PRESENT_COOKIE = "tapone3_session_present";
+function presentCookieHeader(req: Request, present: boolean): string {
+  const secure = req.headers.get("x-forwarded-proto") === "https" || new URL(req.url).protocol === "https:" ? "; Secure" : "";
+  return `${SESSION_PRESENT_COOKIE}=${present ? "1" : ""}; Path=/; SameSite=Lax; Max-Age=${present ? 2592000 : 0}${secure}`;
+}
 function parseCookies(req: Request): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -999,6 +1044,15 @@ function parseCookies(req: Request): Record<string, string> {
     if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* ignore */ } }
   }
   return out;
+}
+// Direct Admin endpoints (Audit Log / CSV / backup / restore) do
+// not pass through /actions, so the cookie marker must be resolved
+// here too — otherwise a cookie-signed-in owner sends "__cookie__"
+// and every one of these endpoints 404s (Audit Log stuck, owner
+// 2026-12-19). A real legacy token still works as before.
+function resolveAdminDirectToken(req: Request, supplied: string): string {
+  if (supplied && supplied !== COOKIE_TOKEN_MARKER) return supplied;
+  return parseCookies(req)[TOKEN_COOKIES.adminToken] ?? "";
 }
 function tokenCookieHeader(req: Request, name: string, value: string | null, maxAge: number): string {
   const secure = req.headers.get("x-forwarded-proto") === "https" || new URL(req.url).protocol === "https:" ? "; Secure" : "";
@@ -1518,12 +1572,22 @@ function healthGraceUntil(): number | null {
 function isHealthWord(word: string): boolean {
   return word === healthLinkWord() || (word === "health" && healthGraceUntil() !== null);
 }
-function serveHealth(req: Request): Response {
+// Owner 2026-12-19 keep-alive fix: keep-alive har 5 minute homepage
+// par aata hai, lekin stamp sirf health link par lagta tha — is liye
+// Admin mein jhooti "older than 15 minutes" warning aati thi jabke
+// keep-alive chal raha tha. Ab keep-alive wala homepage visit
+// (/?tapone-keepalive=1) bhi stamp lagata hai; aam user visit nahi,
+// taake keep-alive band ho to warning sach mein aaye.
+function stampKeepAliveVisit(): void {
   const nowMs = Date.now();
   if (!bootError && nowMs - lastHealthStamp > 60_000) {
     lastHealthStamp = nowMs;
     try { sqlite.query("INSERT INTO settings (key,value) VALUES ('last_health_visit_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(nowMs)); } catch {}
   }
+}
+function serveHealth(req: Request): Response {
+  const nowMs = Date.now();
+  stampKeepAliveVisit();
   if (!bootError && nowMs - lastWakeCatchUp > 5 * 60_000) {
     lastWakeCatchUp = nowMs;
     setTimeout(() => { void dispatch("settleDueContests", {}).catch(() => {}); void flushEmailQueue(db as never).catch(() => {}); }, 0);
@@ -2003,6 +2067,13 @@ async function handleRequest(
         },
       );
     }
+    if (
+      url.pathname === "/" &&
+      url.searchParams.get("tapone-keepalive") === "1" &&
+      (req.method === "GET" || req.method === "HEAD")
+    ) {
+      stampKeepAliveVisit();
+    }
     if (url.pathname === "/actions" || url.pathname === "/actions/") {
       if (req.method !== "POST") {
         return Response.json(
@@ -2210,8 +2281,10 @@ async function handleRequest(
         // call par cookie mein shift.
         const outData = (data && typeof data === "object") ? { ...(data as Record<string, unknown>) } : data;
         const respHeaders = new Headers({ "cache-control": "no-store" });
-        const setTok = (field: "token" | "adminToken" | "panelToken", value: string | null, maxAge: number) =>
+        const setTok = (field: "token" | "adminToken" | "panelToken", value: string | null, maxAge: number) => {
           respHeaders.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES[field], value, maxAge));
+          if (field === "token") respHeaders.append("set-cookie", presentCookieHeader(req, value !== null));
+        };
         if (outData && typeof outData === "object") {
           const d = outData as Record<string, unknown>;
           if (typeof d.token === "string" && d.token.length >= 32) {
@@ -2265,8 +2338,10 @@ async function handleRequest(
         // cookie phir bhi saaf karo — shared phone par purana
         // session cookie zinda na rahe.
         const errResp = errorResponse(err);
-        if (body.action === "signOut" || body.action === "logout")
+        if (body.action === "signOut" || body.action === "logout") {
           errResp.headers.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES.token, null, 0));
+          errResp.headers.append("set-cookie", presentCookieHeader(req, false));
+        }
         if (body.action === "adminLogout")
           errResp.headers.append("set-cookie", tokenCookieHeader(req, TOKEN_COOKIES.adminToken, null, 0));
         if (body.action === "promoterPanelLogout")
@@ -2592,7 +2667,7 @@ async function handleRequest(
       } catch {
         return Response.json({ error: { message: "Request body was not valid JSON." } }, { status: 400 });
       }
-      const token = typeof body.adminToken === "string" ? body.adminToken : "";
+      const token = resolveAdminDirectToken(req, typeof body.adminToken === "string" ? body.adminToken : "");
       const row = token
         ? (sqlite
             .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
@@ -2642,7 +2717,7 @@ async function handleRequest(
       if (req.method !== "GET")
         return Response.json({ error: { message: "CSV is downloaded with GET." } }, { status: 405 });
       const auth = req.headers.get("authorization") ?? "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const token = resolveAdminDirectToken(req, auth.startsWith("Bearer ") ? auth.slice(7) : "");
       const row = token
         ? (sqlite
             .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
@@ -2730,7 +2805,7 @@ async function handleRequest(
       // browser history, server/proxy logs and referrers, and this
       // endpoint hands over the whole database.
       const auth = req.headers.get("authorization") ?? "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const token = resolveAdminDirectToken(req, auth.startsWith("Bearer ") ? auth.slice(7) : "");
       const row = token
         ? (sqlite
             .query("SELECT user_id, created_at, helper_id FROM sessions WHERE token IN (?, ?)")
