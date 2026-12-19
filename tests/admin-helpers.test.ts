@@ -229,6 +229,10 @@ describe("helper lifecycle (#24)", () => {
   });
 
   test("withdrawals_approve tick lets helper approve; untick bites at once", async () => {
+    // Audit #8: helper ka apna TapOne account linked ho tabhi faisla.
+    sqlite.exec(`INSERT OR IGNORE INTO users (id, user_code, name, email, referral_code, balance_cents, total_earned_cents, last_seen_at, created_at)
+     VALUES (2, 'U-TEST2', 'helperuser', 'helper@example.com', 'REFTEST2', 0, 0, ${Date.now()}, ${Date.now()})`);
+    sqlite.exec(`UPDATE admin_helpers SET linked_user_id = 2 WHERE id = ${helperId}`);
     await call("adminUpdateHelper", {
       adminToken: ownerToken,
       helperId,
@@ -326,7 +330,7 @@ describe("helper lifecycle (#24)", () => {
     const overview = (await call("adminGetOverview", {
       adminToken: ownerToken,
     })) as { stats: { users: number } };
-    expect(overview.stats.users).toBe(1);
+    expect(overview.stats.users).toBe(2); // audit #8 linked helper user samet
   });
 });
 
@@ -440,7 +444,7 @@ describe("split ticks (owner order 2026-12-18)", () => {
     const overview = (await call("adminGetOverview", {
       adminToken: login.token,
     })) as { stats: { users: number } };
-    expect(overview.stats.users).toBe(1);
+    expect(overview.stats.users).toBe(2); // audit #8 linked helper user samet
     await call("adminDeleteHelper", {
       adminToken: ownerToken,
       helperId: created.id,
@@ -460,7 +464,8 @@ describe("step-up lasts the sign-in session (owner order 2026-12-18)", () => {
       );
     // 2FA on + step-up marked 2 hours ago (same live session).
     setSetting("admin_totp_secret", "JBSWY3DPEHPK3PXP");
-    setSetting(stepUpKey, String(Date.now() - 2 * 60 * 60 * 1000));
+    // Audit #3: proof secret se bandhi hoti hai ("<time>:<secret hash>").
+    setSetting(stepUpKey, `${Date.now() - 2 * 60 * 60 * 1000}:${createHash("sha256").update("JBSWY3DPEHPK3PXP").digest("hex").slice(0, 24)}`);
     clearSettingsCacheForTests(); // Fix1031 #20: TTL 30s, sleep nahi
     const created = (await call("adminCreateHelper", {
       adminToken: ownerToken,
