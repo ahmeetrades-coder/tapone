@@ -44,7 +44,7 @@ const Dashboard = lazy(loadDashboard);
 // par alag intezaar nahi. Look bilkul same.
 if (typeof window !== "undefined") {
   try {
-    if (window.localStorage.getItem("tapone3.session")) void loadDashboard();
+    if (window.localStorage.getItem("tapone3.session") || document.cookie.includes("tapone3_session_present=1")) void loadDashboard();
   } catch { /* ignore */ }
 }
 const loadAdmin = () =>
@@ -1008,13 +1008,33 @@ export function SignInCard({
           >
             {tp(lang, "← Back")}
           </button>
-          <p className="mt-2 font-display text-base font-semibold text-[var(--text)]">
-            {emailView === "forgot"
-              ? tp(lang, "Forgot password")
-              : emailMode === "login"
-                ? tp(lang, "Log in")
-                : tp(lang, "Sign up")}
-          </p>
+          {/* Owner order 2026-12-19: email check banda ko sahi page
+              par le jata hai (account wala Log in, naya Sign up).
+              Log in page par right side Sign up option, Sign up page
+              par bhi right side Sign in option (match) — click karte hi doosra
+              page khul jata hai, confuse na ho. */}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="font-display text-base font-semibold text-[var(--text)]">
+              {emailView === "forgot"
+                ? tp(lang, "Forgot password")
+                : emailMode === "login"
+                  ? tp(lang, "Log in")
+                  : tp(lang, "Sign up")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                clearEmailError();
+                setEmailInfo(null);
+                setEmailPass("");
+                setEmailMode(emailMode === "login" ? "signup" : "login");
+                setEmailView("main");
+              }}
+              className={`shrink-0 rounded-full bg-[var(--surface-2)] px-3.5 py-1.5 text-sm font-semibold text-[var(--brand-deep)] ring-1 ring-[var(--border)] transition hover:bg-[var(--brand)] hover:text-white ms-auto`}
+            >
+              {emailMode === "login" ? tp(lang, "Sign up") : tp(lang, "Sign in")}
+            </button>
+          </div>
         </div>
       )}
       {showEmail && emailInfo && (
@@ -1733,9 +1753,10 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     let alive = true;
     // Boot hold (see sessionChecked above): if the server is slow or
     // down, never leave a signed-in user staring at a blank screen —
-    // after 5s fall back to the homepage (with its "Open dashboard"
-    // button). A verification that lands after the fallback no longer
-    // redirects: the user may already be reading the page.
+    // after 5s fall back to the homepage. Owner fix 2026-12-19: a
+    // verification landing AFTER that fallback still redirects to
+    // the Dashboard (root/#signup only) — a logged-in reload must
+    // never sit on the Sign up/Log in page.
     let settled = false;
     const finish = () => {
       if (settled) return;
@@ -1750,21 +1771,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
         // Dashboard ke ["me"] cache mein rakh do — Dashboard khultay
         // hi doosri getMe request ka intezaar nahi hota.
         queryClient.setQueryData(["me", verifiedToken], meData);
-        // Fix 37: purana stored token cookie mein shift ho gaya,
-        // storage mein sirf marker rakho.
-        if (verifiedToken !== "__cookie__") setSessionToken(verifiedToken);
+        // Fix 37: storage mein sirf marker rakho. Fix 2026-12-19:
+        // marker mit gaya tha aur presence hint se verify hua ho
+        // to marker + hint dono wapas likh do.
+        setSessionToken(verifiedToken);
         if (!alive) return;
-        const wasPending = !settled;
         finish();
-        // Auto-redirect (owner order 2026-12-09): a root load with a
-        // verified session goes straight to the Dashboard. Only the
-        // plain root (no hash / empty hash) — the admin route,
-        // #/terms, #/privacy and any other hash are left exactly as
-        // opened.
-        if (wasPending) {
-          const h = window.location.hash;
-          if (h === "" || h === "#/") navigate("#/app");
-        }
+        // Auto-redirect (owner order 2026-12-09, fix 2026-12-19):
+        // a verified session goes straight to the Dashboard from
+        // root AND #signup, even when the server answered after
+        // the 5s boot fallback. Admin/footer/other hashes the
+        // user opened on purpose are left exactly as opened.
+        const h = window.location.hash;
+        if (h === "" || h === "#/" || h === "#signup") navigate("#/app");
       })
       .catch((e: unknown) => {
         if (!alive) return;

@@ -5555,7 +5555,7 @@ function AffiliateTab({ token }: { token: string }) {
           <p className="text-sm font-normal text-[var(--dim)]">{t("Your referral link")}</p>
         </div>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <code className="flex-1 truncate rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-normal">
+          <code title={link || undefined} className="min-w-0 flex-1 select-all break-all rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-normal">
             {link || "Loading…"}
           </code>
           <button
@@ -5563,7 +5563,7 @@ function AffiliateTab({ token }: { token: string }) {
             disabled={!link}
             aria-live="polite"
             onClick={() => copy(link)}
-            className="rounded-full bg-[#f77419] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
+            className="shrink-0 rounded-full bg-[#f77419] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {copyState === "copied"
               ? t("Copied!")
@@ -5574,7 +5574,7 @@ function AffiliateTab({ token }: { token: string }) {
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
           <span className="shrink-0 text-sm text-[var(--dim)]">{t("Your code:")}</span>
-          <span className="min-w-0 truncate font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+          <span className="min-w-0 select-all break-all text-end font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
         </div>
       </section>
 
