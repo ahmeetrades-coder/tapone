@@ -19,6 +19,7 @@ import {
 import { contestUnlockProgress, isContestUnlocked } from "./contestGate";
 import { chatPollIntervalMs } from "./chatPoll";
 import { homeVisible, normalizeSiteControls, tabLabel, tabVisible, type SiteControls } from "./siteControls";
+import { Gate, setVisibilityControls } from "./visibility";
 import { fileToBase64 } from "@hatch/space-sdk/client";
 import {
   checkFaceStep,
@@ -583,62 +584,62 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
 
   if (sent) {
     return (
-      <div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification sent")}>
+      <Gate id="dash.face.sent-screen" group="Dashboard — Face verification" label="Face verification sent screen"><div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification sent")}>
         <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl ring-1 ring-[var(--border)]">
           <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--brand)] text-white">
             {Icons.check("h-10 w-10")}
           </span>
-          <p className="mt-4 font-display text-xl font-extrabold">{t("Verification sent")}</p>
-          <p className="mt-1 h-5 truncate text-sm leading-5 text-[var(--dim)]">
+          <Gate id="dash.face.sent-title" group="Dashboard — Face verification" label="Sent title"><p className="mt-4 font-display text-xl font-extrabold">{t("Verification sent")}</p></Gate>
+          <Gate id="dash.face.sent-text" group="Dashboard — Face verification" label="Sent text"><p className="mt-1 h-5 truncate text-sm leading-5 text-[var(--dim)]">
             {t("The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.")}
-          </p>
-          <button
+          </p></Gate>
+          <Gate id="dash.face.sent-done-button" group="Dashboard — Face verification" label="Done button"><button
             type="button"
             onClick={onClose}
             className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {t("Done")}
-          </button>
+          </button></Gate>
         </div>
-      </div>
+      </div></Gate>
     );
   }
 
   return (
-    <div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification")}>
+    <Gate id="dash.face.screen" group="Dashboard — Face verification" label="Face verification screen"><div ref={faceDialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4 outline-none" role="dialog" aria-modal="true" aria-label={t("Face verification")}>
       <div className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 text-center shadow-xl">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9.3-8 11-4.5-1.7-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
         </span>
-        <p className="mt-3 font-display text-xl font-extrabold">{t("Verify your identity")}</p>
-        <p className="mt-1 text-sm text-[var(--dim)]">
+        <Gate id="dash.face.title" group="Dashboard — Face verification" label="Title"><p className="mt-3 font-display text-xl font-extrabold">{t("Verify your identity")}</p></Gate>
+        <Gate id="dash.face.subtitle" group="Dashboard — Face verification" label="Subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
           {t("A quick face scan is needed before your withdrawal can be sent.")}
-        </p>
+        </p></Gate>
         {!started ? (
           <>
-            <button
+            <Gate id="dash.face.start-button" group="Dashboard — Face verification" label="Start face scan button"><button
               type="button"
               onClick={() => void startCamera()}
               className="mt-5 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
             >
               {t("Start face scan")}
-            </button>
+            </button></Gate>
             {cameraError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{t(cameraError)}</p>
+              <Gate id="dash.face.error-line" group="Dashboard — Face verification" label="Error line"><p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{t(cameraError)}</p></Gate>
             )}
           </>
         ) : (
           <>
             {/* Mirrored preview (like a mirror): turning right looks
                 right on screen. Detection uses the raw camera frame. */}
-            <div className="relative mx-auto mt-5 w-64">
-              <span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-[var(--brand)] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-white">{t("LIVE")}</span>
+            <Gate id="dash.face.camera-box" group="Dashboard — Face verification" label="Camera box"><div className="relative mx-auto mt-5 w-64">
+              <Gate id="dash.face.live-badge" group="Dashboard — Face verification" label="LIVE badge"><span className="absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-[var(--brand)] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-white">{t("LIVE")}</span></Gate>
               <div className="aspect-square w-64 overflow-hidden rounded-full bg-black ring-4 ring-[var(--brand)]">
                 <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" style={{ transform: "scaleX(-1)" }} />
                 <canvas ref={canvasRef} className="hidden" />
               </div>
-            </div>
-            <p className="mt-4 font-display text-base font-bold">
+            </div></Gate>
+            <Gate id="dash.face.status-line" group="Dashboard — Face verification" label="Status line"><p className="mt-4 font-display text-base font-bold">
               {sending
                 ? t("Sending…")
                 : modelState === "loading"
@@ -646,44 +647,44 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
                   : modelState === "error"
                     ? t("Face detection could not load.")
                     : t(FACE_STEP_PROMPTS[order[step] ?? "closer"] ?? FACE_SCAN_STEPS[0])}
-            </p>
-            <p className="mt-1 text-xs text-[var(--dim)]">{tf("Step {0} of 4 — centre your face in the circle.", String(step + 1))}</p>
+            </p></Gate>
+            <Gate id="dash.face.step-line" group="Dashboard — Face verification" label="Step line"><p className="mt-1 text-xs text-[var(--dim)]">{tf("Step {0} of 4 — centre your face in the circle.", String(step + 1))}</p></Gate>
             {modelState === "ready" && !faceFound && !tooDark && (
-              <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
+              <Gate id="dash.face.face-not-found" group="Dashboard — Face verification" label="Face not found warning"><p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
                 {t("Face not found — centre your face in the circle.")}
-              </p>
+              </p></Gate>
             )}
             {modelState === "ready" && tooDark && (
-              <p role="alert" className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-300">
+              <Gate id="dash.face.brighter-warning" group="Dashboard — Face verification" label="Brighter place warning"><p role="alert" className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-300">
                 {t("Please move to a brighter place so your face is clearly visible.")}
-              </p>
+              </p></Gate>
             )}
             {modelState === "ready" && faceFound && stepHint && (
               <p className="mt-2 text-sm font-medium text-[var(--dim)]">{t(stepHint)}</p>
             )}
-            <div className="mx-auto mt-4 flex w-64 gap-1">
+            <Gate id="dash.face.progress-dots" group="Dashboard — Face verification" label="Progress dots"><div className="mx-auto mt-4 flex w-64 gap-1">
               {order.map((_, i) => (
                 <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= step ? "bg-[var(--brand)]" : "bg-[var(--border)]"}`} />
               ))}
-            </div>
-            <p className="mt-3 text-xs text-[var(--dim)]">{t("Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.")}</p>
+            </div></Gate>
+            <Gate id="dash.face.instructions" group="Dashboard — Face verification" label="Instructions"><p className="mt-3 text-xs text-[var(--dim)]">{t("Do each movement fully — the scan waits for it. The four photos are taken automatically as you finish each step.")}</p></Gate>
             {modelState === "error" && (
-              <button
+              <Gate id="dash.face.try-again-button" group="Dashboard — Face verification" label="Try again button"><button
                 type="button"
                 onClick={() => void startCamera()}
                 className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
               >
                 {t("Try again")}
-              </button>
+              </button></Gate>
             )}
             {sendFailed && !sending && (
-              <button
+              <Gate id="dash.face.try-sending-button" group="Dashboard — Face verification" label="Try sending again button"><button
                 type="button"
                 onClick={() => void submitPhotos(photosRef.current)}
                 className="mt-4 rounded-full bg-[var(--brand)] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
               >
                 {t("Try sending again")}
-              </button>
+              </button></Gate>
             )}
           </>
         )}
@@ -695,7 +696,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
             way out except desktop Escape. Hidden only while the
             photos are actually sending (same rule as Escape). */}
         {!sending && (
-          <button
+          <Gate id="dash.face.not-now-button" group="Dashboard — Face verification" label="Not now button"><button
             type="button"
             onClick={() => { stopCamera(); onClose(); }}
             className={
@@ -705,10 +706,10 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
             }
           >
             {t("Not now")}
-          </button>
+          </button></Gate>
         )}
       </div>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -858,6 +859,9 @@ export function Dashboard({
     () => normalizeSiteControls(home.data?.siteControls),
     [home.data?.siteControls],
   );
+  useEffect(() => {
+    setVisibilityControls(home.data?.siteControls);
+  }, [home.data?.siteControls]);
   const displayTabs = TABS.map((tab) => {
     const label = tabLabel(controls, tab.id, tab.label);
     return { ...tab, label: label === tab.label ? translate(lang, label) : label };
@@ -1176,10 +1180,10 @@ export function Dashboard({
       <SkipLink label={translate(lang, "Skip to main content")} />
       <p className="sr-only" role="status" aria-live="polite">{effectiveLabel}</p>
       {/* desktop sidebar — light grey, orange active pill */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[var(--surface-2)] p-4 lg:flex">
-        <Wordmark />
+      <Gate id="dash.shell.sidebar" group="Dashboard — Shell" label="Sidebar"><aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto bg-[var(--surface-2)] p-4 lg:flex">
+        <Gate id="dash.shell.sidebar-logo" group="Dashboard — Shell" label="Sidebar logo"><Wordmark /></Gate>
         {user && (
-          <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
+          <Gate id="dash.shell.sidebar-user-card" group="Dashboard — Shell" label="Sidebar user card"><div className="mt-5 flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
             <span className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-extrabold text-white ${user.letterAvatar ? letterAvatarBg(user.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
               {user.pictureUrl ? (
                 <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-full w-full object-cover" />
@@ -1190,16 +1194,16 @@ export function Dashboard({
               )}
             </span>
             <span className="min-w-0">
-              <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
-              <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
+              <Gate id="dash.shell.sidebar-username" group="Dashboard — Shell" label="Sidebar username"><button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${sidebarNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button></Gate>
+              <Gate id="dash.shell.sidebar-email" group="Dashboard — Shell" label="Sidebar email"><span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span></Gate>
             </span>
-          </div>
+          </div></Gate>
         )}
-        <nav className="mt-5 flex-1 space-y-1" aria-label={translate(lang, "Dashboard")}>
+        <Gate id="dash.shell.sidebar-nav" group="Dashboard — Shell" label="Sidebar tab list"><nav className="mt-5 flex-1 space-y-1" aria-label={translate(lang, "Dashboard")}>
           {visibleTabs.map((t) => navButton(t))}
-        </nav>
+        </nav></Gate>
         {customLinks.length > 0 && (
-          <div className="mt-4 space-y-1 border-t border-[var(--border)] pt-4" aria-label={translate(lang, "Custom links")}>
+          <Gate id="dash.shell.sidebar-custom-links" group="Dashboard — Shell" label="Sidebar custom links"><div className="mt-4 space-y-1 border-t border-[var(--border)] pt-4" aria-label={translate(lang, "Custom links")}>
             {customLinks.map((l) => (
               <a
                 key={l.id}
@@ -1212,44 +1216,44 @@ export function Dashboard({
                 <span className="truncate">{l.label}</span>
               </a>
             ))}
-          </div>
+          </div></Gate>
         )}
-        <button
+        <Gate id="dash.shell.sidebar-signout" group="Dashboard — Shell" label="Sidebar sign out"><button
           type="button"
           onClick={onSignOut}
           className="flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-normal text-[var(--dim)] transition hover:bg-[var(--surface)] hover:text-[var(--text)]"
         >
           {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
-        </button>
-      </aside>
+        </button></Gate>
+      </aside></Gate>
 
       <div className={`flex min-w-0 flex-1 flex-col${effectiveTab === "dashboard" ? " tapone-dashboard-tab" : ""}`}>
         {/* top bar — white on mobile and desktop */}
         {/* Top bar pinned LTR (owner 2026-12-19): changing language
             (incl. RTL ar/fa/he/dv) must never move the TapOne logo
             from the top-left; only the words change. */}
-        <header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-[0_1px_10px_rgba(0,0,0,0.05)] min-[400px]:gap-3 min-[400px]:px-4 lg:py-2.5">
-          <span className="shrink-0 lg:hidden">
+        <Gate id="dash.shell.header" group="Dashboard — Shell" label="Header bar"><header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-[0_1px_10px_rgba(0,0,0,0.05)] min-[400px]:gap-3 min-[400px]:px-4 lg:py-2.5">
+          <Gate id="dash.shell.header-logo" group="Dashboard — Shell" label="Header logo"><span className="shrink-0 lg:hidden">
             <Wordmark compactOnSmall />
-          </span>
-          <span className="hidden font-display text-base font-semibold lg:block">
+          </span></Gate>
+          <Gate id="dash.shell.header-tab-title" group="Dashboard — Shell" label="Header tab title"><span className="hidden font-display text-base font-semibold lg:block">
             {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
-          </span>
+          </span></Gate>
           <span className="flex min-w-0 flex-1 items-center justify-end gap-2 min-[400px]:gap-2.5">
             {user && (
-              <span
+              <Gate id="dash.shell.balance-pill" group="Dashboard — Shell" label="Header balance pill"><span
                 title={headerBalance}
                 className={`flex h-8 w-auto max-w-full flex-none items-center justify-center whitespace-nowrap rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] ${
                   headerBalance.length > 22 ? "px-2 text-[9px]" : headerBalance.length > 17 ? "px-2 text-[10px]" : headerBalance.length > 8 ? "px-2.5 text-[11px]" : "px-2.5 text-[13px]"
                 }`}
               >
                 {`${translate(lang, "Balance")} ${headerBalance}`}
-              </span>
+              </span></Gate>
             )}
-            {user && <NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
+            {user && <Gate id="dash.shell.notification-bell" group="Dashboard — Shell" label="Notification bell"><NotificationBell token={token} onOpenTab={pick} onOpenFaceVerification={() => setFaceScanOpen(true)} /></Gate>}
             {user && (
               <span ref={avatarMenuWrapRef} className="relative">
-                <button
+                <Gate id="dash.shell.avatar-button" group="Dashboard — Shell" label="Header avatar button"><button
                   type="button"
                   aria-label={translate(lang, "Profile menu")}
                   aria-haspopup="menu"
@@ -1264,7 +1268,7 @@ export function Dashboard({
                   ) : (
                     user.name.charAt(0).toUpperCase()
                   )}
-                </button>
+                </button></Gate>
                 {avatarOpen && (
                   <>
                     <div
@@ -1272,31 +1276,31 @@ export function Dashboard({
                       className="fixed inset-0 z-10 cursor-default"
                       onClick={() => { setAvatarOpen(false); setAvatarCurOpen(false); }}
                       />
-                    <span
+                    <Gate id="dash.shell.avatar-menu" group="Dashboard — Shell" label="Avatar menu panel"><span
                       role="menu"
                       className="absolute right-0 z-20 mt-2 block w-60 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]"
                     >
-                      <span className="block border-b border-[var(--border)] px-4 py-3">
+                      <Gate id="dash.shell.avatar-menu-header" group="Dashboard — Shell" label="Avatar menu user header"><span className="block border-b border-[var(--border)] px-4 py-3">
                         <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
                         <span title={user.email} className="block truncate text-xs text-[var(--dim)] no-underline">{user.email}</span>
-                      </span>
-                      <button
+                      </span></Gate>
+                      <Gate id="dash.shell.avatar-menu-account" group="Dashboard — Shell" label="Avatar menu Account item"><button
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); pick("profile"); }}
                         className="flex w-full items-center gap-3 px-4 py-3 text-sm font-normal hover:bg-[var(--surface-2)]"
                       >
                         {Icons.user("h-5 w-5")} {translate(lang, "Account")}
-                      </button>
-                      <button
+                      </button></Gate>
+                      <Gate id="dash.shell.avatar-menu-history" group="Dashboard — Shell" label="Avatar menu History item"><button
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); pick("history"); }}
                         className="flex w-full items-center gap-3 px-4 py-3 text-sm font-normal hover:bg-[var(--surface-2)]"
                       >
                         {Icons.history("h-5 w-5")} {translate(lang, "History")}
-                      </button>
-                      <span className="block border-t border-[var(--border)]">
+                      </button></Gate>
+                      <Gate id="dash.shell.avatar-menu-currency" group="Dashboard — Shell" label="Avatar menu currency section"><span className="block border-t border-[var(--border)]">
                         <button type="button" role="menuitem" aria-haspopup="listbox" aria-expanded={avatarCurOpen} onClick={() => setAvatarCurOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-[var(--text)] hover:bg-[var(--surface-2)]">
                           <span className="text-sm font-normal">{translate(lang, "Currency")}</span>
                           <span className="flex items-center gap-1.5 font-display text-sm font-semibold text-[var(--text)]">
@@ -1319,8 +1323,8 @@ export function Dashboard({
                             ))}
                           </span>
                         )}
-                      </span>
-                      <span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
+                      </span></Gate>
+                      <Gate id="dash.shell.avatar-menu-theme" group="Dashboard — Shell" label="Avatar menu theme row"><span className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
                         <span className="text-sm font-normal">{translate(lang, "Theme")}</span>
                         <span className="flex overflow-hidden rounded-full ring-1 ring-[var(--border)]">
                           {(["light", "dark"] as const).map((m) => (
@@ -1339,26 +1343,26 @@ export function Dashboard({
                             </button>
                           ))}
                         </span>
-                      </span>
-                      <button
+                      </span></Gate>
+                      <Gate id="dash.signout.avatar" group="Dashboard — Shell" label="Sign out in avatar menu"><button
                         type="button"
                         role="menuitem"
                         onClick={() => { setAvatarOpen(false); onSignOut(); }}
                         className="flex w-full items-center gap-3 border-t border-[var(--border)] px-4 py-3 text-sm font-normal text-red-600 hover:bg-[var(--surface-2)] dark:text-red-400"
                       >
                         {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
-                      </button>
-                    </span>
+                      </button></Gate>
+                    </span></Gate>
                   </>
                 )}
               </span>
             )}
           </span>
-        </header>
+        </header></Gate>
 
         <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-3 pb-24 pt-4 outline-none sm:px-4 sm:pt-5 md:max-w-3xl lg:max-w-5xl lg:pb-10 lg:pt-8 2xl:max-w-6xl">
           {me.isError && !isAuthError(me.error) ? (
-            <div className="py-16 text-center">
+            <Gate id="dash.shell.load-error" group="Dashboard — Shell" label="Dashboard load error box"><div className="py-16 text-center">
               <p className="font-display text-lg font-bold text-[var(--text)]">
                 {translate(lang, "Couldn't load your dashboard")}
               </p>
@@ -1373,9 +1377,9 @@ export function Dashboard({
               >
                 {me.isFetching ? translate(lang, "Trying again…") : translate(lang, "Try again")}
               </button>
-            </div>
+            </div></Gate>
           ) : me.isPending || !user ? (
-            <p className="py-16 text-center text-sm text-[var(--dim)]">{translate(lang, "Loading your account…")}</p>
+            <Gate id="dash.shell.loading-line" group="Dashboard — Shell" label="Loading account line"><p className="py-16 text-center text-sm text-[var(--dim)]">{translate(lang, "Loading your account…")}</p></Gate>
           ) : (
             <>
               {effectiveTab === "dashboard" && (
@@ -1410,15 +1414,15 @@ export function Dashboard({
             home tab only. It still shows on every other tab, and the
             theme control also lives in the avatar menu. */}
         {effectiveTab !== "dashboard" && (
-        <footer className="bg-[var(--ink-soft)] px-4 py-5 pb-24 text-center text-xs text-white/60 lg:pb-5">
+        <Gate id="dash.shell.footer" group="Dashboard — Shell" label="Footer"><footer className="bg-[var(--ink-soft)] px-4 py-5 pb-24 text-center text-xs text-white/60 lg:pb-5">
           {/* Follow Us row — social links only. NO RSS/WiFi icon
               here (owner order 2026-11-20): the hidden owner entry
               lives ONLY in the pre-login homepage footer; inside a
               signed-in account nothing may open the admin panel. */}
-          <div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label={translate(lang, "Follow us")}>
+          <Gate id="dash.shell.footer-follow" group="Dashboard — Shell" label="Footer follow row"><div className="mb-4 flex flex-wrap items-center justify-center gap-2" aria-label={translate(lang, "Follow us")}>
             <span className="font-display text-sm font-semibold text-white">{translate(lang, "Follow us")}</span>
             {socialLinks.map((s) => (
-              <a
+              <Gate key={s.platform} id="dash.shell.footer-social-link" group="Dashboard — Shell" label="Footer social link item"><a
                 key={s.platform}
                 href={s.url}
                 target="_blank"
@@ -1426,24 +1430,24 @@ export function Dashboard({
                 className="touch-hit relative inline-flex h-9 min-h-9 items-center justify-center rounded-full bg-white/10 px-4 text-sm font-semibold leading-none text-white ring-1 ring-white/15 transition hover:bg-[var(--brand)]"
               >
                 {s.label}
-              </a>
+              </a></Gate>
             ))}
-          </div>
+          </div></Gate>
           <span className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
-            <FooterThemePill token={token} />
-            <span>{translate(lang, "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.")} {translate(lang, "All amounts in {0}.").replace("{0}", user?.currency ?? "USD")}</span>
+            <Gate id="dash.shell.footer-theme-pill" group="Dashboard — Shell" label="Footer theme pill"><FooterThemePill token={token} /></Gate>
+            <Gate id="dash.shell.footer-copyright" group="Dashboard — Shell" label="Footer copyright line"><span>{translate(lang, "© 2026 TapOne. All rights reserved. · Launched 19 November 2026.")} {translate(lang, "All amounts in {0}.").replace("{0}", user?.currency ?? "USD")}</span></Gate>
           </span>
-        </footer>
+        </footer></Gate>
         )}
 
         {/* mobile bottom nav — white bar, orange active */}
-        <nav
+        <Gate id="dash.shell.bottom-nav" group="Dashboard — Shell" label="Bottom navigation bar"><nav
           className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--text)] lg:hidden"
           aria-label={translate(lang, "Dashboard")}
         >
           <div className={`grid ${bottomCols}`}>
             {bottomTabs.map((t) => (
-              <button
+              <Gate key={t.id} id="dash.shell.bottom-nav-item" group="Dashboard — Shell" label="Bottom nav tab item"><button
                 key={t.id}
                 type="button"
                 onClick={() => pick(t.id)}
@@ -1454,9 +1458,9 @@ export function Dashboard({
               >
                 {t.icon("h-6 w-6 shrink-0")}
                 <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{t.label}</span>
-              </button>
+              </button></Gate>
             ))}
-            <button
+            <Gate key="more" id="dash.shell.bottom-nav-more" group="Dashboard — Shell" label="Bottom nav More button"><button
               key="more"
               type="button"
               onClick={() => setMenuOpen(true)}
@@ -1464,26 +1468,26 @@ export function Dashboard({
             >
               {Icons.grid("h-6 w-6 shrink-0")}
               <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{translate(lang, "More")}</span>
-            </button>
+            </button></Gate>
           </div>
-        </nav>
+        </nav></Gate>
 
         {/* mobile "more" sheet */}
         {menuOpen && (
-          <div ref={moreSheetRef} tabIndex={-1} className="fixed inset-0 z-40 bg-black/50 outline-none lg:hidden" role="dialog" aria-modal="true" aria-label={translate(lang, "All sections")}>
+          <Gate id="dash.shell.more-sheet" group="Dashboard — Shell" label="More sheet"><div ref={moreSheetRef} tabIndex={-1} className="fixed inset-0 z-40 bg-black/50 outline-none lg:hidden" role="dialog" aria-modal="true" aria-label={translate(lang, "All sections")}>
             <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-[var(--surface)] p-5 pb-safe">
               <div className="mb-4 flex items-center justify-between">
-                <p className="font-display text-lg font-bold">{translate(lang, "All sections")}</p>
-                <button
+                <Gate id="dash.shell.more-sheet-title" group="Dashboard — Shell" label="More sheet title"><p className="font-display text-lg font-bold">{translate(lang, "All sections")}</p></Gate>
+                <Gate id="dash.shell.more-sheet-close" group="Dashboard — Shell" label="More sheet close button"><button
                   type="button"
                   aria-label={translate(lang, "Close menu")}
                   onClick={() => setMenuOpen(false)}
                   className="rounded-full bg-[var(--surface-2)] p-2"
                 >
                   {Icons.x("h-5 w-5")}
-                </button>
+                </button></Gate>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <Gate id="dash.shell.more-sheet-tabs" group="Dashboard — Shell" label="More sheet tab grid"><div className="grid grid-cols-2 gap-2">
                 {moreTabs.map((t) => (
                   <button
                     key={t.id}
@@ -1499,9 +1503,9 @@ export function Dashboard({
                     {t.label}
                   </button>
                 ))}
-              </div>
+              </div></Gate>
               {customLinks.length > 0 && (
-                <div className="mt-2 space-y-2">
+                <Gate id="dash.shell.more-sheet-custom-links" group="Dashboard — Shell" label="More sheet custom links"><div className="mt-2 space-y-2">
                   {customLinks.map((l) => (
                     <a
                       key={l.id}
@@ -1514,17 +1518,17 @@ export function Dashboard({
                       {l.label}
                     </a>
                   ))}
-                </div>
+                </div></Gate>
               )}
-              <button
+              <Gate id="dash.signout.more" group="Dashboard — Shell" label="Sign out in More menu"><button
                 type="button"
                 onClick={onSignOut}
                 className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-600 dark:text-red-400"
               >
                 {Icons.logout("h-5 w-5")} {translate(lang, "Sign out")}
-              </button>
+              </button></Gate>
             </div>
-          </div>
+          </div></Gate>
         )}
         {/* One-time welcome bonus (owner order 2026-12-02): driven
             purely by the server-side flag on getMe — it shows on
@@ -1575,7 +1579,7 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
   });
   if (claimed) return null;
   return (
-    <div
+    <Gate id="dash.welcome.popup" group="Dashboard — Welcome popup" label="Welcome bonus popup"><div
       ref={welcomeRef}
       tabIndex={-1}
       className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/70 p-4 outline-none"
@@ -1586,27 +1590,27 @@ function WelcomeBonusPopup({ token, user }: { token: string; user: User }) {
       <div className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-3xl bg-[var(--surface)] text-center shadow-2xl ring-2 ring-[var(--gold)]">
         <div className="bg-gradient-to-r from-[#f7cb05] via-[#ff8d32] to-[#f7cb05] px-6 py-5">
           <div className="text-4xl" aria-hidden="true">🎁</div>
-          <p className="mt-2 break-words font-display text-xl font-extrabold leading-snug text-white">
+          <Gate id="dash.welcome.text" group="Dashboard — Welcome popup" label="Welcome text"><p className="mt-2 break-words font-display text-xl font-extrabold leading-snug text-white">
             {tf("🎉 {0}, welcome to TapOne, your bonus has been added {1} 🎉", user.name, fmt(user.welcomeBonusAmountCents))}
-          </p>
+          </p></Gate>
         </div>
         <div className="px-6 py-5">
-          <p className="font-display text-4xl font-extrabold text-[var(--brand)]">{fmt(user.welcomeBonusAmountCents)}</p>
-          <p className="mt-1 text-sm text-[var(--dim)]">{t("Added to your balance when you continue — one time only.")}</p>
+          <Gate id="dash.welcome.amount" group="Dashboard — Welcome popup" label="Bonus amount"><p className="font-display text-4xl font-extrabold text-[var(--brand)]">{fmt(user.welcomeBonusAmountCents)}</p></Gate>
+          <Gate id="dash.welcome.note" group="Dashboard — Welcome popup" label="Bonus note"><p className="mt-1 text-sm text-[var(--dim)]">{t("Added to your balance when you continue — one time only.")}</p></Gate>
           {error && (
-            <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+            <Gate id="dash.welcome.error" group="Dashboard — Welcome popup" label="Error line"><p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p></Gate>
           )}
-          <button
+          <Gate id="dash.welcome.continue-button" group="Dashboard — Welcome popup" label="Continue button"><button
             type="button"
             disabled={claim.isPending}
             onClick={() => { setError(null); claim.mutate(); }}
             className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {claim.isPending ? t("Adding…") : t("Continue")}
-          </button>
+          </button></Gate>
         </div>
       </div>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -1668,12 +1672,12 @@ function DashboardHome({
     <div className="dashboard-home overflow-x-clip">
       {/* Welcome + name stay together as one block (the standalone
           stretch spreads the five blocks below, never these two). */}
-      <div>
-        <p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p>
-        <h1 className={`mt-0.5 break-words font-display font-bold leading-snug [overflow-wrap:anywhere] ${dashGreetingCls(tf("Hi, {0}", user.name.split(" ")[0] ?? ""))}`}>
+      <Gate id="dash.home.welcome-block" group="Dashboard — Home" label="Welcome block"><div>
+        <Gate id="dash.home.welcome-label" group="Dashboard — Home" label="Welcome label"><p className="text-sm font-normal text-[var(--dim)]">{t("Welcome")}</p></Gate>
+        <Gate id="dash.home.greeting" group="Dashboard — Home" label="Greeting heading"><h1 className={`mt-0.5 break-words font-display font-bold leading-snug [overflow-wrap:anywhere] ${dashGreetingCls(tf("Hi, {0}", user.name.split(" ")[0] ?? ""))}`}>
           {tf("Hi, {0}", user.name.split(" ")[0] ?? "")}
-        </h1>
-      </div>
+        </h1></Gate>
+      </div></Gate>
 
       {/* balance hero — Demo 7: open balance, no box, coins around it.
           One-screen fit (owner order 2026-12-08): vertical spacing
@@ -1682,7 +1686,7 @@ function DashboardHome({
           and short laptop windows. No text, amount, order or colour changed. */}
       {homeVisible(controls, "balance") && (
       <section className="mt-3 text-center" aria-label={t("Balance")}>
-        <p className="h-4 truncate text-xs font-normal uppercase leading-4 tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <Gate id="dash.home.balance-label" group="Dashboard — Home" label="Available balance label"><p className="h-4 truncate text-xs font-normal uppercase leading-4 tracking-wider text-[var(--dim)]">{t("Available balance")}</p></Gate>
         <div className="relative mx-auto mt-1 flex h-[3.25rem] w-fit items-center justify-center lg:h-16">
           {/* Demo 7 approved picture: coins are SMALLER than live and
               sit a visible gap away from the amount — left coin gap
@@ -1695,33 +1699,33 @@ function DashboardHome({
               so a coin anchored to it overlaps the Total earned text
               when the balance is small (e.g. $0.00). Its gap to the
               Total earned text is ~32px. */}
-          <Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
-          <Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" />
-          <p className="font-display font-extrabold tracking-tight text-[var(--text)]">
+          <Gate id="dash.home.balance-coins" group="Dashboard — Home" label="Balance coins"><Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" /></Gate>
+          <Gate id="dash.home.balance-coins" group="Dashboard — Home" label="Balance coins"><Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" /></Gate>
+          <Gate id="dash.home.balance-amount" group="Dashboard — Home" label="Balance amount"><p className="font-display font-extrabold tracking-tight text-[var(--text)]">
             <Money cents={user.balanceCents} size="4xl" className="balance-amount" />
-          </p>
+          </p></Gate>
         </div>
-        <p className="mt-1 text-sm text-[var(--dim)]">
+        <Gate id="dash.home.total-earned-line" group="Dashboard — Home" label="Total earned line"><p className="mt-1 text-sm text-[var(--dim)]">
           <span className="relative inline-block">
             {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
-            <Coin className="right-[-2.75rem] top-1/2 h-5 w-5 -translate-y-1/2 text-xs" />
+            <Gate id="dash.home.balance-coins" group="Dashboard — Home" label="Balance coins"><Coin className="right-[-2.75rem] top-1/2 h-5 w-5 -translate-y-1/2 text-xs" /></Gate>
           </span>
-        </p>
+        </p></Gate>
         <div className="mt-3 flex flex-nowrap justify-center gap-3">
-          <button
+          <Gate id="dash.home.withdraw-button" group="Dashboard — Home" label="Withdraw button"><button
             type="button"
             onClick={() => go("withdraw")}
             className="h-11 min-w-0 max-w-44 flex-1 truncate rounded-full bg-[#f77419] px-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Withdraw")}
-          </button>
-          <button
+          </button></Gate>
+          <Gate id="dash.home.earn-more-button" group="Dashboard — Home" label="Earn more button"><button
             type="button"
             onClick={() => go("offers")}
             className="h-11 min-w-0 max-w-44 flex-1 truncate rounded-full bg-[var(--surface)] px-3 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
             {t("Earn more")}
-          </button>
+          </button></Gate>
         </div>
       </section>
       )}
@@ -1730,19 +1734,28 @@ function DashboardHome({
           peach tiles with white icon circles */}
       {homeVisible(controls, "earn") && earnShortcuts.length > 0 && (
       <section className="mt-3 grid grid-cols-3 gap-3" aria-label={t("Earn")}>
-        {earnShortcuts.map((s) => (
+        {earnShortcuts.map((s) => {
+          const tile = (
           <button
-            key={s.tab}
             type="button"
             onClick={() => go(s.tab)}
             className="flex h-[5.625rem] flex-col items-center justify-center gap-1.5 overflow-hidden rounded-2xl bg-[#fff3e5] px-2 py-3 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
+            <Gate id="dash.home.earn-tile-icon" group="Dashboard — Home" label="Earn tile icon"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
               {s.icon}
-            </span>
-            <span className="w-full truncate text-center text-sm font-semibold leading-5">{s.label}</span>
+            </span></Gate>
+            <Gate id="dash.home.earn-tile-label" group="Dashboard — Home" label="Earn tile label"><span className="w-full truncate text-center text-sm font-semibold leading-5">{s.label}</span></Gate>
           </button>
-        ))}
+          );
+          // Har tile ka apna Show/Hide switch (owner order 2026-12-19).
+          return s.tab === "offers" ? (
+            <Gate key={s.tab} id="dash.home.earn-tile-offers" group="Dashboard — Home" label="Earn tile Offers">{tile}</Gate>
+          ) : s.tab === "surveys" ? (
+            <Gate key={s.tab} id="dash.home.earn-tile-surveys" group="Dashboard — Home" label="Earn tile Surveys">{tile}</Gate>
+          ) : (
+            <Gate key={s.tab} id="dash.home.earn-tile-games" group="Dashboard — Home" label="Earn tile Games">{tile}</Gate>
+          );
+        })}
       </section>
       )}
 
@@ -1870,7 +1883,7 @@ function DashboardHistorySection({
     },
   ].slice(0, starterCount);
   return (
-    <section className="mt-3" aria-label={t("History")}>
+    <Gate id="dash.home.history-section" group="Dashboard — Home" label="History section"><section className="mt-3" aria-label={t("History")}>
       {history.isPending && !history.data ? (
         // Fix #34: same card, same 2 rows, same height as loaded —
         // the dashboard below/above does not move when rows arrive.
@@ -1893,11 +1906,11 @@ function DashboardHistorySection({
       ) : (
         // Demo 7 approved picture: NO "History" heading — the rows sit
         // directly in one white card, separated by hairline dividers.
-        <ul className="divide-y divide-[#f6f5f3] overflow-hidden rounded-3xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
+        <Gate id="dash.home.history-list" group="Dashboard — Home" label="History list"><ul className="divide-y divide-[#f6f5f3] overflow-hidden rounded-3xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
           {real.map((e) => {
             const style = HISTORY_KIND_STYLE[e.kind] ?? HISTORY_KIND_FALLBACK;
             return (
-              <li key={`real-${e.id}`}>
+              <Gate key={`real-${e.id}`} id="dash.home.history-row" group="Dashboard — Home" label="History row"><li key={`real-${e.id}`}>
                 <button
                   type="button"
                   onClick={() => go("history")}
@@ -1907,27 +1920,27 @@ function DashboardHistorySection({
                     <span className="text-xl leading-none" aria-hidden="true">{e.kind === "checkin_bonus" ? Icons.calendar("h-6 w-6") : (HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK)}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">
+                    <Gate id="dash.home.history-row-title" group="Dashboard — Home" label="History row title"><span className="block truncate text-sm font-semibold">
                       {e.reasonCode ? `${t("Money taken back")} — ${t(MONEY_BACK_REASON_LABELS[e.reasonCode] ?? "Other reason")}` : e.note ? t(e.note) : t(KIND_LABELS[e.kind] ?? e.kind)}
-                    </span>
+                    </span></Gate>
                     <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt, lang)}</span>
                   </span>
                   {e.amountCents !== 0 && (
-                    <span
+                    <Gate id="dash.home.history-row-amount" group="Dashboard — Home" label="History row amount"><span
                       className={`shrink-0 font-display text-base font-bold ${
                         e.amountCents >= 0 ? "text-[#f77419]" : "text-[var(--dim)]"
                       }`}
                     >
                       {e.amountCents >= 0 ? "+" : ""}
                       {fmt(e.amountCents)}
-                    </span>
+                    </span></Gate>
                   )}
                 </button>
-              </li>
+              </li></Gate>
             );
           })}
           {starters.map((s) => (
-            <li key={`starter-${s.key}`}>
+            <Gate key={`starter-${s.key}`} id="dash.home.history-starter-row" group="Dashboard — Home" label="History starter row"><li key={`starter-${s.key}`}>
               <button
                 type="button"
                 onClick={s.onClick}
@@ -1937,16 +1950,16 @@ function DashboardHistorySection({
                   <span className="text-xl leading-none" aria-hidden="true">{s.emoji}</span>
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{s.title}</span>
+                  <Gate id="dash.home.history-starter-title" group="Dashboard — Home" label="History starter title"><span className="block truncate text-sm font-semibold">{s.title}</span></Gate>
                   <span className="block text-xs text-[var(--dim)]">{s.subtitle}</span>
                 </span>
                 {s.right}
               </button>
-            </li>
+            </li></Gate>
           ))}
-        </ul>
+        </ul></Gate>
       )}
-    </section>
+    </section></Gate>
   );
 }
 
@@ -2064,18 +2077,18 @@ function CheckinBonus({ token }: { token: string }) {
         <span className="relative inline-flex h-7 w-7 shrink-0">
           <Coin className="left-0 top-0 h-7 w-7 text-base" />
         </span>
-        <h2 className="font-display text-xl font-bold text-[#1a1a1a]">
+        <Gate id="dash.checkin.title" group="Dashboard — Weekly check-in" label="Title"><h2 className="font-display text-xl font-bold text-[#1a1a1a]">
           {t("Weekly Check-in")}
-        </h2>
+        </h2></Gate>
       </div>
-      <p className="mt-1 text-sm font-semibold text-[#1a1a1a]">
+      <Gate id="dash.checkin.day-line" group="Dashboard — Weekly check-in" label="Day of 7 line"><p className="mt-1 text-sm font-semibold text-[#1a1a1a]">
         {tf("Day {0} of 7", displayPosition)}
-      </p>
+      </p></Gate>
 
       {checkin.isPending ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">
+        <Gate id="dash.checkin.loading" group="Dashboard — Weekly check-in" label="Loading line"><p className="mt-4 text-sm text-[var(--dim)]">
           {t("Loading your streak…")}
-        </p>
+        </p></Gate>
       ) : checkin.isError && !d ? (
         <ErrorRetry compact message="This could not be loaded just now." onRetry={() => void checkin.refetch()} fetching={checkin.isFetching} />
       ) : d ? (
@@ -2084,13 +2097,13 @@ function CheckinBonus({ token }: { token: string }) {
               one is running) small on the right — no "Day X starts in"
               words, no big timer line below. */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-sm font-bold text-black">
+            <Gate id="dash.checkin.earned-text" group="Dashboard — Weekly check-in" label="Earned text"><p className="font-display text-sm font-bold text-black">
               {tf("{0} of {1} earned", fmt(displayEarnedCents), fmt(d.goalCents))}
-            </p>
+            </p></Gate>
             {d.waitingForNext && nextStartsAt !== null ? (
-              <span className="text-xs font-semibold text-[#f97516]">
+              <Gate id="dash.checkin.next-timer" group="Dashboard — Weekly check-in" label="Next day timer"><span className="text-xs font-semibold text-[#f97516]">
                 ⏳ {tf("Next day in {0}", formatCountdown(remainingMs))}
-              </span>
+              </span></Gate>
             ) : deadlineEndsAt !== null ? (
               <span className="text-xs font-semibold text-[#f97516]">
                 ⏳ {tf("Finish today in {0}", formatCountdown(deadlineRemainingMs))}
@@ -2098,11 +2111,11 @@ function CheckinBonus({ token }: { token: string }) {
             ) : null}
           </div>
           {!d.waitingForNext && (
-            <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+            <Gate id="dash.checkin.earn-line" group="Dashboard — Weekly check-in" label="Earn within 24 hours line"><p className="mt-1 text-xs font-semibold text-[var(--dim)]">
               {tf("Earn {0} within 24 hours", fmt(d.goalCents))}
-            </p>
+            </p></Gate>
           )}
-          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#fdeeda]">
+          <Gate id="dash.checkin.progress-bar" group="Dashboard — Weekly check-in" label="Progress bar"><div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#fdeeda]">
             <div
               className="h-full rounded-full"
               style={{
@@ -2111,7 +2124,7 @@ function CheckinBonus({ token }: { token: string }) {
                   "linear-gradient(90deg, #fcb91e 0%, #f97516 100%)",
               }}
             />
-          </div>
+          </div></Gate>
 
           {/* Day cells: theme orange #ffa25e (owner order
               2026-12-10 round 2 — #ff8d32 still looked dark as a
@@ -2120,7 +2133,7 @@ function CheckinBonus({ token }: { token: string }) {
               stays visible next to completed), white + orange ring
               for the next day while waiting, pale cream + lock/gift
               for future days. Completed days show ✓ Done. */}
-          <div
+          <Gate id="dash.checkin.days" group="Dashboard — Weekly check-in" label="Days row"><div
             className="mt-3 flex gap-1 sm:gap-2"
             aria-label={t("Your check-in streak, Day 1 to Day 7")}
           >
@@ -2135,19 +2148,19 @@ function CheckinBonus({ token }: { token: string }) {
                       ? "bg-[var(--surface-2)] text-[var(--dim)] opacity-60"
                       : "bg-[#fff9e8] text-black";
               return (
-                <span
+                <Gate key={day.dayKey} id="dash.checkin.day-box" group="Dashboard — Weekly check-in" label="Day box"><span
                   key={day.dayKey}
                   className={`flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 text-center sm:px-1 ${cls}`}
                 >
-                  <span className="max-w-full truncate text-xs font-bold tracking-wide">
+                  <Gate id="dash.checkin.day-label" group="Dashboard — Weekly check-in" label="Day label"><span className="max-w-full truncate text-xs font-bold tracking-wide">
                     {tf("Day {0}", i + 1)}
-                  </span>
-                  <Money
+                  </span></Gate>
+                  <Gate id="dash.checkin.day-amount" group="Dashboard — Weekly check-in" label="Day amount"><Money
                     cents={day.rewardCents}
                     size="checkin"
                     className="max-w-full font-display font-extrabold leading-none"
-                  />
-                  <span
+                  /></Gate>
+                  <Gate id="dash.checkin.day-status" group="Dashboard — Weekly check-in" label="Day status"><span
                     className="max-w-full truncate text-[11px] font-semibold leading-none sm:text-xs"
                     aria-hidden="true"
                   >
@@ -2162,15 +2175,15 @@ function CheckinBonus({ token }: { token: string }) {
                           : i === 6
                             ? "🎁"
                             : "🔒"}
-                  </span>
-                </span>
+                  </span></Gate>
+                </span></Gate>
               );
             })}
-          </div>
+          </div></Gate>
 
-          <p className="mt-3 text-center font-display text-sm font-bold text-black">
+          <Gate id="dash.checkin.message" group="Dashboard — Weekly check-in" label="Bottom message"><p className="mt-3 text-center font-display text-sm font-bold text-black">
             {earnUpTo}
-          </p>
+          </p></Gate>
         </>
       ) : null}
     </section>
@@ -2229,11 +2242,11 @@ function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" |
       </div>
     );
   }
-  return (
+  const statsSection = (
     <section className="mb-6 grid grid-cols-3 gap-2 sm:gap-3" aria-label={t("Your stats in this section")}>
-      {cells.map(([label, value]) => (
+      {cells.map(([label, value]) => {
+        const statCard = (
         <div
-          key={label}
           className={
             big
               ? "min-w-0 rounded-[20px] bg-white p-[18px_8px] shadow-[0_6px_18px_rgba(249,117,22,0.10)] ring-1 ring-[#ffe3c2]"
@@ -2243,8 +2256,24 @@ function SectionStats({ token, kind, big }: { token: string; kind: "offerwall" |
           <p className="min-w-0">{value}</p>
           <p className={`mt-0.5 font-normal text-[var(--dim)] text-xs`}>{t(label)}</p>
         </div>
-      ))}
+        );
+        // Har section ke stats card ka apna switch (2026-12-19).
+        return kind === "survey" ? (
+          <Gate key={label} id="dash.surveys.stats-card" group="Dashboard — Surveys" label="Stats card">{statCard}</Gate>
+        ) : kind === "game" ? (
+          <Gate key={label} id="dash.games.stats-card" group="Dashboard — Games" label="Stats card">{statCard}</Gate>
+        ) : (
+          <Gate key={label} id="dash.offers.stats-card" group="Dashboard — Offers" label="Stats card">{statCard}</Gate>
+        );
+      })}
     </section>
+  );
+  return kind === "survey" ? (
+    <Gate id="dash.surveys.stats-section" group="Dashboard — Surveys" label="Stats section">{statsSection}</Gate>
+  ) : kind === "game" ? (
+    <Gate id="dash.games.stats-section" group="Dashboard — Games" label="Stats section">{statsSection}</Gate>
+  ) : (
+    <Gate id="dash.offers.stats-section" group="Dashboard — Offers" label="Stats section">{statsSection}</Gate>
   );
 }
 
@@ -2295,17 +2324,16 @@ function dedupePartners(items: ContentListItem[]): ContentListItem[] {
  * with its own offers, TapOne only links to it. Individual surveys
  * and games live on their own tabs, never as wall cards.
  */
-function OfferwallCard({ item }: { item: ContentListItem }) {
+function OfferwallCard({ item, section }: { item: ContentListItem; section: "offerwalls" | "partners" }) {
   const tf = useTf();
   const [imgOk, setImgOk] = useState(true);
   const name = item.provider || item.title;
-  const inner = (
-    <>
-      {item.badge && (
+  const badgeEl = item.badge ? (
         <span className="absolute right-3 top-3 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-bold text-white">
           {item.badge}
         </span>
-      )}
+      ) : null;
+  const logoEl = (
       <span className="flex h-16 items-center justify-center sm:h-20">
         {item.imageUrl && imgOk ? (
           <img
@@ -2327,16 +2355,38 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
           </span>
         )}
       </span>
+  );
+  const nameEl = (
       <span className="mt-3 block truncate text-center font-display text-sm font-semibold text-[var(--text)] sm:text-base">
         {name}
       </span>
+  );
+  // Offers aur Surveys partners ke card hisso ke alag Show/Hide
+  // switches (owner order 2026-12-19); look/order bilkul same.
+  const inner = (
+    <>
+      {section === "partners" ? (
+        <Gate id="dash.partners.card-badge" group="Dashboard — Surveys partners" label="Partner card badge">{badgeEl}</Gate>
+      ) : (
+        <Gate id="dash.offers.card-badge" group="Dashboard — Offers" label="Offer card badge">{badgeEl}</Gate>
+      )}
+      {section === "partners" ? (
+        <Gate id="dash.partners.card-logo" group="Dashboard — Surveys partners" label="Partner card logo">{logoEl}</Gate>
+      ) : (
+        <Gate id="dash.offers.card-logo" group="Dashboard — Offers" label="Offer card logo">{logoEl}</Gate>
+      )}
+      {section === "partners" ? (
+        <Gate id="dash.partners.card-name" group="Dashboard — Surveys partners" label="Partner card name">{nameEl}</Gate>
+      ) : (
+        <Gate id="dash.offers.card-name" group="Dashboard — Offers" label="Offer card name">{nameEl}</Gate>
+      )}
     </>
   );
   // Original look (owner order 2026-11-30, revert to 2d45f4d): plain
   // white card, logo centred, name centred below — no tint, no aspect.
   const cls =
     "relative block rounded-2xl bg-[var(--surface)] px-4 py-6 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]";
-  return item.url ? (
+  const card = item.url ? (
     <a
       href={item.url}
       target="_blank"
@@ -2351,6 +2401,11 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
       {inner}
     </div>
   );
+  return section === "partners" ? (
+    <Gate id="dash.partners.card" group="Dashboard — Surveys partners" label="Partner card">{card}</Gate>
+  ) : (
+    <Gate id="dash.offers.card" group="Dashboard — Offers" label="Offer card">{card}</Gate>
+  );
 }
 
 // Error retry (owner order 2026-12-14): when loading fails (slow
@@ -2359,19 +2414,19 @@ function OfferwallCard({ item }: { item: ContentListItem }) {
 function ErrorRetry({ message, onRetry, fetching, compact }: { message: string; onRetry: () => void; fetching?: boolean; compact?: boolean }) {
   const t = useT();
   return (
-    <div className={compact
+    <Gate id="dash.shell.error-box" group="Dashboard — Shell" label="Error box in sections"><div className={compact
       ? "mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center"
       : "mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center"}>
       <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(message)}</p>
-      <button
+      <Gate id="dash.shell.error-retry" group="Dashboard — Shell" label="Error try again button"><button
         type="button"
         onClick={onRetry}
         disabled={fetching}
         className="mt-4 rounded-full bg-[#f77419] px-6 py-2.5 font-display text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
       >
         {fetching ? t("Trying again…") : t("Try again")}
-      </button>
-    </div>
+      </button></Gate>
+    </div></Gate>
   );
 }
 
@@ -2434,7 +2489,32 @@ function ContentSection({
   // look only, cards NOT bigger). The grid, CheckinBonus,
   // data and links stay live.
   const isDemo5 = section === "partners" || section === "offerwalls";
-  return (
+  // Offers aur Surveys partners ki har cheez ka apna Show/Hide
+  // switch (owner order 2026-12-19); look/text/order bilkul same,
+  // sirf Gate id section ke hisaab se badalta hai.
+  const headingEl = (
+    <h1 className={`font-display font-bold ${isDemo5 ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
+  );
+  const statsEl = (
+    <div className="mt-5">
+      <SectionStats token={token} kind={kind} big={isDemo5} />
+    </div>
+  );
+  const loadingEl = <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>;
+  const gridEl = (
+    <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+      {allItems.map((item) => (
+        <OfferwallCard key={item.id} item={item} section={section} />
+      ))}
+    </div>
+  );
+  const emptyEl = (
+    <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+      <span className="text-[var(--brand)]">{meta.icon}</span>
+      <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(meta.empty)}</p>
+    </div>
+  );
+  const page = (
     <div
       className={
         isDemo5
@@ -2443,27 +2523,41 @@ function ContentSection({
       }
     >
       {kind === "survey" && homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className={`font-display font-bold ${isDemo5 ? "text-[30px]" : "text-2xl sm:text-3xl"}`}>{t(heading ?? meta.title)}</h1>
-      <div className="mt-5">
-        <SectionStats token={token} kind={kind} big={isDemo5} />
-      </div>
+      {section === "partners" ? (
+        <Gate id="dash.partners.heading" group="Dashboard — Surveys partners" label="Heading">{headingEl}</Gate>
+      ) : (
+        <Gate id="dash.offers.heading" group="Dashboard — Offers" label="Heading">{headingEl}</Gate>
+      )}
+      {section === "partners" ? (
+        <Gate id="dash.partners.stats-wrap" group="Dashboard — Surveys partners" label="Stats area">{statsEl}</Gate>
+      ) : (
+        <Gate id="dash.offers.stats-wrap" group="Dashboard — Offers" label="Stats area">{statsEl}</Gate>
+      )}
       {loading ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        section === "partners" ? (
+          <Gate id="dash.partners.loading" group="Dashboard — Surveys partners" label="Loading line">{loadingEl}</Gate>
+        ) : (
+          <Gate id="dash.offers.loading" group="Dashboard — Offers" label="Loading line">{loadingEl}</Gate>
+        )
       ) : query.isError ? (
         <ErrorRetry message="This could not be loaded just now." onRetry={() => void query.refetch()} fetching={query.isFetching} />
       ) : allItems.length > 0 ? (
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-          {allItems.map((item) => (
-            <OfferwallCard key={item.id} item={item} />
-          ))}
-        </div>
+        section === "partners" ? (
+          <Gate id="dash.partners.grid" group="Dashboard — Surveys partners" label="Partner grid">{gridEl}</Gate>
+        ) : (
+          <Gate id="dash.offers.grid" group="Dashboard — Offers" label="Offer grid">{gridEl}</Gate>
+        )
+      ) : section === "partners" ? (
+        <Gate id="dash.partners.empty-box" group="Dashboard — Surveys partners" label="Empty box">{emptyEl}</Gate>
       ) : (
-        <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
-          <span className="text-[var(--brand)]">{meta.icon}</span>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">{t(meta.empty)}</p>
-        </div>
+        <Gate id="dash.offers.empty-box" group="Dashboard — Offers" label="Empty box">{emptyEl}</Gate>
       )}
     </div>
+  );
+  return section === "partners" ? (
+    <Gate id="dash.partners.page" group="Dashboard — Surveys partners" label="Surveys partners page">{page}</Gate>
+  ) : (
+    <Gate id="dash.offers.page" group="Dashboard — Offers" label="Offers page">{page}</Gate>
   );
 }
 
@@ -3109,30 +3203,30 @@ function ClickAdsSection({ token }: { token: string }) {
   startClickRef.current = startClick;
 
   return (
-    <div className="mx-[-12px] -mt-4 flex min-h-[calc(100dvh-180px)] flex-col px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
+    <Gate id="dash.clickads.page" group="Dashboard — Click Ads" label="Click Ads page"><div className="mx-[-12px] -mt-4 flex min-h-[calc(100dvh-180px)] flex-col px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8">
       {/* Header row — title left, Total earning pill right (Demo 7
           look: the pill is the ONLY place the total shows). */}
       <div className="flex items-start justify-between gap-3">
-        <h1 className="font-display text-[38px] font-bold leading-tight">{t("Click Ads")}</h1>
-        <div className="mt-1 shrink-0 rounded-2xl bg-white px-3 py-2 text-center shadow-[0_8px_20px_rgba(255,141,50,0.28)] ring-1 ring-[#ffe3c2]">
+        <Gate id="dash.clickads.heading" group="Dashboard — Click Ads" label="Heading"><h1 className="font-display text-[38px] font-bold leading-tight">{t("Click Ads")}</h1></Gate>
+        <Gate id="dash.clickads.total-box" group="Dashboard — Click Ads" label="Total earning box"><div className="mt-1 shrink-0 rounded-2xl bg-white px-3 py-2 text-center shadow-[0_8px_20px_rgba(255,141,50,0.28)] ring-1 ring-[#ffe3c2]">
           <p className="text-xs font-medium text-[var(--dim)]">{t("Total earning")}</p>
           <p className="font-display text-sm font-bold">{fmtMillicents(stats.data?.earnedMillicents ?? 0)}</p>
-        </div>
+        </div></Gate>
       </div>
-      <p className="mt-1 text-[15px] font-semibold leading-relaxed text-[var(--text)]">
+      <Gate id="dash.clickads.instruction" group="Dashboard — Click Ads" label="Instruction line"><p className="mt-1 text-[15px] font-semibold leading-relaxed text-[var(--text)]">
         {t("Stay on the ad for 10 seconds")}
-      </p>
+      </p></Gate>
       {/* Daily user cap: clicks left today, or the countdown
           until refresh when the 10 are used up. Ticks every
           second while the timer runs. */}
       {clicksLeftToday !== undefined && (
-        <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
+        <Gate id="dash.clickads.clicks-left" group="Dashboard — Click Ads" label="Clicks left line"><p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--brand)]">
           {clicksLeftToday > 0
             ? tf(clicksLeftToday === 1 ? "{0} click left today" : "{0} clicks left today", clicksLeftToday)
             : resetAtMs !== null
               ? `⏳ ${t("Come back in")} ${formatCountdown(limitMsLeft)}`
               : t("No clicks left today")}
-        </p>
+        </p></Gate>
       )}
 
       {/* State box — ONE box, same size and place in every state
@@ -3140,9 +3234,9 @@ function ClickAdsSection({ token }: { token: string }) {
           radius, white, thick warm orange glow, 48px icon, 28px
           bold brand-orange text. Only the text changes. */}
       <div className="flex flex-1 items-center justify-center py-6">
-        <div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
-          <span className="text-[48px] leading-none" aria-hidden="true">{phase === "won" ? "🎬" : "🍿"}</span>
-          <p className={`mt-3 font-display font-bold leading-tight text-[var(--brand)] ${phase === "entry" || phase === "early" || phase === "noad" ? "text-[23px]" : "text-[28px]"}`}>
+        <Gate id="dash.clickads.state-box" group="Dashboard — Click Ads" label="State box"><div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
+          <Gate id="dash.clickads.state-icon" group="Dashboard — Click Ads" label="State icon"><span className="text-[48px] leading-none" aria-hidden="true">{phase === "won" ? "🎬" : "🍿"}</span></Gate>
+          <Gate id="dash.clickads.state-text" group="Dashboard — Click Ads" label="State text"><p className={`mt-3 font-display font-bold leading-tight text-[var(--brand)] ${phase === "entry" || phase === "early" || phase === "noad" ? "text-[23px]" : "text-[28px]"}`}>
             {phase === "won"
               ? `${t("You won")} ${fmtMillicents(lastEarnedMillicents)}`
               : phase === "early"
@@ -3154,17 +3248,17 @@ function ClickAdsSection({ token }: { token: string }) {
                   : phase === "waiting"
                     ? `${t("Wait")} ${waitSecondsLeft}s`
                     : t("Click the ad and stay there for 10 seconds")}
-          </p>
-        </div>
+          </p></Gate>
+        </div></Gate>
       </div>
       {error && (
-        <p role="alert" className="mb-3 text-center text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
+        <Gate id="dash.clickads.error" group="Dashboard — Click Ads" label="Error line"><p role="alert" className="mb-3 text-center text-sm font-medium text-red-600 dark:text-red-400">{error}</p></Gate>
       )}
 
       {/* Big button below the box — same 325px as the box, 64px
           tall, brand orange, rounded-full (Demo 7 look). Its label
           is the only thing that changes with the state. */}
-      <button
+      <Gate id="dash.clickads.button" group="Dashboard — Click Ads" label="Click Ad button"><button
         type="button"
         data-tapone-click-ads-button=""
         onPointerDown={() => startClick("pointerdown")}
@@ -3180,8 +3274,8 @@ function ClickAdsSection({ token }: { token: string }) {
             : phase === "waiting"
               ? `${t("Wait")} ${waitSecondsLeft}s`
               : t("Click Ad · wait 10s")}
-      </button>
-    </div>
+      </button></Gate>
+    </div></Gate>
   );
 }
 
@@ -3228,21 +3322,21 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
   // the dropdown shows companies on click; both the label and the
   // select are gone). CheckinBonus stays live.
   return (
-    <div
+    <Gate id="dash.surveys.page" group="Dashboard — Surveys" label="Surveys page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
       {homeVisible(controls, "checkin") && <CheckinBonus token={token} />}
-      <h1 className="font-display text-[30px] font-bold">{t("Surveys")}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
+      <Gate id="dash.surveys.heading" group="Dashboard — Surveys" label="Heading"><h1 className="font-display text-[30px] font-bold">{t("Surveys")}</h1></Gate>
+      <Gate id="dash.surveys.subtitle" group="Dashboard — Surveys" label="Subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
         {t("The latest surveys matched to your account from every survey partner — tap a survey to start it.")}
-      </p>
-      <div className="mt-5">
+      </p></Gate>
+      <Gate id="dash.surveys.stats-wrap" group="Dashboard — Surveys" label="Stats area"><div className="mt-5">
         <SectionStats token={token} kind="survey" big />
-      </div>
+      </div></Gate>
       {query.isPending ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading surveys…")}</p>
+        <Gate id="dash.surveys.loading" group="Dashboard — Surveys" label="Loading line"><p className="mt-8 text-sm text-[var(--dim)]">{t("Loading surveys…")}</p></Gate>
       ) : query.isError ? (
-        <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+        <Gate id="dash.surveys.error-box" group="Dashboard — Surveys" label="Error box"><div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">
             {t("Surveys could not be loaded just now.")}
           </p>
@@ -3254,17 +3348,17 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
           >
             {query.isFetching ? "Trying again…" : "Try again"}
           </button>
-        </div>
+        </div></Gate>
       ) : surveys.length === 0 ? (
-        <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+        <Gate id="dash.surveys.empty-box" group="Dashboard — Surveys" label="Empty box"><div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{Icons.survey("h-10 w-10")}</span>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
             {t("No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.")}
           </p>
-        </div>
+        </div></Gate>
       ) : (
         <>
-          <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
+          <Gate id="dash.surveys.summary-row" group="Dashboard — Surveys" label="Summary row"><div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-[var(--surface)] px-5 py-4 ring-1 ring-[var(--border)]">
             <p className="font-display text-lg font-bold sm:text-xl">
               {tf(surveys.length === 1 ? "{0} Available Survey" : "{0} Available Surveys", surveys.length)}
             </p>
@@ -3276,15 +3370,15 @@ function SurveysSection({ token, controls }: { token: string; controls: SiteCont
                 className="font-display font-extrabold text-[#f77419] dark:text-[#f77419]"
               />
             </p>
-          </div>
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+          </div></Gate>
+          <Gate id="dash.surveys.grid" group="Dashboard — Surveys" label="Survey grid"><div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {surveys.map((s) => (
               <SurveyCard key={s.key} survey={s} />
             ))}
-          </div>
+          </div></Gate>
         </>
       )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -3300,7 +3394,7 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
   const tf = useTf();
   const logo = survey.imageUrl ?? survey.providerImageUrl;
   return (
-    <a
+    <Gate id="dash.surveys.card" group="Dashboard — Surveys" label="Survey card"><a
       href={survey.url}
       target="_blank"
       rel="noreferrer"
@@ -3308,11 +3402,11 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
       className="relative flex min-h-[132px] flex-col rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
     >
       <span className="flex items-start justify-between gap-2">
-        <Money
+        <Gate id="dash.surveys.card-price" group="Dashboard — Surveys" label="Survey card price"><Money
           cents={survey.payoutCents}
           size="2xl"
           className="font-display font-extrabold text-[var(--text)]"
-        />
+        /></Gate>
         <span
           className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-[#f77419] text-white"
           aria-hidden="true"
@@ -3321,28 +3415,28 @@ function SurveyCard({ survey }: { survey: FeedSurvey }) {
         </span>
       </span>
       {survey.minutes != null && (
-        <span className="mt-1.5 flex items-center gap-1.5 text-sm font-normal text-[var(--dim)]">
+        <Gate id="dash.surveys.card-minutes" group="Dashboard — Surveys" label="Survey card minutes"><span className="mt-1.5 flex items-center gap-1.5 text-sm font-normal text-[var(--dim)]">
           {Icons.clock("h-4 w-4")} {survey.minutes} min
-        </span>
+        </span></Gate>
       )}
       <span className="mt-auto flex items-end justify-between gap-2 pt-3">
-        <span className="min-w-0 truncate text-xs font-normal text-[var(--dim)]">
+        <Gate id="dash.surveys.card-title" group="Dashboard — Surveys" label="Survey card title"><span className="min-w-0 truncate text-xs font-normal text-[var(--dim)]">
           {survey.title ?? ""}
-        </span>
+        </span></Gate>
         {logo ? (
-          <SafeImage
+          <Gate id="dash.surveys.card-logo" group="Dashboard — Surveys" label="Survey card partner logo"><SafeImage
             src={logo}
             alt={survey.provider}
             className="h-6 max-w-[76px] flex-none object-contain mix-blend-multiply dark:rounded dark:bg-white/90 dark:px-1 dark:mix-blend-normal"
             loading="lazy"
-          />
+          /></Gate>
         ) : (
           <span className="flex-none text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
             {survey.provider}
           </span>
         )}
       </span>
-    </a>
+    </a></Gate>
   );
 }
 
@@ -3566,14 +3660,14 @@ function GameCard({
   const [imgOk, setImgOk] = useState(true);
   const total = gameTotalCents(item);
   return (
-    <button
+    <Gate id="dash.games.card" group="Dashboard — Games" label="Game card"><button
       type="button"
       role="listitem"
       onClick={onOpen}
       aria-label={tf("{0} — earn up to {1}", item.title, fmt(total))}
       className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
-      <span className="relative block aspect-square w-full overflow-hidden">
+      <Gate id="dash.games.card-image" group="Dashboard — Games" label="Game card image"><span className="relative block aspect-square w-full overflow-hidden">
         {item.imageUrl && imgOk ? (
           <img
             src={cleanedGameImageUrl(item.imageUrl, item.title)}
@@ -3606,17 +3700,17 @@ function GameCard({
             {Icons.game("h-12 w-12")}
           </span>
         )}
-      </span>
+      </span></Gate>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
+        <Gate id="dash.games.card-name" group="Dashboard — Games" label="Game card name"><span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {item.title}
-        </span>
-        <span className="mt-2 block">
+        </span></Gate>
+        <Gate id="dash.games.card-price" group="Dashboard — Games" label="Game card price"><span className="mt-2 block">
           <CardMoney cents={total} />
-        </span>
-        <span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(item.platform)}</span>
+        </span></Gate>
+        <Gate id="dash.games.card-platform" group="Dashboard — Games" label="Game card platform"><span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(item.platform)}</span></Gate>
       </span>
-    </button>
+    </button></Gate>
   );
 }
 
@@ -3643,14 +3737,14 @@ function FeedGameCard({
     title,
   );
   return (
-    <button
+    <Gate id="dash.games.card" group="Dashboard — Games" label="Game card"><button
       type="button"
       onClick={onOpen}
       role="listitem"
       aria-label={tf("{0} — earn {1}", title, fmt(game.payoutCents))}
       className="w-36 flex-none overflow-hidden rounded-xl bg-[var(--surface)] text-start ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] sm:w-44"
     >
-      <span className="relative block aspect-square w-full overflow-hidden">
+      <Gate id="dash.games.card-image" group="Dashboard — Games" label="Game card image"><span className="relative block aspect-square w-full overflow-hidden">
         {art && imgOk ? (
           <img
             src={art}
@@ -3675,17 +3769,17 @@ function FeedGameCard({
             {Icons.game("h-12 w-12")}
           </span>
         )}
-      </span>
+      </span></Gate>
       <span className="block px-3 pb-3 pt-3">
-        <span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
+        <Gate id="dash.games.card-name" group="Dashboard — Games" label="Game card name"><span className="block min-h-[2.5em] break-words font-display text-[15px] font-semibold leading-tight text-[var(--text)] sm:text-[18px]">
           {title}
-        </span>
-        <span className="mt-2 block">
+        </span></Gate>
+        <Gate id="dash.games.card-price" group="Dashboard — Games" label="Game card price"><span className="mt-2 block">
           <CardMoney cents={game.payoutCents} />
-        </span>
-        <span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(game.platform)}</span>
+        </span></Gate>
+        <Gate id="dash.games.card-platform" group="Dashboard — Games" label="Game card platform"><span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(game.platform)}</span></Gate>
       </span>
-    </button>
+    </button></Gate>
   );
 }
 
@@ -3710,7 +3804,7 @@ function GamePopup({
   const gameDialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(true, gameDialogRef);
   return (
-    <div
+    <Gate id="dash.games.popup" group="Dashboard — Games" label="Game popup"><div
       ref={gameDialogRef}
       tabIndex={-1}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 outline-none sm:items-center sm:p-6"
@@ -3725,64 +3819,64 @@ function GamePopup({
       >
         <div className="flex items-start gap-4 px-5 pt-5">
           {item.imageUrl && (
-            <SafeImage
+            <Gate id="dash.games.popup-image" group="Dashboard — Games" label="Popup image"><SafeImage
               src={cleanedGameImageUrl(item.imageUrl, item.title)}
               alt={item.title}
               fallbackIcon
               className="h-24 w-24 flex-none rounded-xl object-cover"
               sizes="96px"
-            />
+            /></Gate>
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
+            <Gate id="dash.games.popup-title" group="Dashboard — Games" label="Popup title"><h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
               {item.title}
-            </h2>
-            <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
+            </h2></Gate>
+            <Gate id="dash.games.popup-amount" group="Dashboard — Games" label="Popup amount"><p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
               {fmt(total)}
-            </p>
+            </p></Gate>
           </div>
-          <button
+          <Gate id="dash.games.popup-close" group="Dashboard — Games" label="Popup close button"><button
             type="button"
             onClick={onClose}
             aria-label={t("Close")}
             className="touch-hit relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
-          </button>
+          </button></Gate>
         </div>
         <div className="px-5 pb-5">
-          <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+          <Gate id="dash.games.popup-info-box" group="Dashboard — Games" label="Popup provider and category box"><div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
             {item.provider && (
-              <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <Gate id="dash.games.popup-provider-row" group="Dashboard — Games" label="Popup provider row"><p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
                 <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                   {t("Provider:")}
                 </span>
                 {item.provider}
-              </p>
+              </p></Gate>
             )}
-            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            <Gate id="dash.games.popup-category-row" group="Dashboard — Games" label="Popup category row"><p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Category:")}
               </span>
               {Icons.game("h-4 w-4 text-[var(--dim)]")}
               {t("Game")}
-            </p>
-          </div>
-          <div className="mt-4 flex gap-2">
+            </p></Gate>
+          </div></Gate>
+          <Gate id="dash.games.popup-rewards-tabs" group="Dashboard — Games" label="Popup rewards tab"><div className="mt-4 flex gap-2">
             <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white">
               {t("Rewards")}
               <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
             </span>
-          </div>
+          </div></Gate>
           {item.description && (
-            <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
+            <Gate id="dash.games.popup-description" group="Dashboard — Games" label="Popup description"><p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
               {item.description}
-            </p>
+            </p></Gate>
           )}
           {item.milestones.length > 0 ? (
-            <div className="mt-4 flex flex-col gap-2.5">
+            <Gate id="dash.games.popup-milestones" group="Dashboard — Games" label="Popup milestones"><div className="mt-4 flex flex-col gap-2.5">
               {item.milestones.map((m, i) => (
-                <div
+                <Gate key={`${m.event}-${i}`} id="dash.games.popup-milestone-row" group="Dashboard — Games" label="Popup milestone row"><div
                   key={`${m.event}-${i}`}
                   className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5"
                 >
@@ -3792,31 +3886,31 @@ function GamePopup({
                   <span className="flex-none rounded-xl bg-[var(--surface-2)] px-3 py-1.5 font-display text-[15px] font-extrabold text-[var(--text)]">
                     {fmt(m.amountCents)}
                   </span>
-                </div>
+                </div></Gate>
               ))}
-            </div>
+            </div></Gate>
           ) : total > 0 ? (
-            <p className="mt-4 text-sm font-normal text-[var(--dim)]">
+            <Gate id="dash.games.popup-complete-line" group="Dashboard — Games" label="Popup complete line"><p className="mt-4 text-sm font-normal text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
-            </p>
+            </p></Gate>
           ) : null}
           {item.url ? (
-            <a
+            <Gate id="dash.games.popup-play-button" group="Dashboard — Games" label="Popup play button"><a
               href={item.url}
               target="_blank"
               rel="noreferrer"
               className="mt-4 block rounded-lg bg-[#f77419] px-6 py-3.5 text-center font-display text-base font-bold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
             >
               {t("Play and Earn")} {fmt(total)}
-            </a>
+            </a></Gate>
           ) : (
-            <p className="mt-5 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-center text-sm font-normal text-[var(--dim)]">
+            <Gate id="dash.games.popup-not-open" group="Dashboard — Games" label="Popup not open note"><p className="mt-5 rounded-2xl bg-[var(--surface-2)] px-4 py-3 text-center text-sm font-normal text-[var(--dim)]">
               {t("This game is not open for play yet.")}
-            </p>
+            </p></Gate>
           )}
         </div>
       </div>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -3889,7 +3983,7 @@ function FeedGamePopup({
   );
   const playUrl = game.url;
   return (
-    <div
+    <Gate id="dash.games.popup" group="Dashboard — Games" label="Game popup"><div
       ref={gameDialogRef}
       tabIndex={-1}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 outline-none sm:items-center sm:p-6"
@@ -3904,106 +3998,106 @@ function FeedGamePopup({
       >
         <div className="flex items-start gap-4 px-5 pt-5">
           {art && (
-            <SafeImage
+            <Gate id="dash.games.popup-image" group="Dashboard — Games" label="Popup image"><SafeImage
               src={art}
               alt={title}
               fallbackIcon
               className="h-24 w-24 flex-none rounded-xl object-cover"
               sizes="96px"
-            />
+            /></Gate>
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
+            <Gate id="dash.games.popup-title" group="Dashboard — Games" label="Popup title"><h2 className="font-display text-xl font-bold leading-tight text-[var(--text)]">
               {title}
-            </h2>
-            <p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
+            </h2></Gate>
+            <Gate id="dash.games.popup-amount" group="Dashboard — Games" label="Popup amount"><p className="mt-1 font-display text-[28px] font-extrabold leading-none text-[var(--brand)]">
               {fmt(total)}
-            </p>
+            </p></Gate>
           </div>
-          <button
+          <Gate id="dash.games.popup-close" group="Dashboard — Games" label="Popup close button"><button
             type="button"
             onClick={onClose}
             aria-label={t("Close")}
             className="touch-hit relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--border)] text-[var(--dim)] transition hover:bg-[var(--surface-2)]"
           >
             {Icons.x("h-5 w-5")}
-          </button>
+          </button></Gate>
         </div>
         <div className="px-5 pb-5">
-          <div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+          <Gate id="dash.games.popup-info-box" group="Dashboard — Games" label="Popup provider and category box"><div className="mt-4 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
+            <Gate id="dash.games.popup-provider-row" group="Dashboard — Games" label="Popup provider row"><p className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Provider:")}
               </span>
               {game.providerImageUrl && (
-                <SafeImage
+                <Gate id="dash.games.popup-provider-logo" group="Dashboard — Games" label="Popup provider logo"><SafeImage
                   src={game.providerImageUrl}
                   alt=""
                   fallbackText={game.provider}
                   className="h-5 w-5 rounded object-contain mix-blend-multiply dark:bg-white/90 dark:mix-blend-normal"
-                />
+                /></Gate>
               )}
               {game.provider}
-            </p>
-            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            </p></Gate>
+            <Gate id="dash.games.popup-category-row" group="Dashboard — Games" label="Popup category row"><p className="mt-2 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
                 {t("Category:")}
               </span>
               {Icons.game("h-4 w-4 text-[var(--dim)]")}
               {t("Game")}
-            </p>
-          </div>
-          <div className="mt-4 flex gap-2">
+            </p></Gate>
+          </div></Gate>
+          <Gate id="dash.games.popup-rewards-tabs" group="Dashboard — Games" label="Popup rewards tab"><div className="mt-4 flex gap-2">
             <span className="relative inline-block rounded-lg bg-[var(--brand)] px-4 py-2 font-display text-sm font-bold text-white">
               {t("Rewards")}
               <span className="absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-[var(--brand)]" />
             </span>
-          </div>
+          </div></Gate>
           {goals.length > 0 ? (
-            <div className="mt-4 flex flex-col gap-2.5">
+            <Gate id="dash.games.popup-milestones" group="Dashboard — Games" label="Popup milestones"><div className="mt-4 flex flex-col gap-2.5">
               {goals.map((m, i) => {
                 const done = m.goalId !== "" && completed.has(m.goalId);
                 return (
-                  <div
+                  <Gate key={`${m.event}-${i}`} id="dash.games.popup-milestone-row" group="Dashboard — Games" label="Popup milestone row"><div
                     key={`${m.event}-${i}`}
                     className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5"
                   >
                     <p className="min-w-0 text-[15px] font-semibold text-[var(--text)]">
                       {m.event}
                       {m.optional && (
-                        <span className="ms-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
+                        <Gate id="dash.games.popup-bonus-badge" group="Dashboard — Games" label="Popup bonus badge"><span className="ms-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
                           {t("Bonus")}
-                        </span>
+                        </span></Gate>
                       )}
                       {done && (
-                        <span className="ms-2 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-semibold text-white">
+                        <Gate id="dash.games.popup-done-badge" group="Dashboard — Games" label="Popup done badge"><span className="ms-2 rounded-full bg-[#f77419] px-2 py-0.5 text-xs font-semibold text-white">
                           {t("✓ Done")}
-                        </span>
+                        </span></Gate>
                       )}
                     </p>
                     <span className="flex-none rounded-xl bg-[var(--surface-2)] px-3 py-1.5 font-display text-[15px] font-extrabold text-[var(--text)]">
                       {fmt(m.amountCents)}
                     </span>
-                  </div>
+                  </div></Gate>
                 );
               })}
-            </div>
+            </div></Gate>
           ) : total > 0 ? (
-            <p className="mt-4 text-sm font-normal text-[var(--dim)]">
+            <Gate id="dash.games.popup-complete-line" group="Dashboard — Games" label="Popup complete line"><p className="mt-4 text-sm font-normal text-[var(--dim)]">
               {tf("Complete this game to earn {0}.", fmt(total))}
-            </p>
+            </p></Gate>
           ) : null}
-          <a
+          <Gate id="dash.games.popup-start-button" group="Dashboard — Games" label="Popup start offer button"><a
             href={playUrl}
             target="_blank"
             rel="noreferrer"
             className="mt-4 block rounded-lg bg-[#f77419] px-6 py-3.5 text-center font-display text-base font-bold uppercase tracking-wide text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Start Offer")}
-          </a>
+          </a></Gate>
         </div>
       </div>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -4100,14 +4194,14 @@ function GamesSection({ token }: { token: string }) {
   // perfect as they are). The 2 scrolling rows, toggle, data and
   // links stay live.
   return (
-    <div
+    <Gate id="dash.games.page" group="Dashboard — Games" label="Games page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{t("Games")}</h1>
-      <div className="mt-5">
+      <Gate id="dash.games.heading" group="Dashboard — Games" label="Heading"><h1 className="font-display text-[30px] font-bold">{t("Games")}</h1></Gate>
+      <Gate id="dash.games.stats-wrap" group="Dashboard — Games" label="Stats area"><div className="mt-5">
         <SectionStats token={token} kind="game" big />
-      </div>
-      <div
+      </div></Gate>
+      <Gate id="dash.games.platform-toggle" group="Dashboard — Games" label="Platform toggle"><div
         className="mt-2 flex gap-2"
         role="group"
         aria-label={t("Choose your device platform")}
@@ -4128,34 +4222,34 @@ function GamesSection({ token }: { token: string }) {
             {p === "android" ? "Android" : "iOS"}
           </button>
         ))}
-      </div>
+      </div></Gate>
 
       {query.isPending || feedQuery.isPending ? (
-        <p className="mt-8 text-sm text-[var(--dim)]">{t("Loading games…")}</p>
+        <Gate id="dash.games.loading" group="Dashboard — Games" label="Loading line"><p className="mt-8 text-sm text-[var(--dim)]">{t("Loading games…")}</p></Gate>
       ) : (query.isError || feedQuery.isError) && entries.length === 0 ? (
         <ErrorRetry message="Games could not be loaded just now." onRetry={() => { void query.refetch(); void feedQuery.refetch(); }} fetching={query.isFetching || feedQuery.isFetching} />
       ) : entries.length === 0 ? (
-        <div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+        <Gate id="dash.games.empty-box" group="Dashboard — Games" label="Empty box"><div className="mt-8 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
           <span className="text-[var(--brand)]">{Icons.game("h-10 w-10")}</span>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--dim)]">
             {t("No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.")}
           </p>
-        </div>
+        </div></Gate>
       ) : (
         <>
           {visible.length > 0 ? (
-            <div className="mt-5 space-y-5">
-              <LoopRow items={rowA} renderCard={renderCard} label="Games row 1" keyOf={(e) => (e.source === "admin" ? `a${e.item.id}` : e.item.key)} />
+            <Gate id="dash.games.rows" group="Dashboard — Games" label="Game rows"><div className="mt-5 space-y-5">
+              <Gate id="dash.games.row-1" group="Dashboard — Games" label="Games row 1"><LoopRow items={rowA} renderCard={renderCard} label="Games row 1" keyOf={(e) => (e.source === "admin" ? `a${e.item.id}` : e.item.key)} /></Gate>
               {rowB.length > 0 && (
-                <LoopRow items={rowB} renderCard={renderCard} label="Games row 2" keyOf={(e) => (e.source === "admin" ? `a${e.item.id}` : e.item.key)} />
+                <Gate id="dash.games.row-2" group="Dashboard — Games" label="Games row 2"><LoopRow items={rowB} renderCard={renderCard} label="Games row 2" keyOf={(e) => (e.source === "admin" ? `a${e.item.id}` : e.item.key)} /></Gate>
               )}
-            </div>
+            </div></Gate>
           ) : (
-            <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center">
+            <Gate id="dash.games.no-platform-box" group="Dashboard — Games" label="No games for platform box"><div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center">
               <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--dim)]">
                 {tf("No {0} games right now — try the other platform.", platform === "ios" ? "iOS" : "Android")}
               </p>
-            </div>
+            </div></Gate>
           )}
 
         </>
@@ -4170,7 +4264,7 @@ function GamesSection({ token }: { token: string }) {
           onClose={() => setOpenFeed(null)}
         />
       )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -4268,65 +4362,65 @@ function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: s
   });
 
   return (
-    <div
+    <Gate id="dash.withdraw.page" group="Dashboard — Withdraw" label="Withdraw page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Withdraw")}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
+      <Gate id="dash.withdraw.heading" group="Dashboard — Withdraw" label="Heading"><h1 className="font-display text-2xl font-bold sm:text-3xl">{t("Withdraw")}</h1></Gate>
+      <Gate id="dash.withdraw.subtitle" group="Dashboard — Withdraw" label="Subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
         {t("Payment methods available for your account.")}{" "}
         {tf("Minimum withdrawal {0}.", info.data ? fmt(info.data.minWithdrawCents) : "…")}
-      </p>
+      </p></Gate>
 
       {/* Demo 7: open balance, no box, coins around it */}
       <section className="mt-5 text-center" aria-label={t("Balance")}>
-        <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <Gate id="dash.withdraw.balance-label" group="Dashboard — Withdraw" label="Available balance label"><p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p></Gate>
         <div className="relative mx-auto mt-1 w-fit">
           {/* Same coin sizes/gaps as the dashboard hero (left h-8, top-right
               h-6, bottom-right h-5; gaps 40/44/32) — one coin style everywhere. */}
-          <Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
-          <Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" />
-          <Coin className="bottom-[-1rem] right-[-2.75rem] h-5 w-5 text-xs" />
-          <p className="font-display font-extrabold text-[var(--text)]">
+          <Gate id="dash.withdraw.balance-coins" group="Dashboard — Withdraw" label="Balance coins"><Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" /></Gate>
+          <Gate id="dash.withdraw.balance-coins" group="Dashboard — Withdraw" label="Balance coins"><Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" /></Gate>
+          <Gate id="dash.withdraw.balance-coins" group="Dashboard — Withdraw" label="Balance coins"><Coin className="bottom-[-1rem] right-[-2.75rem] h-5 w-5 text-xs" /></Gate>
+          <Gate id="dash.withdraw.balance-amount" group="Dashboard — Withdraw" label="Balance amount"><p className="font-display font-extrabold text-[var(--text)]">
             {balanceCents != null ? <Money cents={balanceCents} size="4xl" /> : info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
-          </p>
+          </p></Gate>
         </div>
       </section>
 
       {info.data?.faceVerificationStatus === "required" && (
-        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification required")}>
+        <Gate id="dash.withdraw.face-required-box" group="Dashboard — Withdraw" label="Face verification required box"><section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification required")}>
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-2xl bg-[var(--brand)]/10 text-[var(--brand)]">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9.3-8 11-4.5-1.7-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
             </span>
             <div>
-              <p className="font-display text-base font-bold">{t("Verify your identity")}</p>
-              <p className="mt-1 text-sm text-[var(--dim)]">{t("Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.")}</p>
+              <Gate id="dash.withdraw.face-required-title" group="Dashboard — Withdraw" label="Face verification required title"><p className="font-display text-base font-bold">{t("Verify your identity")}</p></Gate>
+              <Gate id="dash.withdraw.face-required-text" group="Dashboard — Withdraw" label="Face verification required text"><p className="mt-1 text-sm text-[var(--dim)]">{t("Your withdrawal needs a quick face scan before it can be sent. It only takes a moment.")}</p></Gate>
             </div>
           </div>
-          <button
+          <Gate id="dash.withdraw.verify-button" group="Dashboard — Withdraw" label="Verify now button"><button
             type="button"
             onClick={() => onOpenFaceVerification?.()}
             className="mt-4 w-full rounded-full bg-[var(--brand)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
           >
             {t("Verify now")}
-          </button>
-        </section>
+          </button></Gate>
+        </section></Gate>
       )}
       {info.data?.faceVerificationStatus === "pending" && (
-        <section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification pending")}>
+        <Gate id="dash.withdraw.face-pending-box" group="Dashboard — Withdraw" label="Face verification pending box"><section className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6" aria-label={t("Face verification pending")}>
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-[var(--brand)] text-white">
               {Icons.check("h-5 w-5")}
             </span>
             <div>
-              <p className="font-display text-base font-bold">{t("Verification under review")}</p>
-              <p className="mt-1 text-sm text-[var(--dim)]">{t("Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.")}</p>
+              <Gate id="dash.withdraw.face-pending-title" group="Dashboard — Withdraw" label="Verification under review title"><p className="font-display text-base font-bold">{t("Verification under review")}</p></Gate>
+              <Gate id="dash.withdraw.face-pending-text" group="Dashboard — Withdraw" label="Verification under review text"><p className="mt-1 text-sm text-[var(--dim)]">{t("Your face scan is with the TapOne team. Your withdrawal will proceed once it is approved, usually within 24 hours.")}</p></Gate>
             </div>
           </div>
-        </section>
+        </section></Gate>
       )}
 
-      <form
+      <Gate id="dash.withdraw.form" group="Dashboard — Withdraw" label="Withdraw form"><form
         className="mt-5 rounded-3xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
@@ -4356,10 +4450,10 @@ function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: s
           request.mutate();
         }}
       >
-        <p className="font-display text-base font-bold">{t("Payment method")}</p>
-        <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label={t("Payment method")}>
+        <Gate id="dash.withdraw.method-label" group="Dashboard — Withdraw" label="Payment method label"><p className="font-display text-base font-bold">{t("Payment method")}</p></Gate>
+        <Gate id="dash.withdraw.method-list" group="Dashboard — Withdraw" label="Payment method list"><div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label={t("Payment method")}>
           {methods.map((m) => (
-            <button
+            <Gate key={m.id} id="dash.withdraw.method-button" group="Dashboard — Withdraw" label="Payment method button"><button
               key={m.id}
               type="button"
               role="radio"
@@ -4374,16 +4468,16 @@ function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: s
                   : "bg-[var(--surface)] ring-[var(--border)] hover:ring-[var(--brand)]"
               }`}
             >
-              <MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={t(m.label)} />
+              <Gate id="dash.withdraw.method-logo" group="Dashboard — Withdraw" label="Payment method logo"><MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={t(m.label)} /></Gate>
               {t(m.label)}
-            </button>
+            </button></Gate>
           ))}
-        </div>
+        </div></Gate>
 
         {selected && (
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             {selected.fields.map((field) => (
-              <div key={field.key}>
+              <Gate key={field.key} id="dash.withdraw.field" group="Dashboard — Withdraw" label="Payout field"><div key={field.key}>
                 <label htmlFor={`wd-${field.key}`} className="text-sm font-semibold">
                   {t(field.label)}
                 </label>
@@ -4397,55 +4491,55 @@ function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: s
                   autoComplete="off"
                   className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
                 />
-              </div>
+              </div></Gate>
             ))}
-            <div className="sm:col-span-2">
+            <Gate id="dash.withdraw.amount-field" group="Dashboard — Withdraw" label="Amount field"><div className="sm:col-span-2">
               <label htmlFor="wd-amount" className="text-sm font-semibold">
                 {t("Amount")} ({cur})
               </label>
-              <input
+              <Gate id="dash.withdraw.amount-input" group="Dashboard — Withdraw" label="Amount input"><input
                 id="wd-amount"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 inputMode="decimal"
                 placeholder={cur === "USD" ? "10.00" : "1000.00"}
                 className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
-              />
+              /></Gate>
               {cur !== "USD" && enteredUsdCents != null && enteredUsdCents > 0 && (
-                <p className="mt-1 text-xs text-[var(--dim)]">
+                <Gate id="dash.withdraw.amount-converted" group="Dashboard — Withdraw" label="Converted amount line"><p className="mt-1 text-xs text-[var(--dim)]">
                   ≈ {fmtIn(enteredUsdCents, "USD", 1)}
-                </p>
+                </p></Gate>
               )}
               {maxWarning && (
-                <p role="alert" className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">
+                <Gate id="dash.withdraw.amount-warning" group="Dashboard — Withdraw" label="Amount warning line"><p role="alert" className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">
                   {maxWarning}
-                </p>
+                </p></Gate>
               )}
-            </div>
+            </div></Gate>
           </div>
         )}
 
         {formError && (
-          <p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">
+          <Gate id="dash.withdraw.error" group="Dashboard — Withdraw" label="Error line"><p role="alert" className="mt-4 text-sm font-medium text-red-600 dark:text-red-400">
             {formError}
-          </p>
+          </p></Gate>
         )}
         {success && (
           <p role="status" className="mt-4 text-sm font-medium text-[var(--brand-deep)] dark:text-[var(--brand)]">
             {success}
           </p>
         )}
-        <button
+        <Gate id="dash.withdraw.submit-button" group="Dashboard — Withdraw" label="Withdraw submit button"><button
           type="submit"
           disabled={request.isPending || !selected}
           className="mt-5 w-full rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
         >
           {request.isPending ? t("Sending…") : t("Withdraw")}
-        </button>
-        <p className="mt-3 text-center text-sm text-[var(--dim)]">{t("You will receive your withdrawal within 5 days.")}</p>
-      </form>
+        </button></Gate>
+        <Gate id="dash.withdraw.receive-note" group="Dashboard — Withdraw" label="Receive within 5 days note"><p className="mt-3 text-center text-sm text-[var(--dim)]">{t("You will receive your withdrawal within 5 days.")}</p></Gate>
+      </form></Gate>
 
-    </div>
+    </div></Gate>
   );
 }
 
@@ -4644,11 +4738,11 @@ function HistoryTab({ token }: { token: string }) {
   // History tab only. Rows, data, infinite scroll and the dashboard
   // 2-row History are untouched.
   return (
-    <div
+    <Gate id="dash.history.page" group="Dashboard — History" label="History page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{tr("History")}</h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p>
+      <Gate id="dash.history.heading" group="Dashboard — History" label="Heading"><h1 className="font-display text-[30px] font-bold">{tr("History")}</h1></Gate>
+      <Gate id="dash.history.subtitle" group="Dashboard — History" label="Subtitle"><p className="mt-1 text-sm text-[var(--dim)]">{tr("Every dollar in and out of your account.")}</p></Gate>
       {history.isPending ? (
         // Fix #34: reserve one day-group card (heading + 4 rows) at
         // the loaded size, so the heading and page do not jump when
@@ -4680,17 +4774,17 @@ function HistoryTab({ token }: { token: string }) {
       ) : history.isError && entries.length === 0 ? (
         <ErrorRetry message="History could not be loaded just now." onRetry={() => void history.refetch()} fetching={history.isFetching} />
       ) : entries.length > 0 ? (
-        <div className="mt-5 space-y-5">
+        <Gate id="dash.history.list" group="Dashboard — History" label="History list"><div className="mt-5 space-y-5">
           {groups.map((g) => (
-            <section key={g.key} className="rounded-[20px] bg-[var(--surface)] px-3 py-3 ring-1 ring-[var(--border)] sm:px-4">
-              <h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--dim)]">
+            <Gate key={g.key} id="dash.history.day-section" group="Dashboard — History" label="Day section"><section key={g.key} className="rounded-[20px] bg-[var(--surface)] px-3 py-3 ring-1 ring-[var(--border)] sm:px-4">
+              <Gate id="dash.history.day-heading" group="Dashboard — History" label="Day heading"><h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[var(--dim)]">
                 {tr(g.label)}
-              </h2>
+              </h2></Gate>
               <ul className="mt-2 space-y-2">
                 {g.entries.map((t) => {
                   const style = HISTORY_KIND_STYLE[t.kind] ?? HISTORY_KIND_FALLBACK;
                   return (
-                    <li
+                    <Gate key={t.id} id="dash.history.row" group="Dashboard — History" label="History row"><li
                       key={t.id}
                       className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] px-3.5 py-3 ring-1 ring-[var(--border)]"
                     >
@@ -4698,13 +4792,13 @@ function HistoryTab({ token }: { token: string }) {
                         <span className="text-xl leading-none" aria-hidden="true">{t.kind === "checkin_bonus" ? Icons.calendar("h-6 w-6") : (HISTORY_KIND_EMOJI[t.kind] ?? HISTORY_EMOJI_FALLBACK)}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="break-words text-sm font-semibold">{t.reasonCode ? `${tr("Money taken back")} — ${tr(MONEY_BACK_REASON_LABELS[t.reasonCode] ?? "Other reason")}` : t.note ? tr(t.note) : tr(KIND_LABELS[t.kind] ?? t.kind)}</p>
+                        <Gate id="dash.history.row-title" group="Dashboard — History" label="History row title"><p className="break-words text-sm font-semibold">{t.reasonCode ? `${tr("Money taken back")} — ${tr(MONEY_BACK_REASON_LABELS[t.reasonCode] ?? "Other reason")}` : t.note ? tr(t.note) : tr(KIND_LABELS[t.kind] ?? t.kind)}</p></Gate>
                         <p className="text-xs text-[var(--dim)]">
                           {tr(KIND_LABELS[t.kind] ?? t.kind)} · {fmtDateTime(t.createdAt)}
                         </p>
                       </div>
                       {t.amountCents !== 0 && (
-                        <span
+                        <Gate id="dash.history.row-amount" group="Dashboard — History" label="History row amount pill"><span
                           dir="ltr"
                           className={`shrink-0 rounded-full px-2.5 py-1 [unicode-bidi:isolate] ${
                             t.amountCents >= 0
@@ -4718,25 +4812,25 @@ function HistoryTab({ token }: { token: string }) {
                             size="base"
                             className="font-display font-bold"
                           />
-                        </span>
+                        </span></Gate>
                       )}
-                    </li>
+                    </li></Gate>
                   );
                 })}
               </ul>
-            </section>
+            </section></Gate>
           ))}
           <div ref={sentinelRef} aria-hidden="true" />
           {isFetchingNextPage && (
             <p className="pb-2 text-center text-sm text-[var(--dim)]">{tr("Loading more…")}</p>
           )}
-        </div>
+        </div></Gate>
       ) : (
-        <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
+        <Gate id="dash.history.empty-box" group="Dashboard — History" label="Empty box"><div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
           {tr("No history yet — your earnings and withdrawals will appear here.")}
-        </div>
+        </div></Gate>
       )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -4754,18 +4848,18 @@ function ContestLockedCard({ earnedCents, unlockCents, contestName }: { earnedCe
   const tf = useTf();
   const { remainingCents, percent } = contestUnlockProgress(earnedCents, unlockCents);
   return (
-    <div className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
+    <Gate id="dash.contest.locked-card" group="Dashboard — Daily Contest" label="Locked card"><div className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
       <p className="font-display text-lg font-bold">{tf("Earn {0} to unlock", fmt(unlockCents))}</p>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {tf("{0} earned — {1} left", fmt(earnedCents), fmt(remainingCents))}
       </p>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--border)]">
+      <Gate id="dash.contest.locked-progress-bar" group="Dashboard — Daily Contest" label="Locked progress bar"><div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--border)]">
         <div className="h-full rounded-full bg-[var(--brand)]" style={{ width: `${percent}%` }} />
-      </div>
-      <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+      </div></Gate>
+      <Gate id="dash.contest.locked-text" group="Dashboard — Daily Contest" label="Locked text"><p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
         {tf("Earn {0} in total from offers, surveys and games to open the {1}. Your earnings count toward it no matter how long they take — a minute or ten days.", fmt(unlockCents), t(contestName))}
-      </p>
-    </div>
+      </p></Gate>
+    </div></Gate>
   );
 }
 
@@ -4803,12 +4897,12 @@ function contestTicketCls(rank: number): string {
 // left and the prize in orange. Amounts stay in TapOne's fmt() ($X.XX).
 function PrizeTicket({ rank, prizeCents }: { rank: number; prizeCents: number }) {
   return (
-    <span
+    <Gate id="dash.contest.prize-ticket" group="Dashboard — Daily Contest" label="Prize ticket"><span
       className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-display font-extrabold tabular-nums ${contestTicketCls(rank)}`}
     >
       <span aria-hidden className="h-4 border-l border-dashed border-current opacity-40" />
       <Money cents={prizeCents} size="base" className="tabular-nums" />
-    </span>
+    </span></Gate>
   );
 }
 
@@ -4845,19 +4939,19 @@ function ContestLaurel({ flip }: { flip?: boolean }) {
 function ContestBanner({ totalCents, period }: { totalCents: number; period: string }) {
   const t = useT();
   return (
-    <div
+    <Gate id="dash.contest.banner" group="Dashboard — Daily Contest" label="Prize banner"><div
       className="relative bg-white px-6 py-3 text-center dark:bg-[#2b2118]"
       style={{ clipPath: "polygon(4% 0, 96% 0, 100% 100%, 0 100%)" }}
     >
       <ContestLaurel />
       <ContestLaurel flip />
-      <p className="font-display font-extrabold tabular-nums text-[#f38e3f]">
+      <Gate id="dash.contest.banner-amount" group="Dashboard — Daily Contest" label="Banner prize amount"><p className="font-display font-extrabold tabular-nums text-[#f38e3f]">
         <Money cents={totalCents} size="4xl" />
-      </p>
-      <p className="mt-1 font-display text-lg font-semibold tracking-[0.25em] text-[var(--brand)] opacity-70">
+      </p></Gate>
+      <Gate id="dash.contest.banner-period" group="Dashboard — Daily Contest" label="Banner period label"><p className="mt-1 font-display text-lg font-semibold tracking-[0.25em] text-[var(--brand)] opacity-70">
         {t(period)}
-      </p>
-    </div>
+      </p></Gate>
+    </div></Gate>
   );
 }
 
@@ -4886,15 +4980,15 @@ function ContestBoardRow({
 }) {
   const t = useT();
   return (
-    <li
+    <Gate id="dash.contest.board-row" group="Dashboard — Daily Contest" label="Board row"><li
       className={`flex items-center gap-3 px-3 py-2 ${contestRowTint(rank)} ${isMe ? "ring-1 ring-inset ring-[var(--brand)]" : ""}`}
     >
-      <span className="w-8 shrink-0 text-center font-display text-base font-semibold tabular-nums text-[var(--dim)]">
+      <Gate id="dash.contest.board-rank" group="Dashboard — Daily Contest" label="Board rank"><span className="w-8 shrink-0 text-center font-display text-base font-semibold tabular-nums text-[var(--dim)]">
         {fmtPadded(rank)}
-      </span>
+      </span></Gate>
       <span className="flex w-[76px] shrink-0 flex-col items-center">
         <span className="relative">
-          <span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
+          <Gate id="dash.contest.board-avatar" group="Dashboard — Daily Contest" label="Board avatar"><span className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full avatar-letter text-base font-extrabold text-white ${letterAvatar ? letterAvatarBg(letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`}>
             {pictureUrl ? (
               <SafeImage src={pictureUrl} alt="" fallbackText={name} className="h-full w-full object-cover" />
             ) : letterAvatar ? (
@@ -4902,17 +4996,17 @@ function ContestBoardRow({
             ) : (
               name.charAt(0).toUpperCase()
             )}
-          </span>
-          <FlagBadge flagEmoji={flagEmoji} size="sm" />
+          </span></Gate>
+          <Gate id="dash.contest.board-flag" group="Dashboard — Daily Contest" label="Board flag badge"><FlagBadge flagEmoji={flagEmoji} size="sm" /></Gate>
         </span>
-        <span className="mt-1 w-full truncate text-center text-xs font-normal">
+        <Gate id="dash.contest.board-name" group="Dashboard — Daily Contest" label="Board name"><span className="mt-1 w-full truncate text-center text-xs font-normal">
           {name}
           {isMe ? ` ${t("(you)")}` : ""}
-        </span>
+        </span></Gate>
       </span>
       <span className="min-w-0 flex-1">{stat}</span>
       <PrizeTicket rank={rank} prizeCents={prizeCents} />
-    </li>
+    </li></Gate>
   );
 }
 
@@ -4950,9 +5044,9 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
   });
   const d = contest.data;
   return (
-    <div>
+    <Gate id="dash.contest.page" group="Dashboard — Daily Contest" label="Daily Contest page"><div>
       {contest.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        <Gate id="dash.contest.loading" group="Dashboard — Daily Contest" label="Loading line"><p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p></Gate>
       ) : contest.isError || !d ? (
         <ErrorRetry message="Could not load the contest." onRetry={() => void contest.refetch()} fetching={contest.isFetching} />
       ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
@@ -4960,13 +5054,13 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
       ) : (
         <>
           <ContestBanner totalCents={d.totalCents} period="DAILY" />
-          <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
+          <Gate id="dash.contest.countdown-line" group="Dashboard — Daily Contest" label="Countdown line"><p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
-            <ContestCountdown endsAt={d.endsAt} />
-          </p>
+            <Gate id="dash.contest.countdown" group="Dashboard — Daily Contest" label="Countdown timer"><ContestCountdown endsAt={d.endsAt} /></Gate>
+          </p></Gate>
 
           {d.standings.length > 0 ? (
-            <ul className="mt-4">
+            <Gate id="dash.contest.board" group="Dashboard — Daily Contest" label="Standings board"><ul className="mt-4">
               {d.standings.map((s) => (
                 <ContestBoardRow
                   key={s.rank}
@@ -4977,24 +5071,24 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   letterAvatar={s.letterAvatar}
                   isMe={s.isMe}
                   stat={
-                    <Money
+                    <Gate id="dash.contest.board-stat-amount" group="Dashboard — Daily Contest" label="Board earned amount"><Money
                       cents={s.earnedCents}
                       size="lg"
                       className="font-display font-bold tabular-nums text-[#626262]"
-                    />
+                    /></Gate>
                   }
                   prizeCents={s.prizeCents}
                 />
               ))}
-            </ul>
+            </ul></Gate>
           ) : (
-            <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
+            <Gate id="dash.contest.empty-box" group="Dashboard — Daily Contest" label="Empty box"><div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
               {t("No earnings yet today — complete an offer, survey or game to join the contest.")}
-            </div>
+            </div></Gate>
           )}
 
           {d.myRank != null && d.myRank > d.standings.length && (
-            <div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
+            <Gate id="dash.contest.my-row-box" group="Dashboard — Daily Contest" label="Your row box"><div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
               <ul>
                 <ContestBoardRow
                   rank={d.myRank}
@@ -5012,17 +5106,17 @@ function DailyContestTab({ token, user }: { token: string; user: User }) {
                   prizeCents={d.myPrizeCents}
                 />
               </ul>
-            </div>
+            </div></Gate>
           )}
 
           {d.lastSettlement && (
-            <p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
+            <Gate id="dash.contest.last-settled-line" group="Dashboard — Daily Contest" label="Last settled day line"><p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
               {tf("Last settled day ({0}): {1} {2} paid {3} from a {4} pool.", d.lastSettlement.dayKey, d.lastSettlement.winners, t(d.lastSettlement.winners === 1 ? "winner" : "winners"), fmt(d.lastSettlement.totalPaidCents), fmt(d.lastSettlement.totalCents))}
-            </p>
+            </p></Gate>
           )}
         </>
       )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -5040,9 +5134,9 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
   });
   const d = contest.data;
   return (
-    <div>
+    <Gate id="dash.affiliate.page" group="Dashboard — Affiliate Contest" label="Affiliate Contest page"><div>
       {contest.isPending ? (
-        <p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p>
+        <Gate id="dash.affiliate.loading" group="Dashboard — Affiliate Contest" label="Loading line"><p className="mt-6 text-sm text-[var(--dim)]">{t("Loading…")}</p></Gate>
       ) : contest.isError || !d ? (
         <ErrorRetry message="Could not load the contest." onRetry={() => void contest.refetch()} fetching={contest.isFetching} />
       ) : !isContestUnlocked(d.myLifetimeEarnedCents, d.unlockCents, d.contestUnlocked) ? (
@@ -5050,13 +5144,13 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
       ) : (
         <>
           <ContestBanner totalCents={d.totalCents} period="WEEKLY" />
-          <p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
+          <Gate id="dash.affiliate.countdown-line" group="Dashboard — Affiliate Contest" label="Countdown line"><p className="mt-4 flex items-center gap-2 text-base font-semibold tabular-nums">
             {Icons.clock("h-5 w-5 shrink-0")}
-            <ContestCountdown endsAt={d.endsAt} weekly />
-          </p>
+            <Gate id="dash.affiliate.countdown" group="Dashboard — Affiliate Contest" label="Countdown timer"><ContestCountdown endsAt={d.endsAt} weekly /></Gate>
+          </p></Gate>
 
           {d.standings.length > 0 ? (
-            <ul className="mt-4">
+            <Gate id="dash.affiliate.board" group="Dashboard — Affiliate Contest" label="Standings board"><ul className="mt-4">
               {d.standings.map((s) => (
                 <ContestBoardRow
                   key={s.rank}
@@ -5067,25 +5161,25 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   letterAvatar={s.letterAvatar}
                   isMe={s.isMe}
                   stat={
-                    <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
+                    <Gate id="dash.affiliate.board-stat" group="Dashboard — Affiliate Contest" label="Board invites stat"><span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
                       <span className={s.rank === 1 ? "text-[#f77419]" : "text-[var(--dim)]"}>
                         {Icons.users("h-5 w-5")}
                       </span>
                       <span className="text-[#626262]">{s.validInvites}</span>
-                    </span>
+                    </span></Gate>
                   }
                   prizeCents={s.prizeCents}
                 />
               ))}
-            </ul>
+            </ul></Gate>
           ) : (
-            <div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
+            <Gate id="dash.affiliate.empty-box" group="Dashboard — Affiliate Contest" label="Empty box"><div className="mt-6 rounded-3xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center text-sm text-[var(--dim)]">
               {t("No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.")}
-            </div>
+            </div></Gate>
           )}
 
           {d.myRank != null && d.myRank > d.standings.length && (
-            <div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
+            <Gate id="dash.affiliate.my-row-box" group="Dashboard — Affiliate Contest" label="Your row box"><div className="mt-4 rounded-2xl bg-[var(--surface)] shadow-md ring-1 ring-[var(--border)]">
               <ul>
                 <ContestBoardRow
                   rank={d.myRank}
@@ -5094,25 +5188,25 @@ function AffiliateContestTab({ token, user }: { token: string; user: User }) {
                   flagEmoji={user.flagEmoji}
                   letterAvatar={user.letterAvatar}
                   stat={
-                    <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
+                    <Gate id="dash.affiliate.my-stat" group="Dashboard — Affiliate Contest" label="Your invites stat"><span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
                       <span className="text-[var(--dim)]">{Icons.users("h-5 w-5")}</span>
                       <span className="text-[#626262]">{d.myValidInvites}</span>
-                    </span>
+                    </span></Gate>
                   }
                   prizeCents={d.myPrizeCents}
                 />
               </ul>
-            </div>
+            </div></Gate>
           )}
 
           {d.lastSettlement && (
-            <p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
+            <Gate id="dash.affiliate.last-settled-line" group="Dashboard — Affiliate Contest" label="Last settled week line"><p className="mt-5 text-xs leading-relaxed text-[var(--dim)]">
               {tf("Last settled week (week of {0}): {1} {2} paid {3} from a {4} pool.", d.lastSettlement.weekKey, d.lastSettlement.winners, t(d.lastSettlement.winners === 1 ? "winner" : "winners"), fmt(d.lastSettlement.totalPaidCents), fmt(d.lastSettlement.totalCents))}
-            </p>
+            </p></Gate>
           )}
         </>
       )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -5134,7 +5228,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
       aria-label={t("Your level and progress")}
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate font-display text-base font-semibold text-[var(--text)]">
+        <Gate id="dash.home.level-title" group="Dashboard — Home" label="Level card title"><span className="min-w-0 truncate font-display text-base font-semibold text-[var(--text)]">
           {/* Demo 7 approved picture: solid gold star, sampled #f0b22e —
               the ⭐ emoji renders a different gold on each phone, so the
               star is drawn inline to match the demo on every device. */}
@@ -5143,18 +5237,18 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           </svg>
           Lv.{d ? fmtNumber(d.level) : "–"}
           {d?.title && <span className="ms-2 text-base font-semibold text-[var(--text)]">{t(d.title)}</span>}
-        </span>
-        <span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span></span>
+        </span></Gate>
+        <Gate id="dash.home.level-privilege-link" group="Dashboard — Home" label="Level card Privilege link"><span className="shrink-0 text-sm font-semibold text-[#f77419]">{t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span></span></Gate>
       </span>
       {/* Demo 7 approved picture: pale peach track #f8e8d9 with a
           yellow→orange gradient fill, sampled #fcb91e → #f97516. */}
-      <span className="mt-2 block h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
+      <Gate id="dash.home.level-progress-bar" group="Dashboard — Home" label="Level card progress bar"><span className="mt-2 block h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
         <span
           className="block h-full rounded-full"
           style={{ width: `${d?.progressPct ?? 0}%`, background: "linear-gradient(90deg, #fcb91e 0%, #f97516 100%)" }}
         />
-      </span>
-      <span className="mt-1.5 block text-xs font-normal text-[var(--dim)]">
+      </span></Gate>
+      <Gate id="dash.home.level-progress-text" group="Dashboard — Home" label="Level card progress text"><span className="mt-1.5 block text-xs font-normal text-[var(--dim)]">
         {d
           ? d.nextTitle
             ? tf("{0} earned · Progress to {1} — {2}%", fmt(d.totalEarnedCents), t(d.nextTitle.name), fmtNumber(d.progressPct))
@@ -5162,7 +5256,7 @@ function LevelCard({ token, go }: { token: string; go: (t: DashboardTab) => void
           : lvl.isError
             ? `${t("This could not be loaded just now.")} ${t("Try again")}`
             : t("Loading your progress…")}
-      </span>
+      </span></Gate>
     </button>
   );
 }
@@ -5339,24 +5433,24 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
   // underline bar). Title cards stay EXACTLY live size (owner
   // correction 2026-12-08 — the level cards are perfect).
   return (
-    <div
+    <Gate id="dash.level.page" group="Dashboard — Level & Privilege" label="Level and Privilege page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{t("Level & Privilege")}</h1>
+      <Gate id="dash.level.heading" group="Dashboard — Level & Privilege" label="Heading"><h1 className="font-display text-[30px] font-bold">{t("Level & Privilege")}</h1></Gate>
       {d && d.titles.length > 0 && (
-        <p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
+        <Gate id="dash.level.titles-total-pill" group="Dashboard — Level & Privilege" label="Titles total reward pill"><p className="mt-2 inline-block rounded-full bg-[#fff3e5] px-3.5 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
           {tf(d.titles.length === 1 ? "Together the {0} title pays {1}." : "Together the {0} titles pay {1}.", d.titles.length, fmt(d.titles.reduce((s, t) => s + t.rewardCents, 0)))}
-        </p>
+        </p></Gate>
       )}
-      <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
+      <Gate id="dash.level.subtitle" group="Dashboard — Level & Privilege" label="Subtitle"><p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {tf("Every {0} you earn raises you one level. Reach a new title and its Level Reward is paid to your balance automatically.", fmt(100))}
-      </p>
+      </p></Gate>
 
       <section className="mt-6" aria-label={t("Titles")}>
 {d && shown ? (
           <div className="mt-3 overflow-hidden rounded-3xl ring-1 ring-[var(--border)]">
             <div className="relative px-4 pb-5 pt-4 text-center" style={{ background: theme.banner }}>
-              <button
+              <Gate id="dash.level.prev-button" group="Dashboard — Level & Privilege" label="Previous title button"><button
                 type="button"
                 aria-label={t("Previous title")}
                 disabled={titleIdx <= 0}
@@ -5364,8 +5458,8 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 className="touch-hit absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ‹
-              </button>
-              <button
+              </button></Gate>
+              <Gate id="dash.level.next-button" group="Dashboard — Level & Privilege" label="Next title button"><button
                 type="button"
                 aria-label={t("Next title")}
                 disabled={titleIdx >= titles.length - 1}
@@ -5373,68 +5467,68 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
                 className="touch-hit absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/25 text-xl font-semibold text-white transition hover:bg-white/40 disabled:opacity-40"
               >
                 ›
-              </button>
-              <p className="font-display text-2xl font-bold uppercase tracking-wide text-white">
+              </button></Gate>
+              <Gate id="dash.level.title-name" group="Dashboard — Level & Privilege" label="Title name"><p className="font-display text-2xl font-bold uppercase tracking-wide text-white">
                 {t(shown.name)}
-              </p>
+              </p></Gate>
               <div className="mt-2 flex justify-center">
-                <TitleBadge name={shown.name} />
+                <Gate id="dash.level.badge" group="Dashboard — Level & Privilege" label="Title badge"><TitleBadge name={shown.name} /></Gate>
               </div>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-3 text-white">
                 {shown.current && (
-                  <span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}</span>
+                  <Gate id="dash.level.title-level" group="Dashboard — Level & Privilege" label="Title level line"><span className="font-display text-lg font-semibold">Lv.{fmtNumber(d.level)}</span></Gate>
                 )}
-                <span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
+                <Gate id="dash.level.unlock-pill" group="Dashboard — Level & Privilege" label="Unlocks at level pill"><span className="rounded-full bg-black/15 px-3.5 py-1.5 text-sm font-semibold">
                   {tf("Unlocks at Level {0}", fmtNumber(shown.level))}
-                </span>
+                </span></Gate>
               </p>
               <div className="mt-3 flex items-center justify-center gap-3">
                 {titles.map((tt, i) => (
-                  <button
+                  <Gate key={tt.name} id="dash.level.dot" group="Dashboard — Level & Privilege" label="Title dot"><button
                     key={tt.name}
                     type="button"
                     aria-label={tf("Show {0}", t(tt.name))}
                     onClick={() => setTitleIdx(i)}
                     className={`touch-dot h-2.5 w-2.5 rounded-full ${i === titleIdx ? "bg-white" : "bg-white/40"}`}
-                  />
+                  /></Gate>
                 ))}
               </div>
             </div>
             <div className="bg-[var(--surface)] px-5 py-5">
               <div className="flex items-center justify-between gap-3">
                 <span>
-                  <span className="block text-sm font-normal text-[var(--dim)]">{t("One-time reward")}</span>
+                  <Gate id="dash.level.reward-label" group="Dashboard — Level & Privilege" label="One-time reward label"><span className="block text-sm font-normal text-[var(--dim)]">{t("One-time reward")}</span></Gate>
                   <span className="block text-xs text-[var(--dim)]">
                     {tf("Paid once, the moment you reach {0}", t(shown.name))}
                   </span>
                 </span>
-                <span className="font-display text-2xl font-extrabold" style={{ color: theme.accentDark }}>
+                <Gate id="dash.level.reward-amount" group="Dashboard — Level & Privilege" label="Reward amount"><span className="font-display text-2xl font-extrabold" style={{ color: theme.accentDark }}>
                   {fmt(shown.rewardCents)}
-                </span>
+                </span></Gate>
               </div>
               {(shown.current || shown.reached) && (
                 <>
-                  <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                  <Gate id="dash.level.progress-bar" group="Dashboard — Level & Privilege" label="Progress bar"><div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-2)]">
                     <div className="h-full rounded-full" style={{ width: `${shownPct}%`, background: theme.accent }} />
-                  </div>
-                  <p className="mt-2 flex items-center justify-between gap-3 text-sm font-normal text-[var(--dim)]">
+                  </div></Gate>
+                  <Gate id="dash.level.progress-line" group="Dashboard — Level & Privilege" label="Progress line"><p className="mt-2 flex items-center justify-between gap-3 text-sm font-normal text-[var(--dim)]">
                     <span>
                       {shown.reached
                         ? tf("Level {0} reached", fmtNumber(shown.level))
                         : `Lv.${fmtNumber(d.level)}`}
                     </span>
                     <span>{shownPct}%</span>
-                  </p>
+                  </p></Gate>
                 </>
               )}
               {shown.current ? (
-                <p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
+                <Gate id="dash.level.your-title-badge" group="Dashboard — Level & Privilege" label="Your title badge"><p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
                   {t("Your title")}
-                </p>
+                </p></Gate>
               ) : shown.reached ? (
-                <p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
+                <Gate id="dash.level.paid-badge" group="Dashboard — Level & Privilege" label="Paid badge"><p className="mt-3 inline-block rounded-full bg-[#fff3e5] px-3 py-1.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)]">
                   {t("✓ Paid")}
-                </p>
+                </p></Gate>
               ) : null}
             </div>
           </div>
@@ -5443,9 +5537,9 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
         ) : (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         )}
-        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+        <Gate id="dash.level.chargeback-note" group="Dashboard — Level & Privilege" label="Chargeback note"><p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
           {t("Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.")}
-        </p>
+        </p></Gate>
       </section>
 
       {/* Level reward history (2026-12-06, Demo 3 round): each reward is
@@ -5454,8 +5548,8 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
           grouping, no per-type icons). Note text, date and amount are
           unchanged; the amount keeps its brand-orange text and only
           gains the section's peach pill background. */}
-      <section className="mt-6" aria-label={t("Level reward history")}>
-        <h2 className="font-display text-lg font-bold">{t("Level Rewards you received")}</h2>
+      <Gate id="dash.level.history-section" group="Dashboard — Level & Privilege" label="Level reward history section"><section className="mt-6" aria-label={t("Level reward history")}>
+        <Gate id="dash.level.history-heading" group="Dashboard — Level & Privilege" label="Level reward history heading"><h2 className="font-display text-lg font-bold">{t("Level Rewards you received")}</h2></Gate>
         {lvl.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : lvl.isError && !d ? (
@@ -5463,37 +5557,37 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
             {t("This could not be loaded just now.")}
           </p>
         ) : d && d.rewardHistory.length > 0 ? (
-          <ul className="mt-3 space-y-3">
+          <Gate id="dash.level.history-list" group="Dashboard — Level & Privilege" label="Level reward history list"><ul className="mt-3 space-y-3">
             {d.rewardHistory.map((h) => {
               const titleName = d.titles.find((t) => h.note.includes(t.name))?.name ?? "";
               return (
-                <li key={h.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                <Gate key={h.id} id="dash.level.history-row" group="Dashboard — Level & Privilege" label="Level reward history row"><li key={h.id} className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                   <span className="shrink-0">
                     <TitleBadge name={titleName} size={40} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm font-semibold">{t(h.note)}</span>
+                    <Gate id="dash.level.history-title" group="Dashboard — Level & Privilege" label="Level reward history title"><span className="block break-words text-sm font-semibold">{t(h.note)}</span></Gate>
                     <span className="mt-0.5 block text-xs text-[var(--dim)]">{fmtDateTime(h.createdAt)}</span>
                   </span>
-                  <span className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
+                  <Gate id="dash.level.history-amount" group="Dashboard — Level & Privilege" label="Level reward history amount"><span className="shrink-0 rounded-full bg-[#fff3e5] px-3 py-1.5 font-display text-base font-bold text-[var(--brand)]">
                     {fmtSigned(h.amountCents)}
-                  </span>
-                </li>
+                  </span></Gate>
+                </li></Gate>
               );
             })}
-          </ul>
+          </ul></Gate>
         ) : (
-          <p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+          <Gate id="dash.level.history-empty" group="Dashboard — Level & Privilege" label="Level reward history empty note"><p className="mt-3 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
             {(() => {
               const first = d?.titles.find((t) => t.rewardCents > 0);
               return first
                 ? tf("No Level Rewards yet — your first one, {0}, is credited the moment you reach {1} at Level {2}.", fmt(first.rewardCents), t(first.name), fmtNumber(first.level))
                 : t("No Level Rewards yet — rewards are credited the moment you reach a title.");
             })()}
-          </p>
+          </p></Gate>
         )}
-      </section>
-    </div>
+      </section></Gate>
+    </div></Gate>
   );
 }
 
@@ -5532,13 +5626,13 @@ function AffiliateTab({ token }: { token: string }) {
   // Hero card, stat boxes and referral cards stay EXACTLY live size (owner
   // correction 2026-12-08 — cards are perfect as they are).
   return (
-    <div
+    <Gate id="dash.invite.page" group="Dashboard — Invite Friends" label="Invite Friends page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{t("Affiliate")}</h1>
-      <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
+      <Gate id="dash.invite.heading" group="Dashboard — Invite Friends" label="Heading"><h1 className="font-display text-[30px] font-bold">{t("Affiliate")}</h1></Gate>
+      <Gate id="dash.invite.subtitle" group="Dashboard — Invite Friends" label="Subtitle"><p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {tf("Invite friends with your link. When someone you invite takes their first withdrawal (minimum $5), you earn {0}% of that withdrawal — once per friend. After that, you earn {1}% of every withdrawal they take — for life, paid in dollars.", aff.data?.firstWithdrawalPct ?? 8, aff.data?.lifetimePct ?? 5)}
-      </p>
+      </p></Gate>
 
       {/* Invite Friends premium look (2026-12-06, Demo 3 round): the
           section's own design — referral-link hero card with its own
@@ -5547,18 +5641,18 @@ function AffiliateTab({ token }: { token: string }) {
           of History (no day grouping, no per-type icons). Text,
           colours, amounts, percentages and crediting rules are
           unchanged — only spacing, rounding, pills and arrangement. */}
-      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={t("Referral link")}>
+      <Gate id="dash.invite.link-section" group="Dashboard — Invite Friends" label="Referral link section"><section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={t("Referral link")}>
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.send("h-5 w-5")}
           </span>
-          <p className="text-sm font-normal text-[var(--dim)]">{t("Your referral link")}</p>
+          <Gate id="dash.invite.link-label" group="Dashboard — Invite Friends" label="Referral link label"><p className="text-sm font-normal text-[var(--dim)]">{t("Your referral link")}</p></Gate>
         </div>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <code title={link || undefined} className="min-w-0 flex-1 select-all break-all rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-normal">
+          <Gate id="dash.invite.link-code" group="Dashboard — Invite Friends" label="Referral link code"><code title={link || undefined} className="min-w-0 flex-1 select-all break-all rounded-xl bg-[var(--surface-2)] px-4 py-3 text-sm font-normal">
             {link || "Loading…"}
-          </code>
-          <button
+          </code></Gate>
+          <Gate id="dash.invite.copy-button" group="Dashboard — Invite Friends" label="Copy link button"><button
             type="button"
             disabled={!link}
             aria-live="polite"
@@ -5570,47 +5664,47 @@ function AffiliateTab({ token }: { token: string }) {
               : copyState === "failed"
                 ? t("Copy failed")
                 : t("Copy link")}
-          </button>
+          </button></Gate>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-2)] px-4 py-3">
           <span className="shrink-0 text-sm text-[var(--dim)]">{t("Your code:")}</span>
-          <span className="min-w-0 select-all break-all text-end font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span>
+          <Gate id="dash.invite.code-value" group="Dashboard — Invite Friends" label="Referral code value"><span className="min-w-0 select-all break-all text-end font-display text-xl font-bold text-[var(--text)]">{aff.data?.referralCode ?? "…"}</span></Gate>
         </div>
-      </section>
+      </section></Gate>
 
       <section className="mt-4 grid grid-cols-2 gap-3" aria-label={t("Affiliate stats")}>
-        <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
+        <Gate id="dash.invite.referrals-card" group="Dashboard — Invite Friends" label="Total referrals card"><div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.users("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">{aff.data?.totalReferrals ?? "–"}</p>
+          <Gate id="dash.invite.referrals-count" group="Dashboard — Invite Friends" label="Total referrals count"><p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">{aff.data?.totalReferrals ?? "–"}</p></Gate>
           <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Total referrals")}</p>
-        </div>
-        <div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
+        </div></Gate>
+        <Gate id="dash.invite.commission-card" group="Dashboard — Invite Friends" label="Lifetime commission card"><div className="rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] text-[var(--brand)]">
             {Icons.dollar("h-5 w-5")}
           </span>
-          <p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">
+          <Gate id="dash.invite.commission-amount" group="Dashboard — Invite Friends" label="Lifetime commission amount"><p className="mt-3 font-display text-2xl font-bold text-[var(--brand)]">
             {aff.data ? fmt(aff.data.totalCommissionCents) : "–"}
-          </p>
+          </p></Gate>
           <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{t("Lifetime commission earned")}</p>
-        </div>
+        </div></Gate>
       </section>
 
       <section className="mt-6" aria-label={t("My referrals")}>
-        <h2 className="font-display text-lg font-bold">{t("My referrals")}</h2>
-        <p className="mt-1 text-sm text-[var(--dim)]">
+        <Gate id="dash.invite.referrals-heading" group="Dashboard — Invite Friends" label="My referrals heading"><h2 className="font-display text-lg font-bold">{t("My referrals")}</h2></Gate>
+        <Gate id="dash.invite.referrals-subtitle" group="Dashboard — Invite Friends" label="My referrals subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
           {t("Everyone who signed up with your link — every signup, what each of them has earned, and the commission they made for you.")}
-        </p>
+        </p></Gate>
         {aff.isPending ? (
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         ) : aff.isError ? (
           <ErrorRetry message="Your referrals could not be loaded just now." onRetry={() => void aff.refetch()} fetching={aff.isFetching} />
         ) : aff.data && aff.data.referrals.length > 0 ? (
           <>
-            <ul className="mt-3 space-y-3">
+            <Gate id="dash.invite.list" group="Dashboard — Invite Friends" label="Referrals list"><ul className="mt-3 space-y-3">
               {aff.data.referrals.map((r, i) => (
-                <li key={i} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                <Gate key={i} id="dash.invite.referral-card" group="Dashboard — Invite Friends" label="Referral card"><li key={i} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
                   <div className="flex items-start gap-3">
                     <span className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full avatar-letter font-display text-lg font-extrabold text-white ${r.letterAvatar ? letterAvatarBg(r.letterAvatar.colorIndex) : "bg-[var(--avatar)]"}`} aria-hidden="true">
                       {r.pictureUrl ? (
@@ -5622,42 +5716,42 @@ function AffiliateTab({ token }: { token: string }) {
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm font-semibold">{r.name}</p>
+                      <Gate id="dash.invite.referral-name" group="Dashboard — Invite Friends" label="Referral name"><p className="break-words text-sm font-semibold">{r.name}</p></Gate>
                       <p className="mt-0.5 text-xs text-[var(--dim)]">{fmtDate(r.joinedAt)}</p>
-                      <span className="mt-2 inline-block rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-normal text-[var(--dim)]">
+                      <Gate id="dash.invite.referral-status" group="Dashboard — Invite Friends" label="Referral first withdrawal status"><span className="mt-2 inline-block rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs font-normal text-[var(--dim)]">
                         {t("First withdrawal:")} {r.firstWithdrawalDone ? t("Done ✓") : t("Pending")}
-                      </span>
+                      </span></Gate>
                     </div>
                     <div className="shrink-0 text-end">
                       <p className="text-xs font-normal text-[var(--dim)]">{t("They earned")}</p>
-                      <p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p>
+                      <Gate id="dash.invite.they-earned-amount" group="Dashboard — Invite Friends" label="They earned amount"><p className="mt-0.5 text-sm font-semibold">{fmt(r.totalEarnedCents)}</p></Gate>
                       <p className="mt-2 text-xs font-normal text-[var(--dim)]">{t("Your commission")}</p>
-                      <p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
+                      <Gate id="dash.invite.commission-earned-amount" group="Dashboard — Invite Friends" label="Your commission amount"><p className="mt-0.5 inline-block rounded-full bg-[#fff3e5] px-2.5 py-1 font-display text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                         {fmtSigned(r.earnedForYouCents)}
-                      </p>
+                      </p></Gate>
                     </div>
                   </div>
-                </li>
+                </li></Gate>
               ))}
-            </ul>
+            </ul></Gate>
             {aff.hasNextPage ? (
-              <button
+              <Gate id="dash.invite.show-more-button" group="Dashboard — Invite Friends" label="Show more button"><button
                 type="button"
                 disabled={aff.isFetchingNextPage}
                 onClick={() => void aff.fetchNextPage()}
                 className="mt-3 w-full rounded-full bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[#f77419] ring-1 ring-[var(--border)] disabled:opacity-60"
               >
                 {tf("Show more ({0} more)", (aff.data?.totalReferrals ?? 0) - aff.data.referrals.length)}
-              </button>
+              </button></Gate>
             ) : null}
           </>
         ) : (
-          <p className="mt-3 text-sm text-[var(--dim)]">
+          <Gate id="dash.invite.empty" group="Dashboard — Invite Friends" label="Empty note"><p className="mt-3 text-sm text-[var(--dim)]">
             {t("No referrals yet. Share your link and start earning commission.")}
-          </p>
+          </p></Gate>
         )}
       </section>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -5998,27 +6092,27 @@ function ProfileTab({
   };
   const d = lvl.data;
   return (
-    <div
+    <Gate id="dash.profile.page" group="Dashboard — Profile" label="Profile page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Profile")}</h1>
+      <Gate id="dash.profile.heading" group="Dashboard — Profile" label="Heading"><h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Profile")}</h1></Gate>
       {/* Demo 6 "Soft Peach Glass" (owner-chosen 2026-12-08): translucent
           white card over the peach gradient, same as the approved demo. */}
       <section className="mt-4 rounded-[22px] border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.68)] p-5 shadow-[0_8px_24px_rgba(232,93,4,0.14)] backdrop-blur-[8px] sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           {user.pictureUrl ? (
-            <SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-16 w-16 rounded-full object-cover" />
+            <Gate id="dash.profile.avatar" group="Dashboard — Profile" label="Profile picture"><SafeImage src={user.pictureUrl} alt="" fallbackText={user.name} className="h-16 w-16 rounded-full object-cover" /></Gate>
           ) : (
-            <span className="flex h-16 w-16 items-center justify-center rounded-full avatar-letter bg-[#f77419] text-2xl font-extrabold text-white">
+            <Gate id="dash.profile.avatar" group="Dashboard — Profile" label="Profile picture"><span className="flex h-16 w-16 items-center justify-center rounded-full avatar-letter bg-[#f77419] text-2xl font-extrabold text-white">
               {user.letterAvatar ? user.letterAvatar.letter : user.name.charAt(0).toUpperCase()}
-            </span>
+            </span></Gate>
           )}
           <div className={`min-w-0 flex-1 ${`${t(greeting)}, ${firstName}`.length > 24 ? "basis-full" : ""}`}>
-            <p className={`break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${profileGreetingCls(`${t(greeting)}, ${firstName}`)}`}>
+            <Gate id="dash.profile.greeting" group="Dashboard — Profile" label="Greeting"><p className={`break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${profileGreetingCls(`${t(greeting)}, ${firstName}`)}`}>
               {t(greeting)}, {firstName}
-            </p>
-            <p className={`break-all leading-snug text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p>
-            <label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
+            </p></Gate>
+            <Gate id="dash.profile.email" group="Dashboard — Profile" label="Email under greeting"><p className={`break-all leading-snug text-[#666] no-underline ${emailFitCls(user.email, true)}`}>{user.email}</p></Gate>
+            <Gate id="dash.profile.upload-button" group="Dashboard — Profile" label="Choose picture button"><label className="mt-2 inline-block cursor-pointer rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]">
               {upload.isPending ? t("Uploading…") : t("Choose File")}
               <input
                 type="file"
@@ -6031,7 +6125,7 @@ function ProfileTab({
                   e.target.value = "";
                 }}
               />
-            </label>
+            </label></Gate>
             {uploadError && (
               <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{uploadError}</p>
             )}
@@ -6041,12 +6135,12 @@ function ProfileTab({
         <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-3 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className={`min-w-0 flex-1 ${user.name.length > 20 ? "basis-full" : user.name.length > 12 ? "max-[419px]:basis-full" : ""}`}>
-              <p className="text-xs font-normal text-[#666]">{t("Username")}</p>
-              <p className={`mt-0.5 break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${usernameCls(user.name)}`}>{user.name}</p>
+              <Gate id="dash.profile.username-label" group="Dashboard — Profile" label="Username label"><p className="text-xs font-normal text-[#666]">{t("Username")}</p></Gate>
+              <Gate id="dash.profile.username-value" group="Dashboard — Profile" label="Username value"><p className={`mt-0.5 break-words font-display font-semibold leading-snug text-[#1a1a1a] [overflow-wrap:anywhere] ${usernameCls(user.name)}`}>{user.name}</p></Gate>
             </div>
             {!editingName &&
               (user.nameChangesLeft > 0 ? (
-                <button
+                <Gate id="dash.profile.change-username-button" group="Dashboard — Profile" label="Change username button"><button
                   type="button"
                   onClick={() => {
                     setNameDraft(user.name);
@@ -6056,7 +6150,7 @@ function ProfileTab({
                   className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#1a1a1a]"
                 >
                   {t("Change username")}
-                </button>
+                </button></Gate>
               ) : (
                 <span className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-4 py-2 text-[13.5px] font-semibold text-[#666]">
                   {t("Username locked")}
@@ -6077,7 +6171,7 @@ function ProfileTab({
               }}
             >
               <label htmlFor="profile-display-name" className="mb-1 block text-sm font-semibold">{t("Username")}</label>
-              <input
+              <Gate id="dash.profile.username-input" group="Dashboard — Profile" label="Username input"><input
                 id="profile-display-name"
                 {...FIELDS.updateDisplayName.name}
                 value={nameDraft}
@@ -6085,29 +6179,29 @@ function ProfileTab({
                 autoComplete="off"
                 className="w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#f77419]"
                 placeholder={t("Your username")}
-              />
+              /></Gate>
               {nameError && (
                 <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{nameError}</p>
               )}
               <div className="mt-3 flex gap-2">
-                <button
+                <Gate id="dash.profile.save-username-button" group="Dashboard — Profile" label="Save username button"><button
                   type="submit"
                   disabled={saveName.isPending}
                   className="rounded-full bg-[#f77419] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                 >
                   {saveName.isPending ? t("Saving…") : t("Save username")}
-                </button>
-                <button
+                </button></Gate>
+                <Gate id="dash.profile.cancel-username-button" group="Dashboard — Profile" label="Cancel username button"><button
                   type="button"
                   onClick={() => setEditingName(false)}
                   className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-5 py-2 text-sm font-semibold text-[#1a1a1a]"
                 >
                   {t("Cancel")}
-                </button>
+                </button></Gate>
               </div>
             </form>
           )}
-          <p className="mt-2 text-xs leading-[1.5] text-[#666]">
+          <Gate id="dash.profile.username-note" group="Dashboard — Profile" label="Username changes note"><p className="mt-2 text-xs leading-[1.5] text-[#666]">
             {t("You can change your username 3 times a year —")}{" "}
             <strong className="text-[#1a1a1a]">
               {user.nameChangesLeft}{" "}
@@ -6116,61 +6210,61 @@ function ProfileTab({
             {user.nameChangesLeft === 0
               ? t(", try again next year.")
               : "."}
-          </p>
+          </p></Gate>
         </div>
 
         <div className="mt-2 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-4 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
+            <Gate id="dash.profile.level-text" group="Dashboard — Profile" label="Level text"><p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
               Lv.{fmtNumber(d?.level ?? user.level)}
               {d?.title && <span className="ms-2 text-[#626262]">{t(d.title)}</span>}
-            </p>
-            <button
+            </p></Gate>
+            <Gate id="dash.profile.privilege-button" group="Dashboard — Profile" label="Privilege button"><button
               type="button"
               onClick={() => go("level")}
               className="shrink-0 text-[13.5px] font-semibold text-[#f77419]"
             >
               {t("Privilege →").replace(/\s*→\s*$/, "")} <span className="rtl-flip-arrow" aria-hidden="true">→</span>
-            </button>
+            </button></Gate>
           </div>
-          <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
+          <Gate id="dash.profile.level-progress-bar" group="Dashboard — Profile" label="Level progress bar"><div className="mt-3 h-3 overflow-hidden rounded-full bg-[#f8e8d9]">
             <div className="h-full rounded-full" style={{ width: `${d?.progressPct ?? 0}%`, background: "linear-gradient(90deg,#fcb91e 0%,#f97516 100%)" }} />
-          </div>
-          <p className="mt-1.5 text-xs font-normal text-[#666]">
+          </div></Gate>
+          <Gate id="dash.profile.level-progress-text" group="Dashboard — Profile" label="Level progress text"><p className="mt-1.5 text-xs font-normal text-[#666]">
             {d?.nextTitle
               ? tf("Progress to {0} — {1}%", t(d.nextTitle.name), fmtNumber(d.progressPct))
               : t("Highest title reached")}
-          </p>
+          </p></Gate>
         </div>
 
         {/* Performance — balance cards, screenshot look (owner order
             2026-11-30): one white card, two rows; Cashout/History buttons
             keep their exact onClick targets, only the look changed. */}
         <section className="mt-4" aria-label={t("Performance")}>
-          <h2 className="font-display text-lg font-bold text-[#1a1a1a]">{t("Performance")}</h2>
+          <Gate id="dash.profile.performance-heading" group="Dashboard — Profile" label="Performance heading"><h2 className="font-display text-lg font-bold text-[#1a1a1a]">{t("Performance")}</h2></Gate>
           <div className="mt-3 rounded-2xl border border-[rgba(255,255,255,0.9)] bg-[rgba(255,255,255,0.75)] p-4 sm:p-5">
             <div className="flex items-center gap-4">
               <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[rgba(255,255,255,0.85)] text-[26px] leading-none" aria-hidden="true">
                 💰
               </span>
               <span className="min-w-0 flex-1">
-                <Money
+                <Gate id="dash.profile.balance-amount" group="Dashboard — Profile" label="Main balance amount"><Money
                   cents={user.balanceCents}
                   size="2xl"
                   className="block font-display font-extrabold text-[#626262]"
-                />
+                /></Gate>
                 <span className="block text-[13.5px] font-normal text-[#666]">
                   {t("Main Balance")}
                 </span>
               </span>
-              <button
+              <Gate id="dash.profile.cashout-button" group="Dashboard — Profile" label="Cashout button"><button
                 type="button"
                 onClick={() => go("withdraw")}
                 className="flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white"
                 style={{ background: "linear-gradient(90deg,#f48c06,#e85d04)" }}
               >
                 ↗ {t("Cashout")}
-              </button>
+              </button></Gate>
             </div>
             <div className="mt-5 flex items-center gap-4">
               <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[rgba(255,255,255,0.85)] text-[26px] leading-none" aria-hidden="true">
@@ -6178,11 +6272,11 @@ function ProfileTab({
               </span>
               <span className="min-w-0 flex-1">
                 {stats.data ? (
-                  <Money
+                  <Gate id="dash.profile.cashout-amount" group="Dashboard — Profile" label="Total cashout amount"><Money
                     cents={stats.data.totalCashoutCents}
                     size="2xl"
                     className="block font-display font-extrabold text-[#626262]"
-                  />
+                  /></Gate>
                 ) : (
                   <span className="block font-display text-2xl font-bold text-[#626262]">…</span>
                 )}
@@ -6190,21 +6284,22 @@ function ProfileTab({
                   {t("Total Cashout")}
                 </span>
               </span>
-              <button
+              <Gate id="dash.profile.history-button" group="Dashboard — Profile" label="History button"><button
                 type="button"
                 onClick={() => go("history")}
                 className="flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[13.5px] font-semibold text-white"
                 style={{ background: "linear-gradient(90deg,#f48c06,#e85d04)" }}
               >
                 ◷ {t("History")}
-              </button>
+              </button></Gate>
             </div>
           </div>
         </section>
 
         <dl className="mt-6 divide-y divide-[rgba(255,255,255,0.9)]">
-          {rows.map(([label, value]) => (
-            <div key={label}>
+          {rows.map(([label, value]) => {
+            const row = (
+            <div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
                 <span className="shrink-0 text-base leading-none" aria-hidden="true">{rowIcons[label]}</span>
@@ -6216,7 +6311,7 @@ function ProfileTab({
                 ) : label === "Offer Token" ? (
                   <span className="flex items-center justify-end gap-2">
                     <span className="break-all">{value}</span>
-                    <button
+                    <Gate id="dash.profile.token-copy-button" group="Dashboard — Profile" label="Copy Offer Token button"><button
                       type="button"
                       aria-label={t("Copy your Offer Token")}
                       aria-live="polite"
@@ -6228,7 +6323,7 @@ function ProfileTab({
                         : tokenCopyState === "failed"
                           ? t("Copy failed")
                           : t("Copy")}
-                    </button>
+                    </button></Gate>
                   </span>
                 ) : (
                   value
@@ -6236,7 +6331,18 @@ function ProfileTab({
               </dd>
             </div>
             </div>
-          ))}
+            );
+            // Har profile row ka apna Show/Hide switch (2026-12-19).
+            return label === "Email" ? (
+              <Gate key={label} id="dash.profile.email-row" group="Dashboard — Profile" label="Email row">{row}</Gate>
+            ) : label === "Offer Token" ? (
+              <Gate key={label} id="dash.profile.token-row" group="Dashboard — Profile" label="Offer Token row">{row}</Gate>
+            ) : label === "Member since" ? (
+              <Gate key={label} id="dash.profile.member-since-row" group="Dashboard — Profile" label="Member since row">{row}</Gate>
+            ) : (
+              <Gate key={label} id="dash.profile.country-row" group="Dashboard — Profile" label="Country row">{row}</Gate>
+            );
+          })}
           {/* Language (owner order 2026-11-30): the dropdown
               exactly like the owner's screenshot — a pill with
               the selected language's flag + name + chevron; the
@@ -6251,12 +6357,12 @@ function ProfileTab({
               language is English there is only the English
               option. */}
           <div className="flex items-center justify-between gap-4 py-3">
-            <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+            <Gate id="dash.profile.language-label" group="Dashboard — Profile" label="Language label"><dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
               <span className="shrink-0 text-base leading-none" aria-hidden="true">🌐</span>
               {t("Language")}
-            </dt>
+            </dt></Gate>
             <dd ref={langMenuWrapRef} className="relative">
-              <button
+              <Gate id="dash.profile.language-button" group="Dashboard — Profile" label="Language dropdown button"><button
                 type="button"
                 aria-haspopup="listbox"
                 aria-expanded={langOpen}
@@ -6266,7 +6372,7 @@ function ProfileTab({
                 <FlagImg flagEmoji={currentLangOption?.flag ?? "🇺🇸"} />
                 <span>{languageNameFor(normalizeLang(currentLangOption?.code), lang, LANGUAGE_META[normalizeLang(currentLangOption?.code)].name)}</span>
                 {Icons.chevronDown("h-4 w-4")}
-              </button>
+              </button></Gate>
               {langOpen && (
                 <>
                   <div
@@ -6274,12 +6380,12 @@ function ProfileTab({
                     className="fixed inset-0 z-10 cursor-default"
                     onClick={() => setLangOpen(false)}
                     />
-                  <span
+                  <Gate id="dash.profile.language-menu" group="Dashboard — Profile" label="Language menu"><span
                     role="listbox"
                     style={{ insetInlineEnd: 0 }} className="absolute z-20 mt-2 block w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {languageOptions.map((opt) => (
-                      <button
+                      <Gate key={opt.code} id="dash.profile.language-option" group="Dashboard — Profile" label="Language option"><button
                         key={opt.code}
                         type="button"
                         role="option"
@@ -6296,9 +6402,9 @@ function ProfileTab({
                         <FlagImg flagEmoji={opt.flag} />
                         <span className="flex-1 text-start">{languageNameFor(normalizeLang(opt.code), lang, LANGUAGE_META[normalizeLang(opt.code)].name)}</span>
                         {lang === opt.code && Icons.check("h-4 w-4 shrink-0")}
-                      </button>
+                      </button></Gate>
                     ))}
-                  </span>
+                  </span></Gate>
                 </>
               )}
               {langError && (
@@ -6316,26 +6422,26 @@ function ProfileTab({
           {isEmailLogin && (
           <div>
             <div className="flex items-center justify-between gap-4 py-3">
-              <dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
+              <Gate id="dash.profile.password-label" group="Dashboard — Profile" label="Password label"><dt className="flex shrink-0 items-center gap-2.5 text-[13.5px] font-normal text-[#666]">
                 <span className="shrink-0 text-base leading-none" aria-hidden="true">🔒</span>
                 {t("Password")}
-              </dt>
+              </dt></Gate>
               <dd className="flex items-center gap-3">
-                <button
+                <Gate id="dash.profile.password-change-button" group="Dashboard — Profile" label="Password Change button"><button
                   type="button"
                   aria-expanded={passwordOpen}
                   onClick={() => { setPasswordDone(false); setPasswordError(null); setPasswordOpen((v) => !v); }}
                   className="shrink-0 rounded-full bg-[#ff8d32] px-4 py-1.5 text-[13.5px] font-bold text-white"
                 >
                   {t("Change")}
-                </button>
+                </button></Gate>
               </dd>
             </div>
             {passwordDone && (
               <p role="status" className="mt-1.5 text-[13px] font-semibold text-[#1a1a1a]">{t("Password changed.")}</p>
             )}
             {passwordOpen && (
-              <form
+              <Gate id="dash.profile.password-form" group="Dashboard — Profile" label="Password form"><form
                 className="mt-3 rounded-2xl border border-[#ffd9b3] bg-[rgba(255,255,255,0.75)] p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -6353,7 +6459,7 @@ function ProfileTab({
               >
                 <p className="font-display text-[15px] font-bold text-[#1a1a1a]">{t("Change password")}</p>
                 <label htmlFor="profile-current-password" className="mt-3 block text-sm font-semibold">{t("Current password")}</label>
-                <PasswordInput
+                <Gate id="dash.profile.current-password-input" group="Dashboard — Profile" label="Current password input"><PasswordInput
                   id="profile-current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
@@ -6361,9 +6467,9 @@ function ProfileTab({
                   maxLength={200}
                   className="mt-1 w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#ff8d32]"
                   placeholder={t("Current password")}
-                />
+                /></Gate>
                 <label htmlFor="profile-new-password" className="mt-3 block text-sm font-semibold">{t("New password")}</label>
-                <PasswordInput
+                <Gate id="dash.profile.new-password-input" group="Dashboard — Profile" label="New password input"><PasswordInput
                   id="profile-new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
@@ -6371,27 +6477,27 @@ function ProfileTab({
                   maxLength={200}
                   className="mt-1 w-full rounded-xl border border-[#efe3d3] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#ff8d32]"
                   placeholder={t("New password")}
-                />
+                /></Gate>
                 {passwordError && (
                   <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">{passwordError}</p>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button
+                  <Gate id="dash.profile.password-save-button" group="Dashboard — Profile" label="Change password button"><button
                     type="submit"
                     disabled={changePassword.isPending}
                     className="flex-1 rounded-full bg-[#ff8d32] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
                   >
                     {changePassword.isPending ? t("Saving…") : t("Change password")}
-                  </button>
-                  <button
+                  </button></Gate>
+                  <Gate id="dash.profile.password-cancel-button" group="Dashboard — Profile" label="Password cancel button"><button
                     type="button"
                     onClick={() => { setPasswordOpen(false); setPasswordError(null); }}
                     className="rounded-full border border-[#efe3d3] bg-[rgba(255,255,255,0.85)] px-5 py-2.5 text-sm font-semibold text-[#1a1a1a]"
                   >
                     {t("Cancel")}
-                  </button>
+                  </button></Gate>
                 </div>
-              </form>
+              </form></Gate>
             )}
           </div>
           )}
@@ -6403,42 +6509,42 @@ function ProfileTab({
         {/* #44 owner design: Sign out thoda bara, right side Delete
             account website yellow/orange (#ff8d32) mein. */}
         <div className="mt-5 flex gap-3">
-          <button
+          <Gate id="dash.signout.profile" group="Dashboard — Profile" label="Sign out in Profile"><button
             type="button"
             onClick={onSignOut}
             className="flex h-[52px] flex-[1.4] items-center justify-center rounded-full text-base font-bold text-white"
             style={{ background: "linear-gradient(90deg,#f472b6 0%,#e11d48 100%)" }}
           >
             {t("Sign out")}
-          </button>
+          </button></Gate>
           {!deleteSaved && (
-            <button type="button" onClick={() => setDeleteOpen(true)}
+            <Gate id="dash.profile.delete-button" group="Dashboard — Profile" label="Delete account button"><button type="button" onClick={() => setDeleteOpen(true)}
               className="flex h-[52px] flex-1 items-center justify-center rounded-full px-2 text-sm font-bold text-white"
               style={{ background: "linear-gradient(90deg,#ff8d32 0%,#e8761a 100%)" }}>
               {t("Delete account")}
-            </button>
+            </button></Gate>
           )}
         </div>
         <div className="mt-4">
           {deleteOpen && !deleteSaved && (
             <form onSubmit={(e) => { e.preventDefault(); if (!deleteReason.trim()) { setDeleteError(t("Why do you want to delete your account?")); return; } deleteAccount.mutate(); }}>
               <label htmlFor="delete-reason" className="text-sm font-semibold">{t("Why do you want to delete your account?")}</label>
-              <textarea id="delete-reason" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
+              <Gate id="dash.profile.delete-textarea" group="Dashboard — Profile" label="Delete reason box"><textarea id="delete-reason" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
                 rows={4} maxLength={1000}
-                className="mt-1 w-full rounded-xl border border-red-200 bg-white px-3 py-2.5 outline-none focus:border-red-400" />
+                className="mt-1 w-full rounded-xl border border-red-200 bg-white px-3 py-2.5 outline-none focus:border-red-400" /></Gate>
               {deleteError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{deleteError}</p>}
-              <button type="submit" disabled={deleteAccount.isPending}
+              <Gate id="dash.profile.delete-submit-button" group="Dashboard — Profile" label="Submit delete request button"><button type="submit" disabled={deleteAccount.isPending}
                 className="mt-3 w-full rounded-full bg-red-600 py-3 text-sm font-bold text-white disabled:opacity-60">
                 {t("Submit delete request")}
-              </button>
+              </button></Gate>
             </form>
           )}
           {deleteSaved && (
             <div role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-              <p>
+              <Gate id="dash.profile.delete-saved-text" group="Dashboard — Profile" label="Delete request saved text"><p>
                 {t("Your delete request is saved.")} {t("If you do not open your account for one month, it will be permanently suspended or deleted.")}
                 {pendingDelete ? <> {fmtDate(pendingDelete.deleteAfter)}</> : null}
-              </p>
+              </p></Gate>
               <button type="button" disabled={cancelDelete.isPending}
                 onClick={() => cancelDelete.mutate()}
                 className="mt-3 w-full rounded-full bg-white py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-300 disabled:opacity-60">
@@ -6449,7 +6555,7 @@ function ProfileTab({
           )}
         </div>
       </section>
-    </div>
+    </div></Gate>
   );
 }
 
@@ -6691,17 +6797,17 @@ function RedeemTab({ token }: { token: string }) {
   // TAPONE10 example is also removed from the hint and the input
   // placeholder (owner order 2026-12-08 — users would paste it).
   return (
-    <div
+    <Gate id="dash.redeem.page" group="Dashboard — Redeem Code" label="Redeem Code page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">{t("Redeem Code")}</h1>
-      <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
+      <Gate id="dash.redeem.heading" group="Dashboard — Redeem Code" label="Heading"><h1 className="font-display text-[30px] font-bold">{t("Redeem Code")}</h1></Gate>
+      <Gate id="dash.redeem.subtitle" group="Dashboard — Redeem Code" label="Subtitle"><p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--dim)]">
         {t("Daily redeem codes are shared on our social channels — join them so you never miss a code. Enter a code below and its full reward goes straight into your balance. For account questions, you can also use Help.")}
-      </p>
+      </p></Gate>
       {links.length > 0 && (
-        <section className="mt-5 grid gap-3 sm:grid-cols-2" aria-label={t("Redeem codes on social media")}>
+        <Gate id="dash.redeem.social-section" group="Dashboard — Redeem Code" label="Social channels section"><section className="mt-5 grid gap-3 sm:grid-cols-2" aria-label={t("Redeem codes on social media")}>
           {links.map((link) => (
-            <a
+            <Gate key={link.platform} id="dash.redeem.social-card" group="Dashboard — Redeem Code" label="Social channel card"><a
               key={link.platform}
               href={link.url}
               target="_blank"
@@ -6709,28 +6815,28 @@ function RedeemTab({ token }: { token: string }) {
               aria-label={tf("Follow TapOne on {0} (opens in a new tab)", link.label)}
               className="flex items-center gap-3 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
             >
-              <SocialLogo imageUrl={link.imageUrl} label={link.label} />
+              <Gate id="dash.redeem.social-logo" group="Dashboard — Redeem Code" label="Social channel logo"><SocialLogo imageUrl={link.imageUrl} label={link.label} /></Gate>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-base font-semibold">{link.label}</span>
+                <Gate id="dash.redeem.social-name" group="Dashboard — Redeem Code" label="Social channel name"><span className="block font-display text-base font-semibold">{link.label}</span></Gate>
                 <span className="mt-0.5 block text-sm text-[var(--dim)]">
                   {t(REDEEM_BLURBS[link.platform] ?? "Follow us")}
                 </span>
               </span>
-              <span className="shrink-0 rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white">
+              <Gate id="dash.redeem.social-open" group="Dashboard — Redeem Code" label="Social Open button"><span className="shrink-0 rounded-full bg-[#f77419] px-4 py-2 text-sm font-semibold text-white">
                 {t("Open")}
-              </span>
-            </a>
+              </span></Gate>
+            </a></Gate>
           ))}
-        </section>
+        </section></Gate>
       )}
-      <section
+      <Gate id="dash.redeem.code-section" group="Dashboard — Redeem Code" label="Redeem a code section"><section
         className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
         aria-label={t("Redeem a code")}
       >
-        <h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2>
-        <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+        <Gate id="dash.redeem.code-heading" group="Dashboard — Redeem Code" label="Enter your code heading"><h2 className="font-display text-lg font-bold">{t("Enter your code")}</h2></Gate>
+        <Gate id="dash.redeem.code-subtitle" group="Dashboard — Redeem Code" label="Code subtitle"><p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {t("Type the code exactly as it was shared.")}
-        </p>
+        </p></Gate>
         <form
           className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap"
           onSubmit={(e) => {
@@ -6745,7 +6851,7 @@ function RedeemTab({ token }: { token: string }) {
           }}
         >
           <label htmlFor="redeem-code" className="w-full text-sm font-semibold">{t("Redeem code")}</label>
-          <input
+          <Gate id="dash.redeem.code-input" group="Dashboard — Redeem Code" label="Code input"><input
             id="redeem-code"
             {...FIELDS.redeemCode.code}
             value={code}
@@ -6753,26 +6859,26 @@ function RedeemTab({ token }: { token: string }) {
             autoCapitalize="characters"
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-semibold uppercase outline-none focus:border-[var(--brand)]"
-          />
-          <button
+          /></Gate>
+          <Gate id="dash.redeem.redeem-button" group="Dashboard — Redeem Code" label="Redeem button"><button
             type="submit"
             disabled={redeem.isPending}
             className="shrink-0 rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
           >
             {redeem.isPending ? t("Redeeming…") : t("Redeem")}
-          </button>
+          </button></Gate>
         </form>
         {redeemed && (
-          <p role="status" className="mt-3 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
+          <Gate id="dash.redeem.success" group="Dashboard — Redeem Code" label="Redeemed success line"><p role="status" className="mt-3 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
             {tf("Redeemed! {0} from code {1} was added to your balance.", fmt(redeemed.amountCents), redeemed.code)}
-          </p>
+          </p></Gate>
         )}
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
-      </section>
+      </section></Gate>
 
       {/* One-time rewards — below the code box. One SMALL brand
           icon per task title (fix round 1) — no second big
@@ -6784,24 +6890,24 @@ function RedeemTab({ token }: { token: string }) {
       {proofs.data &&
         (proofs.data.facebook !== "approved" ||
           proofs.data.trustpilot !== "approved") && (
-          <section
+          <Gate id="dash.redeem.rewards-section" group="Dashboard — Redeem Code" label="One-time rewards section"><section
             className="mt-5 rounded-2xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
             aria-label={t("One-time rewards")}
           >
-            <h2 className="font-display text-lg font-bold">{t("One-time rewards")}</h2>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            <Gate id="dash.redeem.rewards-heading" group="Dashboard — Redeem Code" label="One-time rewards heading"><h2 className="font-display text-lg font-bold">{t("One-time rewards")}</h2></Gate>
+            <Gate id="dash.redeem.rewards-subtitle" group="Dashboard — Redeem Code" label="One-time rewards subtitle"><p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
               {t("Complete a task once and get its reward in your balance after the TapOne team checks your screenshot. Each task pays only once per user, and it disappears here once it is approved.")}
-            </p>
+            </p></Gate>
 
             {proofs.data.facebook !== "approved" && (
-              <div className="mt-4 border-t border-[var(--border)] pt-4">
+              <Gate id="dash.redeem.fb-task" group="Dashboard — Redeem Code" label="Facebook task"><div className="mt-4 border-t border-[var(--border)] pt-4">
                 <p className="flex items-center gap-2 font-display text-base font-semibold">
                   <TaskBrandIcon kind="facebook" imageUrl={facebookImageUrl} />
-                  <span>
+                  <Gate id="dash.redeem.fb-title" group="Dashboard — Redeem Code" label="Facebook task title"><span>
                     {tf("Follow us on Facebook — Get {0}", fmt(proofs.data.facebookAmountCents))}
-                  </span>
+                  </span></Gate>
                 </p>
-                <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                <Gate id="dash.redeem.fb-text" group="Dashboard — Redeem Code" label="Facebook task text"><p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                   {facebookUrl ? (
                     <>
                       <a
@@ -6817,11 +6923,11 @@ function RedeemTab({ token }: { token: string }) {
                   ) : (
                     t("Follow our Facebook Page, then send your Facebook username and a screenshot as proof.")
                   )}
-                </p>
+                </p></Gate>
                 {proofs.data.facebook === "pending" ? (
-                  <p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
+                  <Gate id="dash.redeem.fb-pending" group="Dashboard — Redeem Code" label="Facebook pending review line"><p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                     {t("Pending review — your proof is waiting for review.")}
-                  </p>
+                  </p></Gate>
                 ) : (
                   <form
                     className="mt-3 space-y-2"
@@ -6838,15 +6944,15 @@ function RedeemTab({ token }: { token: string }) {
                       </p>
                     )}
                     <label htmlFor="fb-username" className="block text-sm font-semibold">{t("Facebook username")}</label>
-                    <input
+                    <Gate id="dash.redeem.fb-username-input" group="Dashboard — Redeem Code" label="Facebook username input"><input
                       id="fb-username"
                       value={fbUsername}
                       onChange={(e) => setFbUsername(e.target.value)}
                       placeholder={t("Your Facebook username")}
                       maxLength={120}
                       className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
-                    />
-                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                    /></Gate>
+                    <Gate id="dash.redeem.fb-screenshot-button" group="Dashboard — Redeem Code" label="Facebook choose screenshot button"><label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
                       {fbImage ? fbImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
@@ -6855,7 +6961,7 @@ function RedeemTab({ token }: { token: string }) {
                         aria-label={t("Choose screenshot")}
                         onChange={(e) => void pickProofImage("facebook_follow", e.target.files?.[0])}
                       />
-                    </label>
+                    </label></Gate>
                     {fbImage && (
                       <SafeImage
                         src={fbImage.preview}
@@ -6864,28 +6970,28 @@ function RedeemTab({ token }: { token: string }) {
                       />
                     )}
                     <div>
-                      <button
+                      <Gate id="dash.redeem.fb-send-button" group="Dashboard — Redeem Code" label="Facebook send proof button"><button
                         type="submit"
                         disabled={submitProof.isPending}
                         className="rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
                         {submitProof.isPending ? t("Sending…") : t("Send proof")}
-                      </button>
+                      </button></Gate>
                     </div>
                   </form>
                 )}
-              </div>
+              </div></Gate>
             )}
 
             {proofs.data.trustpilot !== "approved" && (
-              <div className="mt-4 border-t border-[var(--border)] pt-4">
+              <Gate id="dash.redeem.tp-task" group="Dashboard — Redeem Code" label="Trustpilot task"><div className="mt-4 border-t border-[var(--border)] pt-4">
                 <p className="flex items-center gap-2 font-display text-base font-semibold">
                   <TaskBrandIcon kind="trustpilot" />
-                  <span>
+                  <Gate id="dash.redeem.tp-title" group="Dashboard — Redeem Code" label="Trustpilot task title"><span>
                     {tf("Review us on Trustpilot — Get {0}", fmt(proofs.data.trustpilotAmountCents))}
-                  </span>
+                  </span></Gate>
                 </p>
-                <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                <Gate id="dash.redeem.tp-text" group="Dashboard — Redeem Code" label="Trustpilot task text"><p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                   <a
                     href={TRUSTPILOT_REVIEW_URL}
                     target="_blank"
@@ -6895,11 +7001,11 @@ function RedeemTab({ token }: { token: string }) {
                     {t("Open our Trustpilot page")}
                   </a>{" "}
                   {t("and write a review, then send a screenshot of it as proof. No username needed — just the screenshot.")}
-                </p>
+                </p></Gate>
                 {proofs.data.trustpilot === "pending" ? (
-                  <p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
+                  <Gate id="dash.redeem.tp-pending" group="Dashboard — Redeem Code" label="Trustpilot pending review line"><p role="status" className="mt-2 text-sm font-semibold text-[#f77419] dark:text-[var(--brand)]">
                     {t("Pending review — your proof is waiting for review.")}
-                  </p>
+                  </p></Gate>
                 ) : (
                   <form
                     className="mt-3 space-y-2"
@@ -6915,7 +7021,7 @@ function RedeemTab({ token }: { token: string }) {
                         {t("Your last proof was not accepted — you can send a new one.")}
                       </p>
                     )}
-                    <label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
+                    <Gate id="dash.redeem.tp-screenshot-button" group="Dashboard — Redeem Code" label="Trustpilot choose screenshot button"><label className="inline-block cursor-pointer rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]">
                       {tpImage ? tpImage.fileName : t("Choose screenshot")}
                       <input
                         type="file"
@@ -6924,7 +7030,7 @@ function RedeemTab({ token }: { token: string }) {
                         aria-label={t("Choose screenshot")}
                         onChange={(e) => void pickProofImage("trustpilot_review", e.target.files?.[0])}
                       />
-                    </label>
+                    </label></Gate>
                     {tpImage && (
                       <SafeImage
                         src={tpImage.preview}
@@ -6933,32 +7039,32 @@ function RedeemTab({ token }: { token: string }) {
                       />
                     )}
                     <div>
-                      <button
+                      <Gate id="dash.redeem.tp-send-button" group="Dashboard — Redeem Code" label="Trustpilot send proof button"><button
                         type="submit"
                         disabled={submitProof.isPending}
                         className="rounded-full bg-[#f77419] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60"
                       >
                         {submitProof.isPending ? t("Sending…") : t("Send proof")}
-                      </button>
+                      </button></Gate>
                     </div>
                   </form>
                 )}
-              </div>
+              </div></Gate>
             )}
 
             {proofError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
+              <Gate id="dash.redeem.rewards-error" group="Dashboard — Redeem Code" label="Rewards error line"><p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
                 {proofError}
-              </p>
+              </p></Gate>
             )}
             {proofSent && (
               <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
                 {proofSent}
               </p>
             )}
-          </section>
+          </section></Gate>
         )}
-    </div>
+    </div></Gate>
   );
 }
 
@@ -7040,9 +7146,9 @@ function NotificationBell({
       >
         {Icons.bell("h-[18px] w-[18px]")}
         {unread > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-semibold text-white">
+          <Gate id="dash.shell.notif-unread-badge" group="Dashboard — Shell" label="Notification unread count badge"><span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-semibold text-white">
             {unread > 99 ? "99+" : unread}
-          </span>
+          </span></Gate>
         )}
       </button>
       {open && (
@@ -7052,21 +7158,21 @@ function NotificationBell({
             className="fixed inset-0 z-10 cursor-default"
             onClick={() => setOpen(false)}
             />
-          <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]">
+          <Gate id="dash.shell.notif-panel" group="Dashboard — Shell" label="Notifications panel"><span className="absolute right-0 z-20 mt-2 block w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <span className="font-display text-sm font-semibold">{t("Notifications")}</span>
+              <Gate id="dash.shell.notif-title" group="Dashboard — Shell" label="Notifications title"><span className="font-display text-sm font-semibold">{t("Notifications")}</span></Gate>
               {/* Always visible (fix round 1): it used to render only
                   while unread > 0. Disabled when nothing is unread —
                   tapping it marks every listed item read at once, the
                   badge clears, and the items STAY in the list. */}
-              <button
+              <Gate id="dash.shell.notif-mark-read" group="Dashboard — Shell" label="Mark all as read button"><button
                 type="button"
                 disabled={mark.isPending || unread === 0}
                 onClick={() => mark.mutate(undefined)}
                 className="text-xs font-semibold text-[#f77419] disabled:opacity-40"
               >
                 {t("Mark all as read")}
-              </button>
+              </button></Gate>
             </span>
             <span className="block max-h-96 overflow-y-auto">
               {list.isPending ? (
@@ -7085,7 +7191,7 @@ function NotificationBell({
                 </span>
               ) : items.length > 0 ? (
                 items.map((a) => (
-                  <button
+                  <Gate key={a.id} id="dash.shell.notif-item" group="Dashboard — Shell" label="Notification item"><button
                     key={a.id}
                     type="button"
                     onClick={() => {
@@ -7111,7 +7217,7 @@ function NotificationBell({
                     }`}
                   >
                     <span className="flex items-center gap-2">
-                      <span
+                      <Gate id="dash.shell.notif-item-badge" group="Dashboard — Shell" label="Notification kind badge"><span
                         className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
                           a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
@@ -7133,15 +7239,15 @@ function NotificationBell({
                                     ? "Verification"
                                     : "Announcement",
                         )}
-                      </span>
+                      </span></Gate>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
                           {t("NEW")}
                         </span>
                       )}
-                      <span className="ms-auto shrink-0 text-xs text-[var(--dim)]">
+                      <Gate id="dash.shell.notif-item-time" group="Dashboard — Shell" label="Notification time"><span className="ms-auto shrink-0 text-xs text-[var(--dim)]">
                         {fmtDate(a.createdAt)}
-                      </span>
+                      </span></Gate>
                     </span>
                     <span className="mt-1 flex items-start gap-1.5 text-sm font-semibold">
                       {/* Gift icon, fix round 1 (owner order): reward
@@ -7175,25 +7281,25 @@ function NotificationBell({
                           {Icons.mail("h-4 w-4")}
                         </span>
                       )}
-                      <span>{t(a.title)}</span>
+                      <Gate id="dash.shell.notif-item-title" group="Dashboard — Shell" label="Notification title"><span>{t(a.title)}</span></Gate>
                     </span>
                     {/* Title-only notifications (fix round 2): when
                         the body is empty there is no description line
                         at all — no stray blank line. */}
                     {a.body ? (
-                      <span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
+                      <Gate id="dash.shell.notif-item-body" group="Dashboard — Shell" label="Notification body"><span className="mt-0.5 block whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
                         {t(a.body)}
-                      </span>
+                      </span></Gate>
                     ) : null}
-                  </button>
+                  </button></Gate>
                 ))
               ) : (
-                <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">
+                <Gate id="dash.shell.notif-empty" group="Dashboard — Shell" label="No announcements note"><span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">
                   {t("No announcements yet. New updates from TapOne will appear here.")}
-                </span>
+                </span></Gate>
               )}
             </span>
-          </span>
+          </span></Gate>
         </>
       )}
     </span>
@@ -7267,17 +7373,17 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
   });
 
   return (
-    <div
+    <Gate id="dash.help.page" group="Dashboard — Help & Live Chat" label="Help page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Help")}</h1>
-      <p className="mt-1 text-[13.5px] leading-[1.45] text-[#666]">
+      <Gate id="dash.help.heading" group="Dashboard — Help & Live Chat" label="Heading"><h1 className="font-display text-[26px] font-extrabold text-[#1a1a1a]">{t("Help")}</h1></Gate>
+      <Gate id="dash.help.subtitle" group="Dashboard — Help & Live Chat" label="Subtitle"><p className="mt-1 text-[13.5px] leading-[1.45] text-[#666]">
         {t("Messages go straight to the TapOne team. Your reply will be sent to your email by TapOne.")}
-      </p>
+      </p></Gate>
 
-      <LiveChatPanel token={token} />
+      <Gate id="dash.help.live-chat" group="Dashboard — Help & Live Chat" label="Live Chat panel"><LiveChatPanel token={token} /></Gate>
 
-      <form
+      <Gate id="dash.help.form" group="Dashboard — Help & Live Chat" label="Help message form"><form
         className="mt-4 rounded-[18px] border-[1.5px] border-[#ffd9b3] bg-white p-4 shadow-[0_4px_16px_rgba(249,117,22,0.15)]"
         onSubmit={(e) => {
           e.preventDefault();
@@ -7301,12 +7407,12 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
           send.mutate();
         }}
       >
-        <p className="font-display text-base font-bold text-[#1a1a1a]">{t("✉️ Help — send a message")}</p>
+        <Gate id="dash.help.form-title" group="Dashboard — Help & Live Chat" label="Form title"><p className="font-display text-base font-bold text-[#1a1a1a]">{t("✉️ Help — send a message")}</p></Gate>
         <div className="mt-3">
-          <label htmlFor="help-subject" className="text-[13.5px] font-normal text-[#1a1a1a]">
+          <Gate id="dash.help.subject-label" group="Dashboard — Help & Live Chat" label="Subject label"><label htmlFor="help-subject" className="text-[13.5px] font-normal text-[#1a1a1a]">
             {t("Subject")}
-          </label>
-          <select
+          </label></Gate>
+          <Gate id="dash.help.subject-select" group="Dashboard — Help & Live Chat" label="Subject dropdown"><select
             id="help-subject"
             value={subject}
             aria-invalid={Boolean(fieldErrors.subject)}
@@ -7327,14 +7433,14 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
             <option value="Game not working">{t("Game not working")}</option>
             <option value="Offerwall not working">{t("Offerwall not working")}</option>
             <option value="Other question">{t("Other question")}</option>
-          </select>
+          </select></Gate>
           {fieldErrors.subject && <p id="help-subject-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.subject}</p>}
         </div>
         <div className="mt-3">
           <label htmlFor="help-offer-token" className="text-[13.5px] font-normal text-[#1a1a1a]">
             {t("Offer Token")}
           </label>
-          <input
+          <Gate id="dash.help.token-input" group="Dashboard — Help & Live Chat" label="Offer Token input"><input
             id="help-offer-token"
             type="text"
             value={offerToken}
@@ -7342,14 +7448,14 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
             dir="ltr"
             aria-readonly="true"
             className="mt-1 w-full rounded-xl border border-[#ffd9b3] bg-[#fff8f1] px-3 py-2.5 font-semibold outline-none"
-          />
+          /></Gate>
           <p className="mt-1 text-xs text-[#8a7a6a]">{t("Your Offer Token is filled in from your account — nothing to type.")}</p>
         </div>
         <div className="mt-3">
-          <label htmlFor="help-body" className="text-[13.5px] font-normal text-[#1a1a1a]">
+          <Gate id="dash.help.message-label" group="Dashboard — Help & Live Chat" label="Message label"><label htmlFor="help-body" className="text-[13.5px] font-normal text-[#1a1a1a]">
             {t("Message")}
-          </label>
-          <textarea
+          </label></Gate>
+          <Gate id="dash.help.message-textarea" group="Dashboard — Help & Live Chat" label="Message box"><textarea
             id="help-body"
             {...FIELDS.sendHelpMessage.body}
             value={body}
@@ -7359,14 +7465,14 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
             rows={4}
             placeholder={t("How can we help?")}
             className={`mt-1 w-full rounded-xl border bg-white px-3 py-2.5 outline-none focus:border-[#f97516] ${fieldErrors.body ? "border-red-500" : "border-[#ffd9b3]"}`}
-          />
+          /></Gate>
           {fieldErrors.body && <p id="help-body-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.body}</p>}
         </div>
         <div className="mt-3">
           <label htmlFor="help-image" className="text-[13.5px] font-normal text-[#1a1a1a]">
             {t("Photo")}
           </label>
-          <input
+          <Gate id="dash.help.photo-input" group="Dashboard — Help & Live Chat" label="Photo input"><input
             id="help-image"
             type="file"
             aria-invalid={Boolean(fieldErrors.image)}
@@ -7377,7 +7483,7 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
               e.target.value = "";
             }}
             className="mt-1.5 block w-full text-[13px] text-[#666] file:mr-3 file:rounded-full file:border-0 file:bg-[#fff1e6] file:px-[14px] file:py-[7px] file:text-[13px] file:font-bold file:text-[#f97516]"
-          />
+          /></Gate>
           <p className="mt-1 text-xs text-[#8a7a6a]">{t("PNG / JPG / WebP, under 2 MB")}</p>
           {fieldErrors.image && <p id="help-image-error" role="alert" className="mt-1 text-sm font-medium text-red-600">{fieldErrors.image}</p>}
           {imagePreview && (
@@ -7410,20 +7516,20 @@ function HelpTab({ token, offerToken }: { token: string; offerToken: string }) {
           </p>
         )}
         {sent && (
-          <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
+          <Gate id="dash.help.form-success" group="Dashboard — Help & Live Chat" label="Message sent line"><p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">
             {t("Message sent. Your reply will be sent to your email by TapOne.")}
-          </p>
+          </p></Gate>
         )}
-        <button
+        <Gate id="dash.help.send-button" group="Dashboard — Help & Live Chat" label="Send message button"><button
           type="submit"
           disabled={send.isPending}
           style={{ background: "linear-gradient(90deg,#fcb91e,#f97516)" }}
           className="mt-4 flex items-center gap-2 rounded-full px-6 py-3 font-display text-sm font-bold text-white transition disabled:opacity-60"
         >
           {Icons.send("h-4 w-4")} {send.isPending ? t("Sending…") : t("Send message")}
-        </button>
-      </form>
-    </div>
+        </button></Gate>
+      </form></Gate>
+    </div></Gate>
   );
 }
 
@@ -7593,32 +7699,32 @@ function LiveChatPanel({ token }: { token: string }) {
   });
 
   return (
-    <section
+    <Gate id="dash.help.chat-section" group="Dashboard — Help & Live Chat" label="Live Chat section"><section
       className="mt-4 rounded-2xl border border-[#ffd9b3] bg-white p-3"
       aria-label={t("Live Chat")}
     >
-      <button
+      <Gate id="dash.help.chat-header" group="Dashboard — Help & Live Chat" label="Live Chat header button"><button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className="flex w-full items-center gap-3 text-start"
       >
-        <span
+        <Gate id="dash.help.chat-icon" group="Dashboard — Help & Live Chat" label="Live Chat icon"><span
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f77419] text-xl"
           aria-hidden="true"
         >
           💬
-        </span>
+        </span></Gate>
         <span className="min-w-0 flex-1">
-          <span className="block font-display text-base font-extrabold text-[#1a1a1a]">{t("Live Chat")}</span>
-          <span className="block text-[13.5px] text-[#666]">
+          <Gate id="dash.help.chat-title" group="Dashboard — Help & Live Chat" label="Live Chat title"><span className="block font-display text-base font-extrabold text-[#1a1a1a]">{t("Live Chat")}</span></Gate>
+          <Gate id="dash.help.chat-warning" group="Dashboard — Help & Live Chat" label="Public room warning"><span className="block text-[13.5px] text-[#666]">
             {t("Public room — everyone can read this. Do not share personal details.")}
-          </span>
+          </span></Gate>
         </span>
-        <span className="shrink-0 text-[13.5px] font-bold text-[#f97516]">
+        <Gate id="dash.help.chat-toggle-label" group="Dashboard — Help & Live Chat" label="Open and close label"><span className="shrink-0 text-[13.5px] font-bold text-[#f97516]">
           {open ? t("Close ▲") : t("Open ▼")}
-        </span>
-      </button>
+        </span></Gate>
+      </button></Gate>
 
       {open && (
         <div className="mt-4">
@@ -7630,7 +7736,7 @@ function LiveChatPanel({ token }: { token: string }) {
             </p>
           ) : (
             <>
-              <div
+              <Gate id="dash.help.chat-messages" group="Dashboard — Help & Live Chat" label="Messages list"><div
                 ref={listRef}
                 role="log"
                 aria-live="polite"
@@ -7644,9 +7750,9 @@ function LiveChatPanel({ token }: { token: string }) {
                 className="max-h-96 space-y-3 overflow-y-auto rounded-xl border border-[#f6e7d6] bg-[#fffaf4] p-2.5"
               >
                 {messages.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-[var(--dim)]">
+                  <Gate id="dash.help.chat-empty" group="Dashboard — Help & Live Chat" label="No messages note"><p className="py-6 text-center text-sm text-[var(--dim)]">
                     {t("No messages yet — say hello!")}
-                  </p>
+                  </p></Gate>
                 ) : (
                   messages.map((m) => {
                     const isBlocked = blockedByUser.has(m.userId);
@@ -7654,7 +7760,7 @@ function LiveChatPanel({ token }: { token: string }) {
                     const canModerate =
                       chat.data?.myRole === "manager" && !isMe && m.role !== "owner";
                     return (
-                      <div key={m.id} className="flex items-start gap-2.5">
+                      <Gate key={m.id} id="dash.help.chat-message" group="Dashboard — Help & Live Chat" label="Chat message"><div key={m.id} className="flex items-start gap-2.5">
                         {m.pictureUrl ? (
                           <SafeImage
                             src={m.pictureUrl}
@@ -7668,24 +7774,24 @@ function LiveChatPanel({ token }: { token: string }) {
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
-                            <span className="font-bold text-[#1a1a1a]">
+                            <Gate id="dash.help.chat-message-name" group="Dashboard — Help & Live Chat" label="Message sender name"><span className="font-bold text-[#1a1a1a]">
                               {m.role === "owner" ? "TapOne" : m.name}
-                            </span>
-                            <ChatRoleBadge role={m.role} />
-                            <span className="text-xs font-normal text-[#8a7a6a]">
+                            </span></Gate>
+                            <Gate id="dash.help.chat-role-badge" group="Dashboard — Help & Live Chat" label="Message role badge"><ChatRoleBadge role={m.role} /></Gate>
+                            <Gate id="dash.help.chat-message-time" group="Dashboard — Help & Live Chat" label="Message time"><span className="text-xs font-normal text-[#8a7a6a]">
                               {fmtDateTime(m.createdAt)}
-                            </span>
+                            </span></Gate>
                           </p>
-                          <p className="whitespace-pre-wrap text-[13.5px] leading-[1.45] text-[#333]">
+                          <Gate id="dash.help.chat-message-text" group="Dashboard — Help & Live Chat" label="Message text"><p className="whitespace-pre-wrap text-[13.5px] leading-[1.45] text-[#333]">
                             {m.body}
-                          </p>
+                          </p></Gate>
                           {!isMe && m.role !== "owner" && (
                             reportedIds.has(m.id) ? (
                               <p role="status" className="mt-0.5 text-xs font-semibold text-[#8a7a6a]">
                                 {t("Reported — thank you.")}
                               </p>
                             ) : (
-                              <button
+                              <Gate id="dash.help.chat-report-button" group="Dashboard — Help & Live Chat" label="Report button"><button
                                 type="button"
                                 disabled={reportBusy === m.id}
                                 onClick={() => {
@@ -7696,13 +7802,13 @@ function LiveChatPanel({ token }: { token: string }) {
                                 className="mt-0.5 text-xs font-semibold text-[#8a7a6a] underline underline-offset-2 disabled:opacity-60"
                               >
                                 {t("Report")}
-                              </button>
+                              </button></Gate>
                             )
                           )}
                           {canModerate && (
                             <span className="mt-1 flex flex-wrap items-center gap-2">
                               {isBlocked ? (
-                                <button
+                                <Gate id="dash.help.chat-unblock-button" group="Dashboard — Help & Live Chat" label="Unblock user button"><button
                                   type="button"
                                   disabled={blockBusy === m.userId}
                                   onClick={() => {
@@ -7712,10 +7818,10 @@ function LiveChatPanel({ token }: { token: string }) {
                                   className="rounded-full bg-[#f77419] px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                                 >
                                   {t("Unblock user")}
-                                </button>
+                                </button></Gate>
                               ) : (
                                 <>
-                                  <select
+                                  <Gate id="dash.help.chat-block-length" group="Dashboard — Help & Live Chat" label="Block length dropdown"><select
                                     value={blockDays[m.userId] ?? "permanent"}
                                     onChange={(e) =>
                                       setBlockDays((prev) => ({
@@ -7730,8 +7836,8 @@ function LiveChatPanel({ token }: { token: string }) {
                                     <option value="1">{t("1 day")}</option>
                                     <option value="7">{t("7 days")}</option>
                                     <option value="30">{t("30 days")}</option>
-                                  </select>
-                                  <button
+                                  </select></Gate>
+                                  <Gate id="dash.help.chat-block-button" group="Dashboard — Help & Live Chat" label="Block user button"><button
                                     type="button"
                                     disabled={blockBusy === m.userId}
                                     onClick={() => {
@@ -7745,10 +7851,10 @@ function LiveChatPanel({ token }: { token: string }) {
                                     className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                                   >
                                     {t("Block user")}
-                                  </button>
+                                  </button></Gate>
                                 </>
                               )}
-                              <button
+                              <Gate id="dash.help.chat-delete-button" group="Dashboard — Help & Live Chat" label="Delete message button"><button
                                 type="button"
                                 disabled={deleteBusy === m.id}
                                 onClick={() => {
@@ -7758,15 +7864,15 @@ function LiveChatPanel({ token }: { token: string }) {
                                 className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                               >
                                 {t("Delete")}
-                              </button>
+                              </button></Gate>
                             </span>
                           )}
                         </div>
-                      </div>
+                      </div></Gate>
                     );
                   })
                 )}
-              </div>
+              </div></Gate>
               {blockError && (
                 <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
                   {blockError}
@@ -7783,12 +7889,12 @@ function LiveChatPanel({ token }: { token: string }) {
                 </p>
               )}
               {chat.data && !chat.data.canSend ? (
-                <p
+                <Gate id="dash.help.chat-blocked-note" group="Dashboard — Help & Live Chat" label="Blocked from sending note"><p
                   role="status"
                   className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-700 dark:text-amber-300"
                 >
                   {tf("You are blocked from sending messages in Live Chat {0}. You can still read the chat.", chat.data.blockedUntil ? tf("until {0}", fmtDate(chat.data.blockedUntil)) : t("permanently"))}
-                </p>
+                </p></Gate>
               ) : (
                 <form
                   className="mt-3 flex flex-wrap gap-2"
@@ -7800,7 +7906,7 @@ function LiveChatPanel({ token }: { token: string }) {
                   }}
                 >
                   <label htmlFor="live-chat-message" className="w-full text-sm font-semibold">{t("Live Chat message")}</label>
-                  <input
+                  <Gate id="dash.help.chat-input" group="Dashboard — Help & Live Chat" label="Chat message input"><input
                     id="live-chat-message"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
@@ -7808,26 +7914,26 @@ function LiveChatPanel({ token }: { token: string }) {
                     maxLength={1000}
                     aria-label={t("Live Chat message")}
                     className="min-w-0 flex-1 rounded-full border border-[#ffd9b3] bg-white px-[14px] py-2.5 text-[13.5px] outline-none focus:border-[#f97516]"
-                  />
-                  <button
+                  /></Gate>
+                  <Gate id="dash.help.chat-send-button" group="Dashboard — Help & Live Chat" label="Chat Send button"><button
                     type="submit"
                     disabled={send.isPending || !draft.trim()}
                     style={{ background: "linear-gradient(135deg,#fcb91e,#f97516)" }}
                     className="flex shrink-0 items-center gap-2 rounded-full px-[18px] py-2.5 font-display text-[13.5px] font-bold text-white disabled:opacity-60"
                   >
                     {Icons.send("h-4 w-4")} {t("Send")}
-                  </button>
+                  </button></Gate>
                 </form>
               )}
               {sendError && (
-                <p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
+                <Gate id="dash.help.chat-send-error" group="Dashboard — Help & Live Chat" label="Chat send error line"><p role="alert" className="mt-2 text-sm font-medium text-red-600 dark:text-red-400">
                   {sendError}
-                </p>
+                </p></Gate>
               )}
             </>
           )}
         </div>
       )}
-    </section>
+    </section></Gate>
   );
 }

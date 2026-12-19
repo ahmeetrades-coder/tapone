@@ -38,6 +38,9 @@ import {
   normalizeSiteControls,
   type SiteControls,
 } from "./siteControls";
+import { Gate, setVisibilityControls, useVisibilityControls } from "./visibility";
+import { isShown } from "./siteControls";
+import { SITE_CONTROL_REGISTRY } from "./siteControlsRegistry";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -694,8 +697,23 @@ export function Admin() {
     refetchInterval: 60000,
   });
   const actor: AdminActorInfo | null = me.data ?? null;
-  const visibleTabs = ADMIN_TABS.filter((t) => tabVisible(actor, t.id));
-  const activeTab: AdminTab | undefined = tabVisible(actor, tab)
+  // Show/Hide switches: Admin tabs bhi Site Controls se hide ho
+  // sakte hain (Site Controls khud locked). Hidden tab menu/search
+  // se gayab, peeche ka kaam/recording chalta rehta hai; purana
+  // saved tab hidden ho to pehle visible tab par land.
+  const overviewForControls = useQuery({
+    queryKey: ["admin-overview", token],
+    queryFn: () => api.adminGetOverview({ adminToken: token ?? "" }),
+    enabled: !!token,
+  });
+  useEffect(() => {
+    setVisibilityControls(overviewForControls.data?.settings?.siteControls);
+  }, [overviewForControls.data?.settings?.siteControls]);
+  const visControls = useVisibilityControls();
+  const visibleTabs = ADMIN_TABS.filter(
+    (t) => tabVisible(actor, t.id) && isShown(visControls, `admin.tab.${t.id}`),
+  );
+  const activeTab: AdminTab | undefined = visibleTabs.some((t) => t.id === tab)
     ? tab
     : visibleTabs[0]?.id;
   useEffect(() => {
@@ -743,16 +761,18 @@ export function Admin() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <span className="flex items-center gap-3">
             <Wordmark />
+            <Gate id="admin.shell.title-badge" group="Admin Panel — Shell" label="ADMIN PANEL title badge">
             <span className="rounded-full bg-[var(--gold)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)]">
               {actor?.role === "helper"
                 ? `ADMIN PANEL · ${actor.username}`
                 : "ADMIN PANEL"}
             </span>
+            </Gate>
           </span>
           {/* Owner 2026-12-19: globe beech mein nahi — Logout ke
               saamne, side par, mobile aur laptop dono. */}
           <span className="ms-auto flex items-center gap-2.5">
-            <AdminLangGlobe lang={adminLang} onPick={pickAdminLang} />
+            <Gate id="admin.shell.globe" group="Admin Panel — Shell" label="Language globe"><AdminLangGlobe lang={adminLang} onPick={pickAdminLang} /></Gate>
             <button
               type="button"
               onClick={signOut}
@@ -764,12 +784,14 @@ export function Admin() {
           </span>
         </div>
         {actor && visibleTabs.length > 0 && (
+          <Gate id="admin.shell.search" group="Admin Panel — Shell" label="Admin search bar">
           <div className="mx-auto max-w-6xl px-4 pb-3">
             <AdminSearchBar
               onNavigate={goTo}
-              allowedTabs={actor.role === "owner" ? null : new Set(visibleTabs.map((t) => t.id))}
+              allowedTabs={new Set(visibleTabs.map((t) => t.id))}
             />
           </div>
+          </Gate>
         )}
         {/* Fix #63: tabs wrap onto as many rows as needed instead of
             hiding off the side behind a horizontal scroll with no
@@ -787,7 +809,8 @@ export function Admin() {
               }`}
             >
               {t.label}
-              {t.id === "notifications" && <NotifBadge token={token} />}
+              <Gate id="admin.shell.nav-badges" group="Admin Panel — Shell" label="Tab count badges">{t.id === "notifications" && <NotifBadge token={token} />}</Gate>
+              <Gate id="admin.shell.nav-badges" group="Admin Panel — Shell" label="Tab count badges">
               {actorCan(actor, "overview") &&
                 (t.id === "withdrawals" ||
                   t.id === "inbox" ||
@@ -796,6 +819,7 @@ export function Admin() {
                   t.id === "postbacks") && (
                   <AdminSectionBadge token={token} tab={t.id} />
                 )}
+              </Gate>
             </button>
           ))}
         </nav>
@@ -805,6 +829,7 @@ export function Admin() {
         {!actor ? (
           <p className="text-sm text-[var(--dim)]">Loading…</p>
         ) : visibleTabs.length === 0 ? (
+          <Gate id="admin.shell.helper-message" group="Admin Panel — Shell" label="Helper no-section message">
           <section className="rounded-3xl bg-[var(--surface)] p-6 ring-1 ring-[var(--border)]">
             <h1 className="font-display text-xl font-bold">
               No section ticked yet
@@ -815,30 +840,31 @@ export function Admin() {
               again.
             </p>
           </section>
+          </Gate>
         ) : null}
-        {activeTab === "overview" && <Overview token={token} actor={actor} onAuthFail={signOut} />}
-        {activeTab === "users" && (<>{actor?.role === "owner" && <DeleteRequestsPanel token={token} />}<UsersTab token={token} actor={actor} /></>)}
-        {activeTab === "promoter-panels" && <PromoterPanelsTab token={token} />}
-        {activeTab === "click-ads" && <ClickAdsAdminTab token={token} actor={actor} />}
-        {activeTab === "withdrawals" && <WithdrawalsTab token={token} actor={actor} onOpenFaceTab={() => setTab("face")} />}
-        {activeTab === "methods" && <WithdrawMethodsTab token={token} />}
-        {activeTab === "content" && <ContentTab token={token} actor={actor} />}
-        {activeTab === "inventory-surveys" && <SurveysInventoryTab token={token} />}
-        {activeTab === "inventory-games" && <GamesInventoryTab token={token} />}
-        {activeTab === "inbox" && <InboxTab token={token} actor={actor} />}
-        {activeTab === "livechat" && <LiveChatTab token={token} actor={actor} />}
-        {activeTab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}
-        {activeTab === "announcements" && <AnnouncementsTab token={token} actor={actor} />}
-        {activeTab === "countries" && <CountriesTab token={token} />}
-        {activeTab === "postbacks" && <PostbacksTab token={token} actor={actor} />}
-        {activeTab === "callbacks" && <PartnerCallbacksTab token={token} />}
-        {activeTab === "settings" && <SettingsTab token={token} />}
+        <Gate id="admin.tab.overview" group="Admin Panel — Tabs" label="Overview tab">{activeTab === "overview" && <Overview token={token} actor={actor} onAuthFail={signOut} />}</Gate>
+        <Gate id="admin.tab.users" group="Admin Panel — Tabs" label="Users tab">{activeTab === "users" && (<>{actor?.role === "owner" && <DeleteRequestsPanel token={token} />}<UsersTab token={token} actor={actor} /></>)}</Gate>
+        <Gate id="admin.tab.promoter-panels" group="Admin Panel — Tabs" label="Promoter Panels tab">{activeTab === "promoter-panels" && <PromoterPanelsTab token={token} />}</Gate>
+        <Gate id="admin.tab.click-ads" group="Admin Panel — Tabs" label="Click Ads tab">{activeTab === "click-ads" && <ClickAdsAdminTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.withdrawals" group="Admin Panel — Tabs" label="Withdrawals tab">{activeTab === "withdrawals" && <WithdrawalsTab token={token} actor={actor} onOpenFaceTab={() => setTab("face")} />}</Gate>
+        <Gate id="admin.tab.methods" group="Admin Panel — Tabs" label="Withdraw Methods tab">{activeTab === "methods" && <WithdrawMethodsTab token={token} />}</Gate>
+        <Gate id="admin.tab.content" group="Admin Panel — Tabs" label="Offerwalls / Surveys / Games tab">{activeTab === "content" && <ContentTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.inventory-surveys" group="Admin Panel — Tabs" label="Surveys Inventory tab">{activeTab === "inventory-surveys" && <SurveysInventoryTab token={token} />}</Gate>
+        <Gate id="admin.tab.inventory-games" group="Admin Panel — Tabs" label="Games Inventory tab">{activeTab === "inventory-games" && <GamesInventoryTab token={token} />}</Gate>
+        <Gate id="admin.tab.inbox" group="Admin Panel — Tabs" label="Inbox tab">{activeTab === "inbox" && <InboxTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.livechat" group="Admin Panel — Tabs" label="Live Chat tab">{activeTab === "livechat" && <LiveChatTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.notifications" group="Admin Panel — Tabs" label="Notifications tab">{activeTab === "notifications" && <NotificationsTab token={token} onOpenFaceTab={() => setTab("face")} />}</Gate>
+        <Gate id="admin.tab.announcements" group="Admin Panel — Tabs" label="Announcements tab">{activeTab === "announcements" && <AnnouncementsTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.countries" group="Admin Panel — Tabs" label="Countries tab">{activeTab === "countries" && <CountriesTab token={token} />}</Gate>
+        <Gate id="admin.tab.postbacks" group="Admin Panel — Tabs" label="Postbacks tab">{activeTab === "postbacks" && <PostbacksTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.callbacks" group="Admin Panel — Tabs" label="Partner Callbacks tab">{activeTab === "callbacks" && <PartnerCallbacksTab token={token} />}</Gate>
+        <Gate id="admin.tab.settings" group="Admin Panel — Tabs" label="Settings tab">{activeTab === "settings" && <SettingsTab token={token} />}</Gate>
         {activeTab === "sitecontrols" && <SiteControlsTab token={token} />}
-        {activeTab === "redeem" && <RedeemCodesTab token={token} />}
-        {activeTab === "proof" && <ProofRewardsTab token={token} />}
-        {activeTab === "face" && <FaceVerificationTab token={token} actor={actor} />}
-        {activeTab === "team" && <TeamTab token={token} />}
-        {activeTab === "audit-log" && <AuditLogTab token={token} />}
+        <Gate id="admin.tab.redeem" group="Admin Panel — Tabs" label="Redeem Codes tab">{activeTab === "redeem" && <RedeemCodesTab token={token} />}</Gate>
+        <Gate id="admin.tab.proof" group="Admin Panel — Tabs" label="Proof Rewards tab">{activeTab === "proof" && <ProofRewardsTab token={token} />}</Gate>
+        <Gate id="admin.tab.face" group="Admin Panel — Tabs" label="Face verification tab">{activeTab === "face" && <FaceVerificationTab token={token} actor={actor} />}</Gate>
+        <Gate id="admin.tab.team" group="Admin Panel — Tabs" label="Team tab">{activeTab === "team" && <TeamTab token={token} />}</Gate>
+        <Gate id="admin.tab.audit-log" group="Admin Panel — Tabs" label="Audit Log tab">{activeTab === "audit-log" && <AuditLogTab token={token} />}</Gate>
 
         {/* Owner 2026-12-19: neeche wala Logout hata diya — sirf upar wala Logout rahega. */}
       </main>
@@ -1114,6 +1140,7 @@ function EmailProviderSwitch({ token }: { token: string }) {
     onError: (e) => setMsg(e.message),
   });
   return (
+    <Gate id="admin.overview.email-route" group="Admin Panel — Overview" label="Email route box">
     <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
       <h2 className="font-display text-lg font-semibold">Email route</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">If one company stops, the second route is ready. Also download a backup every week to another place (phone/Drive).</p>
@@ -1123,6 +1150,7 @@ function EmailProviderSwitch({ token }: { token: string }) {
       </div>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
     </section>
+    </Gate>
   );
 }
 function BackupSection({ token }: { token: string }) {
@@ -1256,6 +1284,7 @@ function BackupSection({ token }: { token: string }) {
     }
   };
   return (
+    <Gate id="admin.overview.backup" group="Admin Panel — Overview" label="Database backup box">
     <section id="ov-backup" className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Database backup">
       <h2 className="font-display text-lg font-semibold">Database backup</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
@@ -1335,6 +1364,7 @@ function BackupSection({ token }: { token: string }) {
           the code repository.
         </p>
       </div>
+      <Gate id="admin.overview.restore" group="Admin Panel — Overview" label="Restore backup">
       <div className="mt-5 border-t border-[var(--border)] pt-4">
         <p className="text-sm leading-relaxed text-[var(--dim)]">
           Restore an encrypted backup file (.zip.enc only — old unlocked backups are refused): it is checked first, then applies after one
@@ -1360,7 +1390,9 @@ function BackupSection({ token }: { token: string }) {
         </div>
         {message ? <p className="mt-3 text-sm">{message}</p> : null}
       </div>
+      </Gate>
     </section>
+    </Gate>
   );
 }
 
@@ -1534,7 +1566,8 @@ function TeamTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Team</h1>
+      <Gate id="admin.team.title" group="Admin Panel — Team" label="Team title"><h1 className="font-display text-2xl font-bold">Team</h1></Gate>
+      <Gate id="admin.team.intro" group="Admin Panel — Team" label="Team intro note">
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Helpers sign in at this same Admin link with their own username +
         password. They only see the sections you tick — Settings, money,
@@ -1542,6 +1575,7 @@ function TeamTab({ token }: { token: string }) {
         helper off, changing his password or deleting him signs him out at
         once.
       </p>
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
           {error}
@@ -1549,12 +1583,14 @@ function TeamTab({ token }: { token: string }) {
       )}
       {ok && <p className="mt-3 text-sm font-medium">{ok}</p>}
 
+      <Gate id="admin.team.add-helper" group="Admin Panel — Team" label="Add a helper box">
       <section
         id="team-create"
         className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
       >
         <h2 className="font-display text-lg font-semibold">Add a helper</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Gate id="admin.team.username-field" group="Admin Panel — Team" label="Helper username field">
           <div>
             <label htmlFor="team-username" className="text-sm font-normal">
               Helper username
@@ -1568,6 +1604,8 @@ function TeamTab({ token }: { token: string }) {
               className={inputCls}
             />
           </div>
+          </Gate>
+          <Gate id="admin.team.password-field" group="Admin Panel — Team" label="Helper password field">
           <div>
             <label htmlFor="team-password" className="text-sm font-normal">
               Helper password (at least 8 characters)
@@ -1581,7 +1619,9 @@ function TeamTab({ token }: { token: string }) {
               className={inputCls}
             />
           </div>
+          </Gate>
         </div>
+        <Gate id="admin.team.linked-email-field" group="Admin Panel — Team" label="Helper linked email field">
         <div className="mt-3">
           <label htmlFor="team-linked-email" className="text-sm font-normal">
             Helper&apos;s own TapOne email (links his account — he can never decide his own withdrawal or face check)
@@ -1596,14 +1636,17 @@ function TeamTab({ token }: { token: string }) {
             className={inputCls}
           />
         </div>
+        </Gate>
         <p className="mt-4 text-sm font-semibold">
           Sections he may use (tick only what he needs)
         </p>
+        <Gate id="admin.team.permission-ticks" group="Admin Panel — Team" label="Section ticks">
         <PermissionTicks
           value={permissions}
           onChange={setPermissions}
           idPrefix="team-new"
         />
+        </Gate>
         <button
           type="button"
           disabled={create.isPending || !username.trim() || password.length < 8}
@@ -1617,7 +1660,9 @@ function TeamTab({ token }: { token: string }) {
           {create.isPending ? "Creating…" : "Create helper"}
         </button>
       </section>
+      </Gate>
 
+      <Gate id="admin.team.helpers" group="Admin Panel — Team" label="Helpers list box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">Helpers</h2>
         {team.isPending ? (
@@ -1786,7 +1831,9 @@ function TeamTab({ token }: { token: string }) {
           </ul>
         )}
       </section>
+      </Gate>
 
+      <Gate id="admin.team.activity" group="Admin Panel — Team" label="Helper activity box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">Helper activity</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
@@ -1820,6 +1867,7 @@ function TeamTab({ token }: { token: string }) {
           </ul>
         )}
       </section>
+      </Gate>
     </div>
   );
 }
@@ -1864,12 +1912,13 @@ function AuditLogTab({ token }: { token: string }) {
   const rows = list.data?.rows ?? [];
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Audit Log</h1>
+      <Gate id="admin.audit.title" group="Admin Panel — Audit Log" label="Audit Log title"><h1 className="font-display text-2xl font-bold">Audit Log</h1></Gate>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Every change made from this Admin panel is recorded here — what
         changed, who did it, and when. Passwords and secret keys are never
         stored in this log.
       </p>
+      <Gate id="admin.audit.search" group="Admin Panel — Audit Log" label="Search audit log box">
       <input
         aria-label="Search audit log"
         value={search}
@@ -1880,6 +1929,8 @@ function AuditLogTab({ token }: { token: string }) {
         placeholder="Search change, user, IP…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
+      <Gate id="admin.audit.list" group="Admin Panel — Audit Log" label="All Admin changes box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">All Admin changes</h2>
         {list.isPending ? (
@@ -1934,6 +1985,7 @@ function AuditLogTab({ token }: { token: string }) {
           />
         )}
       </section>
+      </Gate>
     </div>
   );
 }
@@ -2005,6 +2057,7 @@ function Overview({
         <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           {/* Owner 2026-12-19: checklist band box mein — jagah nahi gherti,
               click par khulti hai. Maintenance button bahar hi hai. */}
+          <Gate id="admin.overview.checklist" group="Admin Panel — Overview" label="Big server transfer checklist">
           <details>
             <summary className="cursor-pointer font-bold">Big server transfer checklist — Kholo ▼</summary>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--dim)]">
@@ -2016,9 +2069,12 @@ function Overview({
             <li>When everything is fine, turn Maintenance mode OFF, credit any held postbacks, then stop the old server.</li>
           </ol>
           </details>
+          </Gate>
+          <Gate id="admin.overview.maintenance" group="Admin Panel — Overview" label="Maintenance mode button">
           <button type="button" className="mt-3 rounded-xl bg-[var(--brand)] px-4 py-2 font-bold text-white" onClick={async () => { await api.adminSetMaintenance({ adminToken: token, enabled: !overview.data!.settings.maintenanceMode }); await overview.refetch(); }}>
             Maintenance mode: {overview.data.settings.maintenanceMode ? "ON — turn OFF" : "OFF — turn ON"}
           </button>
+          </Gate>
         </div>
       )}
       {canOverview && overview.isPending ? (
@@ -2026,25 +2082,94 @@ function Overview({
       ) : (
         <>
           {canOverview && (
+          <Gate id="admin.clickads.stats" group="Admin Panel — Click Ads" label="Click Ads stat cards">
           <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {cards.map(([label, value]) => (
-              <div key={label} className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-                <p className="font-display text-xl font-extrabold break-words">{value}</p>
-                <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{label}</p>
-              </div>
-            ))}
+            {cards[0] && (
+              <Gate id="admin.overview.stat-users" group="Admin Panel — Overview" label="Users stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[0][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[0][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[1] && (
+              <Gate id="admin.overview.stat-blocked-users" group="Admin Panel — Overview" label="Blocked users stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[1][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[1][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[2] && (
+              <Gate id="admin.overview.stat-pending-withdrawals" group="Admin Panel — Overview" label="Pending withdrawals stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[2][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[2][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[3] && (
+              <Gate id="admin.overview.stat-paid-out" group="Admin Panel — Overview" label="Paid out stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[3][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[3][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[4] && (
+              <Gate id="admin.overview.stat-credited" group="Admin Panel — Overview" label="Credited via postbacks stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[4][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[4][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[5] && (
+              <Gate id="admin.overview.stat-unread-help" group="Admin Panel — Overview" label="Unread help messages stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[5][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[5][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[6] && (
+              <Gate id="admin.overview.stat-live-content" group="Admin Panel — Overview" label="Live content items stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[6][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[6][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[7] && (
+              <Gate id="admin.overview.stat-banned-countries" group="Admin Panel — Overview" label="Banned countries stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[7][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[7][0]}</p>
+                </div>
+              </Gate>
+            )}
+            {cards[8] && (
+              <Gate id="admin.overview.stat-new-registrations" group="Admin Panel — Overview" label="New registrations stat card">
+                <div className="min-w-0 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
+                  <p className="font-display text-xl font-extrabold break-words">{cards[8][1]}</p>
+                  <p className="mt-0.5 text-xs font-normal text-[var(--dim)]">{cards[8][0]}</p>
+                </div>
+              </Gate>
+            )}
           </div>
+          </Gate>
           )}
 
           {isOwner && <BackupSection token={token} />}
           {isOwner && <EmailProviderSwitch token={token} />}
 
-          {canContests && <DailyContestOverview token={token} />}
+          <Gate id="admin.overview.daily-contest" group="Admin Panel — Overview" label="Daily Contest box">{canContests && <DailyContestOverview token={token} />}</Gate>
 
-          {canContests && <AffiliateContestOverview token={token} />}
+          <Gate id="admin.overview.affiliate-contest" group="Admin Panel — Overview" label="Affiliate Contest box">{canContests && <AffiliateContestOverview token={token} />}</Gate>
 
           {isOwner && (
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Postback setup">
+            <Gate id="admin.overview.postback-offerwall" group="Admin Panel — Overview" label="Offerwall postback setup">
             <h2 className="font-display text-lg font-semibold">Offerwall postback — give this to partners (e.g. MM Wall)</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               When a user completes an offer, the partner calls the postback and TapOne
@@ -2072,6 +2197,8 @@ function Overview({
               postback?network=MMWall&amp;user_code={"{user_id}"}&amp;payout={"{payout}"}&amp;txn_id={"{transaction_id}"}
             </p>
 
+            </Gate>
+            <Gate id="admin.overview.postback-theoremreach" group="Admin Panel — Overview" label="TheoremReach callback setup">
             <h3 className="mt-6 font-display text-base font-semibold">TheoremReach callback — paste this into the TheoremReach app</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               In the TheoremReach publisher dashboard, open the TapOne app and
@@ -2091,6 +2218,8 @@ function Overview({
               theoremreach-callback?user_id={"{user_id}"}&amp;tx_id={"{tx_id}"}&amp;reward={"{reward}"}&amp;reward_amount_in_dollars={"{reward_amount_in_dollars}"}&amp;external_transaction_id={"{external_transaction_id}"}
             </p>
 
+            </Gate>
+            <Gate id="admin.overview.postback-gemiad" group="Admin Panel — Overview" label="GemiAd callback setup">
             <h3 className="mt-6 font-display text-base font-semibold">GemiAd callback — paste this into the GemiAd placement</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               In the GemiAd publisher dashboard, open the TapOne placement and
@@ -2112,6 +2241,8 @@ function Overview({
               partner-callback/gemiad?userId={"{USER_ID}"}&amp;offerId={"{OFFER_ID}"}&amp;offerName={"{OFFER_NAME}"}&amp;eventId={"{EVENT_ID}"}&amp;eventName={"{EVENT_NAME}"}&amp;payout={"{PAYOUT}"}&amp;reward={"{REWARD}"}&amp;txid={"{TXID}"}&amp;status={"{STATUS}"}&amp;ip={"{IPADDR}"}&amp;sub1={"{SUB1}"}&amp;sub2={"{SUB2}"}&amp;hash={"{HASH}"}
             </p>
 
+            </Gate>
+            <Gate id="admin.overview.postback-partners" group="Admin Panel — Overview" label="Partner callbacks addresses">
             <h3 className="mt-6 font-display text-base font-semibold">Partner callbacks — one address per partner you add</h3>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               Every partner you set up in the{" "}
@@ -2156,6 +2287,7 @@ function Overview({
                 Callbacks tab (for example CPX Research) and its address will appear here.
               </p>
             )}
+            </Gate>
           </section>
           )}
         </>
@@ -2319,6 +2451,7 @@ function DeleteRequestsPanel({ token }: { token: string }) {
   const pending = (list.data?.requests ?? []).filter((r) => r.status === "pending" || r.status === "suspended");
   if (!list.data || pending.length === 0) return null;
   return (
+    <Gate id="admin.users.delete-requests" group="Admin Panel — Users" label="Account delete requests box">
     <section className="mb-4 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-red-200">
       <h2 className="font-display text-lg font-bold">Account delete requests ({pending.length})</h2>
       <p className="text-sm text-[var(--dim)]">Suspend/delete happens only after one full month. Cancel/unsuspend anytime. Balance/history records stay safe.</p>
@@ -2338,6 +2471,7 @@ function DeleteRequestsPanel({ token }: { token: string }) {
         ))}
       </ul>
     </section>
+    </Gate>
   );
 }
 
@@ -2606,9 +2740,12 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Users</h1>
+        <Gate id="admin.users.title" group="Admin Panel — Users" label="Users title"><h1 className="font-display text-2xl font-bold">Users</h1></Gate>
+      <Gate id="admin.users.vpn-note" group="Admin Panel — Users" label="VPN check note">
       <p className="mt-1 text-sm text-[var(--dim)]">VPN check: keyword/ASN first (free), then each pending IP gets a real quota check — nobody is marked "clean" from the ISP name alone; if quota finishes, the user stays pending. Pending users are checked automatically the next day. A free PROXYCHECK_API_KEY raises the limit from 100 to 1,000/day — no paid key needed.</p>
+      </Gate>
         <div className="flex flex-wrap items-center gap-2">
+          <Gate id="admin.users.recheck-vpn" group="Admin Panel — Users" label="Recheck VPN flags button">
           {isOwner && (
 <button
             type="button"
@@ -2624,6 +2761,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             {backfillVpn.isPending ? "Checking…" : "Recheck VPN flags"}
           </button>
 )}
+          </Gate>
+          <Gate id="admin.users.csv" group="Admin Panel — Users" label="Users CSV download">
           {isOwner && (
 <CsvDownloadButton
             token={token}
@@ -2632,6 +2771,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             onError={setRowError}
           />
 )}
+          </Gate>
+          <Gate id="admin.users.search" group="Admin Panel — Users" label="Search users box">
           <input
             aria-label="Search users"
             value={search}
@@ -2642,6 +2783,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             placeholder="Search username, email or ID…"
             className={ADMIN_SEARCH_CLS}
           />
+          </Gate>
         </div>
       </div>
       {rowError && (
@@ -2660,6 +2802,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
         </p>
       ) : (
         <>
+        <Gate id="admin.users.list" group="Admin Panel — Users" label="Users list">
         <ul className="mt-4 space-y-3">
           {filtered.map((u) => (
             <li key={u.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -2702,6 +2845,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   <p className="text-xs text-[var(--dim)]">earned {fmt(u.totalEarnedCents)}</p>
                 </div>
               </div>
+              <Gate id="admin.users.details" group="Admin Panel — Users" label="User details grid">
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
                 {([
                   ["User ID", u.userCode],
@@ -2722,7 +2866,10 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   </div>
                 ))}
               </dl>
+              </Gate>
+              <Gate id="admin.inventory-surveys.partner-picker" group="Admin Panel — Surveys Inventory" label="Surveys partner picker buttons">
               <div className="mt-4 flex flex-wrap gap-2">
+                <Gate id="admin.users.block" group="Admin Panel — Users" label="Block / unblock button">
                 {canManage && (
 <button
                   type="button"
@@ -2739,6 +2886,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.ban("h-4 w-4")} {u.blocked ? "Unblock account" : "Block account"}
                 </button>
 )}
+                </Gate>
+                <Gate id="admin.users.adjust-balance" group="Admin Panel — Users" label="Adjust balance button">
                 {isOwner && (
 <button
                   type="button"
@@ -2748,6 +2897,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.dollar("h-4 w-4")} Adjust balance
                 </button>
 )}
+                </Gate>
+                <Gate id="admin.users.checkin-contests" group="Admin Panel — Users" label="Check-in and contests button">
                 {isOwner && (
 <button
                   type="button"
@@ -2757,6 +2908,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.trophy("h-4 w-4")} Check-in & contests
                 </button>
 )}
+                </Gate>
+                <Gate id="admin.users.fix-country" group="Admin Panel — Users" label="Fix country button">
                 {isOwner && (
 <button
                   type="button"
@@ -2769,6 +2922,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.globe("h-4 w-4")} Fix country
                 </button>
 )}
+                </Gate>
+                <Gate id="admin.users.message" group="Admin Panel — Users" label="Message user button">
                 {isOwner && (
 <button
                   type="button"
@@ -2782,6 +2937,8 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.mail("h-4 w-4")} Message
                 </button>
 )}
+                </Gate>
+                <Gate id="admin.users.reset-login" group="Admin Panel — Users" label="Reset login button">
                 {isOwner && (
 <button
                   type="button"
@@ -2807,7 +2964,9 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                   {Icons.mail("h-4 w-4")} Reset login
                 </button>
 )}
+                </Gate>
               </div>
+              </Gate>
               {countryFor === u.id && (
                 <form
                   className="mt-3 flex flex-col gap-2 rounded-xl bg-[var(--surface-2)] p-3 sm:flex-row sm:items-end"
@@ -3179,6 +3338,7 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             </li>
           ))}
         </ul>
+        </Gate>
         <AdminPager
           page={page}
           total={users.data?.total ?? 0}
@@ -3764,7 +3924,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Withdrawals</h1>
+      <Gate id="admin.withdrawals.title" group="Admin Panel — Withdrawals" label="Withdrawals title"><h1 className="font-display text-2xl font-bold">Withdrawals</h1></Gate>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Pay the user first, write the payment reference (transaction / receipt
         number), then Approve — the user sees the new status and the reference
@@ -3772,6 +3932,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
         returns the amount to their balance.
       </p>
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Status filter">
+        <Gate id="admin.withdrawals.status-filter" group="Admin Panel — Withdrawals" label="Status filter buttons">
         {([
           ["pending", "Pending"],
           ["awaiting_verification", `Awaiting verification${heldCount.data ? ` (${heldCount.data.total})` : ""}`],
@@ -3795,6 +3956,8 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
             {label}
           </button>
         ))}
+        </Gate>
+        <Gate id="admin.withdrawals.search" group="Admin Panel — Withdrawals" label="Search withdrawals box">
         <input
           aria-label="Search withdrawals"
           value={search}
@@ -3805,6 +3968,8 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
           placeholder="Search name, email, ID or method…"
           className={ADMIN_SEARCH_CLS}
         />
+        </Gate>
+        <Gate id="admin.withdrawals.csv" group="Admin Panel — Withdrawals" label="Withdrawals CSV download">
         {actor?.role === "owner" && (
         <CsvDownloadButton
           token={token}
@@ -3814,11 +3979,13 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
           onError={setError}
         />
         )}
+        </Gate>
       </div>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {actor?.role === "owner" && status === "pending" && (
+        <Gate id="admin.withdrawals.bulk" group="Admin Panel — Withdrawals" label="Bulk approve box">
         <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           <p className="text-sm font-semibold">Bulk approve (verified + up to $10) — send the money yourself first; there is no auto-pay. Oldest first in the queue.</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -3833,11 +4000,13 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
           </div>
           {bulkMsg && <p className="mt-2 text-sm">{bulkMsg}</p>}
         </div>
+        </Gate>
       )}
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && (list.data.withdrawals.length > 0 || list.data.total > 0) ? (
         <>
+        <Gate id="admin.withdrawals.list" group="Admin Panel — Withdrawals" label="Withdrawals list">
         <ul className="mt-4 space-y-3">
           {list.data.withdrawals.map((w) => (
             <li key={w.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -3875,14 +4044,18 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                   </div>
                 ))}
               </dl>
+              <Gate id="admin.withdrawals.copy-details" group="Admin Panel — Withdrawals" label="Copy payout details button">
               <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${w.userName} (${w.userCode}) ${fmt(w.amountCents)} via ${w.methodLabel} — ${Object.entries(w.details).map(([k,v]) => `${k}: ${v}`).join(" · ")}`); }} className="mt-2 rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold">Copy payout details</button>
+              </Gate>
               {w.status === "awaiting_verification" ? (
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <Gate id="admin.withdrawals.face-button" group="Admin Panel — Withdrawals" label="Open Face verification button">
                   {actorCan(actor, "face_verify") && (
 <button type="button" onClick={onOpenFaceTab} className="rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white">
                     Open Face verification
                   </button>
 )}
+                  </Gate>
                   {actorCan(actor, "withdrawals_approve") && (
 <button
                     type="button"
@@ -3912,6 +4085,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                     placeholder="Note for the user (optional)"
                     className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand)]"
                   />
+                  <Gate id="admin.withdrawals.approve" group="Admin Panel — Withdrawals" label="Approve withdrawal button">
                   <button
                     type="button"
                     disabled={decide.isPending}
@@ -3933,6 +4107,8 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                   >
                     {Icons.check("h-4 w-4")} Approve
                   </button>
+                  </Gate>
+                  <Gate id="admin.withdrawals.reject" group="Admin Panel — Withdrawals" label="Reject withdrawal button">
                   <button
                     type="button"
                     disabled={decide.isPending}
@@ -3945,6 +4121,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
                   >
                     {Icons.x("h-4 w-4")} Reject
                   </button>
+                  </Gate>
                 </div>
               ) : (
                 <>
@@ -3957,6 +4134,7 @@ function WithdrawalsTab({ token, actor, onOpenFaceTab }: { token: string; actor:
             </li>
           ))}
         </ul>
+        </Gate>
         <AdminPager
           page={page}
           total={list.data.total}
@@ -4240,7 +4418,8 @@ function WithdrawMethodsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Withdraw Methods</h1>
+      <Gate id="admin.methods.title" group="Admin Panel — Withdraw Methods" label="Withdraw Methods title"><h1 className="font-display text-2xl font-bold">Withdraw Methods</h1></Gate>
+      <Gate id="admin.methods.intro" group="Admin Panel — Withdraw Methods" label="Withdraw Methods intro note">
       <p className="mt-1 max-w-xl text-sm text-[var(--dim)]">
         Every withdraw method is listed on this page: the built-in methods
         for each country first, then the extra methods you add. Add a payment
@@ -4248,6 +4427,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         <strong className="text-[var(--text)]">every user whose login country is that country</strong>,
         next to that country's built-in methods.
       </p>
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
@@ -4255,6 +4435,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         <p role="status" className="mt-3 text-sm font-normal text-[#f77419] dark:text-[var(--brand)]">{notice}</p>
       )}
 
+      <Gate id="admin.methods.add" group="Admin Panel — Withdraw Methods" label="Add a method box">
       <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5" aria-label="Add a withdraw method">
         <h2 className="font-display text-base font-bold">Add a method</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -4395,7 +4576,9 @@ function WithdrawMethodsTab({ token }: { token: string }) {
               : "Add method"}
         </button>
       </section>
+      </Gate>
 
+      <Gate id="admin.methods.builtin" group="Admin Panel — Withdraw Methods" label="Built-in methods per country">
       <h2 className="mt-8 font-display text-lg font-semibold">Built-in methods — set per country</h2>
       <p className="mt-1 max-w-xl text-sm text-[var(--dim)]">
         Tick which built-in methods each country gets, then Save. The change
@@ -4494,7 +4677,10 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         </div>
       )}
 
+      </Gate>
+      <Gate id="admin.methods.added" group="Admin Panel — Withdraw Methods" label="Added methods list">
       <h2 className="mt-8 font-display text-lg font-semibold">Added methods</h2>
+      <Gate id="admin.methods.search" group="Admin Panel — Withdraw Methods" label="Search added methods box">
       <input
         type="search"
         aria-label="Search added methods"
@@ -4506,6 +4692,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
         placeholder="Search method or country…"
         className={`${ADMIN_SEARCH_CLS} mt-3`}
       />
+      </Gate>
       {list.isPending ? (
         <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
       ) : groups.size > 0 ? (
@@ -4661,6 +4848,7 @@ function WithdrawMethodsTab({ token }: { token: string }) {
           onPage={setMethodPage}
         />
       )}
+      </Gate>
     </div>
   );
 }
@@ -4826,10 +5014,11 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Content</h1>
+        <Gate id="admin.content.title" group="Admin Panel — Content" label="Content title"><h1 className="font-display text-2xl font-bold">Content</h1></Gate>
         {/* Nayi5: creating catalogue items is owner-only on the
             server — helpers do not see the button at all. */}
         {actor?.role === "owner" && (
+          <Gate id="admin.content.add-button" group="Admin Panel — Content" label="Add content button">
           <button
             type="button"
             onClick={() => {
@@ -4841,12 +5030,14 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
           >
             {Icons.plus("h-4 w-4")} Add item
           </button>
+          </Gate>
         )}
       </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Everything saved here goes live for all users immediately — add an offerwall,
         survey or game when a partner approves it.
       </p>
+      <Gate id="admin.content.kind-filter" group="Admin Panel — Content" label="Kind filter buttons">
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Kind filter">
         {(["all", "offerwall", "survey", "game"] as const).map((k) => (
           <button
@@ -4866,6 +5057,8 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
           </button>
         ))}
       </div>
+      </Gate>
+      <Gate id="admin.content.search" group="Admin Panel — Content" label="Search content box">
       <input
         type="search"
         aria-label="Search content"
@@ -4877,6 +5070,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
         placeholder="Search title, partner or country…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
@@ -4884,6 +5078,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
+      <Gate id="admin.content.form" group="Admin Panel — Content" label="Content form">
       {form && (
         <form
           className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
@@ -5097,10 +5292,12 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
           </div>
         </form>
       )}
+      </Gate>
 
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : items.length > 0 ? (
+        <Gate id="admin.content.list" group="Admin Panel — Content" label="Content list">
         <ul className="mt-5 space-y-3">
           {items.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -5158,6 +5355,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
             </li>
           ))}
         </ul>
+        </Gate>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
           {contentSearch
@@ -5165,6 +5363,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
             : "Nothing here yet. When an offerwall, survey network or game partner approves TapOne, add it with the Add item button — it shows to every user right away."}
         </p>
       )}
+      <Gate id="admin.content.pager" group="Admin Panel — Content" label="Content page buttons">
       {(list.data?.total ?? 0) > 0 && (
         <AdminPager
           page={contentPage}
@@ -5173,6 +5372,7 @@ function ContentTab({ token, actor }: { token: string; actor: AdminActorInfo | n
           onPage={setContentPage}
         />
       )}
+      </Gate>
     </div>
   );
 }
@@ -5199,6 +5399,7 @@ function EmailDeliveriesSection({ token }: { token: string }) {
   // messages scroll na karna pare.
   const [open, setOpen] = useState(false);
   return (
+    <Gate id="admin.inbox.email-delivery" group="Admin Panel — Inbox" label="Email delivery box">
     <section id="inbox-email-deliveries" className="mt-6 rounded-2xl bg-[var(--surface)] px-4 py-3 ring-1 ring-[var(--border)]" aria-label="Email delivery status">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
         <span className="font-display text-lg font-bold">Email delivery</span>
@@ -5249,6 +5450,7 @@ function EmailDeliveriesSection({ token }: { token: string }) {
       {resend.isError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{resend.error.message}</p>}
       </>)}
     </section>
+    </Gate>
   );
 }
 
@@ -5327,6 +5529,7 @@ function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
           {meta?.userName ?? "User"} <span className="text-base font-normal text-[var(--dim)]">({meta?.userCode ?? ""})</span>
         </h1>
         <p className="text-sm text-[var(--dim)]">{meta?.userEmail ?? ""}</p>
+        <Gate id="admin.inbox.thread" group="Admin Panel — Inbox" label="Conversation messages">
         <section className="mt-5 space-y-3" aria-label="Thread">
           {thread.isPending ? (
             <p className="text-sm text-[var(--dim)]">Loading…</p>
@@ -5390,6 +5593,8 @@ function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             ))
           )}
         </section>
+        </Gate>
+        <Gate id="admin.inbox.reply-form" group="Admin Panel — Inbox" label="Reply form">
         <form
           className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
           onSubmit={(e) => {
@@ -5420,17 +5625,19 @@ function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
             {Icons.send("h-4 w-4")} {send.isPending ? "Sending…" : "Send reply"}
           </button>
         </form>
+        </Gate>
       </div>
     );
   }
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Inbox</h1>
+      <Gate id="admin.inbox.title" group="Admin Panel — Inbox" label="Inbox title"><h1 className="font-display text-2xl font-bold">Inbox</h1></Gate>
       {actor?.role === "owner" && <EmailDeliveriesSection token={token} />}
       <p className="mt-1 text-sm text-[var(--dim)]">Help messages from users. Open one to reply — replies are emailed to the user from info@tapone.store.</p>
       {/* Public Support (owner order 2026-12-13): footer form messages
           from anyone, no account needed. */}
+      <Gate id="admin.inbox.public-support" group="Admin Panel — Inbox" label="Public Support list">
       <h2 className="mt-6 font-display text-lg font-bold">
         Public Support
         {(support.data?.unread ?? 0) > 0 && (
@@ -5513,6 +5720,8 @@ function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
           onPage={setSupportPage}
         />
       )}
+      </Gate>
+      <Gate id="admin.inbox.user-help" group="Admin Panel — Inbox" label="User Help list">
       <h2 className="mt-8 font-display text-lg font-bold">User Help</h2>
       <input
         type="search"
@@ -5567,6 +5776,7 @@ function InboxTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
           onPage={setThreadPage}
         />
       )}
+      </Gate>
     </div>
   );
 }
@@ -5729,12 +5939,14 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Live Chat</h1>
+      <Gate id="admin.livechat.title" group="Admin Panel — Live Chat" label="Live Chat title"><h1 className="font-display text-2xl font-bold">Live Chat</h1></Gate>
+      <Gate id="admin.livechat.intro" group="Admin Panel — Live Chat" label="Live Chat intro note">
       <p className="mt-1 text-sm text-[var(--dim)]">
         The public chat inside Help — every message from every user, live.
         Reply as Official TapOne, block or unblock users, delete any
         message, and appoint chat managers.
       </p>
+      </Gate>
 
       {chat.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
@@ -5745,6 +5957,7 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
       ) : (
         <>
           {reports.length > 0 && (
+            <Gate id="admin.livechat.reported" group="Admin Panel — Live Chat" label="Reported messages box">
             <section
               className="mt-5 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-red-500/40"
               aria-label="Reported messages"
@@ -5834,15 +6047,19 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
                 })}
               </ul>
             </section>
+            </Gate>
           )}
+          <Gate id="admin.livechat.messages" group="Admin Panel — Live Chat" label="Chat messages box">
           <section
             className="mt-5 space-y-3 rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]"
             aria-label="Live Chat messages"
           >
             {chatHasMore && messages.length > 0 && (
+              <Gate id="admin.livechat.load-older" group="Admin Panel — Live Chat" label="Previous messages button">
               <button type="button" disabled={loadOlder.isPending} onClick={() => loadOlder.mutate(messages[0]!.id)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-sm font-semibold disabled:opacity-60">
                 Previous
               </button>
+              </Gate>
             )}
             {messages.length === 0 ? (
               <p className="py-6 text-center text-sm text-[var(--dim)]">
@@ -5898,7 +6115,9 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
               ))
             )}
           </section>
+          </Gate>
 
+          <Gate id="admin.livechat.reply-form" group="Admin Panel — Live Chat" label="Reply as Official TapOne form">
           <form
             className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
             onSubmit={(e) => {
@@ -5935,7 +6154,9 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
               {Icons.send("h-4 w-4")} {send.isPending ? "Sending…" : "Send reply"}
             </button>
           </form>
+          </Gate>
 
+          <Gate id="admin.livechat.chat-users" group="Admin Panel — Live Chat" label="Chat users list">
           <section className="mt-6" aria-label="Chat users">
             <h2 className="font-display text-lg font-semibold">Chat users</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
@@ -5945,6 +6166,7 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
             {(chat.data?.people ?? []).length === 0 ? (
               <p className="mt-4 text-sm text-[var(--dim)]">Nobody has chatted yet.</p>
             ) : (
+              <Gate id="admin.notifications.list" group="Admin Panel — Notifications" label="Notifications list">
               <ul className="mt-4 space-y-3">
                 {(chat.data?.people ?? []).map((p) => {
                   const blockedUntil = blockedByUser.get(p.userId);
@@ -6061,8 +6283,10 @@ function LiveChatTab({ token, actor }: { token: string; actor: AdminActorInfo | 
                   );
                 })}
               </ul>
+              </Gate>
             )}
           </section>
+          </Gate>
         </>
       )}
     </div>
@@ -6117,7 +6341,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
   const codeFieldCls = "mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-xs outline-none focus:border-[var(--brand)]";
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Click Ads</h1>
+      <Gate id="admin.clickads.title" group="Admin Panel — Click Ads" label="Click Ads title"><h1 className="font-display text-2xl font-bold">Click Ads</h1></Gate>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Per user: how many ad clicks each person completed and what
         they earned from Click Ads. Each completed click pays the
@@ -6129,16 +6353,22 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
         once they total $0.01.
       </p>
       {actor?.role === "owner" && (
+      <Gate id="admin.clickads.codes" group="Admin Panel — Click Ads" label="Ad network codes box">
       <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
         <h2 id="click-ads-codes" className="font-display text-lg font-bold">Ad network codes</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">Change the ad network here — no GitHub, no redeploy. Paste a Smartlink URL or a script code. Empty = no ads.</p>
+        <Gate id="admin.clickads.verify-code" group="Admin Panel — Click Ads" label="Website verify code field">
         <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-verify-code">Website verify code (HTML)</label>
         <textarea id="click-ads-verify-code" rows={3} className={codeFieldCls} value={verifyCode ?? q.data?.verifyCode ?? ""} onChange={(e) => setVerifyCode(e.target.value)} placeholder='<meta name="..." content="...">' />
+        </Gate>
+        <Gate id="admin.clickads.ad-code" group="Admin Panel — Click Ads" label="Smartlink / ad code field">
         <label className="mt-4 block text-sm font-semibold" htmlFor="click-ads-ad-code">Click Ads Smartlink URL or ad code (script)</label>
         <textarea id="click-ads-ad-code" rows={3} className={codeFieldCls} value={adCode ?? q.data?.adCode ?? ""} onChange={(e) => setAdCode(e.target.value)} placeholder='https://... or <script src="https://..."></script>' />
+        </Gate>
         <button type="button" disabled={saveCodes.isPending} onClick={() => saveCodes.mutate()} className="mt-4 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save codes</button>
         {codeMsg && <p className="mt-2 text-sm text-[var(--dim)]">{codeMsg}</p>}
       </div>
+      </Gate>
       )}
       {totals && (
         <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -6162,6 +6392,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
         const stale = rec.reconciledAtMs === 0 || Date.now() - rec.reconciledAtMs > 7 * 86400000;
         return (
         <div className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
+          <Gate id="admin.clickads.accounts" group="Admin Panel — Click Ads" label="Network accounts reconcile box">
           <h2 id="click-ads-accounts" className="font-display text-lg font-bold">Network accounts (reconcile)</h2>
           <p className="mt-1 text-sm text-[var(--dim)]">
             Assumed gross total {fmtMillicents(assumedGross)} · users ko {fmtMillicents(totals.earnedMillicents)} ·
@@ -6182,11 +6413,13 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
           {recMsg && <p className="mt-2 text-sm text-[var(--dim)]">{recMsg}</p>}
           </>
           )}
+          </Gate>
         </div>);
       })()}
       {q.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : q.data && q.data.rows.length > 0 ? (
+        <Gate id="admin.callbacks.list" group="Admin Panel — Partner Callbacks" label="Partner callbacks list">
         <ul className="mt-5 space-y-3">
           {q.data.rows.map((u, i) => (
             <li key={u.userId} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -6211,6 +6444,7 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
             </li>
           ))}
         </ul>
+        </Gate>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
           No completed clicks yet — users appear here once they
@@ -6218,7 +6452,9 @@ function ClickAdsAdminTab({ token, actor }: { token: string; actor: AdminActorIn
         </p>
       )}
       {q.data && q.data.total > 0 && (
+        <Gate id="admin.clickads.pager" group="Admin Panel — Click Ads" label="Click Ads page buttons">
         <AdminPager page={page} total={q.data.total} shown={q.data.rows.length} onPage={setPage} />
+        </Gate>
       )}
     </div>
   );
@@ -6319,7 +6555,7 @@ function CountriesTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Countries — ban / unban</h1>
+      <Gate id="admin.countries.title" group="Admin Panel — Countries" label="Countries title"><h1 className="font-display text-2xl font-bold">Countries — ban / unban</h1></Gate>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Banning a country stops <strong className="text-[var(--text)]">new account creation</strong> from
         that country completely — anyone signing up from a banned country&apos;s IP sees a clear
@@ -6334,6 +6570,7 @@ function CountriesTab({ token }: { token: string }) {
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
+      <Gate id="admin.countries.search" group="Admin Panel — Countries" label="Search countries box">
       <input
         type="search"
         aria-label="Search countries"
@@ -6346,8 +6583,10 @@ function CountriesTab({ token }: { token: string }) {
         placeholder="Search country…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
 
       {/* currently banned */}
+      <Gate id="admin.countries.banned" group="Admin Panel — Countries" label="Banned right now list">
       <section className="mt-5" aria-label="Banned countries">
         <h2 className="font-display text-lg font-semibold">Banned right now ({list.data?.bannedTotal ?? banned.length})</h2>
         {list.isPending ? (
@@ -6392,9 +6631,11 @@ function CountriesTab({ token }: { token: string }) {
           />
         )}
       </section>
+      </Gate>
 
       {/* countries seen from users */}
       {(known.length > 0 || (list.data?.knownTotal ?? 0) > 0) && (
+        <Gate id="admin.countries.from-users" group="Admin Panel — Countries" label="Countries your users come from list">
         <section className="mt-6" aria-label="Countries from your users">
           <h2 id="countries-list" className="font-display text-lg font-semibold">Countries your users come from</h2>
           <ul className="mt-3 space-y-2.5">
@@ -6434,9 +6675,11 @@ function CountriesTab({ token }: { token: string }) {
             />
           )}
         </section>
+        </Gate>
       )}
 
       {/* quick ban list */}
+      <Gate id="admin.countries.ban" group="Admin Panel — Countries" label="Ban a country box">
       <section className="mt-6" aria-label="Ban a country">
         <h2 className="font-display text-lg font-semibold">Ban a country</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">Tap a country to ban it, or enter any country below.</p>
@@ -6488,6 +6731,7 @@ function CountriesTab({ token }: { token: string }) {
           </button>
         </form>
       </section>
+      </Gate>
     </div>
   );
 }
@@ -6525,11 +6769,13 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Notifications</h1>
+        <Gate id="admin.notifications.title" group="Admin Panel — Notifications" label="Notifications title"><h1 className="font-display text-2xl font-bold">Notifications</h1></Gate>
         {list.data && list.data.unreadCount > 0 && (
+          <Gate id="admin.notifications.mark-all" group="Admin Panel — Notifications" label="Mark all as read button">
           <button type="button" disabled={mark.isPending} onClick={() => { setError(null); mark.mutate(undefined); }} className="rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-semibold ring-1 ring-[var(--border)] disabled:opacity-60">
             Mark all as read ({list.data.unreadCount} new)
           </button>
+          </Gate>
         )}
       </div>
       <p className="mt-1 text-sm text-[var(--dim)]">
@@ -6537,6 +6783,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
         user&apos;s name, email, country, flag and IP address. Face verification scans
         land here too, with a Review button that opens the Face verification tab.
       </p>
+      <Gate id="admin.notifications.search" group="Admin Panel — Notifications" label="Search notifications box">
       <input
         aria-label="Search notifications"
         value={search}
@@ -6547,6 +6794,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
         placeholder="Search name, email, country or IP…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
@@ -6599,6 +6847,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
             </li>
           ))}
         </ul>
+        <Gate id="admin.notifications.pager" group="Admin Panel — Notifications" label="Notifications page buttons">
         {list.data.total > 0 && (
           <AdminPager
             page={page}
@@ -6607,6 +6856,7 @@ function NotificationsTab({ token, onOpenFaceTab }: { token: string; onOpenFaceT
             onPage={setPage}
           />
         )}
+        </Gate>
         </>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
@@ -6841,7 +7091,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Announcements</h1>
+      <Gate id="admin.announcements.title" group="Admin Panel — Announcements" label="Announcements title"><h1 className="font-display text-2xl font-bold">Announcements</h1></Gate>
       <p className="mt-1 text-sm text-[var(--dim)]">
         Post once and every user sees it in their notification bell right away — no deploy
         needed.
@@ -6878,6 +7128,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
         }}
       >
         <p className="font-display text-base font-semibold">📣 Post to all users</p>
+        <Gate id="admin.announcements.ready-options" group="Admin Panel — Announcements" label="Ready options">
         <p className="mt-3 text-sm font-normal">Ready options — pick one, then edit if you want</p>
         <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="Ready options">
           {ANNOUNCEMENT_TEMPLATES.map((tpl) => (
@@ -6921,6 +7172,8 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             </button>
           ))}
         </div>
+        </Gate>
+        <Gate id="admin.announcements.title-field" group="Admin Panel — Announcements" label="Announcement title field">
         <div className="mt-3">
           <label htmlFor="ann-title" className="text-sm font-normal">
             Title
@@ -6934,6 +7187,8 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
         </div>
+        </Gate>
+        <Gate id="admin.announcements.message-field" group="Admin Panel — Announcements" label="Announcement message field">
         <div className="mt-3">
           <label htmlFor="ann-body" className="text-sm font-normal">
             Message
@@ -6948,6 +7203,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 outline-none focus:border-[var(--brand)]"
           />
         </div>
+        </Gate>
         <ExpiryDaysPicker id="ann-days" value={days} onChange={setDays} helperMode={actor?.role === "helper"} />
         {error && (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -6961,6 +7217,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
         </button>
       </form>
 
+      <Gate id="admin.announcements.search" group="Admin Panel — Announcements" label="Search announcements box">
       <input
         aria-label="Search announcements"
         value={search}
@@ -6971,10 +7228,12 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
         placeholder="Search title or message…"
         className={`${ADMIN_SEARCH_CLS} mt-6`}
       />
+      </Gate>
       {list.isPending ? (
         <p className="mt-6 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && (list.data.announcements.length > 0 || list.data.total > 0) ? (
         <>
+        <Gate id="admin.announcements.list" group="Admin Panel — Announcements" label="Announcements list">
         <ul className="mt-6 space-y-3">
           {list.data.announcements.map((a) => (
             <li key={a.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5">
@@ -7131,6 +7390,7 @@ function AnnouncementsTab({ token, actor }: { token: string; actor: AdminActorIn
             </li>
           ))}
         </ul>
+        </Gate>
         {list.data.total > 0 && (
           <AdminPager
             page={page}
@@ -7345,12 +7605,14 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
   }, []);
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Postbacks</h1>
+      <Gate id="admin.postbacks.title" group="Admin Panel — Postbacks" label="Postbacks title"><h1 className="font-display text-2xl font-bold">Postbacks</h1></Gate>
+      <Gate id="admin.postbacks.intro" group="Admin Panel — Postbacks" label="Postbacks intro note">
       <p className="mt-1 text-sm text-[var(--dim)]">
         Every conversion partners send, credited to the user. A postback that
         matched no user can be credited manually; a credited one can be
         reversed if the money went by mistake.
       </p>
+      </Gate>
       {notice && (
         <p className="mt-3 rounded-2xl bg-[#fff3e5] px-4 py-3 text-sm font-semibold text-[#9a4a00] ring-1 ring-[#ffd9b3] dark:bg-[var(--surface)] dark:text-[var(--gold)]">
           {notice}
@@ -7362,6 +7624,7 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
         </p>
       )}
       {actor?.role === "owner" && ledger.data && (
+        <Gate id="admin.postbacks.ledger" group="Admin Panel — Postbacks" label="Partner accounts ledger box">
         <div id="partner-ledger" className="mt-4 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
           <h2 className="font-display text-lg font-bold">Partner accounts (ledger)</h2>
           <p className="text-sm text-[var(--dim)]">How much earned, how much received, how much remaining. When partner money arrives, write the received amount.</p>
@@ -7386,7 +7649,9 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
             ))}
           </ul>
         </div>
+        </Gate>
       )}
+      <Gate id="admin.postbacks.search" group="Admin Panel — Postbacks" label="Search postbacks box">
       <input
         aria-label="Search postbacks"
         value={search}
@@ -7397,10 +7662,12 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
         placeholder="Search network, transaction or user…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && (list.data.postbacks.length > 0 || list.data.total > 0) ? (
         <>
+        <Gate id="admin.postbacks.list" group="Admin Panel — Postbacks" label="Postbacks list">
         <ul className="mt-4 space-y-2.5">
           {list.data.postbacks.map((p) => {
             const panel = openPanel?.id === p.id ? openPanel : null;
@@ -7602,12 +7869,15 @@ function PostbacksTab({ token, actor }: { token: string; actor: AdminActorInfo |
             );
           })}
         </ul>
+        </Gate>
+        <Gate id="admin.postbacks.pager" group="Admin Panel — Postbacks" label="Postbacks page buttons">
         <AdminPager
           page={page}
           total={list.data.total}
           shown={list.data.postbacks.length}
           onPage={(n) => pager.go(n, list.data.nextCursor)}
         />
+        </Gate>
         </>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
@@ -7721,7 +7991,9 @@ function SurveysInventoryTab({ token }: { token: string }) {
     active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
   return (
     <div>
+      <Gate id="admin.inventory-surveys.title" group="Admin Panel — Surveys Inventory" label="Surveys inventory title">
       <h1 className="font-display text-2xl font-bold">Surveys inventory</h1>
+      </Gate>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Which surveys are available right now, per country — how many, which ones, and the total
         price for one user — from the live feeds only. Each survey partner has its own view —
@@ -7740,6 +8012,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
         <p className="mt-6 text-sm text-[var(--dim)]">No survey partner is set up in Admin → Content yet.</p>
       )}
       {sources.length > 0 && (
+        <Gate id="admin.inventory-games.partner-picker" group="Admin Panel — Games Inventory" label="Games partner picker buttons">
         <div className="mt-4 flex flex-wrap gap-2">
           {sources.map((src) => (
             <button
@@ -7759,15 +8032,19 @@ function SurveysInventoryTab({ token }: { token: string }) {
             </button>
           ))}
         </div>
+        </Gate>
       )}
       {active && !active.hasFeed && (
+        <Gate id="admin.inventory-surveys.summary" group="Admin Panel — Surveys Inventory" label="Surveys partner summary box">
         <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
           <h2 className="font-display text-lg font-semibold">{active.name}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
         </section>
+        </Gate>
       )}
       {active && active.hasFeed && (
         <>
+          <Gate id="admin.inventory-surveys.per-country" group="Admin Panel — Surveys Inventory" label="Surveys per country box">
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
             <h2 className="font-display text-lg font-semibold">{active.name} — per country</h2>
             <p className="mt-1 text-sm text-[var(--dim)]">
@@ -7810,6 +8087,7 @@ function SurveysInventoryTab({ token }: { token: string }) {
               ))}
             </ul>
           </section>
+          </Gate>
           {activeCountry && activeCountry.items.length > 0 && (
             <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} surveys`}>
               <h2 className="font-display text-lg font-semibold">
@@ -7866,7 +8144,9 @@ function GamesInventoryTab({ token }: { token: string }) {
     active?.byCountry.find((c) => c.countryCode === countryCode) ?? active?.byCountry[0];
   return (
     <div>
+      <Gate id="admin.inventory-games.title" group="Admin Panel — Games Inventory" label="Games inventory title">
       <h1 className="font-display text-2xl font-bold">Games inventory</h1>
+      </Gate>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Which games are available right now, per country — how many, which ones, and their prices —
         split by offerwall, each in its own view. A partner with no per-country game feed shows an
@@ -7905,13 +8185,16 @@ function GamesInventoryTab({ token }: { token: string }) {
         </div>
       )}
       {active && !active.hasFeed && (
+        <Gate id="admin.inventory-games.summary" group="Admin Panel — Games Inventory" label="Games partner summary box">
         <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={active.name}>
           <h2 className="font-display text-lg font-semibold">{active.name}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{active.note}</p>
         </section>
+        </Gate>
       )}
       {active && active.hasFeed && (
         <>
+          <Gate id="admin.inventory-games.per-country" group="Admin Panel — Games Inventory" label="Games per country box">
           <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${active.name} per country`}>
             <h2 className="font-display text-lg font-semibold">{active.name} — per country</h2>
             <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
@@ -7937,6 +8220,7 @@ function GamesInventoryTab({ token }: { token: string }) {
               ))}
             </ul>
           </section>
+          </Gate>
           {activeCountry && (
             <section className="mt-6 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label={`${inventoryCountryName(activeCountry.countryCode)} games`}>
               <h2 className="font-display text-lg font-semibold">
@@ -8110,7 +8394,8 @@ function PartnerCallbacksTab({ token }: { token: string }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Partner Callbacks</h1>
+        <Gate id="admin.callbacks.title" group="Admin Panel — Partner Callbacks" label="Partner Callbacks title"><h1 className="font-display text-2xl font-bold">Partner Callbacks</h1></Gate>
+        <Gate id="admin.callbacks.add-button" group="Admin Panel — Partner Callbacks" label="Add partner button">
         <button
           type="button"
           onClick={() => {
@@ -8123,13 +8408,16 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         >
           {Icons.plus("h-4 w-4")} Add partner
         </button>
+        </Gate>
       </div>
       {/* Owner 2026-12-19: lambi English hata di — kaam ki baat choti si. */}
+      <Gate id="admin.callbacks.intro" group="Admin Panel — Partner Callbacks" label="Partner Callbacks intro note">
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Naya partner yahan se jodein — code/redeploy nahi chahiye. Callback
         address partner ke dashboard mein lagayein, rewards khud credit
         honge. User ID = user ka <strong className="text-[var(--text)]">Offer Token</strong>.
       </p>
+      </Gate>
 
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -8138,6 +8426,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{notice}</p>
       )}
 
+      <Gate id="admin.callbacks.form" group="Admin Panel — Partner Callbacks" label="Partner form">
       {form && (
         <form
           className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
@@ -8356,7 +8645,9 @@ function PartnerCallbacksTab({ token }: { token: string }) {
           </div>
         </form>
       )}
+      </Gate>
 
+      <Gate id="admin.callbacks.search" group="Admin Panel — Partner Callbacks" label="Search partner callbacks box">
       <input
         type="search"
         aria-label="Search partner callbacks"
@@ -8368,9 +8659,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
         placeholder="Search partner name or key…"
         className={`${ADMIN_SEARCH_CLS} mt-5`}
       />
+      </Gate>
       {list.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">Loading…</p>
       ) : list.data && list.data.partners.length > 0 ? (
+        <Gate id="admin.clickads.user-list" group="Admin Panel — Click Ads" label="Users clicking ads list">
         <ul className="mt-5 space-y-3">
           {list.data.partners.map((p) => (
             <li key={p.id} className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
@@ -8424,7 +8717,9 @@ function PartnerCallbacksTab({ token }: { token: string }) {
                   >
                     {p.active ? "Switch off" : "Switch on"}
                   </button>
+                  <Gate id="admin.callbacks.test-button" group="Admin Panel — Partner Callbacks" label="Test postback button">
                   <button type="button" disabled={testPartner.isPending} onClick={() => testPartner.mutate(p.id)} className="rounded-full bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold disabled:opacity-60">Test postback</button>
+                  </Gate>
                   <button
                     type="button"
                     disabled={remove.isPending}
@@ -8441,6 +8736,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             </li>
           ))}
         </ul>
+        </Gate>
       ) : (
         <p className="mt-6 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center text-sm text-[var(--dim)]">
           {partnerSearch
@@ -8448,6 +8744,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
             : "No partner callbacks yet. Tap “Add partner” to connect the first one — its callback address will show here and in Overview."}
         </p>
       )}
+      <Gate id="admin.callbacks.pager" group="Admin Panel — Partner Callbacks" label="Partner Callbacks page buttons">
       {(list.data?.total ?? 0) > 0 && (
         <AdminPager
           page={partnerPage}
@@ -8456,6 +8753,7 @@ function PartnerCallbacksTab({ token }: { token: string }) {
           onPage={setPartnerPage}
         />
       )}
+      </Gate>
     </div>
   );
 }
@@ -8517,7 +8815,8 @@ function ProofRewardsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Proof Rewards</h1>
+      <Gate id="admin.proof.title" group="Admin Panel — Proof Rewards" label="Proof Rewards title"><h1 className="font-display text-2xl font-bold">Proof Rewards</h1></Gate>
+      <Gate id="admin.proof.intro" group="Admin Panel — Proof Rewards" label="Proof Rewards intro note">
       <p className="mt-1 text-sm text-[var(--dim)]">
         One-time proof rewards from the Redeem Code section. Check the
         screenshot, then Approve to pay the reward in full (the amount
@@ -8525,6 +8824,8 @@ function ProofRewardsTab({ token }: { token: string }) {
         user send a new proof. An approved task never shows to that
         user again.
       </p>
+      </Gate>
+      <Gate id="admin.proof.search" group="Admin Panel — Proof Rewards" label="Search proof rewards box">
       <input
         aria-label="Search proof rewards"
         value={search}
@@ -8535,6 +8836,7 @@ function ProofRewardsTab({ token }: { token: string }) {
         placeholder="Search name, email or username…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
           {error}
@@ -8551,6 +8853,7 @@ function ProofRewardsTab({ token }: { token: string }) {
           {search ? "No proof submissions match this search." : "No proof submissions yet."}
         </p>
       ) : (
+        <Gate id="admin.proof.submissions" group="Admin Panel — Proof Rewards" label="Proof submissions list">
         <section className="mt-5 space-y-3" aria-label="Proof submissions">
           {submissions.map((s) => (
             <div
@@ -8634,7 +8937,9 @@ function ProofRewardsTab({ token }: { token: string }) {
             </div>
           ))}
         </section>
+        </Gate>
       )}
+      <Gate id="admin.proof.pager" group="Admin Panel — Proof Rewards" label="Proof Rewards page buttons">
       {(list.data?.total ?? 0) > 0 && (
         <AdminPager
           page={page}
@@ -8643,6 +8948,7 @@ function ProofRewardsTab({ token }: { token: string }) {
           onPage={setPage}
         />
       )}
+      </Gate>
     </div>
   );
 }
@@ -8744,7 +9050,8 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Face verification</h1>
+      <Gate id="admin.face.title" group="Admin Panel — Face verification" label="Face verification title"><h1 className="font-display text-2xl font-bold">Face verification</h1></Gate>
+      <Gate id="admin.face.intro" group="Admin Panel — Face verification" label="Face verification intro note">
       <p className="mt-1 text-sm text-[var(--dim)]">
         Face scans for the withdrawal check. Approve once and that user is
         verified forever; Reject sends the withdrawal amount back to their
@@ -8752,8 +9059,10 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
         itself — the same face in a different photo is not auto-detected,
         so compare the pictures yourself when a warning shows.
       </p>
+      </Gate>
 
       {actor?.role === "owner" && (
+      <Gate id="admin.face.on-off" group="Admin Panel — Face verification" label="Face verification on/off box">
       <section className="mt-5 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]" aria-label="Face verification on/off">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -8779,9 +9088,11 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
           </label>
         </div>
       </section>
+      </Gate>
       )}
 
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Face verification status filter">
+        <Gate id="admin.face.status-filter" group="Admin Panel — Face verification" label="Status filter buttons">
         {([
           ["all", "All"],
           ["pending", "Pending"],
@@ -8801,6 +9112,8 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
             {label}
           </button>
         ))}
+        </Gate>
+        <Gate id="admin.face.search" group="Admin Panel — Face verification" label="Search face verifications box">
         <input
           aria-label="Search face verifications"
           value={faceSearch}
@@ -8808,6 +9121,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
           placeholder="Search name or email…"
           className={ADMIN_SEARCH_CLS}
         />
+        </Gate>
       </div>
 
       {error && (
@@ -8823,6 +9137,7 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
           {faceSearch || faceStatus !== "all" ? "No face verifications match this filter." : "No face verifications yet."}
         </p>
       ) : (
+        <Gate id="admin.face.submissions" group="Admin Panel — Face verification" label="Face submissions list">
         <section className="mt-5 space-y-3" aria-label="Face verification submissions">
           {items.map((item) => (
             <div key={item.id} className="rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
@@ -9014,9 +9329,12 @@ function FaceVerificationTab({ token, actor }: { token: string; actor: AdminActo
             </div>
           ))}
         </section>
+        </Gate>
       )}
       {list.data && list.data.total > 0 && (
+        <Gate id="admin.face.pager" group="Admin Panel — Face verification" label="Face verification page buttons">
         <AdminPager page={page} total={list.data.total} shown={items.length} onPage={setPage} />
+        </Gate>
       )}
     </div>
   );
@@ -9134,13 +9452,15 @@ function RedeemCodesTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Redeem Codes</h1>
+      <Gate id="admin.redeem.title" group="Admin Panel — Redeem Codes" label="Redeem Codes title"><h1 className="font-display text-2xl font-bold">Redeem Codes</h1></Gate>
+      <Gate id="admin.redeem.intro" group="Admin Panel — Redeem Codes" label="Redeem Codes intro note">
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Create a code, share it on your social channels, and every user who
         enters it in the Redeem Code section gets its full amount in their
         balance. A code stops working when its uses run out or you switch it
         off. One user can use the same code only once.
       </p>
+      </Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
@@ -9148,6 +9468,7 @@ function RedeemCodesTab({ token }: { token: string }) {
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
 
+      <Gate id="admin.redeem.create" group="Admin Panel — Redeem Codes" label="Create a code box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 id="redeem-create" className="font-display text-lg font-semibold">Create a code</h2>
         <form
@@ -9218,7 +9539,9 @@ function RedeemCodesTab({ token }: { token: string }) {
           </div>
         </form>
       </section>
+      </Gate>
 
+      <Gate id="admin.redeem.search" group="Admin Panel — Redeem Codes" label="Search redeem codes box">
       <input
         aria-label="Search redeem codes"
         value={search}
@@ -9230,6 +9553,8 @@ function RedeemCodesTab({ token }: { token: string }) {
         placeholder="Search code or user…"
         className={`${ADMIN_SEARCH_CLS} mt-4`}
       />
+      </Gate>
+      <Gate id="admin.redeem.all-codes" group="Admin Panel — Redeem Codes" label="All codes box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 id="redeem-codes" className="font-display text-lg font-semibold">All codes</h2>
         {list.isPending ? (
@@ -9306,7 +9631,9 @@ function RedeemCodesTab({ token }: { token: string }) {
           />
         )}
       </section>
+      </Gate>
 
+      <Gate id="admin.redeem.redemptions" group="Admin Panel — Redeem Codes" label="Redemptions box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 id="redeem-redemptions" className="font-display text-lg font-semibold">Redemptions</h2>
         {redemptions.length === 0 ? (
@@ -9341,6 +9668,7 @@ function RedeemCodesTab({ token }: { token: string }) {
           />
         )}
       </section>
+      </Gate>
     </div>
   );
 }
@@ -10083,19 +10411,23 @@ function SettingsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Settings</h1>
+      <Gate id="admin.settings.title" group="Admin Panel — Settings" label="Settings title"><h1 className="font-display text-2xl font-bold">Settings</h1></Gate>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
       )}
       {okMsg && (
         <p role="status" className="mt-3 text-sm font-medium text-[#f77419] dark:text-[var(--brand)]">{okMsg}</p>
       )}
+      <Gate id="admin.settings.route-words" group="Admin Panel — Settings" label="Route words box">
       <div className="mt-5">
         <div id="set-route-words"><RouteWordsCard token={token} /></div>
       </div>
+      </Gate>
+      <Gate id="admin.settings.health-link" group="Admin Panel — Settings" label="Health link box">
       <div className="mt-5">
         <HealthLinkCard token={token} />
       </div>
+      </Gate>
       <form
         className="mt-5 space-y-6"
         onSubmit={(e) => {
@@ -10105,6 +10437,7 @@ function SettingsTab({ token }: { token: string }) {
           save.mutate();
         }}
       >
+        <Gate id="admin.settings.google-sign-in" group="Admin Panel — Settings" label="Google sign-in group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-semibold">Google sign-in</h2>
           <div className="mt-3">
@@ -10132,7 +10465,9 @@ function SettingsTab({ token }: { token: string }) {
             </div>
           </div>
         </section>
+        </Gate>
 
+        <Gate id="admin.settings.social-links" group="Admin Panel — Settings" label="Social links group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 id="set-social-links" className="font-display text-lg font-semibold">Social links — shown in the Redeem Code section</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -10242,7 +10577,9 @@ function SettingsTab({ token }: { token: string }) {
             + Add a link
           </button>
         </section>
+        </Gate>
 
+        <Gate id="admin.settings.money" group="Admin Panel — Settings" label="Money group">
         <section id="set-money" className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-semibold">Money</h2>
           <div className="mt-3 grid gap-4 sm:grid-cols-3">
@@ -10390,11 +10727,13 @@ function SettingsTab({ token }: { token: string }) {
             </div>
           </div>
         </section>
+        </Gate>
 
         {/* New signups emergency switch (owner fix #41): one tap,
             saved immediately — it does NOT wait for "Save settings"
             at the bottom. OFF stops new Google/email accounts and
             unverified activations; existing users sign in as usual. */}
+        <Gate id="admin.settings.new-signups" group="Admin Panel — Settings" label="New signups group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="New signups">
           <h2 className="font-display text-lg font-semibold">New signups</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -10427,6 +10766,7 @@ function SettingsTab({ token }: { token: string }) {
             </span>
           </div>
         </section>
+        </Gate>
 
         {/* Welcome bonus — SEPARATE section (owner order 2026-12-02,
             corrected 2026-12-02): the one-time popup every NEW user
@@ -10435,6 +10775,7 @@ function SettingsTab({ token }: { token: string }) {
             at all and no bonus can be claimed; ON means it works as
             specified. The amount is what clicking Continue pays.
             Both save with the rest of Settings below. */}
+        <Gate id="admin.settings.welcome-bonus" group="Admin Panel — Settings" label="Welcome bonus group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Welcome bonus">
           <h2 className="font-display text-lg font-semibold">Welcome bonus</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -10468,6 +10809,7 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
         </section>
+        </Gate>
 
         {/* "Sign ups in the last 24 hours" line on the sign-in card
             (owner order 2026-12-02): the card shows the REAL number
@@ -10477,6 +10819,7 @@ function SettingsTab({ token }: { token: string }) {
             that never entered its code is NOT a user and never counts.
             OFF (default) means the line shows nowhere at all. Saves
             with the rest of Settings below. */}
+        <Gate id="admin.settings.signups-24h" group="Admin Panel — Settings" label="Sign ups in last 24 hours group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6" aria-label="Sign ups in the last 24 hours">
           <h2 className="font-display text-lg font-semibold">Sign ups in the last 24 hours</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -10502,6 +10845,7 @@ function SettingsTab({ token }: { token: string }) {
             </span>
           </div>
         </section>
+        </Gate>
 
         {/* Top sign-in games + carousel games (owner order
             2026-12-13): two SEPARATE Admin pickers. The top 3 big
@@ -10510,6 +10854,7 @@ function SettingsTab({ token }: { token: string }) {
             list never changes the other. Prices come from each
             game's own feed data — never typed. Saves with the rest
             of Settings below. */}
+        <Gate id="admin.settings.top-games" group="Admin Panel — Settings" label="Top sign-in games picker">
         <GamePickerSection
           id="set-top-games"
           title="Top sign-in games (3)"
@@ -10521,7 +10866,9 @@ function SettingsTab({ token }: { token: string }) {
           onLoadCatalog={() => void manyWaysCatalog.refetch()}
           positionLabels={["Centre", "Left", "Right"]}
         />
+        </Gate>
 
+        <Gate id="admin.settings.carousel-games" group="Admin Panel — Settings" label="Sign-in page games picker">
         <GamePickerSection
           id="set-many-ways"
           title="Sign-in page games"
@@ -10532,7 +10879,9 @@ function SettingsTab({ token }: { token: string }) {
           catalog={manyWaysCatalog.data}
           onLoadCatalog={() => void manyWaysCatalog.refetch()}
         />
+        </Gate>
 
+        <Gate id="admin.settings.levels" group="Admin Panel — Settings" label="Levels and Title Rewards group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 id="set-levels" className="font-display text-lg font-semibold">Levels &amp; Title Rewards</h2>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -10648,7 +10997,9 @@ function SettingsTab({ token }: { token: string }) {
             </button>
           )}
         </section>
+        </Gate>
 
+        <Gate id="admin.settings.postback-security" group="Admin Panel — Settings" label="Postback security group">
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
           <h2 className="font-display text-lg font-semibold">Postback security</h2>
           <div className="mt-3">
@@ -10735,8 +11086,10 @@ function SettingsTab({ token }: { token: string }) {
             </p>
           </div>
         </section>
+        </Gate>
 
         <section className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+          <Gate id="admin.settings.admin-login" group="Admin Panel — Settings" label="Admin login group">
           <h2 className="font-display text-lg font-semibold">Admin login — change username &amp; password</h2>
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
             Change the username and password for this admin panel. The
@@ -10773,6 +11126,8 @@ function SettingsTab({ token }: { token: string }) {
             {saveLogin.isPending ? "Saving…" : "Save admin login"}
           </button>
 
+          </Gate>
+          <Gate id="admin.settings.security-question" group="Admin Panel — Settings" label="Security question group">
           <div className="mt-6 border-t border-[var(--border)] pt-5">
             <h3 id="set-security-question" className="font-display text-base font-semibold">
               Security question — second step{" "}
@@ -10865,7 +11220,9 @@ function SettingsTab({ token }: { token: string }) {
               )}
             </div>
           </div>
+          </Gate>
 
+          <Gate id="admin.settings.totp" group="Admin Panel — Settings" label="Two-factor authentication group">
           <div className="mt-6 border-t border-[var(--border)] pt-5">
             <h3 id="set-totp" className="font-display text-base font-semibold">
               Two-factor authentication (authenticator app){" "}
@@ -10944,6 +11301,7 @@ function SettingsTab({ token }: { token: string }) {
               )}
             </div>
           </div>
+          </Gate>
         </section>
 
         <button type="submit" disabled={save.isPending} className="rounded-full bg-[var(--brand)] px-8 py-3 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-60">
@@ -10978,6 +11336,12 @@ function SiteControlsTab({ token }: { token: string }) {
     { id: string; label: string; visible: boolean }[]
   >([]);
   const [links, setLinks] = useState<{ id: string; label: string; url: string }[]>([]);
+  // Har cheez ka Show/Hide switch (owner order 2026-12-19): registry
+  // ki har cheez, groups mein, upar Search. Sirf hidden ids save
+  // hotay hain; baaki sab Show.
+  const [hiddenSet, setHiddenSet] = useState<Set<string>>(new Set());
+  const [switchSearch, setSwitchSearch] = useState("");
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
@@ -11003,6 +11367,7 @@ function SiteControlsTab({ token }: { token: string }) {
         })),
       );
       setLinks(c.customLinks.map((l) => ({ ...l })));
+      setHiddenSet(new Set(c.hidden));
       setHydrated(true);
     }
   }, [s, hydrated]);
@@ -11035,6 +11400,7 @@ function SiteControlsTab({ token }: { token: string }) {
     customLinks: links
       .filter((l) => l.label.trim() !== "" && l.url.trim() !== "")
       .map((l) => ({ id: l.id, label: l.label.trim(), url: l.url.trim() })),
+    hidden: [...hiddenSet],
   });
 
   const save = useMutation({
@@ -11083,6 +11449,7 @@ function SiteControlsTab({ token }: { token: string }) {
         })),
       );
       setLinks([]);
+      setHiddenSet(new Set());
       setError(null);
       setOkMsg("Site Controls reset to the built-in layout — every section visible with its normal name.");
       void queryClient.invalidateQueries({ queryKey: ["admin-overview", token] });
@@ -11102,11 +11469,12 @@ function SiteControlsTab({ token }: { token: string }) {
     <div>
       <h1 className="font-display text-2xl font-bold">Site Controls</h1>
       <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-        Control the signed-in dashboard itself from here — which sections
-        show, what they are called, and your own menu links. Saved
-        changes apply to every user right away; no GitHub, no deploy.
-        Hiding a section hides it for everyone — a user sitting on a
-        hidden section lands back on the Dashboard.
+        Har cheez yahan se Show/Hide karein — Sign up/Log in page,
+        Dashboard aur Admin Panel ki choti-bari har cheez. Hide matlab
+        sirf dikhna band; peeche ka kaam, data aur recording chalta
+        rehta hai. Save karte hi sab par lag jata hai — no GitHub, no
+        deploy. Site Controls, Dashboard tab aur kam az kam ek login
+        rasta hamesha Show rehta hai taake aap khud lock na ho jayein.
       </p>
       {error && (
         <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">{error}</p>
@@ -11182,6 +11550,93 @@ function SiteControlsTab({ token }: { token: string }) {
               <span className="text-sm font-normal">{r.label}</span>
             </div>
           ))}
+        </div>
+      </section>
+
+
+      <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
+        <h2 id="sc-switches" className="font-display text-lg font-semibold">Har cheez — Show / Hide</h2>
+        <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+          {SITE_CONTROL_REGISTRY.length} switches — Sign up/Log in, Footer,
+          pages, Dashboard aur Admin Panel ke andar ki har cheez. Tick =
+          Show, tick hatao = Hide. Misaal: Footer mein Privacy Policy
+          hide karne se link gayab ho jayega, page direct link se phir
+          bhi khulega. Admin mein Audit Log hide karne se menu se gayab,
+          recording peeche chalti rahegi.
+          {hiddenSet.size > 0 ? ` Abhi ${hiddenSet.size} cheezein hidden hain.` : ""}
+        </p>
+        <input
+          aria-label="Search switches"
+          placeholder="Search — e.g. Privacy, Audit Log, Profile…"
+          value={switchSearch}
+          onChange={(e) => setSwitchSearch(e.target.value)}
+          className={fieldCls + " mt-4"}
+        />
+        <div className="mt-4 space-y-2">
+          {(() => {
+            const q = switchSearch.trim().toLowerCase();
+            const groups = new Map<string, typeof SITE_CONTROL_REGISTRY>();
+            for (const e of SITE_CONTROL_REGISTRY) {
+              if (q && !`${e.group} ${e.label} ${e.id}`.toLowerCase().includes(q)) continue;
+              const arr = groups.get(e.group) ?? [];
+              arr.push(e);
+              groups.set(e.group, arr);
+            }
+            if (groups.size === 0)
+              return <p className="text-sm text-[var(--dim)]">Koi cheez nahi mili — doosra naam likh kar dekhein.</p>;
+            return [...groups.entries()].map(([group, entries]) => {
+              const open = q !== "" || openGroups.has(group);
+              const hiddenInGroup = entries.filter((e) => hiddenSet.has(e.id)).length;
+              return (
+                <div key={group} className="rounded-2xl bg-[var(--surface-2)] ring-1 ring-[var(--border)]">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() =>
+                      setOpenGroups((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(group)) next.delete(group);
+                        else next.add(group);
+                        return next;
+                      })
+                    }
+                    className="flex w-full flex-wrap items-center gap-2 px-3.5 py-3 text-left text-sm font-semibold"
+                  >
+                    <span>{group}</span>
+                    <span className="text-xs font-normal text-[var(--dim)]">
+                      {entries.length} cheezein{hiddenInGroup > 0 ? ` · ${hiddenInGroup} hidden` : ""}
+                    </span>
+                    <span className="ms-auto text-xs font-normal text-[var(--dim)]">{open ? "Band karein" : "Kholein"}</span>
+                  </button>
+                  {open && (
+                    <div className="space-y-1.5 px-3.5 pb-3.5">
+                      {entries.map((e) => (
+                        <label key={e.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--surface)] px-3 py-2.5 ring-1 ring-[var(--border)]">
+                          <input
+                            type="checkbox"
+                            checked={!hiddenSet.has(e.id)}
+                            onChange={(ev) =>
+                              setHiddenSet((prev) => {
+                                const next = new Set(prev);
+                                if (ev.target.checked) next.delete(e.id);
+                                else next.add(e.id);
+                                return next;
+                              })
+                            }
+                            className="h-5 w-5 accent-[var(--brand)]"
+                          />
+                          <span className="text-sm font-normal">{e.label}</span>
+                          <span className="text-xs font-normal text-[var(--dim)]">
+                            {hiddenSet.has(e.id) ? "Hide" : "Show"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
         </div>
       </section>
 

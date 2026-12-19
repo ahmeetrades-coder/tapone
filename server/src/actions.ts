@@ -2208,7 +2208,43 @@ export type SiteControls = {
   tabs: Record<string, { visible: boolean; label: string }>;
   home: Record<string, { visible: boolean; label: string }>;
   customLinks: { id: string; label: string; url: string }[];
+  // Owner order 2026-12-19: har choti-bari cheez ka Show/Hide switch;
+  // sirf HIDDEN ids store hotay hain (client/src/siteControls.ts mirror).
+  hidden: string[];
 };
+
+const LOCKED_SWITCHES = new Set([
+  "admin.tab.sitecontrols",
+  "admin.shell.logout",
+  "dash.tab.dashboard",
+  "auth.card",
+]);
+const KEEP_ONE_GROUPS: string[][] = [
+  ["auth.email-route", "auth.google-button"],
+  ["dash.signout.avatar", "dash.signout.more", "dash.signout.profile"],
+  ["dash.shell.bottom-nav", "dash.shell.sidebar"],
+];
+const SWITCH_ID_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+
+function normalizeHiddenSwitches(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw.slice(0, 3000)) {
+    if (typeof entry !== "string") continue;
+    const id = entry.trim().slice(0, 80);
+    if (!SWITCH_ID_RE.test(id) || LOCKED_SWITCHES.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  for (const group of KEEP_ONE_GROUPS) {
+    if (group.every((id) => seen.has(id))) {
+      seen.delete(group[0]!);
+      out.splice(out.indexOf(group[0]!), 1);
+    }
+  }
+  return out;
+}
 
 function normalizeSiteControlSection(
   raw: unknown,
@@ -2229,8 +2265,9 @@ function normalizeSiteControlSection(
 // the Dashboard tab is forced visible, and custom links are capped at
 // 20 with a valid http(s) URL and a unique id.
 function normalizeSiteControlsConfig(raw: unknown): SiteControls {
-  const out: SiteControls = { tabs: {}, home: {}, customLinks: [] };
+  const out: SiteControls = { tabs: {}, home: {}, customLinks: [], hidden: [] };
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  out.hidden = normalizeHiddenSwitches(r.hidden);
   const tabsRaw = (r.tabs && typeof r.tabs === "object" ? r.tabs : {}) as Record<string, unknown>;
   for (const t of SITE_CONTROL_TABS)
     out.tabs[t.id] = normalizeSiteControlSection(tabsRaw[t.id], t.label, !t.canHide);
@@ -2272,6 +2309,7 @@ const siteControlsSectionShape = z.object({
 const siteControlsShape = z.object({
   tabs: z.record(z.string(), siteControlsSectionShape),
   home: z.record(z.string(), siteControlsSectionShape),
+  hidden: z.array(z.string()),
   customLinks: z.array(
     z.object({ id: z.string(), label: z.string(), url: z.string() }),
   ),
@@ -26951,7 +26989,7 @@ export const Actions = {
       // per-section show/hide + names and the custom menu links.
       // Validated and stored as `site_controls_json`. An empty string
       // resets everything to the built-in layout.
-      siteControlsJson: z.string().max(20000).optional(),
+      siteControlsJson: z.string().max(200000).optional(),
       adminUsername: z.string().trim().min(3).max(80).optional(),
       adminPassword: z.string().min(1).max(200).optional(),
       // Audit #15: changing the Admin username/password re-asks the

@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { FlagBadge, SafeImage, fmt, fmtSigned, letterAvatarBg, localeForLang, type LetterAvatar } from "./lib";
 import { tf, useLang, useT, useTf, type Lang } from "./i18n";
+import { Gate } from "./visibility";
 
 // Relative time ("28m ago") — Latest completed rows ONLY, matching the
 // owner's reference screenshots (2026-12-06). Local to this file on purpose:
@@ -152,10 +153,10 @@ export function LiveCompletionsFeed() {
   });
   const items: LiveItem[] = q.data?.items ?? [];
   return (
-    <section className="mt-8" aria-label={t("Latest completed")}>
-      <h2 className="font-display text-xl font-extrabold">
+    <Gate id="dash.cashout.latest-section" group="Dashboard — Live Cashout" label="Latest completed section"><section className="mt-8" aria-label={t("Latest completed")}>
+      <Gate id="dash.cashout.latest-heading" group="Dashboard — Live Cashout" label="Latest completed heading"><h2 className="font-display text-xl font-extrabold">
         {t("Latest completed")}
-      </h2>
+      </h2></Gate>
       <p className="mt-1 text-sm text-[var(--dim)]">
         {t("The newest offers, surveys and games completed by TapOne users — live for everyone to see.")}
       </p>
@@ -164,7 +165,7 @@ export function LiveCompletionsFeed() {
       ) : q.isError && !q.data ? (
         <FeedErrorRetry onRetry={() => void q.refetch()} fetching={q.isFetching} />
       ) : items.length > 0 ? (
-        <ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
+        <Gate id="dash.cashout.latest-list" group="Dashboard — Live Cashout" label="Latest completed list"><ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {items.map((i) => (
             // Display-only row (owner order 2026-12-06): NO Start button,
             // NO onClick, NO link — clicking opens nothing. Layout matches
@@ -172,36 +173,36 @@ export function LiveCompletionsFeed() {
             // orange amount + relative time ("28m ago") on the right.
             // The user's avatar + flag + first name stay in the row —
             // TapOne's live social proof, never ordered removed.
-            <li key={i.id} className="flex items-center justify-between gap-3 py-3">
+            <Gate key={i.id} id="dash.cashout.latest-row" group="Dashboard — Live Cashout" label="Latest completed row"><li key={i.id} className="flex items-center justify-between gap-3 py-3">
               <span className="flex min-w-0 flex-1 items-center gap-3">
-                <Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} letterAvatar={i.letterAvatar} />
-                <OfferThumb imageUrl={i.imageUrl} name={i.title} />
+                <Gate id="dash.cashout.latest-avatar" group="Dashboard — Live Cashout" label="Latest completed avatar"><Avatar pictureUrl={i.userPictureUrl} name={i.userName} size="md" flagEmoji={i.flagEmoji} letterAvatar={i.letterAvatar} /></Gate>
+                <Gate id="dash.cashout.latest-offer-image" group="Dashboard — Live Cashout" label="Latest completed offer image"><OfferThumb imageUrl={i.imageUrl} name={i.title} /></Gate>
                 <span className="min-w-0">
-                  <span className="block break-words text-[15px] font-semibold leading-snug">
+                  <Gate id="dash.cashout.latest-completed-text" group="Dashboard — Live Cashout" label="Latest completed text"><span className="block break-words text-[15px] font-semibold leading-snug">
                     {tf("{0} completed {1}", i.userName, i.title)}
-                  </span>
+                  </span></Gate>
                   <span className="block break-words text-xs text-[var(--dim)]">
                     {i.network} · {t(i.kind === "survey" ? "Survey" : "Offer")}
                   </span>
                 </span>
               </span>
               <span className="max-w-[40%] shrink text-end">
-                <span className="block whitespace-nowrap font-display text-base font-bold text-[var(--brand)]">
+                <Gate id="dash.cashout.latest-amount" group="Dashboard — Live Cashout" label="Latest completed amount"><span className="block whitespace-nowrap font-display text-base font-bold text-[var(--brand)]">
                   {fmtSigned(i.creditedCents)}
-                </span>
-                <span className="block text-xs text-[var(--dim)]">
+                </span></Gate>
+                <Gate id="dash.cashout.latest-time" group="Dashboard — Live Cashout" label="Latest completed time"><span className="block text-xs text-[var(--dim)]">
                   {fmtTimeAgo(i.createdAt, lang)}
-                </span>
+                </span></Gate>
               </span>
-            </li>
+            </li></Gate>
           ))}
-        </ul>
+        </ul></Gate>
       ) : (
-        <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+        <Gate id="dash.cashout.latest-empty" group="Dashboard — Live Cashout" label="Latest completed empty note"><p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
           {t("Nothing completed yet — the latest completions will show up here.")}
-        </p>
+        </p></Gate>
       )}
-    </section>
+    </section></Gate>
   );
 }
 
@@ -216,43 +217,43 @@ export function TopEarnersList() {
   });
   const items: TopItem[] = q.data?.items ?? [];
   return (
-    <section className="mt-8" aria-label={t("Top 100 earners")}>
-      <h2 className="font-display text-xl font-extrabold">{t("Top 100 earners")}</h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">
+    <Gate id="dash.cashout.top-section" group="Dashboard — Live Cashout" label="Top 100 section"><section className="mt-8" aria-label={t("Top 100 earners")}>
+      <Gate id="dash.cashout.top-heading" group="Dashboard — Live Cashout" label="Top 100 heading"><h2 className="font-display text-xl font-extrabold">{t("Top 100 earners")}</h2></Gate>
+      <Gate id="dash.cashout.top-subtitle" group="Dashboard — Live Cashout" label="Top 100 subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
         {t("The users who earned the most on TapOne — total earning and total cashout for each.")}
-      </p>
+      </p></Gate>
       {q.isPending ? (
         <p className="mt-4 text-sm text-[var(--dim)]">{t("Loading…")}</p>
       ) : q.isError && !q.data ? (
         <FeedErrorRetry onRetry={() => void q.refetch()} fetching={q.isFetching} />
       ) : items.length > 0 ? (
-        <ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
+        <Gate id="dash.cashout.top-list" group="Dashboard — Live Cashout" label="Top 100 list"><ul className="mt-4 divide-y divide-[var(--border)] rounded-2xl bg-[var(--surface)] px-4 ring-1 ring-[var(--border)]">
           {items.map((u) => (
-            <li key={u.rank} className="flex items-center gap-3 py-3">
-              <span className="w-8 shrink-0 text-center font-display text-base font-extrabold text-[var(--brand)]">
+            <Gate key={u.rank} id="dash.cashout.top-row" group="Dashboard — Live Cashout" label="Top 100 row"><li key={u.rank} className="flex items-center gap-3 py-3">
+              <Gate id="dash.cashout.top-rank" group="Dashboard — Live Cashout" label="Top 100 rank"><span className="w-8 shrink-0 text-center font-display text-base font-extrabold text-[var(--brand)]">
                 {u.rank}
-              </span>
-              <Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} letterAvatar={u.letterAvatar} />
-              <span className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug sm:text-base">
+              </span></Gate>
+              <Gate id="dash.cashout.top-avatar" group="Dashboard — Live Cashout" label="Top 100 avatar"><Avatar pictureUrl={u.pictureUrl} name={u.name} size="md" flagEmoji={u.flagEmoji} letterAvatar={u.letterAvatar} /></Gate>
+              <Gate id="dash.cashout.top-name" group="Dashboard — Live Cashout" label="Top 100 name"><span className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug sm:text-base">
                 {u.name}
-              </span>
+              </span></Gate>
               <span className="min-w-0 max-w-[45%] shrink text-end">
-                <span className="block whitespace-nowrap font-display text-sm font-bold text-[var(--brand)]">
+                <Gate id="dash.cashout.top-earned-amount" group="Dashboard — Live Cashout" label="Top 100 earned amount"><span className="block whitespace-nowrap font-display text-sm font-bold text-[var(--brand)]">
                   {fmt(u.totalEarnedCents)}
-                </span>
+                </span></Gate>
                 <span className="block break-words text-xs text-[var(--dim)]">
                   {tf("earned · {0} cashed out", fmt(u.totalCashoutCents))}
                 </span>
               </span>
-            </li>
+            </li></Gate>
           ))}
-        </ul>
+        </ul></Gate>
       ) : (
-        <p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
+        <Gate id="dash.cashout.top-empty" group="Dashboard — Live Cashout" label="Top 100 empty note"><p className="mt-4 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-8 text-center text-sm text-[var(--dim)]">
           {t("No earners yet — complete offers, surveys and games to get on this list.")}
-        </p>
+        </p></Gate>
       )}
-    </section>
+    </section></Gate>
   );
 }
 
@@ -265,20 +266,20 @@ export function LiveCashoutTab() {
   // TopEarnersList are shared with the pre-login homepage, so they
   // are NOT touched — only this tab's wrapper and heading change.
   return (
-    <div
+    <Gate id="dash.cashout.page" group="Dashboard — Live Cashout" label="Live Cashout page"><div
       className="mx-[-12px] -mt-4 px-4 pb-[22px] pt-[18px] sm:mx-[-16px] sm:-mt-5 lg:-mt-8"
     >
-      <h1 className="font-display text-[30px] font-bold">
+      <Gate id="dash.cashout.heading" group="Dashboard — Live Cashout" label="Heading"><h1 className="font-display text-[30px] font-bold">
         {t("Live Cashout")}
-      </h1>
-      <p className="mt-1 text-sm text-[var(--dim)]">
+      </h1></Gate>
+      <Gate id="dash.cashout.subtitle" group="Dashboard — Live Cashout" label="Subtitle"><p className="mt-1 text-sm text-[var(--dim)]">
         {t("See what other TapOne users are completing and cashing out, live.")}
-      </p>
+      </p></Gate>
       <LiveCompletionsFeed />
       <TopEarnersList />
       {/* No Withdraw button under Top 100 (owner order 2026-12-19 —
           it was added without being asked; Withdraw lives in its
           own tab). */}
-    </div>
+    </div></Gate>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { FlagImg, Icons, fmt, fmtDate, getSiteOrigin, useCopyFeedback } from "./lib";
+import { Gate } from "./visibility";
 
 // Admin → Promoter Panels (owner order 2026-12-12): the owner searches
 // any existing user (old or new) by email / username / user code,
@@ -152,7 +153,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold">Promoter Panels</h1>
+      <Gate id="admin.promoter.title" group="Admin Panel — Promoter Panels" label="Promoter Panels title"><h1 className="font-display text-2xl font-bold">Promoter Panels</h1></Gate>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Make a statistics panel for a user who brings many invites. Search the
         user, pick them, and set the panel ID and password yourself. They open
@@ -161,6 +162,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
         link word can be changed in Settings → Route words.
       </p>
 
+      <Gate id="admin.promoter.panel-link" group="Admin Panel — Promoter Panels" label="Panel link for promoters box">
       <section className="mt-5 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">Panel link for promoters</h2>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -185,12 +187,15 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           password open only their own panel.
         </p>
       </section>
+      </Gate>
 
+      <Gate id="admin.promoter.create" group="Admin Panel — Promoter Panels" label="Create a panel box">
       <section
         id="promoter-create"
         className="mt-4 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6"
       >
         <h2 className="font-display text-lg font-semibold">Create a panel</h2>
+        <Gate id="admin.promoter.search-user" group="Admin Panel — Promoter Panels" label="Search user row">
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <label className="flex-1">
             <span className={labelCls}>Search user by email, username or user code</span>
@@ -214,6 +219,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
             {Icons.search("h-4 w-4")} {search.isPending ? "Searching…" : "Search"}
           </button>
         </div>
+        </Gate>
 
         {results !== null && (
           <div className="mt-4">
@@ -261,6 +267,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
         )}
 
         <div id="promoter-create" className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Gate id="admin.promoter.panel-id" group="Admin Panel — Promoter Panels" label="Panel ID field">
           <label>
             <span className={labelCls}>Panel ID (you set this)</span>
             <input
@@ -274,6 +281,8 @@ export function PromoterPanelsTab({ token }: { token: string }) {
               3-40 characters: letters, numbers, dot, underscore or hyphen.
             </span>
           </label>
+          </Gate>
+          <Gate id="admin.promoter.panel-password" group="Admin Panel — Promoter Panels" label="Panel password field">
           <label>
             <span className={labelCls}>Panel password (you set this)</span>
             <input
@@ -289,6 +298,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
               hashed and never shown again.
             </span>
           </label>
+          </Gate>
         </div>
 
         {error && (
@@ -302,6 +312,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           </p>
         )}
 
+        <Gate id="admin.promoter.create-button" group="Admin Panel — Promoter Panels" label="Create panel button">
         <button
           type="button"
           disabled={!picked || !loginId.trim() || password.length < 8 || create.isPending}
@@ -315,8 +326,11 @@ export function PromoterPanelsTab({ token }: { token: string }) {
               ? `Create panel for ${picked.name}`
               : "Create panel"}
         </button>
+        </Gate>
       </section>
+      </Gate>
 
+      <Gate id="admin.promoter.panels-list" group="Admin Panel — Promoter Panels" label="All panels list box">
       <section className="mt-4 rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)] sm:p-6">
         <h2 className="font-display text-lg font-semibold">
           All panels{panels.data ? ` (${panels.data.total})` : ""}
@@ -360,6 +374,7 @@ export function PromoterPanelsTab({ token }: { token: string }) {
           />
         )}
       </section>
+      </Gate>
     </div>
   );
 }
