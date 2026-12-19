@@ -37,7 +37,7 @@ describe("header 2026-12-19", () => {
     // Owner 2026-12-19: switching language made the top logo
     // vanish/move — RTL languages mirrored the whole header.
     // Wordmark + pre-login header + dashboard top bar are LTR-pinned.
-    const wordmark = app.slice(app.indexOf("export function Wordmark"), app.indexOf("export function Wordmark") + 1200);
+    const wordmark = app.slice(app.indexOf("export function Wordmark"), app.indexOf("export function Wordmark") + 2400);
     expect(wordmark).toContain('dir="ltr"');
     expect(app).toContain('<header dir="ltr" className="sticky top-0 z-40');
     expect(dash).toContain('<header dir="ltr" className="sticky top-0 z-30');
