@@ -68,34 +68,151 @@
          CSS @import in theme.css. Same Manrope/Sora weights. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" />
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" /></noscript>
     <!-- Flag images (retest #15): warm the flagcdn connection early so
          the many small flag PNGs don't each pay DNS+TLS setup. -->
     <link rel="preconnect" href="https://flagcdn.com" crossorigin />
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <!-- Loading shell (retest #18): painted instantly from this HTML so
-         a slow connection shows TapOne + spinner instead of a blank
-         cream screen while the bundle downloads. React replaces this
-         content on first render; colours match the app background in
-         both themes (html[data-theme] is set by the head script). -->
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" /></noscript>
+    <!-- Flag images (retest #15): warm the flagcdn connection early so
+         the many small flag PNGs don't each pay DNS+TLS setup. -->
+    <link rel="preconnect" href="https://flagcdn.com" crossorigin />
+    <script src="./src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <!-- Instant prerender (owner order 2026-12-19): NO loading page,
+         NO skeleton, NO spinner. The REAL homepage (header, Earn
+         Smarter, sign-up card) is written in this HTML, so the first
+         paint IS the website — React replaces it in place when the
+         bundle arrives. Signed-in / app / panel routes get the real
+         dashboard frame (cached name + balance) instead, never the
+         homepage flash and never a loading screen. -->
+    <script>
+      try {
+        var tpHash = window.location.hash || "";
+        var tpToken = window.localStorage.getItem("tapone3.session");
+        var tpHome = tpHash === "" || tpHash === "#/" || tpHash === "#signup";
+        document.documentElement.dataset.tpPre =
+          tpToken || tpHash.indexOf("#/app") === 0 ? "dash" : tpHome ? "home" : "frame";
+      } catch (e) { document.documentElement.dataset.tpPre = "home"; }
+    </script>
     <div data-generated-space-root="" data-generated-space-slug="tapone-3">
       <style>
-        .tapone-shell{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#fffbf8;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-        html[data-theme="dark"] .tapone-shell{background:#171310}
-        .tapone-shell-name{font-size:30px;font-weight:800;letter-spacing:-0.02em;color:#2b1a08}
-        html[data-theme="dark"] .tapone-shell-name{color:#f5ead9}
-        .tapone-shell-name span{color:#f77419}
-        .tapone-shell-spin{width:40px;height:40px;border-radius:50%;border:4px solid #f3e2cd;border-top-color:#f77419;animation:tapone-shell-rot 0.8s linear infinite}
-        html[data-theme="dark"] .tapone-shell-spin{border-color:#3a2c1e;border-top-color:#f77419}
-        @keyframes tapone-shell-rot{to{transform:rotate(360deg)}}
-        @media (prefers-reduced-motion:reduce){.tapone-shell-spin{animation:none}}
+        .tp-pre{min-height:100dvh;background:#fffbf8;color:#333;font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+        html[data-theme="dark"] .tp-pre{background:#171310;color:#f5efe9}
+        .tp-pre-dash{display:none}
+        html[data-tp-pre="dash"] .tp-pre-home{display:none}
+        html[data-tp-pre="dash"] .tp-pre-dash{display:block}
+        html[data-tp-pre="frame"] .tp-pre-home,html[data-tp-pre="frame"] .tp-pre-dash .tp-pre-body{display:none}
+        .tp-pre-head{position:sticky;top:0;z-index:40;background:#fff;border-bottom:1px solid #f1e6da}
+        html[data-theme="dark"] .tp-pre-head{background:#241d18;border-color:#3d332a}
+        .tp-pre-headin{max-width:72rem;margin:0 auto;height:68px;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 8px;box-sizing:border-box}
+        @media(min-width:480px){.tp-pre-headin{gap:12px;padding:0 16px}}
+        .tp-pre-logo{display:flex;align-items:center;gap:4px;flex:none;text-decoration:none;color:inherit}
+        @media(min-width:480px){.tp-pre-logo{gap:8px}}
+        .tp-pre-logo img{width:28px;height:28px;border-radius:12px;object-fit:cover;box-shadow:0 4px 10px rgba(0,0,0,.18)}
+        @media(min-width:360px){.tp-pre-logo img{width:32px;height:32px}}
+        @media(min-width:480px){.tp-pre-logo img{width:36px;height:36px}}
+        .tp-pre-name{font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+        @media(min-width:360px){.tp-pre-name{font-size:18px}}
+        @media(min-width:480px){.tp-pre-name{font-size:20px}}
+        .tp-pre-name span{color:#ff8d32}
+        .tp-pre-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:1;min-width:0;margin-left:auto}
+        @media(min-width:480px){.tp-pre-actions{gap:8px}}
+        /* Globe: perfect gol (circle) — equal width/height, aspect-ratio
+           locked, flex none so the header can never squeeze it oval,
+           symmetric icon centred. Chota: 28px mobile, 36px laptop. */
+        .tp-pre-globe{min-height:0;min-width:0;width:28px;height:28px;min-width:28px;aspect-ratio:1/1;flex:none;padding:0;border:1px solid #ff8d32;border-radius:50%;background:#fff;color:#ff8d32;display:flex;align-items:center;justify-content:center;line-height:0;cursor:pointer;box-sizing:border-box}
+        @media(min-width:480px){.tp-pre-globe{width:36px;height:36px;min-width:36px}}
+        html[data-theme="dark"] .tp-pre-globe{background:#241d18}
+        .tp-pre-globe svg{width:16px;height:16px;display:block;flex:none}
+        .tp-pre-btn{height:44px;display:flex;align-items:center;justify-content:center;border-radius:999px;padding:0 6px;font-size:11px;font-weight:700;text-decoration:none;box-sizing:border-box;text-align:center;line-height:1.15}
+        @media(min-width:360px){.tp-pre-btn{font-size:13px;padding:0 8px}}
+        @media(min-width:480px){.tp-pre-btn{font-size:14px;flex:none!important}}
+        .tp-pre-signin{flex:1;min-width:0;background:#fff;color:#333;border:1px solid #f1e6da}
+        @media(min-width:480px){.tp-pre-signin{width:112px}}
+        html[data-theme="dark"] .tp-pre-signin{background:#241d18;color:#f5efe9;border-color:#3d332a}
+        .tp-pre-start{flex:1.5;min-width:0;background:#ff8d32;color:#fff;border:1px solid #ff8d32}
+        @media(min-width:480px){.tp-pre-start{width:176px}}
+        .tp-pre-hero{max-width:72rem;margin:0 auto;padding:24px 16px 40px;box-sizing:border-box;text-align:center}
+        @media(min-width:1024px){.tp-pre-hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);column-gap:56px;align-items:center;text-align:left;padding-top:56px;padding-bottom:64px}}
+        .tp-pre-stars{color:#f7cb05;letter-spacing:.5em;font-size:18px;margin:0}
+        .tp-pre-h1{font-size:40px;line-height:1.05;font-weight:800;letter-spacing:-.02em;margin:8px 0 0}
+        @media(min-width:640px){.tp-pre-h1{font-size:60px}}
+        @media(min-width:1024px){.tp-pre-h1{font-size:72px}}
+        .tp-pre-sub{max-width:28rem;margin:16px auto 0;font-size:16px;line-height:1.6;color:#7a6f66}
+        @media(min-width:1024px){.tp-pre-sub{margin-left:0;max-width:32rem;font-size:18px}}
+        html[data-theme="dark"] .tp-pre-sub{color:#b3a294}
+        /* Games row space reserved invisibly (no boxes, no skeleton):
+           cards land in the same space, sign-up card never jumps. */
+        .tp-pre-games{max-width:28rem;margin:28px auto 0;aspect-ratio:3/1.55}
+        @media(min-width:1024px){.tp-pre-games{margin-left:0;max-width:none}}
+        .tp-pre-signup{max-width:28rem;margin:24px auto 0}
+        @media(min-width:1024px){.tp-pre-signup{margin:0;justify-self:end;width:100%}}
+        .tp-pre-signup-label{font-size:14px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#7a6f66;text-align:center;margin:0 0 8px}
+        .tp-pre-card{background:#fff;border:1px solid #f1e6da;border-radius:24px;padding:24px;text-align:left;box-shadow:0 10px 30px rgba(232,93,4,.08)}
+        html[data-theme="dark"] .tp-pre-card{background:#241d18;border-color:#3d332a}
+        .tp-pre-card h2{font-size:30px;font-weight:800;text-align:center;margin:0 0 20px;letter-spacing:-.02em}
+        .tp-pre-card label{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+        .tp-pre-card input{width:100%;height:52px;border:1px solid #f1e6da;border-radius:16px;padding:0 16px;font-size:16px;box-sizing:border-box;background:transparent;color:inherit;font-family:inherit}
+        .tp-pre-continue{width:100%;height:52px;margin-top:16px;border:0;border-radius:16px;background:#ff8d32;color:#fff;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit}
+        .tp-pre-body{max-width:72rem;margin:0 auto;padding:24px 16px;box-sizing:border-box}
+        .tp-pre-welcome{font-size:14px;color:#7a6f66;margin:0}
+        .tp-pre-hi{font-size:32px;font-weight:800;margin:4px 0 0;letter-spacing:-.02em}
+        .tp-pre-pill{display:inline-flex;align-items:center;height:36px;padding:0 10px;border-radius:999px;background:#fdeeda;border:1px solid #f1e6da;font-size:13px;font-weight:700;white-space:nowrap}
+        html[data-theme="dark"] .tp-pre-pill{background:#2c2117;border-color:#3d332a}
       </style>
-      <div class="tapone-shell" role="status" aria-label="Loading">
-        <div class="tapone-shell-name">Tap<span>One</span></div>
-        <div class="tapone-shell-spin" aria-hidden="true"></div>
+      <div class="tp-pre tp-pre-home">
+        <header class="tp-pre-head"><div class="tp-pre-headin">
+          <a class="tp-pre-logo" href="#/"><img src="./src/assets/squirrel-logo-small.webp" alt="TapOne logo" width="36" height="36" fetchpriority="high" /><span class="tp-pre-name">Tap<span>One</span></span></a>
+          <div class="tp-pre-actions">
+            <button type="button" class="tp-pre-globe" aria-label="Language"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></button>
+            <a class="tp-pre-btn tp-pre-signin" href="#signup">Sign in</a>
+            <a class="tp-pre-btn tp-pre-start" href="#signup">Start earning now</a>
+          </div>
+        </div></header>
+        <section class="tp-pre-hero">
+          <div>
+            <p class="tp-pre-stars" aria-hidden="true">✦ ✦ ✦</p>
+            <h1 class="tp-pre-h1">Earn Smarter</h1>
+            <p class="tp-pre-sub">Earn more with high-paying games, apps, and surveys — built for real users</p>
+            <div class="tp-pre-games" aria-hidden="true"></div>
+          </div>
+          <div class="tp-pre-signup" id="signup">
+            <p class="tp-pre-signup-label">Sign up / Log in</p>
+            <form class="tp-pre-card" id="tp-pre-form">
+              <h2>Start earning now</h2>
+              <label for="tp-pre-email">Email address</label>
+              <input id="tp-pre-email" type="email" autocomplete="email" placeholder="Email address" />
+              <button class="tp-pre-continue" type="submit">Continue</button>
+            </form>
+          </div>
+        </section>
       </div>
+      <div class="tp-pre tp-pre-dash">
+        <header class="tp-pre-head"><div class="tp-pre-headin">
+          <a class="tp-pre-logo" href="#/app"><img src="./src/assets/squirrel-logo-small.webp" alt="TapOne logo" width="36" height="36" fetchpriority="high" /><span class="tp-pre-name">Tap<span>One</span></span></a>
+          <span class="tp-pre-pill" id="tp-pre-balance" hidden></span>
+        </div></header>
+        <div class="tp-pre-body">
+          <p class="tp-pre-welcome">Welcome</p>
+          <p class="tp-pre-hi" id="tp-pre-hi">Hi</p>
+        </div>
+      </div>
+      <script>
+        try {
+          var tpCache = JSON.parse(window.localStorage.getItem("tapone3.prerender") || "null");
+          if (tpCache && tpCache.name) document.getElementById("tp-pre-hi").textContent = "Hi, " + tpCache.name;
+          if (tpCache && tpCache.balance) { var tpB = document.getElementById("tp-pre-balance"); tpB.textContent = "Balance " + tpCache.balance; tpB.hidden = false; }
+          var tpEmail = document.getElementById("tp-pre-email");
+          if (tpEmail) tpEmail.addEventListener("input", function () { try { window.sessionStorage.setItem("tapone3.preEmail", tpEmail.value); } catch (e) {} });
+          var tpForm = document.getElementById("tp-pre-form");
+          if (tpForm) tpForm.addEventListener("submit", function (e) { e.preventDefault(); });
+        } catch (e) { /* prerender is paint-only; React takes over */ }
+      </script>
     </div>
     <noscript>
       <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#2b1a08">
