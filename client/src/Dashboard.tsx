@@ -589,7 +589,7 @@ function FaceVerificationScreen({ token, onClose }: { token: string; onClose: ()
             {Icons.check("h-10 w-10")}
           </span>
           <p className="mt-4 font-display text-xl font-extrabold">{t("Verification sent")}</p>
-          <p className="mt-1 text-sm text-[var(--dim)]">
+          <p className="mt-1 h-5 truncate text-sm leading-5 text-[var(--dim)]">
             {t("The TapOne team will review it within 24 hours. Your withdrawal will proceed once approved.")}
           </p>
           <button
@@ -909,10 +909,8 @@ export function Dashboard({
   // bar — Dashboard, Offers, Playtime and Withdraw sit in the bar, so
   // listing them again in More showed each of them twice on mobile.
   // (Desktop sidebar lists every section once; it is untouched.)
-  // Owner order 2026-12-10: Surveys and Level are ALSO left out of
-  // More — both are already reachable from the Dashboard (surveys tile,
-  // level card) and Level is also in Profile, so listing them again in
-  // More duplicated them and confused users.
+  // Owner order 2026-12-19: Surveys and Level are back in More so
+  // they can always be found there.
   // Owner order 2026-12-10 (round 2 — order delegated to Muse):
   // fixed More-sheet order — earning sections first (Surveys partners,
   // Daily Contest, Affiliate Contest), then Profile, Live Cashout,
@@ -920,10 +918,12 @@ export function Dashboard({
   // separate button below the grid, so it stays last on its own.
   // (Desktop sidebar lists every section once; it is untouched.)
   const MORE_ORDER: DashboardTab[] = [
+    "surveys",
     "partners",
     "click-ads",
     "contest",
     "affiliate-contest",
+    "level",
     "profile",
     "cashout",
     "history",
@@ -937,10 +937,7 @@ export function Dashboard({
   };
   const moreTabs = visibleTabs
     .filter(
-      (t) =>
-        !bottomTabs.some((b) => b.id === t.id) &&
-        t.id !== "surveys" &&
-        t.id !== "level",
+      (t) => !bottomTabs.some((b) => b.id === t.id),
     )
     .sort((a, b) => moreRank(a.id) - moreRank(b.id));
 
@@ -1104,7 +1101,7 @@ export function Dashboard({
       type="button"
       onClick={() => pick(t.id)}
       aria-current={tab === t.id ? "page" : undefined}
-      className={`flex w-full items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-normal transition ${
+      className={`flex h-10 w-full items-center gap-3 overflow-hidden whitespace-nowrap rounded-full px-3.5 text-sm font-normal transition ${
         tab === t.id
           ? "bg-[#f77419] text-white"
           : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
@@ -1170,19 +1167,22 @@ export function Dashboard({
 
       <div className={`flex min-w-0 flex-1 flex-col${effectiveTab === "dashboard" ? " tapone-dashboard-tab" : ""}`}>
         {/* top bar — white on mobile and desktop */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-safe min-[400px]:gap-3 min-[400px]:px-4 lg:py-3">
+        {/* Top bar pinned LTR (owner 2026-12-19): changing language
+            (incl. RTL ar/fa/he/dv) must never move the TapOne logo
+            from the top-left; only the words change. */}
+        <header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-3 pt-safe min-[400px]:gap-3 min-[400px]:px-4 lg:py-3">
           <span className="shrink-0 lg:hidden">
             <Wordmark compactOnSmall />
           </span>
           <span className="hidden font-display text-base font-semibold lg:block">
             {displayTabs.find((t) => t.id === effectiveTab)?.label ?? translate(lang, "Dashboard")}
           </span>
-          <span className="flex min-w-0 items-center gap-2 min-[400px]:gap-2.5">
+          <span className="flex min-w-0 flex-1 items-center justify-end gap-2 min-[400px]:gap-2.5">
             {user && (
               <span
                 title={headerBalance}
-                className={`min-w-0 max-w-[38vw] truncate min-[400px]:max-w-[46vw] rounded-full bg-[var(--pill)] py-1.5 font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:max-w-[40vw] ${
-                  headerBalance.length > 26 ? "px-2 text-[10px]" : headerBalance.length > 18 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-2.5 text-[11px] min-[400px]:px-3.5 min-[400px]:text-xs" : "px-3.5 text-sm"
+                className={`flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-full bg-[var(--pill)] font-display font-semibold text-[var(--text)] ring-1 ring-[var(--border)] lg:w-56 lg:flex-none ${
+                  headerBalance.length > 22 ? "px-2 text-[9px]" : headerBalance.length > 17 ? "px-2 text-[10px]" : headerBalance.length > 12 ? "px-2.5 text-[11px]" : headerBalance.length + 8 > 16 ? "px-2.5 text-[11px] min-[400px]:px-3.5 min-[400px]:text-xs" : "px-3.5 text-sm"
                 }`}
               >
                 {headerBalance.length + 8 > 16
@@ -1218,7 +1218,7 @@ export function Dashboard({
                       />
                     <span
                       role="menu"
-                      className="absolute end-0 z-20 mt-2 block w-60 overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]"
+                      className="absolute right-0 z-20 mt-2 block w-60 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]"
                     >
                       <span className="block border-b border-[var(--border)] px-4 py-3">
                         <button type="button" title={user.name} aria-expanded={showFullName} aria-label={translate(lang, showFullName ? "Show shorter username" : "Show full username")} onClick={() => setShowFullName((v) => !v)} className={`-my-3 block min-h-0 w-full px-0 py-3 text-start font-semibold ${menuNameCls(user.name)} ${showFullName ? "break-words" : "truncate whitespace-nowrap"}`}>{user.name}</button>
@@ -1310,10 +1310,10 @@ export function Dashboard({
               {effectiveTab === "playtime" && <GamesSection token={token} />}
               {effectiveTab === "partners" && <ContentSection token={token} section="partners" heading="Surveys partners" controls={controls} />}
               {effectiveTab === "click-ads" && <ClickAdsSection token={token} />}
-              {effectiveTab === "cashout" && <LiveCashoutTab onWithdraw={() => pick("withdraw")} />}
+              {effectiveTab === "cashout" && <LiveCashoutTab />}
               {effectiveTab === "contest" && <DailyContestTab token={token} user={user} />}
               {effectiveTab === "affiliate-contest" && <AffiliateContestTab token={token} user={user} />}
-              {effectiveTab === "withdraw" && <WithdrawTab token={token} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
+              {effectiveTab === "withdraw" && <WithdrawTab token={token} balanceCents={user?.balanceCents} onOpenFaceVerification={() => setFaceScanOpen(true)} />}
               {effectiveTab === "history" && <HistoryTab token={token} />}
               {effectiveTab === "level" && <LevelTab token={token} go={pick} />}
               {effectiveTab === "invite" && <AffiliateTab token={token} />}
@@ -1372,22 +1372,22 @@ export function Dashboard({
                 type="button"
                 onClick={() => pick(t.id)}
                 aria-current={effectiveTab === t.id ? "page" : undefined}
-                className={`flex flex-col items-center gap-1 py-2.5 text-xs font-normal ${
+                className={`flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs font-normal ${
                   effectiveTab === t.id ? "text-[#f77419]" : "text-[var(--dim)]"
                 }`}
               >
-                {t.icon("h-6 w-6")}
-                {t.label}
+                {t.icon("h-6 w-6 shrink-0")}
+                <span className="w-full truncate text-center leading-4">{t.label}</span>
               </button>
             ))}
             <button
               key="more"
               type="button"
               onClick={() => setMenuOpen(true)}
-              className="flex flex-col items-center gap-1 py-2.5 text-xs font-normal text-[var(--dim)]"
+              className="flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs font-normal text-[var(--dim)]"
             >
-              {Icons.grid("h-6 w-6")}
-              {translate(lang, "More")}
+              {Icons.grid("h-6 w-6 shrink-0")}
+              <span className="w-full truncate text-center leading-4">{translate(lang, "More")}</span>
             </button>
           </div>
         </nav>
@@ -1606,8 +1606,8 @@ function DashboardHome({
           and short laptop windows. No text, amount, order or colour changed. */}
       {homeVisible(controls, "balance") && (
       <section className="mt-3 text-center" aria-label={t("Balance")}>
-        <p className="text-xs font-normal uppercase tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
-        <div className="relative mx-auto mt-1 w-fit">
+        <p className="h-4 truncate text-xs font-normal uppercase leading-4 tracking-wider text-[var(--dim)]">{t("Available balance")}</p>
+        <div className="relative mx-auto mt-1 flex h-[3.25rem] w-fit items-center justify-center lg:h-16">
           {/* Demo 7 approved picture: coins are SMALLER than live and
               sit a visible gap away from the amount — left coin gap
               ~40px, top-right ~44px at 390px wide (measured from the
@@ -1619,8 +1619,8 @@ function DashboardHome({
               so a coin anchored to it overlaps the Total earned text
               when the balance is small (e.g. $0.00). Its gap to the
               Total earned text is ~32px. */}
-          <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
-          <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
+          <Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
+          <Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" />
           <p className="font-display font-extrabold tracking-tight text-[var(--text)]">
             <Money cents={user.balanceCents} size="4xl" className="balance-amount" />
           </p>
@@ -1628,21 +1628,21 @@ function DashboardHome({
         <p className="mt-1 text-sm text-[var(--dim)]">
           <span className="relative inline-block">
             {t("Total earned:")} <span className="font-bold text-[var(--text)]">{fmt(user.totalEarnedCents)}</span>
-            <Coin className="right-[-3.25rem] top-1/2 h-5 w-5 -translate-y-1/2 text-xs" />
+            <Coin className="right-[-2.75rem] top-1/2 h-5 w-5 -translate-y-1/2 text-xs" />
           </span>
         </p>
-        <div className="mt-3 flex flex-wrap justify-center gap-3">
+        <div className="mt-3 flex flex-nowrap justify-center gap-3">
           <button
             type="button"
             onClick={() => go("withdraw")}
-            className="rounded-full bg-[#f77419] px-6 py-2.5 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
+            className="h-11 min-w-0 max-w-44 flex-1 truncate rounded-full bg-[#f77419] px-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
           >
             {t("Withdraw")}
           </button>
           <button
             type="button"
             onClick={() => go("offers")}
-            className="rounded-full bg-[var(--surface)] px-6 py-2.5 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="h-11 min-w-0 max-w-44 flex-1 truncate rounded-full bg-[var(--surface)] px-3 font-display text-base font-bold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
             {t("Earn more")}
           </button>
@@ -1659,12 +1659,12 @@ function DashboardHome({
             key={s.tab}
             type="button"
             onClick={() => go(s.tab)}
-            className="flex flex-col items-center gap-1.5 rounded-2xl bg-[#fff3e5] px-3 py-3 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
+            className="flex h-[5.625rem] flex-col items-center justify-center gap-1.5 overflow-hidden rounded-2xl bg-[#fff3e5] px-2 py-3 ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
           >
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface)] text-[#f77419]">
               {s.icon}
             </span>
-            <span className="text-sm font-semibold">{s.label}</span>
+            <span className="w-full truncate text-center text-sm font-semibold leading-5">{s.label}</span>
           </button>
         ))}
       </section>
@@ -2438,7 +2438,7 @@ function ContentSection({
 // clicks) has accumulated. No History rows (sub-cent rows would
 // confuse users into thinking each click pays $0.01).
 
-type ClickAdsPhase = "entry" | "waiting" | "won" | "early" | "empty";
+type ClickAdsPhase = "entry" | "waiting" | "won" | "early" | "empty" | "noad";
 
 function ClickAdsSection({ token }: { token: string }) {
   const t = useT();
@@ -2527,6 +2527,7 @@ function ClickAdsSection({ token }: { token: string }) {
     mintError: unknown;
     // Proof sequence (#18): rotated one-time challenges.
     challenge: string;
+    awayStampedAtMs: number;
     heartbeatChallenge: string;
     completeChallenge: string;
   };
@@ -2611,7 +2612,7 @@ function ClickAdsSection({ token }: { token: string }) {
     const syncLoop = () => {
       const p = phaseRef.current;
       syncClickAdsOverlay(
-        (p === "entry" || p === "won" || p === "early") &&
+        (p === "entry" || p === "won" || p === "early" || p === "noad") &&
           clicksLeftRef.current !== 0 &&
           !rewardsKnownOffRef.current,
       );
@@ -2657,7 +2658,9 @@ function ClickAdsSection({ token }: { token: string }) {
       if (getClickAdsPopSignalAtMs() < active.startedAtMs - 250) {
         activeClickRef.current = null;
         setWaitEndsAtMs(null);
-        setPhase("early");
+        // Fix 15 (2026-12-19): ad never opened is NOT "came back
+        // early" — say what actually happened.
+        setPhase("noad");
         refresh();
         return;
       }
@@ -2704,10 +2707,20 @@ function ClickAdsSection({ token }: { token: string }) {
       // returns at exactly 10s away can be a few hundred ms
       // short of the server's 10s session age — wait that out
       // instead of rejecting a full stay.
-      const settleMs = Math.max(active.startedAtMs, active.leftAtMs || active.startedAtMs) + 10800 - Date.now();
+      const settleMs = Math.max(active.startedAtMs, active.leftAtMs || active.startedAtMs, active.awayStampedAtMs ? active.awayStampedAtMs - 500 : 0) + 10800 - Date.now();
       if (stayedAwayMs >= 10000 && settleMs > 0)
         await new Promise((r) => window.setTimeout(r, settleMs));
       if (activeClickRef.current !== active) return;
+      if (!active.completeChallenge) {
+        // Proof sequence never completed (away stamp / heartbeat
+        // refused): sending an empty challenge only earns a raw
+        // validation error on screen. Redo state instead.
+        activeClickRef.current = null;
+        setWaitEndsAtMs(null);
+        setPhase("early");
+        refresh();
+        return;
+      }
       const res = await withTimeout(
         api.completeClickAd({
           token,
@@ -2779,15 +2792,28 @@ function ClickAdsSection({ token }: { token: string }) {
           try {
             const session = active.mint ? await active.mint : null;
             if (!session?.available || !session.sessionId) return;
-            const away = await api.markClickAdAway({
-              token,
-              sessionId: session.sessionId,
-              challenge: active.challenge,
-              deviceSignal: navigator.userAgent,
-              popSignalAtMs: getClickAdsPopSignalAtMs(),
-              visibility: viaHidden ? "hidden" : "blurred",
-            });
-            if (!away.ok) return;
+            let away: Awaited<ReturnType<typeof api.markClickAdAway>> | null = null;
+            for (let attempt = 0; attempt < 9; attempt++) {
+              if (activeClickRef.current !== active) return;
+              try {
+                away = await api.markClickAdAway({
+                  token,
+                  sessionId: session.sessionId,
+                  challenge: active.challenge,
+                  deviceSignal: navigator.userAgent,
+                  popSignalAtMs: getClickAdsPopSignalAtMs(),
+                  visibility: viaHidden ? "hidden" : "blurred",
+                });
+              } catch { away = null; }
+              if (away?.ok) break;
+              // Ad-open hit may not be recorded yet (race with the
+              // redirect) — wait and stamp again. Still inside the
+              // server's 30s ad-open window; away clock starts at
+              // the accepted stamp, so credit stays server-timed.
+              await new Promise((r) => window.setTimeout(r, 700));
+            }
+            if (!away?.ok) return;
+            active.awayStampedAtMs = Date.now();
             active.heartbeatChallenge = away.heartbeatChallenge;
             // Mid-away heartbeat (#18) at ~3s, retrying each
             // second inside the server's 2.5-9.5s window.
@@ -2962,6 +2988,7 @@ function ClickAdsSection({ token }: { token: string }) {
       mint: Promise.resolve(prepared.session),
       mintError: null,
       challenge: prepared.session.challenge,
+      awayStampedAtMs: 0,
       heartbeatChallenge: "",
       completeChallenge: "",
     };
@@ -3037,11 +3064,13 @@ function ClickAdsSection({ token }: { token: string }) {
       <div className="flex flex-1 items-center justify-center py-6">
         <div className="flex h-[190px] w-full max-w-[325px] flex-col items-center justify-center rounded-[36px] bg-white px-5 text-center shadow-[0_16px_32px_rgba(255,141,50,0.55),0_4px_12px_rgba(255,141,50,0.30)]">
           <span className="text-[48px] leading-none" aria-hidden="true">{phase === "won" ? "🎬" : "🍿"}</span>
-          <p className={`mt-3 font-display font-bold leading-tight text-[var(--brand)] ${phase === "entry" || phase === "early" ? "text-[23px]" : "text-[28px]"}`}>
+          <p className={`mt-3 font-display font-bold leading-tight text-[var(--brand)] ${phase === "entry" || phase === "early" || phase === "noad" ? "text-[23px]" : "text-[28px]"}`}>
             {phase === "won"
               ? `${t("You won")} ${fmtMillicents(lastEarnedMillicents)}`
               : phase === "early"
                 ? t("You came back too early. Click again and stay 10 seconds.")
+                : phase === "noad"
+                  ? t("The ad did not open. Click again.")
                 : phase === "empty"
                   ? t("No ads right now")
                   : phase === "waiting"
@@ -3349,6 +3378,14 @@ function LoopRow<T,>({
 function fmtCardPrice(cents: number): string {
   const { currency, rate } = getDisplayMoney();
   const value = (cents / 100) * rate;
+  // Owner 2026-12-19: US$ kabhi nahi, hamesha $.
+  if (currency === "USD") {
+    try {
+      return "$" + new Intl.NumberFormat(getDisplayLocale(), {
+        minimumFractionDigits: 0, maximumFractionDigits: 2,
+      }).format(value);
+    } catch { return `$${value.toFixed(2).replace(/\.?0+$/, "")}`; }
+  }
   try {
     return new Intl.NumberFormat(getDisplayLocale(), {
       style: "currency",
@@ -3428,6 +3465,10 @@ function cleanedGameImageUrl(
  * picture sits INSIDE its box — object-contain with a small uniform
  * padding, no blurred backdrop, no crop, no white/black corners.
  */
+// Fix 35 (2026-12-19): sahi device label — Android / iPhone / dono.
+function platformLabel(platform: string | undefined): string {
+  return platform === "ios" ? "iPhone" : platform === "both" ? "Android + iPhone" : "Android";
+}
 function GameCard({
   item,
   onOpen,
@@ -3487,6 +3528,7 @@ function GameCard({
         <span className="mt-2 block">
           <CardMoney cents={total} />
         </span>
+        <span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(item.platform)}</span>
       </span>
     </button>
   );
@@ -3555,6 +3597,7 @@ function FeedGameCard({
         <span className="mt-2 block">
           <CardMoney cents={game.payoutCents} />
         </span>
+        <span className="mt-1 block text-[11px] font-semibold text-[var(--dim)]">{platformLabel(game.platform)}</span>
       </span>
     </button>
   );
@@ -3928,7 +3971,7 @@ function GamesSection({ token }: { token: string }) {
       (item): GameEntry => ({
         source: "feed",
         name: item.provider,
-        platform: "both",
+        platform: item.platform ?? platform,
         item,
       }),
     ),
@@ -4061,14 +4104,21 @@ function hasEmailAtSign(value: string): boolean {
   return at > 0 && at < v.length - 1;
 }
 
-function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenFaceVerification?: () => void }) {
+function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: string; balanceCents?: number; onOpenFaceVerification?: () => void }) {
   const t = useT();
   const tf = useTf();
   const queryClient = useQueryClient();
   const info = useQuery({
     queryKey: ["withdraw-info", token],
     queryFn: () => api.getWithdrawInfo({ token }),
+    refetchOnMount: "always",
   });
+  // Fix 18 (2026-12-19): header and Withdraw balances are one and
+  // the same — refresh the header account whenever this tab opens.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ["me", token] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [methodId, setMethodId] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [details, setDetails] = useState<Record<string, string>>({});
@@ -4145,11 +4195,11 @@ function WithdrawTab({ token, onOpenFaceVerification }: { token: string; onOpenF
         <div className="relative mx-auto mt-1 w-fit">
           {/* Same coin sizes/gaps as the dashboard hero (left h-8, top-right
               h-6, bottom-right h-5; gaps 40/44/32) — one coin style everywhere. */}
-          <Coin className="left-[-4.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
-          <Coin className="right-[-4.25rem] -top-6 h-6 w-6 text-xs" />
-          <Coin className="bottom-[-1rem] right-[-3.25rem] h-5 w-5 text-xs" />
+          <Coin className="left-[-3.5rem] top-1/2 h-8 w-8 -translate-y-1/2 text-lg" />
+          <Coin className="right-[-3.25rem] -top-6 h-6 w-6 text-xs" />
+          <Coin className="bottom-[-1rem] right-[-2.75rem] h-5 w-5 text-xs" />
           <p className="font-display font-extrabold text-[var(--text)]">
-            {info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
+            {balanceCents != null ? <Money cents={balanceCents} size="4xl" /> : info.data ? <Money cents={info.data.balanceCents} size="4xl" /> : "…"}
           </p>
         </div>
       </section>
@@ -5303,7 +5353,7 @@ function LevelTab({ token, go }: { token: string; go: (t: DashboardTab) => void 
           <p className="mt-3 text-sm text-[var(--dim)]">{t("Loading…")}</p>
         )}
         <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-          {t("Chargebacks can reduce your level and title, but a reward already paid is never taken back.")}
+          {t("Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.")}
         </p>
       </section>
 
@@ -5921,7 +5971,7 @@ function ProfileTab({
           </div>
         </div>
 
-        <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
+        <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-3 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className={`min-w-0 flex-1 ${user.name.length > 20 ? "basis-full" : user.name.length > 12 ? "max-[419px]:basis-full" : ""}`}>
               <p className="text-xs font-normal text-[#666]">{t("Username")}</p>
@@ -6002,11 +6052,11 @@ function ProfileTab({
           </p>
         </div>
 
-        <div className="mt-4 rounded-2xl bg-[rgba(255,255,255,0.75)] p-4">
+        <div className="mt-2 rounded-2xl bg-[rgba(255,255,255,0.75)] px-4 pb-4 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 truncate font-display text-base font-semibold text-[#626262]">
               Lv.{fmtNumber(d?.level ?? user.level)}
-              {d?.title && <span className="ms-2 text-[#626262]">{d.title}</span>}
+              {d?.title && <span className="ms-2 text-[#626262]">{t(d.title)}</span>}
             </p>
             <button
               type="button"
@@ -6159,7 +6209,7 @@ function ProfileTab({
                     />
                   <span
                     role="listbox"
-                    className="absolute end-0 z-20 mt-2 block w-56 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
+                    style={{ insetInlineEnd: 0 }} className="absolute z-20 mt-2 block w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {languageOptions.map((opt) => (
                       <button
@@ -6227,7 +6277,7 @@ function ProfileTab({
                     />
                   <span
                     role="listbox"
-                    className="absolute end-0 z-20 mt-2 block w-64 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
+                    style={{ insetInlineEnd: 0 }} className="absolute z-20 mt-2 block w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-[#efe3d3]"
                   >
                     {currencyOptions.map((opt) => (
                       <button
@@ -6260,9 +6310,10 @@ function ProfileTab({
               )}
             </dd>
           </div>
-          {/* Owner order 2026-12-18: Password row Currency ke neechay,
-              lock icon ke saath — ek hi saaf line: icon + Password
-              left, sirf Change button right (dots nahi). */}
+          {/* Owner order 2026-12-18 + correction 2026-12-19: Password
+              row Currency ke neechay, SIRF email signup/login walon ko
+              — Google walon ko row bilkul nahi dikhta. Lock icon +
+              Password left, sirf Change button right (dots nahi). */}
           {isEmailLogin && (
           <div>
             <div className="flex items-center justify-between gap-4 py-3">
@@ -6275,7 +6326,7 @@ function ProfileTab({
                   type="button"
                   aria-expanded={passwordOpen}
                   onClick={() => { setPasswordDone(false); setPasswordError(null); setPasswordOpen((v) => !v); }}
-                  className="shrink-0 rounded-full border border-[#ff8d32] bg-[rgba(255,255,255,0.85)] px-4 py-1.5 text-[13.5px] font-bold text-[#ff8d32]"
+                  className="shrink-0 rounded-full bg-[#ff8d32] px-4 py-1.5 text-[13.5px] font-bold text-white"
                 >
                   {t("Change")}
                 </button>
@@ -7002,7 +7053,7 @@ function NotificationBell({
             className="fixed inset-0 z-10 cursor-default"
             onClick={() => setOpen(false)}
             />
-          <span className="absolute end-0 z-20 mt-2 block w-80 max-w-[85vw] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]">
+          <span className="absolute right-0 z-20 mt-2 block w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] text-start shadow-xl ring-1 ring-[var(--border)]">
             <span className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <span className="font-display text-sm font-semibold">{t("Notifications")}</span>
               {/* Always visible (fix round 1): it used to render only
@@ -7063,16 +7114,15 @@ function NotificationBell({
                     <span className="flex items-center gap-2">
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-                          a.kind === "event" || a.kind === "contest"
+                          a.kind === "contest"
                             ? "bg-[var(--gold)] text-[var(--ink)]"
                             : a.kind === "withdrawal" || a.kind === "help" || a.kind === "message" || a.kind === "face_verification"
                               ? "bg-[#f77419]/15 text-[#f77419] dark:text-[var(--brand)]"
                               : "bg-[var(--surface-2)] text-[var(--dim)]"
                         }`}
                       >
-                        {t(a.kind === "event"
-                          ? "Event"
-                          : a.kind === "withdrawal"
+                        {t(
+                          a.kind === "withdrawal"
                             ? "Withdrawal"
                             : a.kind === "contest"
                               ? "Contest"
@@ -7082,7 +7132,8 @@ function NotificationBell({
                                   ? "Message"
                                   : a.kind === "face_verification"
                                     ? "Verification"
-                                    : "Announcement")}
+                                    : "Announcement",
+                        )}
                       </span>
                       {!a.read && (
                         <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
@@ -7139,7 +7190,7 @@ function NotificationBell({
                 ))
               ) : (
                 <span className="block px-4 py-6 text-center text-sm text-[var(--dim)]">
-                  {t("No announcements yet. New events and updates from TapOne will appear here.")}
+                  {t("No announcements yet. New updates from TapOne will appear here.")}
                 </span>
               )}
             </span>
@@ -7560,7 +7611,7 @@ function LiveChatPanel({ token }: { token: string }) {
         <span className="min-w-0 flex-1">
           <span className="block font-display text-base font-extrabold text-[#1a1a1a]">{t("Live Chat")}</span>
           <span className="block text-[13.5px] text-[#666]">
-            {t("Chat with TapOne team — tap to open.")}
+            {t("Public room — everyone can read this. Do not share personal details.")}
           </span>
         </span>
         <span className="shrink-0 text-[13.5px] font-bold text-[#f97516]">

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
@@ -73,10 +73,10 @@ function fmtGamePrice(cents: number, lang = "en"): string {
   }
   // Fix 28: same trimmed price, the language's own number andaaz.
   try {
-    return new Intl.NumberFormat(localeForLang(lang), {
-      style: "currency", currency: "USD",
+    // Owner 2026-12-19: US$ kabhi nahi, hamesha $.
+    return "$" + new Intl.NumberFormat(localeForLang(lang), {
       minimumFractionDigits: 0, maximumFractionDigits: 2,
-    }).format(cents / 100).replace(/\u00A0/g, " ");
+    }).format(cents / 100);
   } catch {
     return fmtGamePrice(cents, lang);
   }
@@ -385,6 +385,26 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
   );
 }
 
+// Fix 1 (2026-12-19): reserve the hero games showcase space while
+// games load, so the sign-up card below never jumps down when the
+// cards arrive. Same boxes/heights as HeroGamesShowcase.
+function HeroGamesSkeleton() {
+  return (
+    <div aria-hidden="true" className="mx-auto mt-7 flex w-full max-w-md items-end justify-center gap-3 sm:max-w-lg sm:gap-4 lg:mx-0 lg:mt-10 lg:max-w-none lg:gap-5">
+      {[0, 1, 2].map((i) => {
+        const centre = i === 1;
+        return (
+          <div key={i} className={`min-w-0 rounded-3xl bg-[var(--surface)] p-2 pb-3 text-start ring-1 ring-[var(--border)] sm:p-2.5 sm:pb-4 ${centre ? "flex-[1.2] shadow-[0_14px_34px_rgba(232,93,4,0.22)]" : "flex-1 shadow-md"}`}>
+            <div className="aspect-square w-full rounded-2xl bg-[var(--surface-2)]" />
+            <p className={`mt-2 truncate font-normal leading-snug text-transparent ${centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"}`}>Game</p>
+            <p className={`mt-0.5 truncate font-display font-bold text-transparent ${centre ? "text-[clamp(13px,4.2vw,20px)] sm:text-2xl lg:text-3xl" : "text-[clamp(12px,3.8vw,18px)] sm:text-xl lg:text-2xl"}`}>$0</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------- sign-in card
 
 export function SignInCard({
@@ -495,6 +515,14 @@ export function SignInCard({
     emailError && emailErrorField === field
       ? { "aria-invalid": true as const, "aria-describedby": "email-form-error" }
       : {};
+  // Fix 4+9 (2026-12-19): Enter submits from every field (password
+  // and code included), and a wrong email puts the cursor back in
+  // the email field so it can be fixed right away.
+  const focusField = (id: string) =>
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  const enterSubmits = (submit: () => void) => (e: ReactKeyboardEvent) => {
+    if (e.key === "Enter") { e.preventDefault(); submit(); }
+  };
 
   const signedInFromEmail = (result: { status: string; token: string | null }) => {
     if (result.status === "ok" && result.token) {
@@ -579,6 +607,7 @@ export function SignInCard({
     setFormError(null);
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
       fieldError("entry-email", tp(lang, "Enter a valid email address."));
+      focusField("entry-email");
       return;
     }
     checkEmail.mutate();
@@ -642,6 +671,7 @@ export function SignInCard({
     setEmailInfo(null);
     if (!emailAddr.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddr.trim())) {
       fieldError("email-addr", tp(lang, "Enter a valid email address."));
+      focusField("email-addr");
       return;
     }
     if (emailMode === "signup") {
@@ -661,6 +691,17 @@ export function SignInCard({
       }
       emailSignIn.mutate();
     }
+  };
+
+  const submitForgot = () => {
+    clearEmailError();
+    setEmailInfo(null);
+    if (!forgotEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
+      fieldError("forgot-email", tp(lang, "Enter a valid email address."));
+      focusField("forgot-email");
+      return;
+    }
+    forgotRequest.mutate();
   };
 
   const submitCode = () => {
@@ -981,16 +1022,16 @@ export function SignInCard({
             {emailMode === "signup" && (
               <div>
                 <label htmlFor="email-username" className="text-sm font-normal">{tp(lang, "Username")}</label>
-                <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} placeholder={tp(lang, "Username")} autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+                <input id="email-username" {...errProps("email-username")} type="text" value={emailUsername} onChange={(e) => setEmailUsername(e.target.value.toLowerCase())} onKeyDown={enterSubmits(submitEmailMain)} placeholder={tp(lang, "Username")} autoComplete="username" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </div>
             )}
             <div>
               <label htmlFor="email-addr" className="text-sm font-normal">{tp(lang, "Email")}</label>
-              <input id="email-addr" {...errProps("email-addr")} type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <input id="email-addr" {...errProps("email-addr")} type="email" value={emailAddr} onChange={(e) => setEmailAddr(e.target.value)} onKeyDown={enterSubmits(submitEmailMain)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
             </div>
             <div>
               <label htmlFor="email-pass" className="text-sm font-normal">{tp(lang, "Password")} {emailMode === "signup" && <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span>}</label>
-              <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} placeholder={tp(lang, "Your password")} autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <PasswordInput id="email-pass" {...errProps("email-pass")} value={emailPass} onChange={(e) => setEmailPass(e.target.value)} onKeyDown={enterSubmits(submitEmailMain)} placeholder={tp(lang, "Your password")} autoComplete={emailMode === "signup" ? "new-password" : "current-password"} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               {emailMode === "signup" && (
                 <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                   {emailPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
@@ -1045,6 +1086,7 @@ export function SignInCard({
               maxLength={6}
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+              onKeyDown={enterSubmits(submitCode)}
               placeholder="123456"
               className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-center text-lg font-semibold tracking-[0.3em] outline-none focus:border-[var(--brand)]"
             />
@@ -1055,7 +1097,7 @@ export function SignInCard({
           {codePurpose === "reset" && (
             <div>
               <label htmlFor="email-newpass" className="text-sm font-normal">{tp(lang, "New password")} <span className="font-normal text-[var(--dim)]">{tp(lang, "(at least 8 characters)")}</span></label>
-              <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder={tp(lang, "New password")} autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+              <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} onKeyDown={enterSubmits(submitCode)} placeholder={tp(lang, "New password")} autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
                 {newPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
               </p>
@@ -1111,7 +1153,7 @@ export function SignInCard({
               }}
               className="font-normal text-[#f77419] underline"
             >
-              Back
+              {tp(lang, "Back")}
             </button>
           </p>
         </div>
@@ -1123,19 +1165,11 @@ export function SignInCard({
           </p>
           <div>
             <label htmlFor="forgot-email" className="text-sm font-normal">{tp(lang, "Email")}</label>
-            <input id="forgot-email" {...errProps("forgot-email")} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
+            <input id="forgot-email" {...errProps("forgot-email")} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} onKeyDown={enterSubmits(submitForgot)} placeholder="you@example.com" autoComplete="email" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
           </div>
           <button
             type="button"
-            onClick={() => {
-              clearEmailError();
-              setEmailInfo(null);
-              if (!forgotEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
-                fieldError("forgot-email", tp(lang, "Enter a valid email address."));
-                return;
-              }
-              forgotRequest.mutate();
-            }}
+            onClick={submitForgot}
             disabled={forgotRequest.isPending}
             className="w-full rounded-xl bg-[var(--brand)] px-5 py-3 text-base font-semibold text-white transition hover:bg-[var(--brand-deep)] disabled:opacity-50"
           >
@@ -1251,8 +1285,14 @@ export function Wordmark({
   compactOnSmall?: boolean;
 }) {
   return (
+    // Brand lockup is always LTR (owner 2026-12-19): in RTL
+    // languages (ar/fa/he/dv) the squirrel + TapOne flipped to the
+    // right and read as the logo having vanished/moved. Logo stays
+    // in the same place in every language; page text still mirrors.
     <span
-      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1 min-[400px]:gap-2" : "gap-2"}`}
+      dir="ltr"
+      data-no-translate="1"
+      className={`flex shrink-0 items-center ${compactOnSmall ? "gap-1 min-[480px]:gap-2" : "gap-2"}`}
     >
       <SafeImage
         src={squirrelLogoSmall}
@@ -1263,12 +1303,12 @@ export function Wordmark({
         loading="eager"
         decoding="async"
         className={`rounded-xl object-cover shadow-md ${
-          compactOnSmall ? "h-7 w-7 shrink-0 min-[360px]:h-8 min-[360px]:w-8 min-[400px]:h-9 min-[400px]:w-9" : "h-9 w-9 shrink-0"
+          compactOnSmall ? "h-7 w-7 shrink-0 min-[360px]:h-8 min-[360px]:w-8 min-[480px]:h-9 min-[480px]:w-9" : "h-9 w-9 shrink-0"
         }`}
       />
       <span
         className={`whitespace-nowrap font-display font-bold tracking-tight ${
-          compactOnSmall ? "text-base min-[360px]:text-lg min-[400px]:text-xl" : "text-xl"
+          compactOnSmall ? "shrink-0 text-base min-[360px]:text-lg min-[480px]:text-xl" : "shrink-0 text-xl"
         } ${light ? "text-white" : "text-[var(--text)]"}`}
       >
         Tap<span className="text-[var(--brand)]">One</span>
@@ -1517,46 +1557,66 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   }, [shownStaticPage, staticPages]);
   const supportOpen = hash === "#/support";
   const footerPageOpen = shownStaticPage !== null || supportOpen;
-  // Scroll position of the sign-in page when a footer page was opened,
-  // restored on Back so the user lands exactly where he was.
-  const savedHomeScroll = useRef<{ win: number; scroller: number } | null>(null);
-  const openedFooterPageInSession = useRef(false);
+  // Fix 6 (2026-12-19): Back from a footer page lands on the
+  // sign-up card, not back at the footer where the link was tapped.
+  // True only when the footer page was opened FROM the sign-in page in
+  // this session, so Back can return there through history.
+  const openedFooterFromHome = useRef(false);
+  const scrollPageToTop = () => {
+    window.scrollTo(0, 0);
+    const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
+    if (scroller) scroller.scrollTop = 0;
+  };
   const openFooterPage = (nextHash: string) => {
+    // Owner order 2026-12-19: EVERY footer link (About + Info columns)
+    // opens at the TOP — including tapping the same page's link again
+    // while already on it, where the hash does not change and no
+    // effect would run.
+    if (hash === nextHash) { scrollPageToTop(); return; }
     if (!footerPageOpen) {
-      const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
-      savedHomeScroll.current = { win: window.scrollY, scroller: scroller?.scrollTop ?? 0 };
+      openedFooterFromHome.current = true;
+      navigate(nextHash);
+      return;
     }
-    openedFooterPageInSession.current = true;
-    navigate(nextHash);
+    // Owner order 2026-12-19: footer page → footer page REPLACES the
+    // current history entry instead of pushing a new one. Pushing made
+    // Back land on the previous footer page; replacing keeps exactly
+    // one footer entry above the sign-in page, so Back (button or
+    // browser) goes straight back to Sign up / Login.
+    try { window.history.replaceState(null, "", nextHash); } catch { /* ignore */ }
+    setHash(nextHash);
   };
   const openLegal = (page: "terms" | "privacy") => openFooterPage(`#/${page}`);
   const goBackFromFooterPage = () => {
-    if (openedFooterPageInSession.current) {
+    if (openedFooterFromHome.current) {
       window.history.back();
     } else {
-      navigate("");
+      // Landed directly on a footer page: Back still shows the
+      // Sign up / Login page at its top, replacing this entry.
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.search + "#signup"); } catch { /* ignore */ }
+      setHash("#signup");
     }
   };
   // Footer page open → start at its top. Closed again (Back button or
   // browser back) → restore the sign-in page scroll position.
+  // Owner order 2026-12-19: this must fire on EVERY footer-page change,
+  // not only the first open — keying on the boolean alone left the
+  // scroll at the bottom when moving footer page → footer page
+  // (About/Info link tapped from another footer page's footer), so the
+  // new page opened from below with its heading off-screen.
   const wasFooterPageOpen = useRef(footerPageOpen);
   useEffect(() => {
     const was = wasFooterPageOpen.current;
     wasFooterPageOpen.current = footerPageOpen;
     if (footerPageOpen) {
-      window.scrollTo(0, 0);
-      const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
-      if (scroller) scroller.scrollTop = 0;
-    } else if (was && savedHomeScroll.current) {
-      const saved = savedHomeScroll.current;
-      savedHomeScroll.current = null;
+      scrollPageToTop();
+    } else if (was) {
+      // Land on the sign-up card (owner order 2026-12-19).
       requestAnimationFrame(() => {
-        window.scrollTo(0, saved.win);
-        const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
-        if (scroller) scroller.scrollTop = saved.scroller;
+        document.getElementById("signup")?.scrollIntoView({ behavior: "auto", block: "start" });
       });
     }
-  }, [footerPageOpen]); useEffect(() => {
+  }, [footerPageOpen, hash]); useEffect(() => {
     // Click Ads reliability (2026-12-12): preload/arm the pop-under
     // script at app mount — even on the sign-in page — so it has
     // the whole login + navigation time to load before the first
@@ -1637,7 +1697,9 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
     api
       .getMe({ token: verifiedToken })
       .then(() => {
-        /* session confirmed — nothing to update */
+        // Fix 37: purana stored token cookie mein shift ho gaya,
+        // storage mein sirf marker rakho.
+        if (verifiedToken !== "__cookie__") setSessionToken(verifiedToken);
         if (!alive) return;
         const wasPending = !settled;
         finish();
@@ -1907,8 +1969,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
       {/* header — white; STICKY (owner order 2026-12-02): the logo
           + Sign in / Start earning now stay pinned at the top no
           matter how far the user scrolls down the login page. */}
-      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="mx-auto flex w-full max-w-6xl flex-nowrap items-center justify-between gap-1 px-2 py-3 min-[400px]:gap-3 min-[400px]:px-4">
+      {/* Header pinned LTR (owner 2026-12-19): language change must
+          never move the logo/globe/buttons — same top bar in every
+          language, only the words change. */}
+      <header dir="ltr" className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="mx-auto flex h-[68px] w-full max-w-6xl flex-nowrap items-center justify-between gap-1 px-2 min-[480px]:gap-3 min-[480px]:px-4">
           <Wordmark compactOnSmall />
           {memberChrome ? (
             <button
@@ -1919,19 +1984,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               {tp(lang, "Open dashboard")}
             </button>
           ) : (
-            <div className="relative ms-auto flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 min-[400px]:gap-2">
+            <div className="relative ms-auto flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 min-[480px]:gap-2">
               <button
                 type="button"
                 aria-label={tp(lang, "Language")}
                 aria-haspopup="menu"
                 aria-expanded={langMenuOpen}
                 onClick={() => setLangMenuOpen((v) => !v)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] min-[400px]:h-11 min-[400px]:w-11 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--brand)] min-[480px]:h-11 min-[480px]:w-11 ring-1 ring-[var(--brand)] transition hover:bg-orange-50"
               >
                 {Icons.globe("h-5 w-5")}
               </button>
               {langMenuOpen && (
-                <div role="menu" className="absolute end-0 top-full z-50 mt-2 w-48 overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
+                <div role="menu" style={{ insetInlineEnd: 0 }} className="absolute top-full z-50 mt-2 w-48 max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]">
                   {langOptions.map((o) => (
                     <button
                       key={o.code}
@@ -1950,15 +2015,15 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               )}
               <a
                 href="#signup"
-                className="flex min-h-11 min-w-0 flex-1 items-center justify-center whitespace-normal break-words rounded-full bg-[var(--surface)] px-1.5 py-1.5 text-center font-display text-[10px] leading-[1.15] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:flex-none min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)] min-[430px]:px-4"
+                className="flex h-11 min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap rounded-full bg-[var(--surface)] px-1.5 text-center font-display text-[12px] leading-none min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-28 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-[var(--text)] ring-1 ring-[var(--border)] transition hover:ring-[var(--brand)]"
               >
-                {tp(lang, "Sign in")}
+                <span className="min-w-0 truncate">{tp(lang, "Sign in")}</span>
               </a>
               <a
                 href="#signup"
-                className="flex min-h-11 min-w-0 flex-[1.5] items-center justify-center whitespace-normal break-words rounded-full bg-[var(--brand)] px-1.5 py-1.5 text-center font-display text-[10px] leading-[1.15] min-[360px]:px-2 min-[360px]:text-[11px] min-[400px]:flex-none min-[400px]:px-2.5 min-[400px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)] min-[430px]:px-4"
+                className="flex h-11 min-w-0 flex-[1.5] items-center justify-center overflow-hidden whitespace-nowrap rounded-full bg-[var(--brand)] px-1.5 text-center font-display text-[12px] leading-none min-[360px]:px-2 min-[360px]:text-[13px] min-[480px]:w-44 min-[480px]:flex-none min-[480px]:px-2 min-[480px]:text-sm font-semibold text-white transition hover:bg-[var(--brand-deep)]"
               >
-                {tp(lang, "Start earning")}{lang === "en" ? "\u00a0now" : ""}
+                <span className="min-w-0 truncate">{tp(lang, "Start earning")}{lang === "en" ? "\u00a0now" : ""}</span>
               </a>
             </div>
           )}
@@ -1981,9 +2046,11 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               "Start earning now" button + "Min. withdrawal" pill
               stood here — replaced by the first 3 Admin-chosen
               sign-in games, centre card bigger. */}
-          {manyWays.data && manyWays.data.topGames.length > 0 && (
+          {manyWays.isPending ? (
+            <HeroGamesSkeleton />
+          ) : manyWays.data && manyWays.data.topGames.length > 0 ? (
             <HeroGamesShowcase games={manyWays.data.topGames} money={preMoney} lang={lang} />
-          )}
+          ) : null}
         </div>
         <div id="signup" className="mx-auto w-full max-w-md scroll-mt-24 lg:mx-0 lg:justify-self-end">
           <p className="mb-2 text-center font-display text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
@@ -2072,7 +2139,8 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
               </div>
             </section>
 
-            {/* FAQ — Start earning now (3rd place) */}
+            {/* FAQ (owner 2026-12-19: the "Start earning now" button
+                under the FAQ was unapproved — removed, do not re-add) */}
             <section className="pb-12" aria-label={tp(lang, "FAQ")}>
               <h2 className="font-display text-2xl font-bold sm:text-3xl">{tp(lang, "Frequently asked questions")}</h2>
               <div className="mt-5 space-y-3">
@@ -2095,12 +2163,6 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
                   );
                 })}
               </div>
-              <a
-                href="#signup"
-                className="mt-6 inline-flex items-center rounded-full bg-[var(--brand)] px-8 py-3.5 font-display text-base font-semibold text-white transition hover:bg-[var(--brand-deep)]"
-              >
-                {tp(lang, "Start earning now")}
-              </a>
             </section>
 
             {/* live cashout — pre-login, screenshot design: avatar with

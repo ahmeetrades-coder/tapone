@@ -86,7 +86,7 @@ function LanguageSelect({
       {open && (
         <div
           role="menu"
-          className="absolute end-0 top-full z-50 mt-2 max-h-72 w-52 overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
+          style={{ insetInlineEnd: 0 }} className="absolute top-full z-50 mt-2 max-h-72 w-52 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-xl ring-1 ring-[var(--border)]"
         >
           {(Object.keys(LANGUAGE_META) as Lang[]).map((code) => (
             <button
@@ -121,7 +121,7 @@ function getPanelToken(): string | null {
 
 function setPanelToken(token: string | null) {
   try {
-    if (token) window.localStorage.setItem(PANEL_TOKEN_KEY, token);
+    if (token) window.localStorage.setItem(PANEL_TOKEN_KEY, "__cookie__");
     else window.localStorage.removeItem(PANEL_TOKEN_KEY);
   } catch {
     /* storage unavailable */

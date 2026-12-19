@@ -136,6 +136,9 @@ export function dirForLang(lang: Lang): "rtl" | "ltr" {
 // languages (every key must exist in every dictionary).
 export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> = {
   "ur-Latn": {
+    "Maintenance is running — please try again in a little while. Your money will not be lost.": "Maintenance chal rahi hai — thodi dair baad dobara try karein. Aap ka paisa gum nahi hoga.",
+    "Your face verification was approved — you can withdraw anytime now.": "Aap ki face verification approve ho gayi hai — ab aap kabhi bhi withdraw kar sakte hain.",
+    "Your face verification was rejected. Please verify again.": "Aap ki face verification reject ho gayi hai. Dobara verify karein.",
     // ---- shell / navigation ----
     Dashboard: "Dashboard",
     Offers: "Offers",
@@ -147,14 +150,16 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Affiliate Contest": "Affiliate Muqabla",
     Withdraw: "Paise Nikalein",
     "Invite Friends": "Doston ko Bulayein",
-    History: "History",
-    "Welcome bonus": "Welcome bonus",
+    History: "Tareekh",
+    "Welcome bonus": "Khush aamdeed bonus",
     "Stay on the ad for 10 seconds": "Ad par 10 second rukein",
     "{0} clicks left today": "Aaj {0} clicks baaki hain",
     "{0} click left today": "Aaj {0} click baaki hai",
     "No clicks left today": "Aaj ke clicks khatam ho gaye",
     "Click the ad and stay there for 10 seconds": "Ad par click karein aur wahan 10 second rukein",
     "You came back too early. Click again and stay 10 seconds.": "Aap jaldi wapis aa gaye. Dobara click karein aur 10 second rukein.",
+    "Public room — everyone can read this. Do not share personal details.": "Public room hai — sab parh sakte hain. Personal baat na likhein.",
+    "The ad did not open. Click again.": "Ad nahi khula. Dobara click karein.",
     "Click Ad · wait 10s": "Ad click karein · 10s rukein",
     "Click next ad · wait 10s": "Agla ad click karein · 10s rukein",
     "For creating your account": "Account banane par mila",
@@ -171,7 +176,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Currency: "Currency",
     "Follow us": "Humein follow karein",
     More: "Aur",
-    Notifications: "Notifications",
+    Notifications: "Khabrein",
     "Mark all as read": "Sab parha hua karein",
     "Close notifications": "Notifications band karein",
     "Loading your account…": "Aap ka account load ho raha hai…",
@@ -183,14 +188,14 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "Account load hote hue connection mein masla aaya. Aap ka sign-in mehfooz hai — dobara koshish karein.",
     "Try again": "Dobara koshish karein",
     "Trying again…": "Dobara koshish ho rahi hai…",
-    Language: "Language",
+    Language: "Zubaan",
     // ---- dashboard home ----
     Welcome: "Khush aamdeed",
-    "Hi, {0}": "Hi, {0}",
-    "Available balance": "Available balance",
+    "Hi, {0}": "Salaam, {0}",
+    "Available balance": "Maujooda balance",
     "Total earned:": "Total kamai:",
     "Earn more": "Aur kamayein",
-    "Pending withdrawals": "Pending withdrawals",
+    "Pending withdrawals": "Ruki hui withdrawals",
     // ---- weekly check-in ----
     "Weekly Check-in": "Haftawar Check-in",
     "Next day in {0}": "Agla din {0} mein milega",
@@ -220,7 +225,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     // ---- withdraw ----
     "Payment methods available for your account.":
       "Aap ke account ke liye payment methods.",
-    "Payment method": "Payment method",
+    "Payment method": "Adaigi ka tareeqa",
     "Sending…": "Bheja ja raha hai…",
     "You will receive your withdrawal within 5 days.": "Aap ko aap ki withdrawal 5 din ke andar mil jayegi.",
     "Request sent. You will receive your withdrawal within 5 days.":
@@ -230,9 +235,9 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "No payment method is available for your account yet.":
       "Aap ke account ke liye abhi koi payment method maujood nahi hai.",
     "Enter a valid amount.": "Sahi raqam likhein.",
-    Pending: "Pending",
-    Approved: "Approved",
-    Rejected: "Rejected",
+    Pending: "Intezaar mein",
+    Approved: "Manzoor",
+    Rejected: "Mustarad",
     // ---- history ----
     "Every dollar in and out of your account.":
       "Aap ke account mein aane aur jaane wala har dollar.",
@@ -240,10 +245,11 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "Abhi koi history nahi hai — aap ki kamai aur withdrawals yahan nazar aayengi.",
     "Offer earning": "Offer kamai",
     "Affiliate commission": "Affiliate commission",
-    "Affiliate spending commission": "Affiliate spending commission",
+    "Affiliate spending commission": "Affiliate kharch commission",
     "Withdrawal requested": "Withdrawal mangi gayi",
     "Withdrawal refund": "Withdrawal wapas",
     "Withdrawal approved": "Withdrawal approve ho gayi",
+    "Withdrawal request submitted": "Withdrawal request bhej di gayi",
     Adjustment: "Adjustment",
     "Check-in bonus": "Check-in bonus",
     "Level reward": "Level inaam",
@@ -267,8 +273,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "{0} titles mil kar {1} dete hain.",
     "Together the {0} title pays {1}.":
       "{0} title {1} deta hai.",
-    "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
-      "Chargebacks se aap ka level aur title kam ho sakta hai, lekin jo inaam mil chuka wo wapas nahi liya jayega.",
+    "Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.":
+      "Chargebacks se aap ka level aur title kam ho sakta hai, aur jo inaam mil chuka us ka kuch hissa wapas liya ja sakta hai.",
     "Level Rewards you received": "Aap ko mile Level Inaam",
     "No Level Rewards yet — rewards are credited the moment you reach a title.":
       "Abhi koi Level Inaam nahi mila — inaam usi waqt milta hai jab aap kisi title par pahuncheinge.",
@@ -318,11 +324,11 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     left: "baaki hain",
     ", try again next year.":
       ", agle saal dobara koshish karein.",
-    "Main Balance": "Main Balance",
+    "Main Balance": "Asal Balance",
     Cashout: "Cashout",
     "Total Cashout": "Kul Cashout",
-    "Privilege →": "Privilege →",
-    Copy: "Copy",
+    "Privilege →": "Sahulat →",
+    Copy: "Copy karein",
     Email: "Email",
     "Offer Token": "Offer Token",
     "Member since": "Member kab se",
@@ -378,7 +384,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Choose a subject…": "Mauzoo chunein…",
     "Withdrawal not received": "Withdrawal nahi mili",
     "Withdrawal issue": "Withdrawal ka masla",
-    "Withdrawal method": "Withdrawal method",
+    "Withdrawal method": "Withdrawal ka tareeqa",
     "Reward not received": "Inaam nahi mila",
     "Offer or survey not credited":
       "Offer ya survey ka inaam nahi mila",
@@ -386,7 +392,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Game not working": "Game kaam nahi kar rahi",
     "Offerwall not working": "Offerwall kaam nahi kar raha",
     "Other question": "Koi aur sawal",
-    Photo: "Photo",
+    Photo: "Tasveer",
     "Send message": "Paigham bhejein",
     "Please choose a subject.": "Mauzoo chunein.",
     "Please enter your Offer Token.":
@@ -416,7 +422,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Manager: "Manager",
     "Official TapOne": "Official TapOne",
     // ---- bell kinds ----
-    Announcement: "Announcement",
+    Announcement: "Aelaan",
     Event: "Event",
     Contest: "Muqabla",
     // ---- live cashout ----
@@ -435,18 +441,18 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     Survey: "Survey",
     Offer: "Offer",
     "{0} completed {1}": "{0} ne {1} mukammal kiya",
-    "Country": "Country",
+    "Country": "Mulk",
     "Theme": "Theme",
     "All sections": "Saare sections",
-    "Privileges →": "Privileges →",
+    "Privileges →": "Sahulatain →",
     "Progress to {0} — {1}%": "{0} ki taraf progress — {1}%",
     "{0} earned · Progress to {1} — {2}%": "{0} kamaya · {1} ki taraf progress — {2}%",
     "{0} earned · Highest title reached": "{0} kamaya · Sab se bara title hasil kar liya",
-    "winner": "winner",
-    "winners": "winners",
+    "winner": "jeetne wala",
+    "winners": "jeetne walay",
     "(you)": "(aap)",
-    "invite": "invite",
-    "invites": "invites",
+    "invite": "dawat",
+    "invites": "dawatein",
     "No earnings yet today — complete an offer, survey or game to join the contest.": "Aaj abhi koi kamai nahi hui — muqable mein shamil hone ke liye koi offer, survey ya game mukammal karein.",
     "No valid invites yet this week — invite friends and help them take their first withdrawal to join the contest.": "Is hafte abhi koi valid invite nahi hai — doston ko bulayein aur un ki pehli withdrawal mein madad karein taake muqable mein shamil hon.",
     "Last settled day ({0}): {1} {2} paid {3} from a {4} pool.": "Pichla tay shuda din ({0}): {1} {2} ko {3} diye gaye {4} ke pool se.",
@@ -468,8 +474,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "History could not be loaded just now.": "History abhi load nahi ho saki.",
     "Your referrals could not be loaded just now.": "Aap ke referrals abhi load nahi ho sake.",
     "No surveys are available for your account right now. Survey partners match new surveys to accounts through the day — check back soon.": "Aap ke account ke liye abhi koi survey maujood nahi hai. Survey partners din bhar naye surveys accounts se match karte hain — jald dobara dekhein.",
-    "{0} Available Surveys": "{0} Available Surveys",
-    "{0} Available Survey": "{0} Available Survey",
+    "{0} Available Surveys": "{0} Surveys dastiyab",
+    "{0} Available Survey": "{0} Survey dastiyab",
     "Total Potential Earnings": "Kul Potential Kamai",
     "No games are live yet. Game partners are reviewing TapOne — as soon as one approves us and its games are added, they will appear here for your device.": "Abhi koi game live nahi hai. Game partners TapOne ko dekh rahe hain — jaise hi koi approve karega aur us ke games shamil honge, wo yahan aap ke device ke liye nazar aayenge.",
     "No {0} games right now — try the other platform.": "Abhi koi {0} game nahi hai — doosra platform aazmayein.",
@@ -486,7 +492,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Announcements and updates": "Announcements aur updates",
     "Message sent. Your reply will be sent to your email by TapOne.": "Paigham bhej diya gaya. Aap ka jawab TapOne ki taraf se aap ke email par bhej diya jayega.",
     "Remove photo": "Photo hatayein",
-    "No announcements yet. New events and updates from TapOne will appear here.": "Abhi koi announcement nahi hai. TapOne ki taraf se naye events aur updates yahan nazar aayenge.",
+    "No announcements yet. New updates from TapOne will appear here.": "Abhi koi announcement nahi hai. TapOne ki taraf se naye updates yahan nazar aayenge.",
     "Send": "Bhejein",
     "You are blocked from sending messages in Live Chat {0}. You can still read the chat.": "Aap ko Live Chat mein paigham bhejne se block kar diya gaya hai {0}. Aap phir bhi chat parh sakte hain.",
     "until {0}": "{0} tak",
@@ -560,8 +566,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "NEW": "NAYA",
     "LIVE": "LIVE",
     "Face verification sent": "Face verification bhej di gayi",
-    "Face verification": "Face verification",
-    "Custom links": "Custom links",
+    "Face verification": "Chehray ki tasdeeq",
+    "Custom links": "Apne links",
     "Profile menu": "Profile menu",
     "Close profile menu": "Profile menu band karein",
     "Close menu": "Menu band karein",
@@ -573,8 +579,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Previous title": "Pichla title",
     "Next title": "Agla title",
     "Level reward history": "Level inaam ki history",
-    "Referral link": "Referral link",
-    "Affiliate stats": "Affiliate stats",
+    "Referral link": "Dawat wala link",
+    "Affiliate stats": "Affiliate hisaab",
     "Choose a new profile picture": "Nayi profile picture chunein",
     "Copy your Offer Token": "Apna Offer Token copy karein",
     "Close language menu": "Language menu band karein",
@@ -583,7 +589,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Redeem a code": "Code redeem karein",
     "Face verification required": "Face verification zaroori hai",
     "Face verification pending": "Face verification pending hai",
-    "Live Chat message": "Live Chat message",
+    "Live Chat message": "Live Chat paighaam",
     "Open {0}": "{0} kholein",
     "Survey from {0} paying {1}": "{0} ka survey, {1} milte hain",
     ", about {0} minutes": ", takreeban {0} minute",
@@ -603,7 +609,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Your panel password": "Aap ka panel password",
     "Signing in…": "Sign in ho raha hai…",
     "Sign in to my panel": "Mere panel mein sign in karein",
-    "Valid invite": "Valid invite",
+    "Valid invite": "Sahi dawat",
     "Not valid yet — first withdrawal pending": "Abhi valid nahi — pehli withdrawal baaki hai",
     "Country not set": "Mulk set nahi hai",
     "Joined {0}": "{0} ko join kiya",
@@ -611,14 +617,14 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Their invites": "Un ke invites",
     "{0}'s invites ({1}) — shown for information, not counted": "{0} ke invites ({1}) — sirf maloomat ke liye, gine nahi jate",
     "Invited by {0}": "{0} ne bulaya",
-    "Logout": "Logout",
+    "Logout": "Logout karein",
     "Loading your panel…": "Aap ka panel load ho raha hai…",
     "{0}'s Promoter Panel": "{0} ka Promoter Panel",
     "Commission statistics": "Commission ke stats",
     "Total commission earned": "Kul commission kamai",
     "Commission this month": "Is mahine ka commission",
     "Commission today": "Aaj ka commission",
-    "Valid invites": "Valid invites",
+    "Valid invites": "Sahi dawatein",
     "of {0} total invites": "kul {0} invites mein se",
     "of {0} total invite": "kul {0} invite mein se",
     "Total invites": "Kul invites",
@@ -626,8 +632,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "{0} joined this month": "Is mahine {0} join hue",
     "Invitees' total earning": "Invitees ki kul kamai",
     "Invitees' withdrawals": "Invitees ki withdrawals",
-    "{0} approved withdrawals": "{0} approved withdrawals",
-    "{0} approved withdrawal": "{0} approved withdrawal",
+    "{0} approved withdrawals": "{0} manzoor withdrawals",
+    "{0} approved withdrawal": "{0} manzoor withdrawal",
     "My invites": "Mere invites",
     "Everyone who joined with your invite link. An invite becomes valid when that person takes their first withdrawal. Their own invites are shown under each person for information only — they are not counted in your totals or commission.": "Har woh shakhs jo aap ke invite link se join hua. Invite tab valid hota hai jab woh shakhs apni pehli withdrawal le. Un ke apne invites har shakhs ke neeche sirf maloomat ke liye dikhaye jate hain — woh aap ke total ya commission mein nahi gine jate.",
     "No invites yet. Share your TapOne invite link and your invites will appear here.": "Abhi koi invite nahi hai. Apna TapOne invite link share karein aur aap ke invites yahan nazar aayenge.",
@@ -715,8 +721,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Start earning now": "Abhi kamai shuru karein",
     "Earn Smarter": "Samajhdari se kamayein",
     "Earn more with high-paying games, apps, and surveys — built for real users": "Zyada paisay walay games, apps aur surveys se kamayein — asal users ke liye",
-    "Sign up / Log in": "Sign up / Log in",
-    "Email address": "Email address",
+    "Sign up / Log in": "Sign up / Log in karein",
+    "Email address": "Email ka pata",
     "Please wait…": "Thora intezaar karein…",
     "or": "ya",
     "Continue with Google": "Google se jaari rakhein",
@@ -742,18 +748,18 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Day {0}": "Din {0}",
     "Yesterday": "Kal",
     "Links are not allowed in Live Chat — message only.": "Live Chat mein links allowed nahi hain — sirf message bhejein.",
-    "Level Reward — {0} (Level {1})": "Level Reward — {0} (Level {1})",
+    "Level Reward — {0} (Level {1})": "Level inaam — {0} (Level {1})",
     "Weekly check-in — Day {0} of 7 (earned {1} within 24 hours)": "Haftawar check-in — Din {0} of 7 (24 ghanton mein {1} kamaya)",
     "{0} survey completed": "{0} survey mukammal hua",
     "{0} offer completed": "{0} offer mukammal hua",
     "{0} completed": "{0} mukammal hua",
     "Withdrawal requested via {0}": "{0} ke zariye withdrawal ki request ki gayi",
     "Withdrawal refunded — face verification rejected": "Withdrawal wapas kar diya gaya — face verification reject ho gayi",
-    "Proof reward — {0}": "Proof reward — {0}",
+    "Proof reward — {0}": "Saboot inaam — {0}",
     "Proof rejected — {0}": "Proof reject ho gaya — {0}",
     "Facebook follow": "Facebook follow",
     "Trustpilot review": "Trustpilot review",
-    "Redeem code {0}": "Redeem code {0}",
+    "Redeem code {0}": "Code {0} istemal",
     "Admin adjustment": "Admin adjustment",
     "{0} — counts toward Weekly Check-in": "{0} — Haftawar Check-in mein shumar hota hai",
     "{0} — counts toward Daily Contest": "{0} — Rozana Contest mein shumar hota hai",
@@ -763,8 +769,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Affiliate Contest prize — Rank #{0} — week of {1}": "Affiliate Contest inaam — Rank #{0} — {1} ka hafta",
     "Manual credit by Admin ({0})": "Admin ki taraf se manual credit ({0})",
     "Manual reversal by Admin ({0})": "Admin ki taraf se manual reversal ({0})",
-    "Level Reward chargeback clawback — {0}": "Level Reward chargeback clawback — {0}",
-    "Check-in bonus chargeback clawback": "Check-in bonus chargeback clawback",
+    "Level Reward chargeback clawback — {0}": "Level inaam wapis — {0}",
+    "Check-in bonus chargeback clawback": "Check-in bonus wapis",
     "{0} — shortfall debt": "{0} — shortfall qarz",
     "Your withdrawal of {0} via {1} was approved. Payment reference: {2}.": "Aap ki {0} withdrawal {1} ke zariye approve ho gayi hai. Payment reference: {2}.",
     "Your withdrawal of {0} via {1} was rejected. The amount has been returned to your balance.": "Aap ki {0} withdrawal {1} ke zariye reject ho gayi hai. Raqam aap ke balance mein wapas kar di gayi hai.",
@@ -782,7 +788,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Withdrawal rejected — amount returned to balance": "Withdrawal reject ho gayi — raqam balance mein wapas kar di gayi",
     "Withdrawal approved via {0} · ref {1}": "{0} ke zariye withdrawal approve ho gayi · ref {1}",
     "Earn {0} within 24 hours": "24 ghantay mein {0} kamayein",
-    "Redeem code": "Redeem code",
+    "Redeem code": "Code istemal karein",
     "Facebook username": "Facebook ka username",
     "Money taken back": "Paise wapis liye gaye",
     "Illegal activity": "Ghair qanooni sargarmi",
@@ -860,6 +866,9 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "Username mein sirf letters, numbers, spaces, dots, dashes aur underscores ho sakte hain — emoji ya symbols nahi.",
   },
   hi: {
+    "Maintenance is running — please try again in a little while. Your money will not be lost.": "Maintenance चल रहा है — थोड़ी देर बाद फिर try करें। आपका पैसा गुम नहीं होगा।",
+    "Your face verification was approved — you can withdraw anytime now.": "आपकी face verification approve हो गई है — अब आप कभी भी withdraw कर सकते हैं।",
+    "Your face verification was rejected. Please verify again.": "आपकी face verification reject हो गई है। फिर से verify करें।",
     // ---- shell / navigation ----
     Dashboard: "डैशबोर्ड",
     Offers: "ऑफर",
@@ -879,6 +888,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "No clicks left today": "आज के क्लिक खत्म हो गए",
     "Click the ad and stay there for 10 seconds": "विज्ञापन पर क्लिक करें और वहां 10 सेकंड रुकें",
     "You came back too early. Click again and stay 10 seconds.": "आप जल्दी वापस आ गए। फिर क्लिक करें और 10 सेकंड रुकें।",
+    "Public room — everyone can read this. Do not share personal details.": "सार्वजनिक रूम है — सब पढ़ सकते हैं। निजी बात न लिखें।",
+    "The ad did not open. Click again.": "विज्ञापन नहीं खुला। फिर क्लिक करें।",
     "Click Ad · wait 10s": "विज्ञापन क्लिक करें · 10s रुकें",
     "Click next ad · wait 10s": "अगला विज्ञापन क्लिक करें · 10s रुकें",
     "For creating your account": "अकाउंट बनाने के लिए",
@@ -967,6 +978,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Withdrawal requested": "निकासी का अनुरोध किया गया",
     "Withdrawal refund": "निकासी वापस",
     "Withdrawal approved": "निकासी स्वीकृत",
+    "Withdrawal request submitted": "निकासी अनुरोध भेजा गया",
     Adjustment: "समायोजन",
     "Check-in bonus": "चेक-इन बोनस",
     "Level reward": "लेवल इनाम",
@@ -990,8 +1002,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "{0} टाइटल मिलकर {1} देते हैं।",
     "Together the {0} title pays {1}.":
       "{0} टाइटल {1} देता है।",
-    "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
-      "चार्जबैक से आपका लेवल और टाइटल कम हो सकता है, लेकिन जो इनाम मिल चुका वह वापस नहीं लिया जाएगा।",
+    "Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.":
+      "चार्जबैक से आपका लेवल और टाइटल कम हो सकता है, और जो इनाम मिल चुका उसका कुछ हिस्सा वापस लिया जा सकता है।",
     "Level Rewards you received": "आपको मिले लेवल इनाम",
     "No Level Rewards yet — rewards are credited the moment you reach a title.":
       "अभी कोई लेवल इनाम नहीं मिला — इनाम उसी समय मिलता है जब आप किसी टाइटल पर पहुँचते हैं।",
@@ -1209,7 +1221,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Announcements and updates": "घोषणाएँ और अपडेट",
     "Message sent. Your reply will be sent to your email by TapOne.": "संदेश भेज दिया गया। आपका उत्तर TapOne की ओर से आपके ईमेल पर भेज दिया जाएगा।",
     "Remove photo": "फ़ोटो हटाएँ",
-    "No announcements yet. New events and updates from TapOne will appear here.": "अभी कोई घोषणा नहीं है। TapOne की ओर से नए इवेंट और अपडेट यहाँ दिखेंगे।",
+    "No announcements yet. New updates from TapOne will appear here.": "अभी कोई घोषणा नहीं है। TapOne की ओर से नए अपडेट यहाँ दिखेंगे।",
     "Send": "भेजें",
     "You are blocked from sending messages in Live Chat {0}. You can still read the chat.": "आपको लाइव चैट में संदेश भेजने से ब्लॉक कर दिया गया है {0}। आप फिर भी चैट पढ़ सकते हैं।",
     "until {0}": "{0} तक",
@@ -1583,6 +1595,9 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "यूज़रनेम में सिर्फ़ अक्षर, नंबर, स्पेस, डॉट, डैश और अंडरस्कोर हो सकते हैं — इमोजी या चिह्न नहीं।",
   },
   ne: {
+    "Maintenance is running — please try again in a little while. Your money will not be lost.": "Maintenance चलिरहेको छ — केही बेरपछि फेरि try गर्नुहोस्। तपाईंको पैसा हराउने छैन।",
+    "Your face verification was approved — you can withdraw anytime now.": "तपाईंको face verification approve भयो — अब तपाईं जुनसुकै बेला withdraw गर्न सक्नुहुन्छ।",
+    "Your face verification was rejected. Please verify again.": "तपाईंको face verification reject भयो। फेरि verify गर्नुहोस्।",
     // ---- shell / navigation ----
     Dashboard: "ड्यासबोर्ड",
     Offers: "अफरहरू",
@@ -1602,6 +1617,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "No clicks left today": "आजका क्लिक सकिए",
     "Click the ad and stay there for 10 seconds": "विज्ञापन क्लिक गर्नुहोस् र त्यहाँ 10 सेकेन्ड बस्नुहोस्",
     "You came back too early. Click again and stay 10 seconds.": "तपाईं छिटो फर्कनुभयो। फेरि क्लिक गर्नुहोस् र 10 सेकेन्ड बस्नुहोस्।",
+    "Public room — everyone can read this. Do not share personal details.": "सार्वजनिक कोठा हो — सबैले पढ्न सक्छन्। निजी कुरा नलेख्नुहोस्।",
+    "The ad did not open. Click again.": "विज्ञापन खुलेन। फेरि क्लिक गर्नुहोस्।",
     "Click Ad · wait 10s": "विज्ञापन क्लिक गर्नुहोस् · 10s बस्नुहोस्",
     "Click next ad · wait 10s": "अर्को विज्ञापन क्लिक गर्नुहोस् · 10s बस्नुहोस्",
     "For creating your account": "खाता बनाएको लागि",
@@ -1690,6 +1707,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Withdrawal requested": "निकासी अनुरोध गरियो",
     "Withdrawal refund": "निकासी फिर्ता",
     "Withdrawal approved": "निकासी स्वीकृत गरियो",
+    "Withdrawal request submitted": "निकासी अनुरोध पठाइयो",
     Adjustment: "समायोजन",
     "Check-in bonus": "चेक-इन बोनस",
     "Level reward": "लेभल इनाम",
@@ -1713,8 +1731,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "{0} टाइटलहरू मिलेर {1} दिन्छन्।",
     "Together the {0} title pays {1}.":
       "{0} टाइटलले {1} दिन्छ।",
-    "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
-      "चार्जब्याकले तपाईंको लेभल र टाइटल घटाउन सक्छ, तर दिइसकेको इनाम कहिल्यै फिर्ता लिइँदैन।",
+    "Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.":
+      "चार्जब्याकले तपाईंको लेभल र टाइटल घटाउन सक्छ, र दिइसकेको इनामको केही भाग फिर्ता लिइन सक्छ।",
     "Level Rewards you received": "तपाईंले पाउनुभएका लेभल इनामहरू",
     "No Level Rewards yet — rewards are credited the moment you reach a title.":
       "अहिले कुनै लेभल इनाम छैन — इनाम तपाईं कुनै टाइटलमा पुग्नेबित्तिकै दिइन्छ।",
@@ -1932,7 +1950,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Announcements and updates": "घोषणाहरू र अपडेटहरू",
     "Message sent. Your reply will be sent to your email by TapOne.": "सन्देश पठाइयो। तपाईंको जवाफ TapOne बाट तपाईंको इमेलमा पठाइनेछ।",
     "Remove photo": "फोटो हटाउनुहोस्",
-    "No announcements yet. New events and updates from TapOne will appear here.": "अहिले कुनै घोषणा छैन। TapOne बाट नयाँ कार्यक्रम र अपडेटहरू यहाँ देखिनेछन्।",
+    "No announcements yet. New updates from TapOne will appear here.": "अहिले कुनै घोषणा छैन। TapOne बाट नयाँ अपडेटहरू यहाँ देखिनेछन्।",
     "Send": "पठाउनुहोस्",
     "You are blocked from sending messages in Live Chat {0}. You can still read the chat.": "तपाईंलाई लाइभ च्याटमा सन्देश पठाउनबाट ब्लक गरिएको छ {0}। तपाईं अझै च्याट पढ्न सक्नुहुन्छ।",
     "until {0}": "{0} सम्म",
@@ -2306,6 +2324,9 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Username can only use letters, numbers, spaces, dots, dashes and underscores — no emoji or symbols.": "प्रयोगकर्ता नाममा अक्षर, अंक, स्पेस, डट, ड्यास र अन्डरस्कोर मात्र हुन सक्छन् — इमोजी वा चिन्ह होइन।",
   },
   bn: {
+    "Maintenance is running — please try again in a little while. Your money will not be lost.": "Maintenance চলছে — কিছুক্ষণ পরে আবার try করুন। আপনার টাকা হারাবে না।",
+    "Your face verification was approved — you can withdraw anytime now.": "আপনার face verification approve হয়েছে — এখন আপনি যেকোনো সময় withdraw করতে পারবেন।",
+    "Your face verification was rejected. Please verify again.": "আপনার face verification reject হয়েছে। আবার verify করুন।",
     // ---- shell / navigation ----
     Dashboard: "ড্যাশবোর্ড",
     Offers: "অফার",
@@ -2325,6 +2346,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "No clicks left today": "আজকের ক্লিক শেষ",
     "Click the ad and stay there for 10 seconds": "বিজ্ঞাপনে ক্লিক করুন এবং সেখানে 10 সেকেন্ড থাকুন",
     "You came back too early. Click again and stay 10 seconds.": "আপনি তাড়াতাড়ি ফিরে এসেছেন। আবার ক্লিক করুন এবং 10 সেকেন্ড থাকুন।",
+    "Public room — everyone can read this. Do not share personal details.": "পাবলিক রুম — সবাই পড়তে পারে। ব্যক্তিগত কথা লিখবেন না।",
+    "The ad did not open. Click again.": "বিজ্ঞাপন খোলেনি। আবার ক্লিক করুন।",
     "Click Ad · wait 10s": "বিজ্ঞাপনে ক্লিক করুন · 10s থাকুন",
     "Click next ad · wait 10s": "পরের বিজ্ঞাপনে ক্লিক করুন · 10s থাকুন",
     "For creating your account": "অ্যাকাউন্ট তৈরির জন্য",
@@ -2413,6 +2436,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Withdrawal requested": "উত্তোলনের অনুরোধ করা হয়েছে",
     "Withdrawal refund": "উত্তোলন ফেরত",
     "Withdrawal approved": "উত্তোলন অনুমোদিত",
+    "Withdrawal request submitted": "উত্তোলনের অনুরোধ পাঠানো হয়েছে",
     Adjustment: "সমন্বয়",
     "Check-in bonus": "চেক-ইন বোনাস",
     "Level reward": "লেভেল পুরস্কার",
@@ -2436,8 +2460,8 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
       "{0}টি টাইটেল মিলে {1} দেয়।",
     "Together the {0} title pays {1}.":
       "{0}টি টাইটেল {1} দেয়।",
-    "Chargebacks can reduce your level and title, but a reward already paid is never taken back.":
-      "চার্জব্যাক আপনার লেভেল ও টাইটেল কমাতে পারে, কিন্তু ইতিমধ্যে দেওয়া পুরস্কার কখনো ফেরত নেওয়া হয় না।",
+    "Chargebacks can reduce your level and title, and part of a reward already paid can be taken back.":
+      "চার্জব্যাক আপনার লেভেল ও টাইটেল কমাতে পারে, এবং ইতিমধ্যে দেওয়া পুরস্কারের কিছু অংশ ফেরত নেওয়া হতে পারে।",
     "Level Rewards you received": "আপনি যে লেভেল পুরস্কার পেয়েছেন",
     "No Level Rewards yet — rewards are credited the moment you reach a title.":
       "এখনো কোনো লেভেল পুরস্কার নেই — টাইটেলে পৌঁছানোর মুহূর্তেই পুরস্কার দেওয়া হয়।",
@@ -2655,7 +2679,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
     "Announcements and updates": "ঘোষণা ও আপডেট",
     "Message sent. Your reply will be sent to your email by TapOne.": "বার্তা পাঠানো হয়েছে। আপনার উত্তর TapOne-এর পক্ষ থেকে আপনার ইমেলে পাঠানো হবে।",
     "Remove photo": "ছবি সরান",
-    "No announcements yet. New events and updates from TapOne will appear here.": "এখনো কোনো ঘোষণা নেই। TapOne-এর নতুন ইভেন্ট ও আপডেট এখানে দেখা যাবে।",
+    "No announcements yet. New updates from TapOne will appear here.": "এখনো কোনো ঘোষণা নেই। TapOne-এর নতুন আপডেট এখানে দেখা যাবে।",
     "Send": "পাঠান",
     "You are blocked from sending messages in Live Chat {0}. You can still read the chat.": "আপনাকে লাইভ চ্যাটে বার্তা পাঠানো থেকে ব্লক করা হয়েছে {0}। আপনি এখনো চ্যাট পড়তে পারবেন।",
     "until {0}": "{0} পর্যন্ত",
@@ -3031,7 +3055,7 @@ export const DICT: Partial<Record<Exclude<Lang, "en">, Record<string, string>>> 
 };
 
 // Full world dictionaries (owner order 2026-12-18): the 74 world
-// languages carry the SAME full 652-key set as ur-Latn/hi/ne/bn,
+// languages carry the SAME full 658-key set as ur-Latn/hi/ne/bn,
 // one lazy-loaded file per language (client/src/worldFull/), so a
 // language change shows the whole signed-in website in that
 // language — no English lines left inside. Until the chosen
@@ -3084,6 +3108,13 @@ export function t(lang: Lang, s: string): string {
   // string) is the source; until it lands, English shows briefly.
   const exact = DICT[lang]?.[s] ?? loadedFull[lang]?.[s];
   if (exact) return exact;
+  // Fix 20 (2026-12-19): notification titles carry the amount —
+  // "Withdrawal approved — $5.00" translates the words, keeps amount.
+  const amtSuffix = /^(.+?) — (\$[\d,]+\.\d{2})$/.exec(s);
+  if (amtSuffix) {
+    const left = DICT[lang]?.[amtSuffix[1]!] ?? loadedFull[lang]?.[amtSuffix[1]!];
+    if (left) return `${left} — ${amtSuffix[2]}`;
+  }
   // Server texts written in English at creation time (History
   // notes, bell notifications, errors — owner order 2026-12-18
   // #4): translate the fixed frame at display time, keep names,

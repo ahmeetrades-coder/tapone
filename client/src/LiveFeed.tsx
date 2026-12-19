@@ -252,7 +252,7 @@ export function TopEarnersList() {
   );
 }
 
-export function LiveCashoutTab({ onWithdraw }: { onWithdraw?: () => void }) {
+export function LiveCashoutTab() {
   const t = useT();
   // Demo 5 Big Cards (owner pick 2026-12-08, Live Cashout only): soft
   // white page background, 30px plain heading (no underline
@@ -272,15 +272,9 @@ export function LiveCashoutTab({ onWithdraw }: { onWithdraw?: () => void }) {
       </p>
       <LiveCompletionsFeed />
       <TopEarnersList />
-      {onWithdraw && (
-        <button
-          type="button"
-          onClick={onWithdraw}
-          className="mt-6 rounded-full bg-[var(--brand)] px-6 py-3 font-display text-base font-bold text-white transition hover:bg-[var(--brand-deep)]"
-        >
-          {t("Withdraw")}
-        </button>
-      )}
+      {/* No Withdraw button under Top 100 (owner order 2026-12-19 —
+          it was added without being asked; Withdraw lives in its
+          own tab). */}
     </div>
   );
 }

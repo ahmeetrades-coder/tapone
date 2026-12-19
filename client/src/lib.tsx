@@ -64,8 +64,16 @@ export function localeForLang(lang: string): string {
     return "en-US";
   }
 }
+let displayLang = "en";
 export function setDisplayLocale(lang: string): void {
+  displayLang = lang;
   displayLocale = localeForLang(lang);
+}
+// Fix 17 (2026-12-19): Roman Urdu dates in Roman Urdu month names,
+// never English and never Urdu script.
+const UR_MONTHS = ["Janwari","Farwari","March","April","Mayi","June","Julyi","Agast","September","October","November","December"];
+function urDate(d: Date, withYear: boolean): string {
+  return `${d.getDate()} ${UR_MONTHS[d.getMonth()]}${withYear ? ` ${d.getFullYear()}` : ""}`;
 }
 export function getDisplayLocale(): string {
   return displayLocale;
@@ -146,6 +154,18 @@ export function fmtIn(cents: number, currency: string, rate: number): string {
     : "USD";
   const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
   const value = (cents / 100) * r;
+  // Owner 2026-12-19: har language mein sirf $ dikhe, US$ nahi
+  // (en-PK jaisi locale USD ko US$ bana deti thi). Number ka
+  // andaaz language wala rehta hai, nishan hamesha $.
+  if (code === "USD") {
+    // Fix 21 (2026-12-19): minus sign first — "-$5.00", never "$-5.00".
+    const sign = value < 0 ? "-" : "";
+    try {
+      return sign + "$" + new Intl.NumberFormat(displayLocale, {
+        minimumFractionDigits: 2, maximumFractionDigits: 2,
+      }).format(Math.abs(value));
+    } catch { return `${sign}$${Math.abs(value).toFixed(2)}`; }
+  }
   try {
     return new Intl.NumberFormat(displayLocale, {
       style: "currency",
@@ -186,13 +206,14 @@ export function fmt(cents: number): string {
 // itself only ever moves in whole cents.
 export function fmtMillicents(millicents: number): string {
   const value = millicents / 100000;
+  const sign = value < 0 ? "-" : "";
   try {
-    return `$${new Intl.NumberFormat(displayLocale, {
+    return `${sign}$${new Intl.NumberFormat(displayLocale, {
       minimumFractionDigits: 3,
       maximumFractionDigits: 3,
-    }).format(value)}`;
+    }).format(Math.abs(value))}`;
   } catch {
-    return `$${value.toFixed(3)}`;
+    return `${sign}$${Math.abs(value).toFixed(3)}`;
   }
 }
 
@@ -228,10 +249,15 @@ export function moneyFitClass(text: string, size: MoneySize): string {
       if (longest === 7) return "text-[8px] sm:text-[11px]";
       return "text-[8px] sm:text-[10px]";
     case "4xl": // hero balance, Withdraw hero, contest pool banner
-      if (n <= 14) return "text-4xl sm:text-5xl";
-      if (n <= 16) return "text-3xl sm:text-4xl";
-      if (n <= 20) return "text-2xl sm:text-3xl";
-      return "text-xl sm:text-2xl";
+      // Owner 2026-12-19: PKR 32,644.09 (13 chars) text-4xl par
+      // screen se bahar cut raha tha, coins kinaron par cut thay.
+      // USD chhoti raqam same bari, lambi currency auto chhoti —
+      // har currency (IDR/VND/IRR jaisi lambi bhi) fit.
+      if (n <= 8) return "text-4xl sm:text-5xl";
+      if (n <= 11) return "text-[28px] sm:text-5xl";
+      if (n <= 14) return "text-2xl sm:text-4xl";
+      if (n <= 17) return "text-xl sm:text-3xl";
+      return "text-lg sm:text-2xl";
     case "2xl": // Performance rows, survey payout
       // Thresholds from exact Sora-800 widths measured at 390px (the
       // Performance amount box is only ~126px wide beside the Cashout
@@ -292,6 +318,7 @@ export function Money({
 
 export function fmtDate(iso: string): string {
   const d = new Date(iso);
+  if (displayLang === "ur-Latn") return urDate(d, true);
   return d.toLocaleDateString(displayLocale, {
     month: "short",
     day: "numeric",
@@ -301,6 +328,8 @@ export function fmtDate(iso: string): string {
 
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
+  if (displayLang === "ur-Latn")
+    return `${urDate(d, false)}, ${d.toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" })}`;
   return d.toLocaleString(displayLocale, {
     month: "short",
     day: "numeric",
@@ -535,6 +564,9 @@ export function letterAvatarBg(colorIndex: number): string {
 // ---------------------------------------------------------------- session
 
 const SESSION_KEY = "tapone3.session";
+// Fix 37 (2026-12-19): asli token httpOnly cookie mein hai;
+// storage mein sirf ye marker rehta hai.
+export const COOKIE_TOKEN_MARKER = "__cookie__";
 const SESSION_COOKIE = "tapone3_session";
 const ADMIN_KEY = "tapone3.admin";
 const REF_KEY = "tapone3.ref";
@@ -580,12 +612,13 @@ export function getSessionToken(): string | null {
 }
 export function setSessionToken(token: string | null) {
   try {
-    if (token) window.localStorage.setItem(SESSION_KEY, token);
+    if (token) window.localStorage.setItem(SESSION_KEY, COOKIE_TOKEN_MARKER);
     else window.localStorage.removeItem(SESSION_KEY);
   } catch {
     /* storage unavailable */
   }
-  writeSessionCookie(token);
+  // Purani readable cookie saaf — asli token ab httpOnly hai.
+  writeSessionCookie(null);
 }
 /**
  * True only when an action error is one of the server's own session
@@ -613,7 +646,7 @@ export function getAdminToken(): string | null {
 }
 export function setAdminToken(token: string | null) {
   try {
-    if (token) window.localStorage.setItem(ADMIN_KEY, token);
+    if (token) window.localStorage.setItem(ADMIN_KEY, COOKIE_TOKEN_MARKER);
     else window.localStorage.removeItem(ADMIN_KEY);
   } catch {
     /* storage unavailable */
