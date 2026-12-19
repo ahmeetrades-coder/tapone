@@ -257,18 +257,42 @@ const PROXYCHECK_FLAG_TYPES = new Set([
   "compromised server",
   "scraper",
   "anonymous",
+  // #110: baaki proxy qisam bhi flag hain (proxy:"no" par bhi).
+  "socks", "socks4", "socks4a", "socks5", "socks5h", "shadowsocks",
+  "http", "https", "inference engine", "openvpn",
 ]);
 
-export function parseProxycheck(data: unknown, ip: string): boolean {
-  if (!data || typeof data !== "object") return false;
+/** #110: null = jawab samajh nahi aaya (entry gayab / proxy field
+ *  ajnabi) — ye "clean" NAHI hai, pending rahega. Pehle aisi
+ *  malformed "ok" strong-clean ban jati thi. */
+export function parseProxycheck(data: unknown, ip: string): boolean | null {
+  if (!data || typeof data !== "object") return null;
   const root = data as Record<string, unknown>;
-  if (root.status !== "ok" && root.status !== "warning") return false;
-  const entry = root[ip];
-  if (!entry || typeof entry !== "object") return false;
+  if (root.status !== "ok" && root.status !== "warning") return null;
+  let entry = root[ip];
+  if (!entry || typeof entry !== "object") {
+    // IPv6 likhne ka andaaz mukhtalif ho sakta hai: ek hi entry ho
+    // to wohi is IP ki hai.
+    const entries = Object.entries(root).filter(
+      ([k, v]) => k !== "status" && k !== "message" && v && typeof v === "object",
+    );
+    if (entries.length !== 1) return null;
+    entry = entries[0]![1];
+  }
   const e = entry as Record<string, unknown>;
   if (e.proxy === "yes") return true;
   const type = typeof e.type === "string" ? e.type.toLowerCase() : "";
-  return PROXYCHECK_FLAG_TYPES.has(type);
+  if (PROXYCHECK_FLAG_TYPES.has(type)) return true;
+  if (e.proxy !== "no") return null;
+  // #110 asn/risk extra signal (usi ek query mein): provider/
+  // hostname VPN org ho ya risk bohat zyada ho to suspected.
+  const provider = typeof e.provider === "string" ? e.provider : "";
+  const hostname = typeof e.hostname === "string" ? e.hostname : "";
+  if ((provider && isVpnOrg(provider)) || (hostname && isVpnOrg(hostname)))
+    return true;
+  const risk = typeof e.risk === "number" ? e.risk : Number(e.risk);
+  if (Number.isFinite(risk) && risk >= 74) return true;
+  return false;
 }
 
 type FetchFn = typeof fetch;
@@ -285,7 +309,10 @@ export interface ProxycheckResult {
   degraded: boolean;
 }
 const pcCache = new Map<string, { at: number; suspected: boolean }>();
-const PC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+// #110: IP haath badalti rehti hai — suspected 15min, clean 1h
+// cache (pehle dono 24h thay, purana verdict naye banday ko lagta tha).
+const PC_CACHE_TTL_SUSPECTED_MS = 15 * 60 * 1000;
+const PC_CACHE_TTL_CLEAN_MS = 60 * 60 * 1000;
 const PC_CACHE_MAX = 5000;
 let pcBreakerUntil = 0;
 // #61 quota hisaab: free 100/day (1,000 free key ke saath).
@@ -326,7 +353,7 @@ export async function checkProxycheckDetailed(
 ): Promise<ProxycheckResult> {
   const ip = normalizeIpForCheck(rawIp);
   const hit = pcCache.get(ip);
-  if (hit && Date.now() - hit.at < PC_CACHE_TTL_MS)
+  if (hit && Date.now() - hit.at < (hit.suspected ? PC_CACHE_TTL_SUSPECTED_MS : PC_CACHE_TTL_CLEAN_MS))
     return { suspected: hit.suspected, degraded: false };
   if (Date.now() < pcBreakerUntil)
     return { suspected: false, degraded: true };
@@ -338,7 +365,7 @@ export async function checkProxycheckDetailed(
   try {
     const key = process.env.PROXYCHECK_API_KEY?.trim();
     const url =
-      `${PROXYCHECK_API_BASE}/${encodeURIComponent(ip)}?vpn=1` +
+      `${PROXYCHECK_API_BASE}/${encodeURIComponent(ip)}?vpn=1&asn=1&risk=1` +
       (key ? `&key=${encodeURIComponent(key)}` : "");
     const res = await safeFetch(
       url,
@@ -348,10 +375,11 @@ export async function checkProxycheckDetailed(
     const data = res.ok ? (res.json() as Record<string, unknown>) : null;
     const status = typeof data?.status === "string" ? data.status : "";
     const message = typeof data?.message === "string" ? data.message : "";
+    // #110: har "denied" roz ki quota khatam nahi hoti — per-second
+    // ya key wali denial par sirf 15min breaker, poora din nahi.
     const quota =
-      res.status === 429 ||
-      status === "denied" ||
-      /quota|limit|exceeded/i.test(message);
+      /quota|queries exhausted|daily limit|exceeded.*(day|daily)/i.test(message) ||
+      (res.status === 429 && /quota|exhausted/i.test(message));
     if (!res.ok || (status !== "ok" && status !== "warning")) {
       // Quota: breaker until UTC midnight (free quota resets daily).
       // Other failure: short 15-minute breaker, then retry.
@@ -362,6 +390,11 @@ export async function checkProxycheckDetailed(
       return { suspected: false, degraded: true };
     }
     const suspected = parseProxycheck(data, ip);
+    if (suspected === null) {
+      // Malformed ok = pending, cache nahi, chhota breaker.
+      pcBreakerUntil = Date.now() + 15 * 60 * 1000;
+      return { suspected: false, degraded: true };
+    }
     pcCache.delete(ip);
     pcCache.set(ip, { at: Date.now(), suspected });
     while (pcCache.size > PC_CACHE_MAX) {

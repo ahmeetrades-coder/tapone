@@ -335,6 +335,13 @@ export function validateDirectionPose(
   baseline: PoseBaseline | null | undefined,
 ): boolean {
   if (!isUsablePose(pose) || !isUsablePose(baseline)) return false;
+  // #111: baseline (closer) qareeb-neutral hona chahiye — pehle
+  // baseline yaw -1 rakh kar "left" asal mein right-turn par bhi
+  // pass ho jata tha. Direction ka absolute rukh bhi sahi ho.
+  if (Math.abs(baseline.yaw) > 0.4) return false;
+  if (baseline.pitchT < 0.3 || baseline.pitchT > 0.7) return false;
+  if (direction === "left" && pose.yaw < 0.1) return false;
+  if (direction === "right" && pose.yaw > -0.1) return false;
   switch (direction) {
     case "closer":
       if (pose.bboxH >= CLOSER_ALREADY) return true;
@@ -461,6 +468,41 @@ export function geometrySignature(input: LandmarkInput): GeometrySignature | nul
     2;
 
   if (faceH <= 0 || cheekWidth <= 0) return null;
+  // #111 anatomical tartib: maathe < aankhen < naak < munh <
+  // thuddi (y), aur baayein-daayein x tartib. Nakli numbers jo
+  // sirf distances theek rakhen lekin chehra ulta bana den, rukte
+  // hain. Slack asal tilt/roll ke liye hai.
+  const eyeMidY =
+    (pointAt(input, LANDMARK_INDICES.leftEyeOuter)!.y +
+      pointAt(input, LANDMARK_INDICES.rightEyeOuter)!.y) / 2;
+  const nose = pointAt(input, LANDMARK_INDICES.noseTip)!;
+  const mouthMidY = (mouthLeft.y + mouthRight.y) / 2;
+  const slackY = 0.08 * faceH;
+  if (
+    forehead.y > eyeMidY + slackY ||
+    eyeMidY > nose.y + slackY ||
+    nose.y > mouthMidY + slackY ||
+    mouthMidY > chin.y + slackY
+  )
+    return null;
+  const xOrder = [
+    cheekLeft.x,
+    pointAt(input, LANDMARK_INDICES.leftEyeOuter)!.x,
+    pointAt(input, LANDMARK_INDICES.leftEyeInner)!.x,
+    pointAt(input, LANDMARK_INDICES.rightEyeInner)!.x,
+    pointAt(input, LANDMARK_INDICES.rightEyeOuter)!.x,
+    cheekRight.x,
+  ];
+  // X tartib ek hi rukh mein ho (mirror frame dono rukh de sakta
+  // hai) — beech mein ulta-phulta nakli chehra rukta hai.
+  const inc = xOrder.every((x, i) => i === 0 || x >= xOrder[i - 1]! - 0.02);
+  const dec = xOrder.every((x, i) => i === 0 || x <= xOrder[i - 1]! + 0.02);
+  if (!inc && !dec) return null;
+  if (Math.abs(mouthLeft.x - mouthRight.x) < 0.01) return null;
+  if (Math.abs(jawLeft.x - jawRight.x) < 0.01) return null;
+  const cheekLo = Math.min(cheekLeft.x, cheekRight.x);
+  const cheekHi = Math.max(cheekLeft.x, cheekRight.x);
+  if (nose.x < cheekLo - 0.02 || nose.x > cheekHi + 0.02) return null;
   if (mouthWidth >= cheekWidth) return null;
   if (jawWidth > cheekWidth * 1.1) return null;
 

@@ -12,8 +12,14 @@
 import { inflateSync } from "node:zlib";
 
 interface BunImageLike {
-  resize(width: number, height: number): BunImageLike;
+  resize(
+    width: number,
+    height?: number,
+    options?: { fit?: "fill" | "inside"; withoutEnlargement?: boolean },
+  ): BunImageLike;
   png(): { bytes(): Promise<Uint8Array> };
+  webp(options?: { quality?: number }): { bytes(): Promise<Uint8Array> };
+  metadata(): Promise<{ width: number; height: number; format: string }>;
 }
 type BunImageCtor = new (bytes: Uint8Array) => BunImageLike;
 
@@ -133,6 +139,79 @@ export async function serverPerceptualHash(
       for (let x = 0; x < 8; x++)
         bits = (bits << 1n) | (gray[y * 9 + x]! > gray[y * 9 + x + 1]! ? 1n : 0n);
     return bits.toString(16).padStart(16, "0");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #102 (owner-approved 2026-12-19): shrink an avatar photo to at
+ * most 256px on its longest side, WebP — the same size new uploads
+ * already get in the browser. Aspect ratio is preserved (fit
+ * "inside", never enlarged, auto-orient first), so the picture
+ * shows exactly as before in its fixed-size circle; only the file
+ * gets smaller. Returns null when the photo is already small
+ * enough, cannot be decoded, or the result would not be smaller —
+ * the original then stays untouched.
+ */
+export async function shrinkAvatarBytes(
+  bytes: Uint8Array,
+): Promise<{ bytes: Buffer; mimeType: "image/webp"; width: number; height: number } | null> {
+  try {
+    const ctor = (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image as
+      | BunImageCtor
+      | undefined;
+    if (typeof ctor !== "function" || bytes.length === 0) return null;
+    const meta = await new ctor(bytes).metadata();
+    if (!meta.width || !meta.height) return null;
+    if (Math.max(meta.width, meta.height) <= 256) return null;
+    const out = await new ctor(bytes)
+      .resize(256, 256, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 85 })
+      .bytes();
+    if (out.length === 0 || out.length >= bytes.length) return null;
+    const outMeta = await new ctor(out).metadata();
+    if (Math.max(outMeta.width, outMeta.height) > 256) return null;
+    // Aspect ratio must survive (rounding to whole pixels aside) —
+    // a stretched picture would look different on screen.
+    const inRatio = meta.width / meta.height;
+    const outRatio = outMeta.width / outMeta.height;
+    if (Math.abs(inRatio - outRatio) / inRatio > 0.02) return null;
+    return {
+      bytes: Buffer.from(out),
+      mimeType: "image/webp",
+      width: outMeta.width,
+      height: outMeta.height,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #111: asal camera photo ki pixel jaanch — dimensions, roshni aur
+ * variation. Khaali/kaali/solid photo (nakli landmark ke saath
+ * bheji gayi) yahan rukti hai. Null = decode nahi hua.
+ */
+export async function facePhotoStats(
+  bytes: Uint8Array,
+): Promise<{ width: number; height: number; mean: number; stddev: number } | null> {
+  try {
+    const ctor = (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image as
+      | BunImageCtor
+      | undefined;
+    if (typeof ctor !== "function" || bytes.length === 0) return null;
+    const meta = await new ctor(bytes).metadata();
+    if (!meta.width || !meta.height) return null;
+    const small = await new ctor(bytes).resize(64, 64).png().bytes();
+    const rows = pngGrayRows(Buffer.from(small));
+    if (!rows?.length) return null;
+    let sum = 0, n = 0;
+    for (const row of rows) for (const v of row) { sum += v; n++; }
+    const mean = sum / n;
+    let varSum = 0;
+    for (const row of rows) for (const v of row) varSum += (v - mean) ** 2;
+    return { width: meta.width, height: meta.height, mean, stddev: Math.sqrt(varSum / n) };
   } catch {
     return null;
   }
