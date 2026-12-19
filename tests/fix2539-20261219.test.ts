@@ -82,7 +82,17 @@ describe("fix 25-39 + Admin language (2026-12-19)", () => {
     expect(actions).toContain("limit = 500");
   });
   test("Admin English default, Roman Urdu option", () => {
-    expect(admin).toContain("AdminLangToggle");
+    // Owner 2026-12-19: globe sirf Admin ke andar, login par nahi.
+    expect(admin).toContain("AdminLangGlobe");
+    expect(admin).not.toContain("AdminLangToggle");
+    const login = admin.slice(admin.indexOf("function AdminLogin"));
+    expect(login).not.toContain("AdminLangGlobe");
+    expect(admin).toContain('Icons.globe("h-[18px] w-[18px]")');
+    // Admin login hang fix: language DOM sirf farq par badle,
+    // warna MutationObserver loop page rok deta hai.
+    const adminLang = read("client/src/adminLang.ts");
+    expect(adminLang).toContain("if (node.data !== next) node.data = next;");
+    expect(adminLang).not.toContain("node.data = lang ===");
     expect(admin).toContain('"Roman Urdu"');
     expect(translateAdminText("Partner accounts (ledger)")).toContain("hisaab");
     expect(translateAdminText("Save")).toContain("Save");

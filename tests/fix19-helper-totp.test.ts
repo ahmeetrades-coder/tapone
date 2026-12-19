@@ -118,6 +118,8 @@ async function makeHelper(
   const created = (await call("adminCreateHelper", {
     adminToken: ownerToken,
     username,
+    // Audit #8: ali.helper ka doosra account user 1 hai.
+    ...(username === "ali.helper" ? { linkedUserEmail: "alihelper@example.com" } : {}),
     password: "HelperPass123!",
     permissions,
   })) as { id: number };

@@ -86,7 +86,7 @@ describe("N4 bulk blocked + N5 helper had", () => {
   });
   test("helper $10 se upar reject bhi nahi kar sakta; view-only ko detail chhupi", async () => {
     sqlite.exec(`INSERT INTO withdrawals (id,user_id,amount_cents,method,details_json,status,created_at) VALUES (801,1,5000,'paypal','{"email":"user1@example.com"}','pending',${Date.now()})`);
-    await call("adminCreateHelper", { adminToken: ownerToken, username: "nb-helper", password: "Helper-pass-12345", permissions: ["withdrawals_approve"] });
+    await call("adminCreateHelper", { adminToken: ownerToken, username: "nb-helper", password: "Helper-pass-12345", permissions: ["withdrawals_approve"], linkedUserEmail: "user3@example.com" });
     const login = await call("adminLogin", { username: "nb-helper", password: "Helper-pass-12345" });
     await expect(call("adminDecideWithdrawal", { adminToken: login.token, withdrawalId: 801, decision: "rejected", note: "", paymentReference: "" })).rejects.toThrow(/\$10/);
     await call("adminCreateHelper", { adminToken: ownerToken, username: "nb-viewer", password: "Helper-pass-12345", permissions: ["withdrawals_view"] });

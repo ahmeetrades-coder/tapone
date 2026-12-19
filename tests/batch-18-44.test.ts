@@ -308,7 +308,9 @@ describe("#60 email quota queue", () => {
     expect(emailPriority("broadcast")).toBe(2);
     expect(emailQueueDecision({ kind: "broadcast", sentToday: 85, quota: 100 })).toBe("queue");
     expect(emailQueueDecision({ kind: "code_signup", sentToday: 85, quota: 100 })).toBe("send");
-    expect(emailQueueDecision({ kind: "withdrawal_approved", sentToday: 99, quota: 100 })).toBe("send");
+    expect(emailQueueDecision({ kind: "withdrawal_approved", sentToday: 94, quota: 100 })).toBe("send");
+    // #109 code ki jagah withdrawal bhi nahi khayegi.
+    expect(emailQueueDecision({ kind: "withdrawal_approved", sentToday: 99, quota: 100 })).toBe("queue");
     expect(emailQueueDecision({ kind: "code_signup", sentToday: 100, quota: 100 })).toBe("queue");
     expect(emailQuotaWarning(50, 100)).toBe("ok");
     expect(emailQuotaWarning(85, 100)).toBe("near");

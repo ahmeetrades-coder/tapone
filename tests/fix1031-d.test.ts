@@ -114,9 +114,9 @@ describe("28 date/number andaaz har language (Intl)", () => {
     setDisplayLocale("en");
   });
   test("pre-login price + time-ago locale mein, English same", () => {
-    expect(fmtPreMoney(500, null)).toBe("$5");
+    expect(fmtPreMoney(500, null)).toBe("$5.00");
     expect(fmtPreMoney(245, null)).toBe("$2.45");
-    expect(fmtPreMoney(500, { currency: "PKR", rate: 276.75 }, "de")).toContain("1.384");
+    expect(fmtPreMoney(500, { currency: "PKR", rate: 276.75 }, "de")).toContain("1.383");
     const twoHoursAgo = new Date(Date.now() - 2 * 3600000).toISOString();
     expect(fmtTimeAgo(twoHoursAgo, "en")).toBe("2h ago");
     expect(fmtTimeAgo(twoHoursAgo, "fa")).toMatch(/[۰-۹]/);
@@ -145,12 +145,12 @@ describe("29 chhoti lines language mein", () => {
     expect(panel).toContain('t("Promoter Panel").toLocaleUpperCase(localeForLang(lang))');
     expect(panel).not.toContain("PROMOTER<span");
   });
-  test("level naam + footer dictionary mein, parity 658", async () => {
+  test("level naam + footer dictionary mein, parity 657", async () => {
     const keys = ["Bronze", "Silver", "Gold", "Diamond", "Champion", "Master",
       "All amounts in {0}.",
       "© 2026 TapOne. All rights reserved. · Launched 19 November 2026."];
     const master = Object.keys(DICT["ur-Latn"]!).sort();
-    expect(master.length).toBe(658);
+    expect(master.length).toBe(657);
     for (const k of keys) expect(master).toContain(k);
     // Every lazy full dictionary carries them translated.
     for (const [lang, load] of Object.entries(FULL_DICT_LOADERS)) {

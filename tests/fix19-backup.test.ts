@@ -64,7 +64,8 @@ describe("fix19 #1 stable backup set ID", () => {
 
     const planPaths = B.backupPartPlanPaths(dbPath, join(root, "blobs"), partBytes);
     expect(planPaths.length).toBe(info1.parts.length);
-    expect(planPaths.flat().filter((x) => x === "app.db").length).toBe(1);
+    // #108: DB part se bari hai to chunk entries, chunk000 ek dafa.
+    expect(planPaths.flat().filter((x) => x === "app.db.chunk000").length).toBe(1);
     const dstDir = join(root, "restore1");
     mkdirSync(dstDir, { recursive: true });
     const dst = join(dstDir, "app.db");

@@ -13,9 +13,8 @@ describe("owner fixes 1-6, 9, 10 (2026-12-19)", () => {
   });
   test("2+3 header fixed height, one-line bigger buttons", () => {
     expect(app).toContain("h-[68px]");
-    expect(app).toContain("text-[12px]");
+    expect(app).toContain("text-[11px] leading-tight min-[360px]:px-2 min-[360px]:text-[13px]"); // audit #31: 320px par bhi poora
     expect(app).not.toContain("whitespace-normal break-words rounded-full bg-[var(--surface)]");
-    expect(app).toContain('className="min-w-0 truncate"');
   });
   test("4 Enter submits password/code/forgot fields", () => {
     expect(app.match(/enterSubmits\(submitEmailMain\)/g)?.length).toBe(3);

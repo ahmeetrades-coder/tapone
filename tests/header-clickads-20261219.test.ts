@@ -15,11 +15,16 @@ const liveFeed = readFileSync("client/src/LiveFeed.tsx", "utf8");
 describe("header 2026-12-19", () => {
   test("compact wordmark/globe/buttons hold until 480px", () => {
     expect(app).toContain("min-[480px]:text-xl");
-    expect(app).toContain("h-9 w-9 shrink-0");
-    expect(app).toContain("min-[480px]:h-11 min-[480px]:w-11");
+    // Owner 2026-12-19 (dusri dafa): globe circle/icon halka sa
+    // chhota — mobile 32px, laptop 40px, icon 18px; Sign in /
+    // Start earning buttons (44px) se halka chhota, overlap nahi.
+    const header = app.slice(app.indexOf("<header"), app.indexOf("</header>"));
+    expect(header).toContain("flex h-8 w-8 shrink-0 items-center justify-center rounded-full");
+    expect(header).toContain("min-[480px]:h-10 min-[480px]:w-10");
+    expect(header).toContain('Icons.globe("h-[18px] w-[18px]")');
+    expect(header).not.toContain("min-[480px]:h-11 min-[480px]:w-11");
     // The old 400px upsize that overflowed 414px phones is gone
     // from the header controls.
-    const header = app.slice(app.indexOf("<header"), app.indexOf("</header>"));
     expect(header).not.toContain("min-[400px]:h-11");
     expect(header).not.toContain("min-[400px]:flex-none");
     expect(header).not.toContain("min-[430px]:px-4");
