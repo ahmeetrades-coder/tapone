@@ -1519,6 +1519,7 @@ function invalidatePublicHomeCache(): void {
 }
 export function clearSettingsCacheForTests(): void { invalidateSettingsCache(); overviewHeavyCache.clear(); }
 function invalidateSettingsCache(): void {
+  partnerFeedCache.clear();
   settingsCache = null;
   settingsCacheInFlight = null;
   settingsCacheGeneration++;
@@ -10380,8 +10381,29 @@ async function genericFeedItems(
     .filter((s): s is SurveyFeedItem => s !== null);
 }
 
+// Speed (owner 2026-12-19): survey/game partner feed har tab-open par
+// bahar ki partner API ko marti thi — tab dair se khulta tha. Ab per
+// user+partner+device 60s cache + single-flight: dobara kholnay par
+// foran jawab, partner API par bojh bhi kam. Admin save (settings/
+// content) par cache saaf ho jata hai (invalidateSettingsCache).
+const partnerFeedCache = createTtlSingleFlightCache();
+export function clearPartnerFeedCacheForTests(): void { partnerFeedCache.clear(); }
+const PARTNER_FEED_CACHE_TTL_MS = 60_000;
+
 /** Routes one survey partner to its feed adapter, by provider name. */
 function surveyFeedForPartner(
+  item: ContentRow,
+  user: UserRow,
+  ctx: PartnerFeedCtx,
+): Promise<SurveyFeedItem[]> {
+  return partnerFeedCache.get(
+    `survey:${user.id}:${item.id}:${ctx.device}`,
+    PARTNER_FEED_CACHE_TTL_MS,
+    () => surveyFeedForPartnerFresh(item, user, ctx),
+  );
+}
+
+function surveyFeedForPartnerFresh(
   item: ContentRow,
   user: UserRow,
   ctx: PartnerFeedCtx,
@@ -10414,6 +10436,18 @@ function hasDedicatedGameAdapter(partnerKey: string): boolean {
 }
 
 function gameFeedForPartner(
+  item: ContentRow,
+  user: UserRow,
+  ctx: PartnerFeedCtx,
+): Promise<SurveyFeedItem[]> {
+  return partnerFeedCache.get(
+    `game:${user.id}:${item.id}:${ctx.device}`,
+    PARTNER_FEED_CACHE_TTL_MS,
+    () => gameFeedForPartnerFresh(item, user, ctx),
+  );
+}
+
+function gameFeedForPartnerFresh(
   item: ContentRow,
   user: UserRow,
   ctx: PartnerFeedCtx,
