@@ -328,6 +328,9 @@ export function maintenanceBlocksAction(actionName: string): boolean {
   if (/^(get|detect|checkEmailAccount|checkRouteWord)/.test(actionName)) return false;
   if (/^admin(List|Get|Search)/.test(actionName)) return false;
   if (["adminLogin","adminLogout","adminGetMe","adminSetMaintenance","adminStepUpVerify"].includes(actionName)) return false;
+  // Fix 25 (2026-12-19): partner callbacks maintenance mein band
+  // nahi hote — paisa held record ho jata hai, gum nahi hota.
+  if (["theoremReachCallback","pubscaleCallback","pubscaleChargeback","gemiadCallback","partnerCallback"].includes(actionName)) return false;
   return true;
 }
 export function fxRateStale(fetchedAtMs:number,nowMs:number):boolean{
