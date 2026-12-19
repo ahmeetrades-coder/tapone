@@ -749,15 +749,19 @@ export function Admin() {
                 : "ADMIN PANEL"}
             </span>
           </span>
-          <AdminLangGlobe lang={adminLang} onPick={pickAdminLang} />
-          <button
-            type="button"
-            onClick={signOut}
-            aria-label="Log out of the admin panel"
-            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
-          >
-            {Icons.logout("h-4 w-4")} Logout
-          </button>
+          {/* Owner 2026-12-19: globe beech mein nahi — Logout ke
+              saamne, side par, mobile aur laptop dono. */}
+          <span className="ms-auto flex items-center gap-2.5">
+            <AdminLangGlobe lang={adminLang} onPick={pickAdminLang} />
+            <button
+              type="button"
+              onClick={signOut}
+              aria-label="Log out of the admin panel"
+              className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
+            >
+              {Icons.logout("h-4 w-4")} Logout
+            </button>
+          </span>
         </div>
         {actor && visibleTabs.length > 0 && (
           <div className="mx-auto max-w-6xl px-4 pb-3">
@@ -836,16 +840,7 @@ export function Admin() {
         {activeTab === "team" && <TeamTab token={token} />}
         {activeTab === "audit-log" && <AuditLogTab token={token} />}
 
-        <div className="mt-10 flex justify-center border-t border-[var(--border)] pt-6">
-          <button
-            type="button"
-            onClick={signOut}
-            aria-label="Log out of the admin panel"
-            className="flex items-center gap-2 rounded-full bg-[var(--brand)] px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[var(--brand-deep)]"
-          >
-            {Icons.logout("h-5 w-5")} Logout
-          </button>
-        </div>
+        {/* Owner 2026-12-19: neeche wala Logout hata diya — sirf upar wala Logout rahega. */}
       </main>
     </div>
   );
@@ -1854,6 +1849,9 @@ function AuditLogTab({ token }: { token: string }) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ adminToken: token, page, search }),
+        // Owner 2026-12-19: Loading par atka na rahe — 15s mein
+        // jawab na aaye to saaf error + dobara try ka button.
+        signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) throw new Error("Could not load the audit log. Sign in again.");
       const json = (await res.json()) as {
@@ -1888,7 +1886,10 @@ function AuditLogTab({ token }: { token: string }) {
           <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
         ) : list.isError ? (
           <p role="alert" className="mt-3 text-sm font-medium text-red-600 dark:text-red-400">
-            {list.error.message}
+            {list.error.message}{" "}
+            <button type="button" onClick={() => void list.refetch()} className="font-bold underline">
+              Try again
+            </button>
           </p>
         ) : rows.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">
@@ -2002,7 +2003,10 @@ function Overview({
       )}
       {isOwner && overview.data?.settings && (
         <div className="mt-3 rounded-2xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
-          <p className="font-bold">Big server transfer checklist</p>
+          {/* Owner 2026-12-19: checklist band box mein — jagah nahi gherti,
+              click par khulti hai. Maintenance button bahar hi hai. */}
+          <details>
+            <summary className="cursor-pointer font-bold">Big server transfer checklist — Kholo ▼</summary>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--dim)]">
             <li>Turn Maintenance mode ON — money work stops; partner payments arriving meanwhile are held in Admin → Postbacks, never lost.</li>
             <li>Download the backup (all parts if large) and keep it on your phone/Drive.</li>
@@ -2011,6 +2015,7 @@ function Overview({
             <li>Check your login, Admin + authenticator, one user balance/history, and one photo.</li>
             <li>When everything is fine, turn Maintenance mode OFF, credit any held postbacks, then stop the old server.</li>
           </ol>
+          </details>
           <button type="button" className="mt-3 rounded-xl bg-[var(--brand)] px-4 py-2 font-bold text-white" onClick={async () => { await api.adminSetMaintenance({ adminToken: token, enabled: !overview.data!.settings.maintenanceMode }); await overview.refetch(); }}>
             Maintenance mode: {overview.data.settings.maintenanceMode ? "ON — turn OFF" : "OFF — turn ON"}
           </button>
@@ -5189,16 +5194,22 @@ function EmailDeliveriesSection({ token }: { token: string }) {
   });
   const rows = deliveries.data?.deliveries ?? [];
   const failed = rows.filter((r) => r.status === "failed");
+  // Owner order 2026-12-19: email delivery band box mein rahe,
+  // click par khule — Public Support / User Help tak lakh
+  // messages scroll na karna pare.
+  const [open, setOpen] = useState(false);
   return (
-    <section id="inbox-email-deliveries" className="mt-6" aria-label="Email delivery status">
-      <h2 className="font-display text-lg font-bold">
-        Email delivery{" "}
+    <section id="inbox-email-deliveries" className="mt-6 rounded-2xl bg-[var(--surface)] px-4 py-3 ring-1 ring-[var(--border)]" aria-label="Email delivery status">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
+        <span className="font-display text-lg font-bold">Email delivery</span>
         {failed.length > 0 && (
           <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white">
             {failed.length} emails did not go
           </span>
         )}
-      </h2>
+        <span className="ms-auto text-sm font-semibold text-[var(--dim)]">{open ? "Band karo ▲" : "Kholo ▼"}</span>
+      </button>
+      {open && (<>
       {deliveries.data?.quota && (
         <p className={`mt-2 max-w-2xl rounded-xl px-4 py-3 text-sm ${deliveries.data.quota.warning === "ok" ? "bg-[var(--surface-2)] text-[var(--dim)]" : "bg-amber-500/10 font-medium text-amber-800 dark:text-amber-300"}`} role={deliveries.data.quota.warning === "ok" ? undefined : "alert"}>
           Email quota today: {deliveries.data.quota.sentToday}/{deliveries.data.quota.limit} sent · {deliveries.data.quota.queued} in queue
@@ -5236,6 +5247,7 @@ function EmailDeliveriesSection({ token }: { token: string }) {
         </ul>
       )}
       {resend.isError && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{resend.error.message}</p>}
+      </>)}
     </section>
   );
 }
@@ -8112,26 +8124,11 @@ function PartnerCallbacksTab({ token }: { token: string }) {
           {Icons.plus("h-4 w-4")} Add partner
         </button>
       </div>
+      {/* Owner 2026-12-19: lambi English hata di — kaam ki baat choti si. */}
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-        Connect any new offerwall or survey partner (CPX Research, BitLabs, anyone)
-        from here alone — no code change, no upload, no redeploy. For each partner you
-        say which parameters its callback sends for the user ID, the transaction ID and
-        the payout, and how the call proves itself. Paste the partner&apos;s callback
-        address into its dashboard; from then on its rewards credit the right user{" "}
-        automatically — duplicate
-        transactions never credit twice, and the referrer commission, level-ups and the
-        weekly check-in all follow from the same credit. The built-in generic postback
-        and the TheoremReach callback keep working exactly as before.
-      </p>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-        The user ID a partner sends back must be the one from the user&apos;s offer
-        link — their <strong className="text-[var(--text)]">Offer Token</strong> (the{" "}
-        <code className="font-normal text-[var(--text)]">{"{user_id}"}</code> in the
-        partner link you add under Offerwalls / Surveys / Games). For an HMAC partner,
-        the signature is the lowercase hex HMAC of every other parameter sorted by
-        name and joined as <code className="font-normal text-[var(--text)]">name=value&amp;name=value</code> —
-        unless the partner signs the <em>user:transaction:amount</em> format instead,
-        in which case pick that format when you add it.
+        Naya partner yahan se jodein — code/redeploy nahi chahiye. Callback
+        address partner ke dashboard mein lagayein, rewards khud credit
+        honge. User ID = user ka <strong className="text-[var(--text)]">Offer Token</strong>.
       </p>
 
       {error && (

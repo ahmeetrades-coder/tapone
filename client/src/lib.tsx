@@ -597,6 +597,10 @@ const SESSION_KEY = "tapone3.session";
 // storage mein sirf ye marker rehta hai.
 export const COOKIE_TOKEN_MARKER = "__cookie__";
 const SESSION_COOKIE = "tapone3_session";
+// Owner fix 2026-12-19: readable presence hint (value sirf "1",
+// asli token httpOnly cookie mein hi hai). Browser localStorage
+// marker mita de to bhi ye hint session verify karwata hai.
+export const SESSION_PRESENT_COOKIE = "tapone3_session_present";
 const ADMIN_KEY = "tapone3.admin";
 const REF_KEY = "tapone3.ref";
 
@@ -637,7 +641,16 @@ export function getSessionToken(): string | null {
   // visits while keeping cookies (or the reverse). Either store alone
   // losing the token used to sign the visitor out silently and made
   // sign-in look dead after a reload.
-  return readSessionCookie();
+  const mirror = readSessionCookie();
+  if (mirror) return mirror;
+  // Marker gaya, httpOnly cookie zinda: presence hint se verify
+  // karwao — server cookie se asli token lagayega, galat hint par
+  // getMe auth error dega aur session saaf ho jayega.
+  try {
+    if (document.cookie.split("; ").some((row) => row === `${SESSION_PRESENT_COOKIE}=1`))
+      return COOKIE_TOKEN_MARKER;
+  } catch { /* cookies unavailable */ }
+  return null;
 }
 export function setSessionToken(token: string | null) {
   try {
@@ -648,6 +661,12 @@ export function setSessionToken(token: string | null) {
   }
   // Purani readable cookie saaf — asli token ab httpOnly hai.
   writeSessionCookie(null);
+  try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = token
+      ? `${SESSION_PRESENT_COOKIE}=1; path=/; max-age=2592000; SameSite=Lax${secure}`
+      : `${SESSION_PRESENT_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
+  } catch { /* cookies unavailable */ }
 }
 /**
  * True only when an action error is one of the server's own session
