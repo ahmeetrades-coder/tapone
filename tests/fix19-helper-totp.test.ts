@@ -201,12 +201,12 @@ describe("7 helper taqat tick jitni", () => {
     expect(setting("admin_livechat_last_read_id")).not.toBeNull();
   });
 
-  test("announcements: helper sirf announcement, no link, expiry <=30d; edit/delete owner-only", async () => {
+  test("announcements: helper no link, expiry <=30d; edit/delete owner-only", async () => {
     const token = tokens["chat-helper"]!;
     const base = { adminToken: token, title: "Update", body: "Site update hai." };
-    await expect(
-      call("adminCreateAnnouncement", { ...base, kind: "event", expiresInDays: 7 }),
-    ).rejects.toThrow(/announcements only/);
+    // Events parked (2026-12-19): kind "event" ab enum mein hi nahi —
+    // helper ho ya owner, naya event ban hi nahi sakta. Uska proof
+    // tests/events-parked-20261219.test.ts mein hai (request schema).
     await expect(
       call("adminCreateAnnouncement", {
         ...base, kind: "announcement", body: "go www.example.com", expiresInDays: 7,
@@ -233,9 +233,9 @@ describe("7 helper taqat tick jitni", () => {
     ).rejects.toThrow(/Only the owner/);
     expect(helperMayRunAction(["announcements"], "adminUpdateAnnouncement")).toBe(false);
     expect(helperMayRunAction(["announcements"], "adminDeleteAnnouncement")).toBe(false);
-    // Owner: event + link + no expiry, sab same.
+    // Owner: link + no expiry, sab same (kind sirf announcement).
     const ownerMade = (await call("adminCreateAnnouncement", {
-      adminToken: ownerToken, kind: "event", title: "Event",
+      adminToken: ownerToken, kind: "announcement", title: "Update",
       body: "Dekho www.tapone.store", expiresInDays: null,
     })) as { id: number };
     expect(ownerMade.id).toBeGreaterThan(0);

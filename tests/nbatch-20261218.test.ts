@@ -56,9 +56,9 @@ beforeAll(async () => {
 
 describe("N2 maintenance", () => {
   test("paisa kaam ruke, read/Admin login chale", () => {
-    for (const a of ["settleDueContests","partnerCallback","pubscaleCallback","adminDecideWithdrawal","adminBulkApproveWithdrawals","adminAdjustBalance","adminManualCreditPostback","requestWithdrawal","redeemCode"])
+    for (const a of ["settleDueContests","adminDecideWithdrawal","adminBulkApproveWithdrawals","adminAdjustBalance","adminManualCreditPostback","requestWithdrawal","redeemCode"])
       expect(maintenanceBlocksAction(a)).toBe(true);
-    for (const a of ["getDashboard","getPublicHome","adminLogin","adminSetMaintenance","adminListUsers","adminGetOverview","checkEmailAccount"])
+    for (const a of ["partnerCallback","pubscaleCallback","getDashboard","getPublicHome","adminLogin","adminSetMaintenance","adminListUsers","adminGetOverview","checkEmailAccount"])
       expect(maintenanceBlocksAction(a)).toBe(false);
     const server = readFileSync("server/src/server.ts", "utf8");
     expect(server).toContain("maintenanceBlocksAction(actionName)");
