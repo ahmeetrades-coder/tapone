@@ -1,5 +1,6 @@
 // Pre-login full dictionary: mn (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Үндсэн агуулга руу алгасах",
  "(at least 8 characters)": "(дор хаяж 8 тэмдэгт)",
  "1. What TapOne is": "1. TapOne гэж юу вэ",
  "1. Who we are": "1. Бид хэн бэ",

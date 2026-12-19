@@ -1,5 +1,6 @@
 // Pre-login full dictionary: it (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Vai al contenuto principale",
  "(at least 8 characters)": "(almeno 8 caratteri)",
  "1. What TapOne is": "1. Che cos'è TapOne",
  "1. Who we are": "1. Chi siamo",

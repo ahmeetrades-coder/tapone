@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ne (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "मुख्य सामग्रीमा जानुहोस्",
  "(at least 8 characters)": "(कम्तीमा 8 अक्षर)",
  "1. What TapOne is": "1. TapOne के हो",
  "1. Who we are": "1. हामी को हौं",

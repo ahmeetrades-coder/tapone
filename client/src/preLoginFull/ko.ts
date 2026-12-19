@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ko (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "본문으로 건너뛰기",
  "(at least 8 characters)": "(최소 8자)",
  "1. What TapOne is": "1. TapOne이란",
  "1. Who we are": "1. 우리는 누구인가",

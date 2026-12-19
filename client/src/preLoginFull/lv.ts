@@ -1,5 +1,6 @@
 // Pre-login full dictionary: lv (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Pāriet uz galveno saturu",
  "(at least 8 characters)": "(vismaz 8 rakstzīmes)",
  "1. What TapOne is": "1. Kas ir TapOne",
  "1. Who we are": "1. Kas mēs esam",

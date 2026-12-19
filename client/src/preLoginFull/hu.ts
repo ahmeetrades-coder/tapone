@@ -1,5 +1,6 @@
 // Pre-login full dictionary: hu (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Ugrás a fő tartalomra",
  "(at least 8 characters)": "(legalább 8 karakter)",
  "1. What TapOne is": "1. Mi a TapOne",
  "1. Who we are": "1. Kik vagyunk",

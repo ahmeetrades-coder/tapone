@@ -1,5 +1,6 @@
 // Pre-login full dictionary: mk (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "Преминете кон главната содржина",
  "(at least 8 characters)": "(најмалку 8 знаци)",
  "1. What TapOne is": "1. Што е TapOne",
  "1. Who we are": "1. Кои сме ние",

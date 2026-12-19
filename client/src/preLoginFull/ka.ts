@@ -1,5 +1,6 @@
 // Pre-login full dictionary: ka (lazy-loaded only when chosen).
 const dict: Record<string, string> = {
+ "Skip to main content": "მთავარ შინაარსზე გადასვლა",
  "(at least 8 characters)": "(მინიმუმ 8 სიმბოლო)",
  "1. What TapOne is": "1. რა არის TapOne",
  "1. Who we are": "1. ვინ ვართ ჩვენ",
