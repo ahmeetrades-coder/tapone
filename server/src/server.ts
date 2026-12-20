@@ -1515,8 +1515,8 @@ function healthLinkWord(): string {
       // one and persist it (INSERT OR IGNORE + re-read, so a
       // concurrent Admin read generating its own candidate can
       // never split the word in two). The owner reads the real
-      // link in Admin → Settings → Health link; /health itself
-      // stops answering the moment this lands. A word the owner
+      // link in Admin → Settings → Health link; plain /health
+      // keeps answering basic status only (audit 83). A word the owner
       // deliberately saved (even "health") is never overwritten.
       const generated = `health-${randomBytes(6).toString("hex")}`;
       sqlite
@@ -1534,43 +1534,14 @@ function healthLinkWord(): string {
   } catch { /* settings unreadable: fallback word, check will 503 */ }
   return "health";
 }
-// Retest #77: keep-alive transition. The owner's keep-alive /
-// monitor still points at plain /health; the moment the secret
-// word is generated /health would stop answering and the
-// keep-alive would report the site down (and stop waking it
-// cleanly) until he repoints it. So plain /health keeps
-// answering for 30 days from when the secret word first exists
-// (stamped in settings; an existing unstamped word stamps on
-// first sight, i.e. this deploy), and Admin → Settings → Health
-// link shows the exact date it stops so he can repoint in time.
-// After the grace, /health is a plain 404 like any unknown word.
-const HEALTH_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
-function healthGraceUntil(): number | null {
-  try {
-    const word = healthLinkWord();
-    if (word === "health") return null;
-    const row = sqlite
-      .query("SELECT value FROM settings WHERE key = 'health_link_generated_at'")
-      .get() as { value: string } | null;
-    let stamp = Number(row?.value ?? "");
-    if (!Number.isFinite(stamp) || stamp <= 0) {
-      if (bootError) return null;
-      stamp = Date.now();
-      sqlite
-        .query("INSERT OR IGNORE INTO settings (key, value) VALUES ('health_link_generated_at', ?)")
-        .run(String(stamp));
-      const saved = sqlite
-        .query("SELECT value FROM settings WHERE key = 'health_link_generated_at'")
-        .get() as { value: string } | null;
-      const savedStamp = Number(saved?.value ?? "");
-      if (Number.isFinite(savedStamp) && savedStamp > 0) stamp = savedStamp;
-    }
-    const until = stamp + HEALTH_GRACE_MS;
-    return until > Date.now() ? until : null;
-  } catch { return null; }
-}
+// Audit 83 (owner order 2026-12-20): plain /health answers
+// PERMANENTLY, so the owner's keep-alive / monitor can never
+// break on a deadline (the old 30-day grace would have stopped
+// it on 16 Jan 2027). The guessable plain link only ever shows
+// basic status; the full database/website/disk/email/backup
+// detail stays on the secret health word above.
 function isHealthWord(word: string): boolean {
-  return word === healthLinkWord() || (word === "health" && healthGraceUntil() !== null);
+  return word === "health" || word === healthLinkWord();
 }
 // Owner 2026-12-19 keep-alive fix: keep-alive har 5 minute homepage
 // par aata hai, lekin stamp sirf health link par lagta tha — is liye
@@ -1585,7 +1556,7 @@ function stampKeepAliveVisit(): void {
     try { sqlite.query("INSERT INTO settings (key,value) VALUES ('last_health_visit_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(nowMs)); } catch {}
   }
 }
-function serveHealth(req: Request): Response {
+function serveHealth(req: Request, detailed: boolean): Response {
   const nowMs = Date.now();
   stampKeepAliveVisit();
   if (!bootError && nowMs - lastWakeCatchUp > 5 * 60_000) {
@@ -1635,16 +1606,21 @@ function serveHealth(req: Request): Response {
   } catch { /* hisse parhe na jayen to degraded hi sach hai */ }
   const degraded =
     parts.disk !== "ok" || parts.email !== "ok" || parts.backup !== "ok";
-  const body = JSON.stringify({
-    status: !coreOk ? "error" : degraded ? "degraded" : "ok",
-    database: databaseOk ? "ok" : "error",
-    website: websiteOk ? "ok" : "error",
-    migrations: migrationsOk ? "ok" : "error",
-    disk: parts.disk,
-    email: parts.email,
-    backup: parts.backup,
-    time: new Date().toISOString(),
-  });
+  const status = !coreOk ? "error" : degraded ? "degraded" : "ok";
+  const body = JSON.stringify(
+    detailed
+      ? {
+          status,
+          database: databaseOk ? "ok" : "error",
+          website: websiteOk ? "ok" : "error",
+          migrations: migrationsOk ? "ok" : "error",
+          disk: parts.disk,
+          email: parts.email,
+          backup: parts.backup,
+          time: new Date().toISOString(),
+        }
+      : { status, time: new Date().toISOString() },
+  );
   return new Response(req.method === "HEAD" ? null : body, {
     status: coreOk ? 200 : 503,
     headers: {
@@ -1672,8 +1648,11 @@ function serveNotFound(): Response {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Page not found | TapOne</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap">
 <style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff8f1;color:#2b1a08;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff8f1;color:#2b1a08;font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
   .code{font-size:64px;font-weight:800;color:#f59e0b;line-height:1}
   h1{font-size:24px;margin:12px 0 8px}
   p{margin:0 0 20px;color:#6b5540}
@@ -2075,7 +2054,7 @@ async function handleRequest(
         isHealthWord(healthMatch[1] ?? "") &&
         (req.method === "GET" || req.method === "HEAD")
       ) {
-        return serveHealth(req);
+        return serveHealth(req, (healthMatch[1] ?? "") === healthLinkWord());
       }
       return Response.json(
         {
@@ -3154,7 +3133,7 @@ async function handleRequest(
           { status: 405 },
         );
       }
-      return serveHealth(req);
+      return serveHealth(req, (healthMatch[1] ?? "") === healthLinkWord());
     }
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });

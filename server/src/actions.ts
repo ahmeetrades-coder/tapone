@@ -1907,6 +1907,36 @@ export function sessionTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// Blocked-account appeal (owner order 2026-12-20): a blocked user
+// cannot sign in, so the old "sign in and contact Help" line was a
+// dead end. When sign-in proves the account (Google / password /
+// email code) but the account is blocked, issue a ONE-USE appeal
+// pass instead of a session: it can only send one appeal (with the
+// contact email the user writes) into Admin -> Inbox, it expires in
+// 30 minutes, and requireUser refuses it outright so it can never
+// act as a sign-in session — not even if the account is unblocked
+// while the pass is still alive.
+const BLOCKED_APPEAL_TTL_MS = 30 * 60 * 1000;
+async function blockedAppealResult(
+  db: DB,
+  user: { id: number; email: string },
+): Promise<SignInResult> {
+  const appealToken = newToken("appeal");
+  await db.insert(schema.sessions).values({
+    token: sessionTokenHash(appealToken),
+    userId: user.id,
+    createdAt: new Date(),
+    lastSeenAt: new Date(),
+  });
+  return {
+    status: "blocked",
+    token: null,
+    user: null,
+    appealToken,
+    appealEmail: user.email,
+  };
+}
+
 /** Insert a user session only while the account is still unblocked
  *  and verified, and (when given) still on the exact email/password
  *  hash that was verified. Returns false when a concurrent reset,
@@ -2857,6 +2887,8 @@ async function findSessionRow(db: DB, token: string) {
 }
 
 async function requireUser(ctx: Ctx, token: string): Promise<UserRow> {
+  // Appeal pass kabhi session nahi ban sakta (blocked appeal, upar).
+  if (token.startsWith("appeal_")) throw new Error("Please sign in again.");
   const db = ctx.db<typeof schema>();
   const session = await findSessionRow(db, token);
   if (!session || session.userId <= 0) throw new Error("Please sign in again.");
@@ -4588,15 +4620,14 @@ async function issueSession(
   // Guarded insert (#43): if a block / password reset / login reset
   // landed while this sign-in was verifying, no session is issued.
   if (!(await insertUserSessionIfCurrent(db, token, user.id, guard))) {
-    if (guard.onStale === "wrong-password") {
-      const now = await db
-        .select({ blocked: schema.users.blocked })
-        .from(schema.users)
-        .where(eq(schema.users.id, user.id))
-        .limit(1);
-      if (now[0]?.blocked !== 1)
-        throw new Error("Wrong email or password.");
-    }
+    const now = await db
+      .select({ blocked: schema.users.blocked })
+      .from(schema.users)
+      .where(eq(schema.users.id, user.id))
+      .limit(1);
+    if (guard.onStale === "wrong-password" && now[0]?.blocked !== 1)
+      throw new Error("Wrong email or password.");
+    if (now[0]?.blocked === 1) return blockedAppealResult(db, user);
     return { status: "blocked", token: null, user: null };
   }
   // One-time proof-rewards invite (owner order 2026-11-28): a user
@@ -11919,6 +11950,10 @@ const signInResponse = z.object({
   status: z.enum(["ok", "blocked", "country_banned", "signups_closed"]),
   token: z.string().nullable(),
   user: userShape.nullable(),
+  // Blocked only: one-use appeal pass + the account email (prefilled
+  // in the appeal form; the user may write another contact email).
+  appealToken: z.string().nullable().optional(),
+  appealEmail: z.string().nullable().optional(),
   // No banned-country name/code/flag fields: no country is ever sent
   // to the user's client, even on the country-banned sign-in screen.
 });
@@ -13583,43 +13618,16 @@ function healthWordFrom(settings: Record<string, string>): string {
 // is kept as-is; the Admin card warns while it stays guessable.
 // An invalid hand-edited value falls back to "health" exactly
 // like the server, so Admin and server never disagree.
-// Retest #77: plain /health keeps answering for 30 days after
-// the secret word first exists (health_link_generated_at stamp)
-// so the owner's keep-alive/monitor does not break on redeploy;
-// Admin shows the stop date. Server enforces the same window.
-const HEALTH_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
-async function stampHealthGeneratedAt(
-  db: DB,
-  settings: Record<string, string>,
-): Promise<void> {
-  const existing = Number(settings["health_link_generated_at"] ?? "");
-  if (Number.isFinite(existing) && existing > 0) return;
-  try {
-    await db
-      .insert(schema.settings)
-      .values({ key: "health_link_generated_at", value: String(Date.now()) })
-      .onConflictDoNothing();
-    invalidateSettingsCache();
-  } catch { /* server stamps on first /health hit instead */ }
-}
-function healthGraceUntilFrom(
-  settings: Record<string, string>,
-  word: string,
-): number | null {
-  if (word === "health") return null;
-  const stamp = Number(settings["health_link_generated_at"] ?? "");
-  if (!Number.isFinite(stamp) || stamp <= 0) return null;
-  const until = stamp + HEALTH_GRACE_MS;
-  return until > Date.now() ? until : null;
-}
+// Audit 83 (owner order 2026-12-20): plain /health answers
+// permanently with basic status only, so the keep-alive /
+// monitor never breaks on a deadline; full detail stays on
+// the secret word. No grace window, no stop date any more.
 async function ensureHealthWord(
   db: DB,
   settings: Record<string, string>,
 ): Promise<string> {
   if (settings["health_link_word"] !== undefined) {
-    const word = healthWordFrom(settings);
-    if (word !== "health") await stampHealthGeneratedAt(db, settings);
-    return word;
+    return healthWordFrom(settings);
   }
   const generated = `health-${randomBytes(6).toString("hex")}`;
   try {
@@ -13633,9 +13641,7 @@ async function ensureHealthWord(
       .from(schema.settings)
       .where(eq(schema.settings.key, "health_link_word"))
       .limit(1);
-    const word = validHealthWord(rows[0]?.value ?? "") ?? generated;
-    await stampHealthGeneratedAt(db, settings);
-    return word;
+    return validHealthWord(rows[0]?.value ?? "") ?? generated;
   } catch {
     return "health";
   }
@@ -14541,7 +14547,7 @@ export const Actions = {
       }
 
       if (user && user.blocked === 1) {
-        return { status: "blocked", token: null, user: null };
+        return blockedAppealResult(db, user);
       }
 
       if (!user) {
@@ -14637,7 +14643,7 @@ export const Actions = {
           const racedBySub = await db.select().from(schema.users).where(eq(schema.users.googleSub, googleSub!)).limit(1);
           const raced = racedBySub[0] ? racedBySub : await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
           if (raced[0]) {
-            if (raced[0].blocked === 1) return { status: "blocked", token: null, user: null };
+            if (raced[0].blocked === 1) return blockedAppealResult(db, raced[0]);
             inserted = raced;
             racedExisting = true;
             break;
@@ -14809,8 +14815,15 @@ export const Actions = {
       // while Google was verifying must not leave a live session.
       if (
         !(await insertUserSessionIfCurrent(db, token, user.id, { email: user.email }))
-      )
+      ) {
+        const now = await db
+          .select({ blocked: schema.users.blocked })
+          .from(schema.users)
+          .where(eq(schema.users.id, user.id))
+          .limit(1);
+        if (now[0]?.blocked === 1) return blockedAppealResult(db, user);
         return { status: "blocked", token: null, user: null };
+      }
       // One-time proof-rewards invite (owner order 2026-11-28) — same
       // rule as email sign-in (see issueSession): a user who still has
       // a proof task incomplete gets the invite in their bell once per
@@ -15156,7 +15169,7 @@ export const Actions = {
       if (user.loginMethod !== "email")
         throw new Error("This email does not use email sign-in.");
       if (user.blocked === 1) {
-        return { status: "blocked", token: null, user: null };
+        return blockedAppealResult(db, user);
       }
       if (user.emailVerified === 0) {
         // Registration alert for the owner — the account becomes a
@@ -15307,7 +15320,7 @@ export const Actions = {
       }
       clearLoginFailures(`email:${email}`, loginIp);
       if (user.blocked === 1) {
-        return { status: "blocked", token: null, user: null };
+        return blockedAppealResult(db, user);
       }
       // An email account that was never verified at sign-up was never
       // activated, so it cannot log in at all (owner order
@@ -17367,6 +17380,86 @@ export const Actions = {
         imageUrl: null,
         messageId: inserted[0]?.id ?? 0,
         label: "Support message",
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  sendBlockedAppeal: defineAction({
+    description:
+      "Blocked-account appeal (owner order 2026-12-20): the blocked sign-in screen itself takes the appeal — contact email + message — using the one-use appeal pass issued when sign-in proved the account but found it blocked. Saved into Admin -> Inbox as a pending 'Account blocked appeal' thread on that account (contact email written in the message) and emailed to info@tapone.store. The pass expires in 30 minutes, works once, and never acts as a sign-in session.",
+    request: z.object({
+      appealToken: z.string().min(10).max(200),
+      email: z.string().trim().min(3).max(254),
+      body: z.string().trim().min(1).max(2000),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const email = normalizeEmail(args.email);
+      if (!email) throw new Error("Enter a valid email address.");
+      if (!args.appealToken.startsWith("appeal_"))
+        throw new Error("Please sign in again and send your appeal from there.");
+      const db = ctx.db<typeof schema>();
+      const session = await findSessionRow(db, args.appealToken);
+      if (
+        !session ||
+        session.userId <= 0 ||
+        Date.now() - session.createdAt.getTime() > BLOCKED_APPEAL_TTL_MS
+      )
+        throw new Error("Please sign in again and send your appeal from there.");
+      const userRows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, session.userId))
+        .limit(1);
+      const user = userRows[0];
+      if (!user || user.blocked !== 1)
+        throw new Error("Please sign in again and send your appeal from there.");
+      const ip = clientIpFromCtx(ctx);
+      checkSupportRates([
+        ...(ip ? [`ip:${ip}`] : []),
+        `email:${email}`,
+      ]);
+      checkRateLimit(
+        "blocked-appeal-user",
+        String(user.id),
+        3,
+        HOUR_MS,
+        "Too many messages — please try again later.",
+      );
+      // One use: the pass dies before the appeal is saved, so the
+      // same pass can never send a second appeal. If saving fails,
+      // signing in again issues a fresh pass.
+      const consumed = await db
+        .delete(schema.sessions)
+        .where(eq(schema.sessions.token, sessionTokenHash(args.appealToken)))
+        .returning({ token: schema.sessions.token });
+      if (!consumed[0])
+        throw new Error("Please sign in again and send your appeal from there.");
+      const body = "Contact email: " + email + "\n\n" + args.body;
+      const inserted = await db
+        .insert(schema.messages)
+        .values({
+          userId: user.id,
+          sender: "user",
+          subject: "Account blocked appeal",
+          body,
+          offerToken: user.offerToken ?? user.userCode,
+          status: "pending",
+          readByAdmin: 0,
+          readByUser: 1,
+        })
+        .returning({ id: schema.messages.id });
+      await notifyHelpByEmail({
+        db,
+        userName: user.name,
+        userEmail: email,
+        subject: "Account blocked appeal",
+        body,
+        imageUrl: null,
+        messageId: inserted[0]?.id ?? 0,
+        label: "Blocked account appeal",
       });
       ctx.invalidateQueries();
       return { ok: true };
@@ -29768,8 +29861,8 @@ export const Actions = {
       // the server. Lets Admin show whether the Cloudflare origin
       // secret setup is finished.
       originSecretConfigured: z.boolean(),
-      // Retest #77: epoch ms when plain /health stops answering
-      // (keep-alive transition grace), null when no grace runs.
+      // Audit 83: plain /health is permanent now — always null
+      // (kept in the response so older Admin builds never break).
       healthGraceUntil: z.number().nullable(),
     }),
     async handler(ctx, args) {
@@ -29778,7 +29871,7 @@ export const Actions = {
       const healthWord = await ensureHealthWord(db, await getSettings(db));
       return {
         healthWord,
-        healthGraceUntil: healthGraceUntilFrom(await getSettings(db), healthWord),
+        healthGraceUntil: null,
         originSecretConfigured: Boolean(
           process.env.CLOUDFLARE_ORIGIN_SECRET?.trim(),
         ),
