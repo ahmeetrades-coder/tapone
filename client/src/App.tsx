@@ -1283,8 +1283,8 @@ export function SignInCard({
               </Gate>
               {emailMode === "signup" && (
                 <Gate id="auth.password-length-line" group="Sign up / Log in — Sign-in card" label="Password length line">
-                <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
-                  {emailPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
+                <p aria-live="polite" className={`mt-1 text-xs font-medium ${emailPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : emailPass.length > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+                  {emailPass.length >= 8 ? tp(lang, "✓ Password is long enough") : emailPass.length > 0 ? tp(lang, "✗ Password must be at least 8 characters") : tp(lang, "Password must be at least 8 characters.")}
                 </p>
                 </Gate>
               )}
@@ -1366,8 +1366,8 @@ export function SignInCard({
               <PasswordInput id="email-newpass" {...errProps("email-newpass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} onKeyDown={enterSubmits(submitCode)} placeholder={tp(lang, "New password")} autoComplete="new-password" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-base outline-none focus:border-[var(--brand)]" />
               </Gate>
               <Gate id="auth.new-password-length-line" group="Sign up / Log in — Sign-in card" label="New password length line">
-              <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : "text-red-600 dark:text-red-400"}`}>
-                {newPass.length >= 8 ? tp(lang, "✓ Password is long enough") : tp(lang, "✗ Password must be at least 8 characters")}
+              <p aria-live="polite" className={`mt-1 text-xs font-medium ${newPass.length >= 8 ? "text-[#f77419] dark:text-[#f77419]" : newPass.length > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+                {newPass.length >= 8 ? tp(lang, "✓ Password is long enough") : newPass.length > 0 ? tp(lang, "✗ Password must be at least 8 characters") : tp(lang, "Password must be at least 8 characters.")}
               </p>
               </Gate>
             </div>

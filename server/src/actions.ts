@@ -1707,7 +1707,13 @@ const ADMIN_LANE_ACTIONS = new Set([
 // alag bounded lane (4 parallel) taake slow Google baaki login
 // na rokay. Account race unique email/google_sub index rokta hai.
 // Audit #13: bell mark-read halka kaam hai, money line mein nahi.
-const LIGHT_LANE_ACTIONS = new Set(["markAnnouncementsRead"]);
+// Fix 47 (2026-12-20): halke kaam paisay wali line mein nahi —
+// heartbeat/language/currency/chat paisa nahi hilatay, guarded hain.
+const LIGHT_LANE_ACTIONS = new Set([
+  "markAnnouncementsRead", "setThemePreference", "setLanguage",
+  "setCurrency", "updateDisplayName", "sendChatMessage",
+  "reportChatMessage", "markClickAdAway", "clickAdHeartbeat",
+]);
 export function actionLaneFor(actionName: string): ActionLane {
   if (actionName === "signInWithGoogle") return "google";
   if (LIGHT_LANE_ACTIONS.has(actionName)) return "light";
@@ -1739,11 +1745,13 @@ export function createActionLaneRunner(
   const limits: Record<ActionLane, number> = {
     read: Number.POSITIVE_INFINITY,
     email: 4,
-    auth: 1,
+    // Fix 47: login ek-ek karke nahi — scrypt pehle hi 4 parallel
+    // capped hai, auth lane bhi 4 (bheed mein busy kam ayega).
+    auth: 4,
     admin: 1,
     money: 1,
     google: 4,
-    light: 4,
+    light: 8,
     ...concurrency,
   };
   // Audit #15: har lane ki line ki had hai — flood mein requests
@@ -1751,7 +1759,7 @@ export function createActionLaneRunner(
   const queueCaps: Record<ActionLane, number> = {
     read: Number.POSITIVE_INFINITY,
     email: 100,
-    auth: 200,
+    auth: 500,
     admin: 50,
     money: 300,
     google: 200,
@@ -2221,6 +2229,15 @@ const LOCKED_SWITCHES = new Set([
 ]);
 const KEEP_ONE_GROUPS: string[][] = [
   ["auth.email-route", "auth.google-button"],
+  // Fix 19 (2026-12-20): sirf route nahi — email box/button/password
+  // chhup jayein to bhi login band ho jata tha. Google band ho to
+  // email ke zaroori hisse khud wapas Show ho jate hain.
+  ["auth.entry-email-box", "auth.google-button"],
+  ["auth.continue-button", "auth.google-button"],
+  ["auth.password-box", "auth.google-button"],
+  ["auth.submit-button", "auth.google-button"],
+  ["auth.code-box", "auth.google-button"],
+  ["auth.code-submit", "auth.google-button"],
   ["dash.signout.avatar", "dash.signout.more", "dash.signout.profile"],
   ["dash.shell.bottom-nav", "dash.shell.sidebar"],
 ];
@@ -8539,6 +8556,112 @@ async function creditReferralWithdrawalCommission(
  *  tha, is liye gum nahi hua) aur mukammal check-in bonus dono
  *  yahin settle hotay hain. Har payment apni idempotent guard se
  *  guzarti hai, dobara unblock par dohra paisa nahi banta. */
+// Fix 6 (2026-12-20): blocked/unverified honay par held hua
+// partner paisa (TheoremReach waghera) unblock hotay hi khud
+// credit ho — pehle Admin ko haath se manual credit karna
+// padta tha, warna paisa ruka rehta tha. Sirf wohi rows jin
+// par held_blocked_or_unverified_user ka nishan hai; wall OFF /
+// ceiling / emergency walay held Admin ke paas hi rehte hain.
+// Har row ek atomic batch mein flip+credit+History, guarded
+// status par — dobara unblock ya manual credit race par
+// dohra paisa nahi banta. Maintenance ON ho to nahi chhoota.
+async function releaseHeldPostbacksAfterUnblock(
+  db: DB,
+  userId: number,
+): Promise<void> {
+  if (await isMaintenanceModeOn(db)) return;
+  const [user] = await db
+    .select({
+      blocked: schema.users.blocked,
+      emailVerified: schema.users.emailVerified,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1);
+  if (!user || !canReceiveMoney(user)) return;
+  const rows = await db
+    .select()
+    .from(schema.postbacks)
+    .where(
+      and(
+        eq(schema.postbacks.userId, userId),
+        eq(schema.postbacks.status, "held"),
+      ),
+    )
+    .orderBy(asc(schema.postbacks.id));
+  const settings = await getSettings(db);
+  const sharePct = userSharePctFrom(settings);
+  let creditedAny = false;
+  for (const row of rows) {
+    let marked = false;
+    try {
+      const v = JSON.parse(row.rawJson) as Record<string, unknown>;
+      marked = v?.held_blocked_or_unverified_user === true;
+    } catch { /* raw record as sent — nishan nahi, Admin wala */ }
+    if (!marked) continue;
+    const micro = payoutShareMicrocents(row.payout, sharePct);
+    if (micro <= 0n) continue;
+    const creditedCents = microToWholeCents(micro);
+    const subcentMicrocents = Number(micro % MICROCENTS_PER_CENT);
+    const note =
+      row.network === "TheoremReach"
+        ? "TheoremReach survey completed"
+        : row.network === "PubScale" || row.network === "GemiAd"
+          ? `${row.network} offer completed`
+          : `${row.network || "Partner"} completed`;
+    const nowMs = Date.now();
+    const results = await db.batch([
+      db
+        .update(schema.postbacks)
+        .set({ status: "credited", creditedCents, subcentMicrocents })
+        .where(
+          and(
+            eq(schema.postbacks.id, row.id),
+            eq(schema.postbacks.status, "held"),
+            // Beech mein dobara block ho jaye to flip bhi na ho —
+            // row held hi rahe, paisa gum na ho.
+            sql`EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND blocked = 0 AND email_verified = 1)`,
+          ),
+        )
+        .returning({ id: schema.postbacks.id }),
+      db
+        .update(schema.users)
+        .set({
+          balanceCents: sql`${schema.users.balanceCents} + ${creditedCents}`,
+          totalEarnedCents: sql`${schema.users.totalEarnedCents} + ${creditedCents}`,
+        })
+        .where(
+          and(
+            eq(schema.users.id, userId),
+            eq(schema.users.blocked, 0),
+            eq(schema.users.emailVerified, 1),
+            sql`changes() = 1`,
+          ),
+        ),
+      db.insert(schema.transactions).select(
+        db
+          .select({
+            id: sql<number>`NULL`.as("id"),
+            userId: sql<number>`${userId}`.as("user_id"),
+            kind: sql<"offer_credit">`'offer_credit'`.as("kind"),
+            amountCents: sql<number>`${creditedCents}`.as("amount_cents"),
+            note: sql<string>`${note}`.as("note"),
+            refId: sql<number | null>`${row.id}`.as("ref_id"),
+            createdAt: sql<Date>`${nowMs}`.as("created_at"),
+          })
+          .from(schema.users)
+          .where(and(eq(schema.users.id, userId), sql`changes() = 1`)),
+      ),
+    ] as never);
+    if ((results[0] as { id: number }[] | undefined)?.[0]) creditedAny = true;
+  }
+  if (creditedAny) {
+    await settleSubcent(db, userId);
+    await checkLevelUps(db, userId);
+    await syncWeeklyCheckin(db, userId);
+  }
+}
+
 async function releaseHeldMoneyAfterUnblock(db: DB, userId: number): Promise<void> {
   const held = await db
     .select({ w: schema.withdrawals })
@@ -8553,6 +8676,7 @@ async function releaseHeldMoneyAfterUnblock(db: DB, userId: number): Promise<voi
     )
     .orderBy(asc(schema.withdrawals.id));
   for (const row of held) await creditReferralWithdrawalCommission(db, row.w);
+  await releaseHeldPostbacksAfterUnblock(db, userId);
   await syncWeeklyCheckin(db, userId);
 }
 
@@ -17534,11 +17658,12 @@ export const Actions = {
         new Date(),
         user.createdAt.getTime(),
       );
-      const allRows = await db
-        .select()
+      // Fix 52 (2026-12-20): total SQL sum se — 1,000 rows ki hadd
+      // par purana total kam dikhne lagta tha.
+      const [checkinTotal] = await db
+        .select({ n: sql<number>`coalesce(sum(${schema.checkins.amountCents}), 0)` })
         .from(schema.checkins)
-        .where(eq(schema.checkins.userId, user.id))
-        .limit(1000);
+        .where(eq(schema.checkins.userId, user.id));
       // The 7 boxes are the STREAK positions of the cycle on screen,
       // Day 1..Day 7 — not calendar weekdays. Positions before the
       // current one are complete, the current one is in progress or
@@ -17603,7 +17728,7 @@ export const Actions = {
             ? (lastReward ?? 0)
             : (state.windowRewardsCents[state.position - 1] ?? 0),
         weekBonusCents: days.reduce((s, d) => s + (d.paidCents ?? 0), 0),
-        totalCheckinCents: allRows.reduce((s, r) => s + r.amountCents, 0),
+        totalCheckinCents: Number(checkinTotal?.n ?? 0),
         waitingForNext: state.waiting,
         nextDayStartsAt: state.windowOpenAt
           ? state.windowOpenAt.toISOString()
@@ -18620,7 +18745,10 @@ export const Actions = {
         );
       const used = usedInWindow + 1;
       try {
-        await db
+        // Fix 47 guard: light lane mein parallel username changes
+        // purani row par hi jeetein — warna har parallel request
+        // used=1 likh kar 3/year limit bypass kar sakti thi.
+        const updated = await db
           .update(schema.users)
           .set({
             name: newName,
@@ -18629,7 +18757,16 @@ export const Actions = {
             nameChangeWindowStart:
               usedInWindow === 0 ? new Date() : user.nameChangeWindowStart,
           })
-          .where(eq(schema.users.id, user.id));
+          .where(
+            and(
+              eq(schema.users.id, user.id),
+              eq(schema.users.name, user.name),
+              eq(schema.users.nameChanges, user.nameChanges),
+            ),
+          )
+          .returning({ id: schema.users.id });
+        if (updated.length !== 1)
+          throw new Error("Username just changed — please try again.");
       } catch (err) {
         // Lost the race to the unique username index (fix #35): the
         // update rolled back whole, so no change was consumed.
@@ -20668,13 +20805,20 @@ export const Actions = {
       role: z.enum(["owner", "helper"]),
       username: z.string(),
       permissions: z.array(z.string()),
+      // Fix 7 (2026-12-20): Site Controls har actor ko — helper
+      // ko Overview tick na ho to adminGetOverview nahi milta,
+      // aur hidden Admin tab helper ko dikhta rehta tha.
+      siteControls: siteControlsShape,
     }),
     async handler(ctx, args) {
       const actor = await resolveAdminActor(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      const settings = await getSettings(db);
       return {
         role: actor.role,
         username: actor.username,
         permissions: actor.permissions,
+        siteControls: parseSiteControls(settings),
       };
     },
   }),
@@ -21200,6 +21344,8 @@ export const Actions = {
         // owner has not opened yet; "unknown_user" postbacks the
         // owner has not reviewed yet.
         pendingProofs: z.number(),
+        // Fix 18 (2026-12-20): face waiting ka number Admin menu par.
+        pendingFaceVerifications: z.number(),
         unreadChatMessages: z.number(),
         unreviewedUnknownPostbacks: z.number(),
       }),
@@ -21370,15 +21516,14 @@ export const Actions = {
         settings,
         "admin_postbacks_last_reviewed_id",
       );
+      // Fix 26 (2026-12-20): badge tab kholne se gayab nahi hoga —
+      // held/unknown jitne faislay ke baghair rukay hain, number
+      // utna hi rahega taake rukay paisay bhool na jayein.
+      void postbacksLastReviewedId;
       const [heldAgg] = await db
         .select({ unreviewedUnknownPostbacks: sql<number>`count(*)` })
         .from(schema.postbacks)
-        .where(
-          and(
-            inArray(schema.postbacks.status, ["unknown_user", "held"]),
-            gt(schema.postbacks.id, postbacksLastReviewedId),
-          ),
-        );
+        .where(inArray(schema.postbacks.status, ["unknown_user", "held"]));
       const [messageAgg] = await db
         .select({ unreadMessages: sql<number>`count(*)` })
         .from(schema.messages)
@@ -21396,6 +21541,10 @@ export const Actions = {
         .select({ pendingProofs: sql<number>`count(*)` })
         .from(schema.proofSubmissions)
         .where(eq(schema.proofSubmissions.status, "pending"));
+      const [faceAgg] = await db
+        .select({ pendingFaceVerifications: sql<number>`count(*)` })
+        .from(schema.faceVerifications)
+        .where(eq(schema.faceVerifications.status, "pending"));
       // Live Chat unread: owner ke apne replies kabhi nahi ginte;
       // Admin → Live Chat kholna last-read id likhta hai.
       const chatLastReadId = settingInt(settings, "admin_livechat_last_read_id");
@@ -21415,6 +21564,7 @@ export const Actions = {
         unreadMessages: num(messageAgg?.unreadMessages),
         unreadNotifications: num(unreadNotifAgg?.unreadNotifications),
         pendingProofs: num(proofAgg?.pendingProofs),
+        pendingFaceVerifications: num(faceAgg?.pendingFaceVerifications),
         unreadChatMessages: num(chatAgg?.unreadChatMessages),
         unreviewedUnknownPostbacks: num(heldAgg?.unreviewedUnknownPostbacks),
       };
@@ -22189,6 +22339,23 @@ export const Actions = {
           ),
         );
       return { ...r, noIp: Number(noIpRows[0]?.n ?? 0) };
+    },
+  }),
+
+  // Fix 48 (2026-12-20): ghalat VPN nishan Admin haath se hata
+  // sakay — pehle hatane ka koi rasta hi nahi tha.
+  adminClearVpnFlag: defineAction({
+    description: "Owner-only: clears a user's VPN-suspected flag (wrong flag fix). The user is never told; a future recheck of a new IP can flag again.",
+    request: z.object({ adminToken: z.string().min(1).max(200), userId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.adminToken);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.users)
+        .set({ vpnSuspected: 0, vpnChecked: VPN_CHECK_VERSION })
+        .where(eq(schema.users.id, args.userId));
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -28791,7 +28958,9 @@ export const Actions = {
             or(...bandCols.map((c, i) => eq(c, bands[i]!))),
           ))
           .orderBy(asc(schema.facePhotoHashes.createdAt), asc(schema.facePhotoHashes.id))
-          .limit(500);
+          // Fix 54 (2026-12-20): 500 ki hadd par nayi milti photo
+          // dab jati thi — band index se 5,000 bhi tez hai.
+          .limit(5000);
         for (const r of rows) candidateMap.set(`${r.userId}|${r.direction}|${r.imageUrl}|${r.imageHash}`, r);
       }
       const candidates = [...candidateMap.values()];

@@ -64,8 +64,10 @@ const MAX_BLOB_BYTES = 16 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 const MAX_README_BYTES = 64 * 1024;
 const MAX_PATH_BYTES = 128;
-export const SCHEDULED_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
-export const SCHEDULED_BACKUP_KEEP = 7;
+// Fix 49 (2026-12-20): roz ek ki jagah har 6 ghantay — server
+// kharab ho to zyada se zyada 6 ghantay ka data risk, 1 din nahi.
+export const SCHEDULED_BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const SCHEDULED_BACKUP_KEEP = 28; // 6h x 28 = 7 din ki copies
 const SCHEDULED_BACKUP_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 const SAFETY_KEEP = 3;
 const REJECTED_KEEP = 2;

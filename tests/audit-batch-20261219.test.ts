@@ -347,7 +347,7 @@ describe("audit 26+28+29+31: globe band, Arabic order, bottom label, header", ()
   });
   test("bottom nav label cut nahi, wrap hota hai", () => {
     const dash = src("client/src/Dashboard.tsx");
-    expect(dash).toContain('break-words text-center text-[11px] leading-[1.15]');
+    expect(dash).toContain('line-clamp-2 w-full break-words text-center'); // Fix 24: 2 lines max
     expect(dash).not.toContain('w-full truncate text-center leading-4');
   });
   test("header button wrap, sign-in card mein Continue", () => {

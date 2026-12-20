@@ -97,6 +97,15 @@ export const LOCKED_SWITCHES = new Set([
 // hides them all.
 export const KEEP_ONE_GROUPS: string[][] = [
   ["auth.email-route", "auth.google-button"],
+  // Fix 19 (2026-12-20): sirf route nahi — email box/button/password
+  // chhup jayein to bhi login band ho jata tha. Google band ho to
+  // email ke zaroori hisse khud wapas Show ho jate hain.
+  ["auth.entry-email-box", "auth.google-button"],
+  ["auth.continue-button", "auth.google-button"],
+  ["auth.password-box", "auth.google-button"],
+  ["auth.submit-button", "auth.google-button"],
+  ["auth.code-box", "auth.google-button"],
+  ["auth.code-submit", "auth.google-button"],
   ["dash.signout.avatar", "dash.signout.more", "dash.signout.profile"],
   ["dash.shell.bottom-nav", "dash.shell.sidebar"],
 ];
@@ -121,6 +130,23 @@ export function normalizeHidden(raw: unknown): string[] {
     }
   }
   return out;
+}
+
+// Fix 21 (2026-12-20): Site Controls search — har lafz alag match
+// ho ("privacy footer" mile), "logout" sign-out switches laye, aur
+// ek harf ("a") par 800+ switches na khulein (2 harf se kam = band).
+export function matchesSwitchSearch(
+  entry: { id: string; group: string; label: string },
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return false;
+  const words = q.split(/[^a-z0-9]+/).filter(Boolean)
+    .map((w) => (w === "logout" ? "signout" : w));
+  if (words.length === 0) return false;
+  const hayWords = `${entry.group} ${entry.label} ${entry.id}`
+    .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words.every((w) => hayWords.some((h) => h.startsWith(w)));
 }
 
 export function isShown(c: SiteControls, id: string): boolean {
