@@ -1701,6 +1701,7 @@ function serveNotFound(): Response {
     },
   });
 }
+const gzipCache = new Map<string, Uint8Array>();
 async function serveStatic(pathname: string, req?: Request): Promise<Response> {
   const rel = pathname.replace(/^\/+/, "");
   const filePath = resolve(CLIENT_DIR, rel === "" ? "index.html" : rel);
@@ -1738,6 +1739,29 @@ async function serveStatic(pathname: string, req?: Request): Promise<Response> {
       const lastModified = new Date(st.mtimeMs).toUTCString();
       if (req?.headers.get("if-none-match") === etag)
         return new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl, "last-modified": lastModified } });
+      // Fix 50/55 (2026-12-20): pehli dafa website halki khulay —
+      // text files (JS/CSS) gzip karke bhejo, compressed copy
+      // memory mein cache (hash walay naam kabhi badaltay nahi).
+      const compressible = [".js", ".css", ".json", ".svg", ".txt", ".webmanifest"].includes(ext);
+      if (compressible && st.size > 1024 && /\bgzip\b/.test(req?.headers.get("accept-encoding") ?? "")) {
+        let gz: Uint8Array | undefined = gzipCache.get(filePath);
+        if (!gz) {
+          const fresh: Uint8Array = Bun.gzipSync(await Bun.file(filePath).arrayBuffer());
+          if (gzipCache.size >= 64) gzipCache.clear();
+          gzipCache.set(filePath, fresh);
+          gz = fresh;
+        }
+        return new Response(gz, {
+          headers: {
+            "content-type": mimeFor(ext),
+            "cache-control": cacheControl,
+            "content-encoding": "gzip",
+            vary: "accept-encoding",
+            etag,
+            "last-modified": lastModified,
+          },
+        });
+      }
       return new Response(Bun.file(filePath), {
         headers: {
           "content-type": mimeFor(ext),
@@ -3155,11 +3179,13 @@ async function handleRequest(
 //   from storage.googleapis.com. jsdelivr is path-restricted to
 //   the exact pinned MediaPipe package (retest #27), so no other
 //   jsdelivr package can run or be fetched on the page.
-// - No 'unsafe-inline' script (retest #27): the one inline script
-//   in index.html (dark-mode theme init) is allowlisted by its
-//   sha256 hash. If that script's text ever changes, recompute
-//   the hash or the theme init is blocked (site still loads,
-//   dark users may see a flash). script-src-attr 'none' blocks
+// - No 'unsafe-inline' script (retest #27): the inline scripts
+//   in index.html (dark-mode theme init + the two instant-
+//   prerender scripts, fix 1 2026-12-20) are allowlisted by
+//   their sha256 hashes. If any script's text ever changes,
+//   recompute its hash or that script is blocked (the prerender
+//   ones decide home-vs-dashboard first paint — blocked, a
+//   signed-in user flashes the homepage). script-src-attr 'none' blocks
 //   inline event handlers; style 'unsafe-inline' remains for
 //   React style attributes and the Google button.
 // - img-src https: covers game/offerwall art, flags and Google
@@ -3170,7 +3196,7 @@ async function handleRequest(
 //   untouched and local http testing still works.
 const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'sha256-fgqcR6CvkHF0x/Dmw+NKS8LblsOcHxR2Hm6ypNjhqpc=' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://static.cloudflareinsights.com https://challenges.cloudflare.com",
+  "script-src 'self' 'sha256-fgqcR6CvkHF0x/Dmw+NKS8LblsOcHxR2Hm6ypNjhqpc=' 'sha256-mzsJ5SglWWoCOQ4bPjqAOoMlcVLaYjufM7iHJ9jCCbU=' 'sha256-VF1qIjZHWjmaIXxqUxO+iCF5BaxquA8LVzFLgpUcJRw=' 'wasm-unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/ https://static.cloudflareinsights.com https://challenges.cloudflare.com",
   "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",

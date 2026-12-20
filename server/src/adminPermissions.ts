@@ -180,6 +180,7 @@ export const ADMIN_ACTION_PERMISSIONS: Record<string, AdminActionAccess> = {
   adminGetUserStats: "users_view",
   adminSetUserBlocked: "users_manage",
   adminBackfillVpnFlags: null,
+  adminClearVpnFlag: null,
   adminSetUserCountry: null,
   adminResetUserLogin: null,
   adminAdjustBalance: null,

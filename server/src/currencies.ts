@@ -190,5 +190,9 @@ export function rateForCurrency(
 ): number {
   if (code === "USD") return 1;
   const r = rates?.[code.toUpperCase()];
-  return typeof r === "number" && Number.isFinite(r) && r > 0 ? r : 1;
+  if (typeof r === "number" && Number.isFinite(r) && r > 0) return r;
+  // Fix 23 (2026-12-20): live map mein rate na ho to 1 nahi —
+  // snapshot wala asal rate, warna $5 sirf "5" dikhta tha.
+  const f = FALLBACK_RATES[code.toUpperCase()];
+  return typeof f === "number" && Number.isFinite(f) && f > 0 ? f : 1;
 }
