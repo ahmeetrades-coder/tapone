@@ -28,12 +28,18 @@ describe("owner loading fix 2026-12-19", () => {
     expect(a).toContain("void loadAdmin()");
     expect(a).toContain("PageSkeleton");
   });
-  test("pehla page asal homepage prerender, loading/skeleton nahi, font blocking nahi", () => {
+  test("pehla page asal homepage prerender, loading/skeleton nahi, font direct stylesheet", () => {
     const h = src("client/index.html");
     expect(h).toContain("Earn Smarter");
     expect(h).not.toContain("tapone-shell");
     expect(h).not.toContain("Loading");
-    expect(h).toContain('rel="preload" as="style"');
+    // Font fix 2026-12-20: preload+onload rel-swap CSP
+    // script-src-attr 'none' se block tha, font load hi nahi hota tha.
+    expect(h).toContain(
+      '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope',
+    );
+    expect(h).not.toContain('rel="preload" as="style"');
+    expect(h).not.toContain("onload=");
   });
   test("survey/game partner feed server cache 60s", () => {
     const s = src("server/src/actions.ts");
