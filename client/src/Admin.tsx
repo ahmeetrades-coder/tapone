@@ -39,7 +39,7 @@ import {
   type SiteControls,
 } from "./siteControls";
 import { Gate, setVisibilityControls, useVisibilityControls } from "./visibility";
-import { isShown } from "./siteControls";
+import { isShown, matchesSwitchSearch } from "./siteControls";
 import { SITE_CONTROL_REGISTRY } from "./siteControlsRegistry";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -406,7 +406,9 @@ function AdminSectionBadge({ token, tab }: { token: string; tab: AdminTab }) {
           ? stats.unreadChatMessages
           : tab === "proof"
             ? stats.pendingProofs
-            : tab === "postbacks"
+            : tab === "face"
+              ? stats.pendingFaceVerifications
+              : tab === "postbacks"
               ? stats.unreviewedUnknownPostbacks
               : 0;
   if (count === 0) return null;
@@ -461,12 +463,12 @@ function flashAdminTarget(el: HTMLElement): void {
   }, 2200);
 }
 
-function AdminSearchBar({ onNavigate, allowedTabs }: { onNavigate: (tab: AdminTab, anchor?: string) => void; allowedTabs?: ReadonlySet<string> | null }) {
+function AdminSearchBar({ onNavigate, allowedTabs, isOwner }: { onNavigate: (tab: AdminTab, anchor?: string) => void; allowedTabs?: ReadonlySet<string> | null; isOwner?: boolean }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
-  const results = searchAdmin(query, 8, allowedTabs);
+  const results = searchAdmin(query, 8, allowedTabs, isOwner);
   useEscapeClose(open, () => setOpen(false));
 
   // Close the dropdown when the owner clicks anywhere else.
@@ -709,6 +711,14 @@ export function Admin() {
   useEffect(() => {
     setVisibilityControls(overviewForControls.data?.settings?.siteControls);
   }, [overviewForControls.data?.settings?.siteControls]);
+  // Fix 7 (2026-12-20): helper ko Overview tick na ho to
+  // adminGetOverview fail hota tha aur Site Controls ki setting
+  // helper tak pohanchti hi nahi thi — hidden Admin tab helper
+  // ko dikhta aur khulta tha. adminGetMe har actor ko milta
+  // hai, is liye controls wahan se bhi set hote hain.
+  useEffect(() => {
+    setVisibilityControls(me.data?.siteControls);
+  }, [me.data?.siteControls]);
   const visControls = useVisibilityControls();
   const visibleTabs = ADMIN_TABS.filter(
     (t) => tabVisible(actor, t.id) && isShown(visControls, `admin.tab.${t.id}`),
@@ -789,6 +799,7 @@ export function Admin() {
             <AdminSearchBar
               onNavigate={goTo}
               allowedTabs={new Set(visibleTabs.map((t) => t.id))}
+              isOwner={actor.role === "owner"}
             />
           </div>
           </Gate>
@@ -816,6 +827,7 @@ export function Admin() {
                   t.id === "inbox" ||
                   t.id === "livechat" ||
                   t.id === "proof" ||
+                  t.id === "face" ||
                   t.id === "postbacks") && (
                   <AdminSectionBadge token={token} tab={t.id} />
                 )}
@@ -2714,6 +2726,10 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
   // rechecks old users with the new VPN detection so a premium VPN
   // the old check missed now shows in Admin. Small batch per click;
   // press it again until nothing is left to check.
+  const clearVpn = useMutation({
+    mutationFn: async (userId: number) => api.adminClearVpnFlag({ adminToken: token, userId }),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["admin-users", token] }); },
+  });
   const backfillVpn = useMutation({
     mutationFn: async () =>
       api.adminBackfillVpnFlags({ adminToken: token, limit: 100 }),
@@ -2824,9 +2840,12 @@ function UsersTab({ token, actor }: { token: string; actor: AdminActorInfo | nul
                         </span>
                       )}
                       {u.vpnSuspected ? (
+                        <>
                         <span className="ml-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
                           VPN suspected
                         </span>
+                        <button type="button" disabled={clearVpn.isPending} onClick={() => clearVpn.mutate(u.id)} className="ml-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-xs font-semibold ring-1 ring-[var(--border)] disabled:opacity-50">Clear VPN flag</button>
+                        </>
                       ) : u.vpnChecked >= 3 ? (
                         <span className="ml-1 text-xs font-normal text-[var(--dim)]">
                           No VPN seen
@@ -11574,10 +11593,10 @@ function SiteControlsTab({ token }: { token: string }) {
         />
         <div className="mt-4 space-y-2">
           {(() => {
-            const q = switchSearch.trim().toLowerCase();
+            const q = switchSearch.trim().toLowerCase().length >= 2 ? switchSearch.trim().toLowerCase() : "";
             const groups = new Map<string, typeof SITE_CONTROL_REGISTRY>();
             for (const e of SITE_CONTROL_REGISTRY) {
-              if (q && !`${e.group} ${e.label} ${e.id}`.toLowerCase().includes(q)) continue;
+              if (q && !matchesSwitchSearch(e, q)) continue;
               const arr = groups.get(e.group) ?? [];
               arr.push(e);
               groups.set(e.group, arr);

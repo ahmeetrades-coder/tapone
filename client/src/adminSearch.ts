@@ -183,17 +183,24 @@ export function searchAdmin(
   // Audit #10: helper ko sirf uski tick wali tabs ki entries —
   // owner-only sections ke naam bhi nahi dikhte.
   allowedTabs?: ReadonlySet<string> | null,
+  // Fix 2 (2026-12-20): owner ko ownerOnly entries bhi milen —
+  // pehle allowedTabs aate hi woh sab ke liye ruk jati theen,
+  // is liye owner ko "backup"/"settings"/"site controls"
+  // search mein kuch nahi milta tha. Helper ke liye waisa hi.
+  isOwner = false,
 ): AdminSearchEntry[] {
   const q = query.trim().toLowerCase();
   if (q === "") return [];
   const words = q.split(/[^a-z0-9]+/).filter(Boolean).map((w) => w.replace(/s$/, ""));
   const scored: { entry: AdminSearchEntry; rank: number }[] = [];
   for (const entry of ADMIN_SEARCH_ENTRIES) {
-    if (allowedTabs && (entry.ownerOnly || !allowedTabs.has(entry.tab))) continue;
+    if (allowedTabs && ((entry.ownerOnly && !isOwner) || !allowedTabs.has(entry.tab))) continue;
     const label = entry.label.toLowerCase();
     const hay = `${label} ${entry.keywords.toLowerCase()}`;
     const hayWords = hay.split(/[^a-z0-9]+/).filter(Boolean);
-    if (!words.every((w) => hay.includes(w) || hayWords.some((h) => h.startsWith(w) || w.startsWith(h)))) continue;
+    // Fix 20 (2026-12-20): ulta prefix ("log" in "logout") ghalat
+    // result deta tha — ab query lafz kisi asal lafz ki shuruaat ho.
+    if (!words.every((w) => hayWords.some((h) => h.replace(/s$/, "").startsWith(w)))) continue;
     const rank = label.includes(q)
       ? 0
       : words.every((w) => label.includes(w))

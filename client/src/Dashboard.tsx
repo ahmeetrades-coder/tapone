@@ -846,6 +846,10 @@ export function Dashboard({
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = dirForLang(lang);
+    // Fix 22 (2026-12-20): account ki language hi asal hai — purani
+    // pre-login choice peeche na reh jaye, locale dobara wahi lage.
+    setDisplayLocale(lang);
+    try { window.localStorage.setItem("tapone.preLoginLanguage", lang); } catch { /* ignore */ }
     return () => {
       document.documentElement.lang = "en";
       document.documentElement.dir = "ltr";
@@ -1457,7 +1461,7 @@ export function Dashboard({
                 }`}
               >
                 {t.icon("h-6 w-6 shrink-0")}
-                <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{t.label}</span>
+                <span className="line-clamp-2 w-full break-words text-center text-[10px] leading-[1.1] [hyphens:auto] min-[400px]:text-[11px]">{t.label}</span>
               </button></Gate>
             ))}
             <Gate key="more" id="dash.shell.bottom-nav-more" group="Dashboard — Shell" label="Bottom nav More button"><button
@@ -1467,7 +1471,7 @@ export function Dashboard({
               className="flex h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs font-normal text-[var(--dim)]"
             >
               {Icons.grid("h-6 w-6 shrink-0")}
-              <span className="w-full break-words text-center text-[11px] leading-[1.15] [hyphens:auto]">{translate(lang, "More")}</span>
+              <span className="line-clamp-2 w-full break-words text-center text-[10px] leading-[1.1] [hyphens:auto] min-[400px]:text-[11px]">{translate(lang, "More")}</span>
             </button></Gate>
           </div>
         </nav></Gate>
@@ -1920,7 +1924,7 @@ function DashboardHistorySection({
                     <span className="text-xl leading-none" aria-hidden="true">{e.kind === "checkin_bonus" ? Icons.calendar("h-6 w-6") : (HISTORY_KIND_EMOJI[e.kind] ?? HISTORY_EMOJI_FALLBACK)}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <Gate id="dash.home.history-row-title" group="Dashboard — Home" label="History row title"><span className="block truncate text-sm font-semibold">
+                    <Gate id="dash.home.history-row-title" group="Dashboard — Home" label="History row title"><span className="block break-words text-sm font-semibold">
                       {e.reasonCode ? `${t("Money taken back")} — ${t(MONEY_BACK_REASON_LABELS[e.reasonCode] ?? "Other reason")}` : e.note ? t(e.note) : t(KIND_LABELS[e.kind] ?? e.kind)}
                     </span></Gate>
                     <span className="block text-xs text-[var(--dim)]">{fmtTimeAgo(e.createdAt, lang)}</span>
