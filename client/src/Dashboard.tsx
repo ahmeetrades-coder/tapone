@@ -2095,17 +2095,20 @@ function CheckinBonus({ token }: { token: string }) {
         <>
           {/* Progress row: earned on the left; the live countdown (when
               one is running) small on the right — no "Day X starts in"
-              words, no big timer line below. */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <Gate id="dash.checkin.earned-text" group="Dashboard — Weekly check-in" label="Earned text"><p className="font-display text-sm font-bold text-black">
+              words, no big timer line below. flex-nowrap + ms-auto
+              (owner order 2026-12-20): the timer NEVER wraps below
+              the earned text, it always stays on the right; long
+              amounts/languages wrap inside their own side instead. */}
+          <div className="mt-3 flex flex-nowrap items-center justify-between gap-2">
+            <Gate id="dash.checkin.earned-text" group="Dashboard — Weekly check-in" label="Earned text"><p className="min-w-0 font-display text-sm font-bold text-black">
               {tf("{0} of {1} earned", fmt(displayEarnedCents), fmt(d.goalCents))}
             </p></Gate>
             {d.waitingForNext && nextStartsAt !== null ? (
-              <Gate id="dash.checkin.next-timer" group="Dashboard — Weekly check-in" label="Next day timer"><span className="text-xs font-semibold text-[#f97516]">
+              <Gate id="dash.checkin.next-timer" group="Dashboard — Weekly check-in" label="Next day timer"><span className="ms-auto min-w-0 text-right text-xs font-semibold text-[#f97516]">
                 ⏳ {tf("Next day in {0}", formatCountdown(remainingMs))}
               </span></Gate>
             ) : deadlineEndsAt !== null ? (
-              <span className="text-xs font-semibold text-[#f97516]">
+              <span className="ms-auto min-w-0 text-right text-xs font-semibold text-[#f97516]">
                 ⏳ {tf("Finish today in {0}", formatCountdown(deadlineRemainingMs))}
               </span>
             ) : null}
@@ -4462,14 +4465,14 @@ function WithdrawTab({ token, balanceCents, onOpenFaceVerification }: { token: s
                 setMethodId(m.id);
                 setDetails({});
               }}
-              className={`flex items-center gap-2.5 rounded-full py-1.5 pl-1.5 pr-4 text-sm font-bold ring-1 transition ${
+              className={`flex min-w-0 items-center gap-1.5 rounded-full py-1.5 pl-1 pr-2 text-sm font-bold ring-1 transition min-[400px]:gap-2 min-[400px]:pl-1.5 min-[400px]:pr-3 sm:gap-2.5 sm:pr-4 [&_.method-logo]:w-9 min-[400px]:[&_.method-logo]:w-12 sm:[&_.method-logo]:w-16 ${
                 selected?.id === m.id
                   ? "bg-[var(--brand)] text-white ring-[var(--brand)]"
                   : "bg-[var(--surface)] ring-[var(--border)] hover:ring-[var(--brand)]"
               }`}
             >
               <Gate id="dash.withdraw.method-logo" group="Dashboard — Withdraw" label="Payment method logo"><MethodLogo methodId={m.id} imageUrl={m.imageUrl} label={t(m.label)} /></Gate>
-              {t(m.label)}
+              <span className="whitespace-nowrap">{t(m.label)}</span>
             </button></Gate>
           ))}
         </div></Gate>

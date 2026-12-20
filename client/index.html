@@ -63,12 +63,15 @@
          in lib.tsx now injects the preconnect + script only when the
          sign-in card mounts, which still starts the load immediately
          on the homepage (owner order 2026-12-13: button feels instant). -->
-    <!-- Fonts (retest #16): preconnect + stylesheet link loads in
-         parallel with the bundle instead of the old render-blocking
-         CSS @import in theme.css. Same Manrope/Sora weights. -->
+    <!-- Fonts: preconnect + DIRECT stylesheet link. Do NOT use the
+         preload + onload rel-swap trick here: the page CSP sends
+         script-src-attr 'none', which blocks inline onload handlers,
+         so the preload never became a stylesheet, Manrope/Sora never
+         loaded, and the whole site fell back to the thin system font
+         (owner report 2026-12-20). Same Manrope/Sora weights. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" /></noscript>
     <!-- Flag images (retest #15): warm the flagcdn connection early so
          the many small flag PNGs don't each pay DNS+TLS setup. -->
