@@ -473,6 +473,28 @@ label:has(> input[type="file"]:focus-visible) {
 :root[data-theme="dark"] .border-\[rgba\(255\,255\,255\,0\.9\)\] { border-color: var(--border); }
 :root[data-theme="dark"] .divide-\[rgba\(255\,255\,255\,0\.9\)\] > :not(:last-child) { border-color: var(--border); }
 
+/* Dark mode (audit 23, 2026-12-20): laal/peelay warning box aur
+   unke gehre text dark mein halke patch + mushkil parhai ban jate
+   thay. Box dark, text halka — light mode bilkul same. */
+:root[data-theme="dark"] .bg-red-50 { background-color: #3a1d1a; }
+:root[data-theme="dark"] .bg-amber-50,
+:root[data-theme="dark"] .bg-orange-50 { background-color: #332619; }
+:root[data-theme="dark"] .text-red-600,
+:root[data-theme="dark"] .text-red-700 { color: #ff9d94; }
+:root[data-theme="dark"] .text-amber-600,
+:root[data-theme="dark"] .text-amber-700,
+:root[data-theme="dark"] .text-amber-800,
+:root[data-theme="dark"] .text-amber-900 { color: #ffcf99; }
+:root[data-theme="dark"] .text-sky-700 { color: #7dd3fc; }
+:root[data-theme="dark"] .ring-red-100,
+:root[data-theme="dark"] .ring-red-200,
+:root[data-theme="dark"] .ring-red-300,
+:root[data-theme="dark"] .ring-amber-200,
+:root[data-theme="dark"] .ring-amber-300 { --tw-ring-color: var(--border); }
+:root[data-theme="dark"] .border-red-200,
+:root[data-theme="dark"] .border-red-300,
+:root[data-theme="dark"] .border-amber-300 { border-color: var(--border); }
+
 /* Reduced motion (retest #7): only the sign-in carousel honoured
    the OS setting; the loading spinner, skeleton pulse, hover
    transitions and smooth scrolling kept moving. Stop all CSS

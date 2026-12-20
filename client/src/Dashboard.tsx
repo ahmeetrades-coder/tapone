@@ -1236,7 +1236,7 @@ export function Dashboard({
         {/* Top bar pinned LTR (owner 2026-12-19): changing language
             (incl. RTL ar/fa/he/dv) must never move the TapOne logo
             from the top-left; only the words change. */}
-        <Gate id="dash.shell.header" group="Dashboard — Shell" label="Header bar"><header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-[0_1px_10px_rgba(0,0,0,0.05)] min-[400px]:gap-3 min-[400px]:px-4 lg:py-2.5">
+        <Gate id="dash.shell.header" group="Dashboard — Shell" label="Header bar"><header dir="ltr" className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-[0_1px_10px_rgba(0,0,0,0.05)] min-[400px]:gap-3 min-[400px]:px-4 md:mx-auto md:w-full md:max-w-3xl md:border-x lg:max-w-none lg:border-x-0 lg:py-2.5">
           <Gate id="dash.shell.header-logo" group="Dashboard — Shell" label="Header logo"><span className="shrink-0 lg:hidden">
             <Wordmark compactOnSmall />
           </span></Gate>
@@ -1446,7 +1446,7 @@ export function Dashboard({
 
         {/* mobile bottom nav — white bar, orange active */}
         <Gate id="dash.shell.bottom-nav" group="Dashboard — Shell" label="Bottom navigation bar"><nav
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--text)] lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--text)] md:inset-x-auto md:left-1/2 md:w-full md:max-w-3xl md:-translate-x-1/2 md:border-x lg:hidden"
           aria-label={translate(lang, "Dashboard")}
         >
           <div className={`grid ${bottomCols}`}>
@@ -1479,7 +1479,7 @@ export function Dashboard({
         {/* mobile "more" sheet */}
         {menuOpen && (
           <Gate id="dash.shell.more-sheet" group="Dashboard — Shell" label="More sheet"><div ref={moreSheetRef} tabIndex={-1} className="fixed inset-0 z-40 bg-black/50 outline-none lg:hidden" role="dialog" aria-modal="true" aria-label={translate(lang, "All sections")}>
-            <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-[var(--surface)] p-5 pb-safe">
+            <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-[var(--surface)] p-5 pb-safe md:mx-auto md:max-w-3xl">
               <div className="mb-4 flex items-center justify-between">
                 <Gate id="dash.shell.more-sheet-title" group="Dashboard — Shell" label="More sheet title"><p className="font-display text-lg font-bold">{translate(lang, "All sections")}</p></Gate>
                 <Gate id="dash.shell.more-sheet-close" group="Dashboard — Shell" label="More sheet close button"><button

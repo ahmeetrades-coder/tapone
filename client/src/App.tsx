@@ -449,7 +449,7 @@ function ManyWaysToEarn({ games, money, lang }: { games: ManyWaysGame[]; money: 
             )}
             </Gate>
             <Gate id="carousel.card-name" group="Sign up / Log in — Games carousel" label="Game card name">
-            <p className="mt-2 min-h-[2.6em] break-words text-[13px] font-normal leading-snug text-[var(--text)]">
+            <p className="mt-2 min-h-[2.6em] break-words text-[13px] font-semibold leading-snug text-[var(--text)]">
               {g.title}
             </p>
             </Gate>
@@ -521,7 +521,7 @@ function HeroGamesShowcase({ games, money, lang }: { games: ManyWaysGame[]; mone
             </Gate>
             <Gate id="hero.card-name" group="Sign up / Log in — Hero" label="Hero game card name">
             <p
-              className={`mt-2 min-h-[2.6em] break-words font-normal leading-snug text-[var(--text)] ${
+              className={`mt-2 min-h-[2.6em] break-words font-semibold leading-snug text-[var(--text)] ${
                 centre ? "text-[15px] sm:text-base lg:text-lg" : "text-sm sm:text-[15px] lg:text-base"
               }`}
             >
@@ -600,6 +600,21 @@ export function SignInCard({
 }) {
   const [formError, setFormError] = useState<string | null>(null);
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
+  // Blocked appeal (owner order 2026-12-20): appeal isi blocked
+  // screen par likhi jati hai — email + message seedha Admin Inbox.
+  const [appealToken, setAppealToken] = useState<string | null>(null);
+  const [appealEmail, setAppealEmail] = useState("");
+  const [appealBody, setAppealBody] = useState("");
+  const [appealSent, setAppealSent] = useState(false);
+  const [appealError, setAppealError] = useState<string | null>(null);
+  const showBlocked = (result: { appealToken?: string | null; appealEmail?: string | null }) => {
+    setAppealToken(result.appealToken ?? null);
+    setAppealEmail(result.appealEmail ?? "");
+    setAppealBody("");
+    setAppealSent(false);
+    setAppealError(null);
+    setBlockedMsg("blocked");
+  };
   const gisRef = useRef<HTMLDivElement>(null);
   const gisSlotRef = useRef<HTMLDivElement>(null);
   const gisRenderedWidthRef = useRef(0);
@@ -626,7 +641,7 @@ export function SignInCard({
         clearReferralCode();
         onSignedIn(result.token);
       } else if (result.status === "blocked") {
-        setBlockedMsg("blocked");
+        showBlocked(result);
       } else if (result.status === "country_banned") {
         setBlockedMsg("country_banned");
       } else if (result.status === "signups_closed") {
@@ -687,13 +702,13 @@ export function SignInCard({
     if (e.key === "Enter") { e.preventDefault(); submit(); }
   };
 
-  const signedInFromEmail = (result: { status: string; token: string | null }) => {
+  const signedInFromEmail = (result: { status: string; token: string | null; appealToken?: string | null; appealEmail?: string | null }) => {
     if (result.status === "ok" && result.token) {
       setSessionToken(result.token);
       clearReferralCode();
       onSignedIn(result.token);
     } else if (result.status === "blocked") {
-      setBlockedMsg("blocked");
+      showBlocked(result);
     } else if (result.status === "country_banned") {
       setBlockedMsg("country_banned");
     } else if (result.status === "signups_closed") {
@@ -704,6 +719,17 @@ export function SignInCard({
     // simply gets "Wrong email or password." Signing up again with
     // the same email sends a fresh code.
   };
+
+  const sendAppeal = useMutation({
+    mutationFn: async () =>
+      api.sendBlockedAppeal({
+        appealToken: appealToken ?? "",
+        email: appealEmail.trim(),
+        body: appealBody.trim(),
+      }),
+    onSuccess: () => setAppealSent(true),
+    onError: (error) => setAppealError(error.message),
+  });
 
   const emailSignUp = useMutation({
     mutationFn: async () => {
@@ -1005,6 +1031,11 @@ export function SignInCard({
   // the client no longer sends an IP) so the account's country
   // locks from the real login IP, VPN exit included.
   if (blockedMsg === "blocked") {
+    // Blocked appeal (owner order 2026-12-20): blocked banda sign in
+    // nahi kar sakta, is liye appeal yahin isi screen par — apni
+    // email + appeal likhe, seedha Admin Inbox mein show hogi.
+    const appealInputCls =
+      "mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-base text-[var(--text)] outline-none focus:border-[var(--brand)]";
     return (
       <Gate id="auth.blocked-box" group="Sign up / Log in — Sign-in card" label="Account blocked box">
       <div className="rounded-2xl border border-red-300 bg-red-50 p-5 text-start dark:border-red-900 dark:bg-red-950/40">
@@ -1015,8 +1046,89 @@ export function SignInCard({
         </Gate>
         <Gate id="auth.blocked-text" group="Sign up / Log in — Sign-in card" label="Account blocked text">
         <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
-          {tp(lang, "This account has been blocked. If you think this is a mistake, sign in and contact us from the Help section.")}
+          {tp(lang, "This account has been blocked. If you think this is a mistake, write your appeal below with your email — it goes straight to our team.")}
         </p>
+        </Gate>
+        {appealSent ? (
+          <Gate id="auth.blocked-appeal-sent" group="Sign up / Log in — Sign-in card" label="Blocked appeal sent confirmation">
+          <p className="mt-4 rounded-2xl bg-[var(--surface)] px-4 py-4 text-center text-sm font-medium text-[var(--text)]" role="status">
+            {tp(lang, "Message sent. Thank you — we will reply to your email.")}
+          </p>
+          </Gate>
+        ) : (
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setAppealError(null);
+              if (!appealEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appealEmail.trim())) {
+                setAppealError(tp(lang, "Enter a valid email address."));
+                document.getElementById("blocked-appeal-email")?.focus();
+                return;
+              }
+              if (!appealBody.trim()) {
+                setAppealError(tp(lang, "Write your message first."));
+                document.getElementById("blocked-appeal-message")?.focus();
+                return;
+              }
+              sendAppeal.mutate();
+            }}
+          >
+            <div>
+              <Gate id="auth.blocked-appeal-email-label" group="Sign up / Log in — Sign-in card" label="Blocked appeal email label">
+              <label htmlFor="blocked-appeal-email" className="block text-sm font-semibold text-[var(--text)]">{tp(lang, "Email address")}</label>
+              </Gate>
+              <Gate id="auth.blocked-appeal-email-box" group="Sign up / Log in — Sign-in card" label="Blocked appeal email box">
+              <input
+                id="blocked-appeal-email"
+                type="email"
+                autoComplete="email"
+                value={appealEmail}
+                onChange={(e) => setAppealEmail(e.target.value)}
+                className={appealInputCls}
+              />
+              </Gate>
+            </div>
+            <div>
+              <Gate id="auth.blocked-appeal-message-label" group="Sign up / Log in — Sign-in card" label="Blocked appeal message label">
+              <label htmlFor="blocked-appeal-message" className="block text-sm font-semibold text-[var(--text)]">{tp(lang, "Message")}</label>
+              </Gate>
+              <Gate id="auth.blocked-appeal-message-box" group="Sign up / Log in — Sign-in card" label="Blocked appeal message box">
+              <textarea
+                id="blocked-appeal-message"
+                rows={4}
+                maxLength={2000}
+                value={appealBody}
+                onChange={(e) => setAppealBody(e.target.value)}
+                placeholder={tp(lang, "Write your message…")}
+                className={appealInputCls}
+              />
+              </Gate>
+            </div>
+            {appealError && (
+              <Gate id="auth.blocked-appeal-error" group="Sign up / Log in — Sign-in card" label="Blocked appeal error line">
+              <p className="text-sm font-medium text-red-700 dark:text-red-300" role="alert">{appealError}</p>
+              </Gate>
+            )}
+            <Gate id="auth.blocked-appeal-send" group="Sign up / Log in — Sign-in card" label="Blocked appeal send button">
+            <button
+              type="submit"
+              disabled={sendAppeal.isPending || !appealToken}
+              className="w-full rounded-full bg-[var(--brand)] px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {sendAppeal.isPending ? tp(lang, "Sending…") : tp(lang, "Send message")}
+            </button>
+            </Gate>
+          </form>
+        )}
+        <Gate id="auth.blocked-back" group="Sign up / Log in — Sign-in card" label="Blocked back to log in button">
+        <button
+          type="button"
+          onClick={() => setBlockedMsg(null)}
+          className="mt-3 text-sm font-semibold text-red-700 dark:text-red-300"
+        >
+          {tp(lang, "Back to log in")}
+        </button>
         </Gate>
       </div>
       </Gate>
@@ -1822,7 +1934,19 @@ function PageSkeleton() {
 }
 
 export function App() {
-  const [hash, setHash] = useState(() => window.location.hash);
+  // Owner report 2026-12-20: website kholne par seedha login page
+  // aa raha tha, shuru wala homepage nahi. Wajah: purana #/app link
+  // (ya app shortcut) signed-out haalat mein akela login card
+  // kholta tha, aur #signup wala purana link khultay hi card par
+  // scroll kar deta tha. Ab: signed-out #/app = homepage shuru se;
+  // pehli load par #signup bhi shuru se dikhega — Sign in tap
+  // karne par card par scroll waisa hi rahega.
+  const initialHashRef = useRef(window.location.hash);
+  const [hash, setHash] = useState(() =>
+    window.location.hash.startsWith("#/app") && getSessionToken() === null
+      ? ""
+      : window.location.hash,
+  );
   const [token, setToken] = useState<string | null>(() => getSessionToken());
   // Owner order 2026-12-09: a signed-in user reopening the site goes
   // straight to the Dashboard — no homepage, no "Open dashboard" tap.
@@ -2219,8 +2343,19 @@ const shownStaticPage: StaticPage | null = STATIC_HASH_PAGES[hash] ?? null;
   // (hero was hidden, so there was nothing to jump to). A tap while
   // already on the homepage keeps the browser's native anchor
   // scroll; this effect then just re-affirms the same position.
+  // Signed-out #/app kabhi akela login page nahi kholega (owner
+  // 2026-12-20) — homepage shuru se, address bhi saaf.
+  useEffect(() => {
+    if (!hash.startsWith("#/app") || token || !sessionChecked) return;
+    try { window.history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
+    setHash("");
+    window.scrollTo(0, 0);
+  }, [hash, token, sessionChecked]);
   useEffect(() => {
     if (hash !== "#signup" || footerPageOpen) return;
+    // Pehli load wala purana #signup: shuru se homepage, card par
+    // khud scroll nahi (owner 2026-12-20). Baad wala tap scroll karega.
+    if (initialHashRef.current === "#signup") { initialHashRef.current = ""; return; }
     if (token && !sessionChecked) return; // boot hold still up
     const scrollToSignup = () =>
       document
