@@ -79,13 +79,6 @@
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" /></noscript>
-    <!-- Flag images (retest #15): warm the flagcdn connection early so
-         the many small flag PNGs don't each pay DNS+TLS setup. -->
-    <link rel="preconnect" href="https://flagcdn.com" crossorigin />
-    <script src="./src/main.tsx" type="module"></script>
-  </head>
-  <body>
     <!-- Instant prerender (owner order 2026-12-19): NO loading page,
          NO skeleton, NO spinner. The REAL homepage (header, Earn
          Smarter, sign-up card) is written in this HTML, so the first

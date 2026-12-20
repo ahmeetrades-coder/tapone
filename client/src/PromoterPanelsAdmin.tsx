@@ -833,22 +833,15 @@ export function HealthLinkCard({ token }: { token: string }) {
           can guess. Change it to your own secret word below and save.
         </p>
       )}
-      {health.data?.healthGraceUntil ? (
-        <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
-          Your old plain /health link still answers until{" "}
-          {new Date(health.data.healthGraceUntil).toLocaleDateString("en-GB", {
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-          })}{" "}
-          so your keep-alive / monitor does not break. Point it to the
-          secret health link above before that date — after it, /health
-          stops answering.
-        </p>
-      ) : null}
+      <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+        Your plain /health link answers permanently with basic status,
+        so your keep-alive / monitor will never break. The secret
+        health link above shows the full detail.
+      </p>
       <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
         Warning: note the new word before saving. As soon as you save, the
-        old health link stops answering. Words must be 3-30 characters:
+        old secret health link stops answering (plain /health keeps
+        answering). Words must be 3-30 characters:
         lowercase letters, numbers and hyphens only, and different from your
         Admin and panel link words.
       </p>
